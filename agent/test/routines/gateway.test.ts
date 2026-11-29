@@ -238,3 +238,32 @@ test("a folder trigger over REST runs the routine when a file lands in the folde
     assert.match(r.provider.requests.at(-1)!.messages.filter((m) => m.role === "user").at(-1)!.content, /contract\.pdf/);
   } finally { await r.close(); }
 });
+
+test("company autopilot over the real gateway: enable puts the cycle and report routines on the CEO bot, status and run answer", async () => {
+  const r = await rig();
+  try {
+    // no CEO bot yet: enable refuses, status says off
+    assert.equal((await r.j("POST", "/autopilot/enable", {})).status, 409);
+    const s0 = await r.j("GET", "/autopilot");
+    assert.equal(s0.status, 200);
+    assert.equal(s0.json.enabled, false);
+    assert.equal((await r.j("POST", "/autopilot/run", {})).status, 409);
+    const ceo = JSON.parse((await http(r.gw.url, "POST", "/bots", { headers: r.a, body: { slug: "co-ceo", name: "CEO", purpose: "runs the company" } })).body).bot;
+    const en = await r.j("POST", "/autopilot/enable", {});
+    assert.equal(en.status, 200, JSON.stringify(en.json));
+    assert.equal(en.json.ceo.slug, "co-ceo");
+    assert.equal(en.json.cycle.expression, "0 8,12,16 * * *");
+    const rs = (await r.j("GET", `/bots/${ceo.id}/routines`)).json.routines;
+    assert.deepEqual(rs.filter((x: any) => x.autopilot).map((x: any) => [x.name, x.autopilot, x.enabled]), [["Company autopilot", "cycle", true], ["End-of-day report", "report", true]]);
+    // enabling twice does not add a second pair
+    await r.j("POST", "/autopilot/enable", {});
+    assert.equal((await r.j("GET", `/bots/${ceo.id}/routines`)).json.routines.filter((x: any) => x.autopilot).length, 2);
+    assert.equal((await r.j("GET", "/autopilot")).json.enabled, true);
+    assert.equal((await r.j("POST", "/autopilot/run", { mode: "report" })).status, 202);
+    assert.equal((await r.j("POST", "/autopilot/approvals/not-a-uuid!", { decision: "approve" })).status, 404);
+    assert.equal((await r.j("POST", "/autopilot/disable", {})).status, 200);
+    assert.equal((await r.j("GET", "/autopilot")).json.enabled, false);
+    // unauthenticated callers get nothing
+    assert.equal((await http(r.gw.url, "GET", "/autopilot")).status, 401);
+  } finally { await r.close(); }
+});
