@@ -198,6 +198,31 @@ test("a planning failure or a broken worker never crashes the cycle; the error i
   assert.ok(r2.items.every((i) => i.status === "blocked"));
 });
 
+test("an aborted, empty or hung worker turn is a failure and never hangs the cycle", async () => {
+  const r = rig({ turn: (_b, thread, text) => {
+    if (thread === "Autopilot: company goals") return { ok: true, finalText: GOALS, threadId: "g" };
+    if (thread === "Autopilot: planning") return { ok: true, finalText: "```json\n" + PLAN + "\n```", threadId: "p" };
+    if (/pricing/.test(text)) return { ok: true, finalText: "[aborted]", threadId: "a" };
+    if (/calendar|Email/.test(thread)) return new Promise<TurnOut>(() => {});   // never answers
+    return { ok: true, finalText: "", threadId: "e" };
+  } });
+  r.deps.turnTimeoutMs = 60;
+  const rep = await runCycle(r.deps, "cycle", new AbortController().signal);
+  assert.equal(rep.skipped, undefined);
+  assert.equal(rep.items.length, 3);
+  assert.ok(rep.items.every((i) => i.status === "blocked"), JSON.stringify(rep.items));
+  assert.ok(rep.items.some((i) => /stopped before it answered/.test(i.summary)));
+  assert.ok(rep.items.some((i) => /no answer within/.test(i.summary)));
+  assert.ok(rep.items.some((i) => /ended without an answer/.test(i.summary)));
+  assert.equal([...r.m.todos.values()].filter((t) => t.status === "done").length, 0);
+});
+
+test("a plan with no usable items on an empty board is an error, not a quiet nothing-to-do", async () => {
+  const r = rig({ turn: (_b, thread) => (thread === "Autopilot: planning" ? { ok: true, finalText: "I checked the deploy and it looks fine.", threadId: "p" } : { ok: true, finalText: GOALS, threadId: "g" }) });
+  const rep = await runCycle(r.deps, "cycle", new AbortController().signal);
+  assert.match(rep.summary, /error: the CEO's plan had no usable items/);
+});
+
 test("an existing goals document is read, never redrafted; without a CEO bot the cycle refuses", async () => {
   const r = rig();
   r.m.docs.set("goal-doc-1", { title: "Company goals", content: "# Company goals\n## Goals\n- Owner-written goal: 100 members" });

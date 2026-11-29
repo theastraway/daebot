@@ -164,7 +164,7 @@ export function parsePlan(text: string, max = PLAN_MAX): PlannedItem[] {
     const r = x as Record<string, unknown> | null;
     if (!r || typeof r !== "object") continue;
     const title = line(r.title, 140);
-    const done = block(r.done ?? r.definition_of_done ?? r.dod, 600);
+    const done = block(r.deliverable ?? r.done ?? r.definition_of_done ?? r.dod, 600);
     const role = line(r.role ?? r.owner ?? r.bot, 40).toLowerCase();
     if (title.length < 8 || !done || !role) continue;
     const description = block(r.description ?? r.why ?? "", 1500);
@@ -261,7 +261,7 @@ export function parseApprovals(text: string): Approval[] {
     const lines = p.split("\n");
     let action = "", to = "", why = "", draft: string[] = [], inDraft = false;
     for (const l of lines) {
-      if (/^\s*#*\s*\**(RESULT|SUMMARY|APPROVAL NEEDED)\**\s*:?/i.test(l)) break;
+      if (/^\s*#*\s*\**(RESULT|SUMMARY|APPROVAL NEEDED)\**\s*:?/i.test(l) || /^\s*```/.test(l)) break;
       let m;
       if ((m = FIELD("action").exec(l))) { action = m[1]; inDraft = false; continue; }
       if ((m = FIELD("to").exec(l))) { to = m[1]; inDraft = false; continue; }
@@ -281,13 +281,19 @@ const KERNEL_STOP = /needs your explicit go|needs-confirmation|awaiting (your )?
 
 /** A worker's final reply, read: RESULT line, SUMMARY line, the approvals it asked for, and whether the kernel stopped an outward call. */
 export function parseResult(text: string): WorkResult {
-  const t = text ?? "";
+  const full = text ?? "";
+  // The trailer lives in a fenced ```autopilot block (fences keep the kernel's receipt gate from reading "RESULT: done" or a draft's
+  // figures as claims). An unfenced trailer is still read.
+  const fence = /```autopilot[^\n]*\n([\s\S]*?)(?:```|$)/i.exec(full);
+  const t = fence ? fence[1] : full;
+  const rest = fence ? full.slice(0, fence.index) + full.slice(fence.index + fence[0].length) : full;
   const m = /^\s*\**RESULT\**\s*:\s*\**\s*(done|partial|blocked)/im.exec(t);
-  const status: WorkResult["status"] = m ? (m[1].toLowerCase() as WorkResult["status"]) : t.trim().length > 200 ? "partial" : "blocked";
+  const status: WorkResult["status"] = m ? (m[1].toLowerCase() as WorkResult["status"]) : rest.trim().length > 200 ? "partial" : "blocked";
   const s = /^\s*\**SUMMARY\**\s*:\s*(.+)$/im.exec(t);
-  const body = t.replace(/^\s*\**(RESULT|SUMMARY)\**\s*:.*$/gim, "").trim();
+  const cut = rest.search(/^\s*#*\s*\**APPROVAL NEEDED\**:?\s*$/im);
+  const body = (cut >= 0 ? rest.slice(0, cut) : rest).replace(/^\s*\**(RESULT|SUMMARY)\**\s*:.*$/gim, "").trim();
   const summary = line(s ? s[1] : body.split("\n").find((x) => x.trim()) ?? "", 300) || (status === "blocked" ? "no result" : "");
-  return { status, summary, body, approvals: parseApprovals(t), kernelStopped: KERNEL_STOP.test(t) };
+  return { status, summary, body, approvals: parseApprovals(full), kernelStopped: KERNEL_STOP.test(full) };
 }
 
 /** One approval is one item in the queue however many cycles propose it again. */
@@ -332,18 +338,21 @@ export const RULES = [
   "- NEVER send, post, publish, email, message, call, buy, pay, sign or deploy anything, and never contact a real person. Anything like that becomes an APPROVAL NEEDED block in your reply; the owner decides. The autopilot never runs it for you.",
   "- Use only this company's own material. Never another company's, never secrets.",
   "- Do not invent facts or numbers. Mark anything you could not verify as UNKNOWN.",
+  "- Stay on this item. Use at most about 6 tool calls; do not re-check the site, deploys or health unless this item is about them. Finish within 5 minutes.",
 ].join("\n");
 
 export const REPLY_FORMAT = [
-  "End your reply with exactly this shape (the autopilot reads it):",
+  "End your reply with ONE fenced block in exactly this shape (the autopilot reads it; keep it inside the fence):",
+  "```autopilot",
   "RESULT: done | partial | blocked",
   "SUMMARY: <one line: what you produced or what stops you>",
-  "Then, only if an outward step is needed, one block per step:",
   "APPROVAL NEEDED",
   "action: <the exact act, e.g. Send the welcome email to the waitlist>",
   "to: <who or where>",
   "why: <one line>",
   "draft: <the full text to send or post>",
+  "```",
+  "Leave out the APPROVAL NEEDED part when no outward step is needed; repeat it once per outward step.",
 ].join("\n");
 
 export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; previous?: string }): string {
@@ -377,17 +386,17 @@ export function planPrompt(c: PromptCompany, o: { board: BoardItem[]; roster: Bo
     o.lastCycle ? `Last cycle: ${safeText(o.lastCycle, 500)}` : "",
     `Your team (role -> bot):\n${roster.join("\n")}`,
     "",
-    `Propose the ${o.want} highest-value NEW items that move the goals forward and that your team can finish with internal work in one sitting (about 10 minutes of research, analysis or drafting each). Check the company MIND (mind_query mind:"main") for what already exists before you propose. Do not repeat anything already on the board.`,
+    `Propose the ${o.want} highest-value NEW items that move the goals forward and that your team can finish with internal work in one sitting (about 10 minutes of research, analysis or drafting each). You may check the company MIND (mind_query mind:"main", at most 3 searches) for what already exists. Do not fetch web pages, do not check the site, deploys or GitHub, and do not verify anything: this is planning, not reporting. Finish within 3 minutes. Do not repeat anything already on the board.`,
     "Good items produce a concrete deliverable: a researched plan, a draft, a price comparison, a checklist, a content calendar, a spec. Items that need a real person, money or a send are allowed only with outward:true (they go to the owner's approval queue).",
-    "Reply with ONLY a JSON array, no prose:",
-    '[{"title":"<imperative, specific>","description":"<why it matters, what to use>","done":"<definition of done: the exact deliverable>","role":"<cfo|coo|cmo|cto|dae|ceo or a team member slug>","value":1-5,"effort":1-5,"priority":"low|medium|high|urgent","outward":false}]',
+    "Reply with ONLY a fenced JSON array, no prose before or after it:",
+    '```json\n[{"title":"<imperative, specific>","description":"<why it matters, what to use>","deliverable":"<definition of done: the exact deliverable>","role":"<cfo|coo|cmo|cto|dae|ceo or a team member slug>","value":1-5,"effort":1-5,"priority":"low|medium|high|urgent","outward":false}]\n```',
   ].filter((x) => x !== "").join("\n\n");
 }
 
 export function goalsPrompt(name: string): string {
   return [
     `[Company autopilot] Draft the "${GOALS_TITLE}" document for ${name}. Nobody is watching this thread.`,
-    `Use ONLY ${name}'s own material: search the company MIND with mind_query mind:"main" (mission, product, customers, launch status, revenue, open decisions). Several searches with different words. Never use another company's material.`,
+    `Use ONLY ${name}'s own material: search the company MIND with mind_query mind:"main" (mission, product, customers, launch status, revenue, open decisions). At most 6 searches with different words; no web pages, no site or deploy checks. Finish within 5 minutes. Never use another company's material.`,
     "Write it in markdown with exactly these sections:",
     "# Company goals",
     "Status: PROPOSED by the CEO bot. The owner edits this document to change or confirm the goals.",

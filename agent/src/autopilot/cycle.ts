@@ -236,7 +236,9 @@ export class Cycle {
     const text = planPrompt(this.company, { board, roster: bots, cycle: this.report.key, want, lastCycle: this.d.store.lastDone("cycle")?.summary });
     const out = await this.timedTurn(ceo.id, "Autopilot: planning", text, signal);
     if (!out.ok) throw new Error(`the CEO could not plan: ${out.error ?? "no reply"}`);
-    const items = dedupePlan(parsePlan(out.finalText, want), board);
+    const parsed = parsePlan(out.finalText, want);
+    if (!parsed.length && !board.some(isOpenWork)) throw new Error(`the CEO's plan had no usable items: ${out.finalText.replace(/\s+/g, " ").slice(0, 160)}`);
+    const items = dedupePlan(parsed, board);
     for (const p of items) await this.createItem(p, signal);
   }
 
@@ -283,8 +285,17 @@ export class Cycle {
     const ac = new AbortController();
     const stop = () => ac.abort();
     outer.addEventListener("abort", stop, { once: true });
-    const timer = setTimeout(stop, this.d.turnTimeoutMs ?? 8 * 60_000);
-    try { return await this.d.turn(botId, thread, text, ac.signal); }
+    const limit = this.d.turnTimeoutMs ?? 8 * 60_000;
+    let timer: NodeJS.Timeout | undefined;
+    // The abort asks the turn to stop; the race makes sure the cycle moves on even if a turn ignores it (a hung turn never hangs the cycle).
+    const late = new Promise<TurnOut>((resolve) => { timer = setTimeout(() => { stop(); setTimeout(() => resolve({ ok: false, finalText: "", threadId: "", error: `no answer within ${Math.max(1, Math.round(limit / 60_000))} minutes` }), Math.min(15_000, limit)); }, limit); });
+    try {
+      const out = await Promise.race([this.d.turn(botId, thread, text, ac.signal), late]);
+      // An aborted or empty turn is a failure, never an empty success.
+      const t = out.finalText.trim();
+      if (out.ok && (!t || t === "[aborted]")) return { ...out, ok: false, error: t ? "the turn was stopped before it answered" : "the turn ended without an answer" };
+      return out;
+    }
     catch (e) { return { ok: false, finalText: "", threadId: "", error: String((e as Error)?.message ?? e) }; }
     finally { clearTimeout(timer); outer.removeEventListener("abort", stop); }
   }
