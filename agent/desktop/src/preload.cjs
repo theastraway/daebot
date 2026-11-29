@@ -18,6 +18,39 @@
 // The desktop shell also watches confirm events itself, so the web UI does not need to call notify() at all.
 const { contextBridge, ipcRenderer } = require("electron");
 
+// localStorage across restarts. The window's partition is in-memory and the gateway port changes every launch, so Chromium
+// forgets localStorage when the app quits (the Chat | Craft switch, theme, model and every other remembered choice reset).
+// Main keeps a copy in ui-storage.json: seed it here, before the page's scripts run, then send changes back. Main answers only
+// the gateway UI origin; any other page gets null and is left alone. Isolated worlds share the page's storage, so this is the
+// same localStorage the web UI reads. sessionStorage (where the token lives) is never touched.
+(() => {
+  let ls;
+  try { ls = window.localStorage; if (!ls || !/^https?:$/.test(location.protocol)) return; } catch { return; }
+  const snapshot = () => { const o = {}; for (let i = 0; i < ls.length; i++) { const k = ls.key(i); if (k !== null) o[k] = ls.getItem(k) ?? ""; } return o; };
+  let saved = null;
+  try { saved = ipcRenderer.sendSync("desktop:ui-storage-load"); } catch { saved = null; }
+  if (saved && typeof saved === "object") {
+    try {
+      ls.clear(); // the file is the record: a key the UI removed last run must not come back
+      for (const [k, v] of Object.entries(saved)) if (typeof v === "string") ls.setItem(k, v);
+    } catch { /* storage full or blocked: the UI falls back to its defaults */ }
+  }
+  let last = saved && typeof saved === "object" ? JSON.stringify(snapshot()) : "";
+  const flush = () => {
+    try {
+      const snap = snapshot();
+      const json = JSON.stringify(snap);
+      if (json === last) return;
+      last = json;
+      ipcRenderer.send("desktop:ui-storage-save", snap);
+    } catch { /* storage blocked */ }
+  };
+  // Storage events do not fire in the page that wrote, so poll: a small JSON compare every 1.5 s, plus on hide and unload.
+  setInterval(flush, 1500);
+  window.addEventListener("pagehide", flush);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") flush(); });
+})();
+
 const str = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
 const CALENDAR_OPS = ["status", "request", "calendars", "events", "create", "update", "delete"];
 
