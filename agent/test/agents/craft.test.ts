@@ -8,6 +8,9 @@ import type { WorktreeOps } from "../../src/agents/worktree.ts";
 import type { PageCapture } from "../../src/likeness/measure.ts";
 import type { LoopProgress, ToolProgressEvent } from "../../src/types.ts";
 import { HistoryRecorder } from "../../src/events.ts";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const grade = (scores: Record<string, number>) => `{"scores": ${JSON.stringify(scores)}, "notes": "tighten it", "checks": "read it twice"}`;
 const solid = (w: number, hgt: number, rgb: [number, number, number]) => { const d = new Uint8Array(w * hgt * 4); for (let i = 0; i < w * hgt; i++) d.set([...rgb, 255], i * 4); return { width: w, height: hgt, data: d }; };
@@ -117,6 +120,8 @@ test("likeness: measured with a capture (a rubric category, the % on the card, t
   assert.doesNotMatch(seen[0].prompt, /PREVIEW:/, "a write-mode helper has no shell: it is never asked to serve");
   assert.ok(!shots.some((s) => s.includes("localhost:4000")), "the helper's dead PREVIEW URL is never opened");
   assert.equal(served.length, 3); assert.ok(served.every((h) => h === page), "the capture got the draft's page from the loop's own server");
+  assert.match(r.output, /The whole result is saved at \S+\.html /, "an HTML result is saved as a page that opens in a browser");
+  assert.equal(readFileSync(/saved at (\S+\.html)/.exec(r.output)![1], "utf8"), page);
   // A draft with no HTML in it: an honest note, no capture of anything.
   const evsNo: LoopProgress[] = [];
   const noHtml: SpawnHelper = async (task) => task.kind === "grade" ? { ok: true, text: grade({ correctness: 9.5, completeness: 9.5, "design polish": 9.5, likeness: 9.5 }), calls: [], costUsd: 0 } : { ok: true, text: "I made it.\nPREVIEW: http://localhost:8000/index.html", calls: [], costUsd: 0 };
@@ -199,10 +204,18 @@ test("review fixes: the loop stops before a cycle when over budget; hosted runs 
 test("a round that scores lower never replaces the best draft: the next round improves the best, the result and the card are the best", async () => {
   const { spawn, seen } = writeSpawn([{ correctness: 9, completeness: 8, clarity: 8 }, { correctness: 3, completeness: 3, clarity: 3 }, { correctness: 4, completeness: 4, clarity: 4 }]);
   const evs: LoopProgress[] = [];
-  const r = await createLoopTool({ spawn }).run({ goal: "write a launch plan doc for the team" }, { cwd: "/r", sessionId: "best1", capabilities: ["craft"], progress: (e) => evs.push(e.loop) });
+  const saveDir = mkdtempSync(join(tmpdir(), "loop-save-"));
+  const r = await createLoopTool({ spawn, saveDir }).run({ goal: "write a launch plan doc for the team" }, { cwd: "/r", sessionId: "best1", capabilities: ["craft"], progress: (e) => evs.push(e.loop) });
   assert.equal(r.ok, true);
-  assert.match(r.output, /the result is the best draft, 8.1\/10 from cycle 1/);
-  assert.match(r.output, /Artifact \(text only: the loop wrote no file[^\n]*\nDRAFT 1/, "the best draft is handed back, not the last, and it says no file was written");
+  assert.match(r.output, /the result is the best draft, 8\.1\/10 from cycle 1/);
+  assert.match(r.output, /Artifact:\nDRAFT 1/, "the best draft is handed back, not the last");
+  const saved = /The whole result is saved at (\S+\.md) /.exec(r.output)?.[1];
+  assert.ok(saved && saved.startsWith(saveDir), r.output);
+  assert.equal(readFileSync(saved!, "utf8"), "DRAFT 1");
+  // Hosted never writes a file and says so.
+  const { spawn: sp2 } = writeSpawn([{ correctness: 9, completeness: 8, clarity: 8 }]);
+  const rh = await createLoopTool({ spawn: sp2, hosted: true, saveDir }).run({ goal: "write a launch plan doc for the team", max_cycles: 1 }, { cwd: "/r", sessionId: "best2" });
+  assert.match(rh.output, /Artifact \(text only: the loop wrote no file/);
   const drafts = seen.filter((t) => t.kind === "draft");
   assert.match(drafts[2].prompt, /Last cycle scored 8.1\/10[\s\S]*DRAFT 1/, "round 3 improves the best draft, not the regressed one");
   const last = evs.at(-1)!;

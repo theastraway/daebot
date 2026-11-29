@@ -220,3 +220,42 @@ test("browser channel sends the bearer token and posts the command result", asyn
   assert.doesNotMatch(state.opts.body, /cookie/i);
   assert.equal(logs.some((l) => l.includes("sekret-token")), false);
 });
+
+test("channel: a command that never finishes does not block the next one, and it is answered with an error at its ceiling", async () => {
+  const queue = [{ id: "stuck", op: "cdp", args: {} }, { id: "next", op: "open", args: { url: "http://127.0.0.1:9/" } }];
+  const results = {};
+  const pane = {
+    snapshot: () => ({ tabs: [] }),
+    handle: (op) => (op === "cdp" ? new Promise(() => {}) : Promise.resolve({ handled: op })),
+  };
+  const fetch = async (url, opts = {}) => {
+    if (url.includes("/browser/poll")) { const c = queue.shift(); return { ok: true, json: async () => ({ commands: c ? [c] : [] }) }; }
+    if (url.endsWith("/browser/result")) { const b = JSON.parse(opts.body); results[b.id] = b; }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  const channel = startBrowserChannel({ fetch, origin: "http://127.0.0.1:4", token: "t", pane, waitMs: 0, retryMs: 5, cmdTimeoutMs: 120, sleep: () => new Promise((r) => setTimeout(r, 5)) });
+  for (let i = 0; i < 60 && !results.next; i++) await new Promise((r) => setTimeout(r, 5));
+  assert.deepEqual(results.next, { id: "next", ok: true, result: { handled: "open" } }, "the open ran while the cdp call was still stuck");
+  assert.equal(results.stuck, undefined);
+  for (let i = 0; i < 60 && !results.stuck; i++) await new Promise((r) => setTimeout(r, 10));
+  channel.stop();
+  assert.equal(results.stuck.ok, false);
+  assert.match(results.stuck.error, /cdp did not finish in 0 s/);
+});
+
+test("channel: at most maxInFlight commands run at once", async () => {
+  const queue = Array.from({ length: 5 }, (_, i) => ({ id: `c${i}`, op: "cdp", args: {} }));
+  let running = 0, peak = 0;
+  const release = [];
+  const pane = { snapshot: () => ({ tabs: [] }), handle: () => new Promise((r) => { running++; peak = Math.max(peak, running); release.push(() => { running--; r({}); }); }) };
+  const fetch = async (url) => {
+    if (url.includes("/browser/poll")) { const c = queue.shift(); return { ok: true, json: async () => ({ commands: c ? [c] : [] }) }; }
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  const channel = startBrowserChannel({ fetch, origin: "http://127.0.0.1:4", token: "t", pane, waitMs: 0, retryMs: 5, maxInFlight: 2, sleep: () => new Promise((r) => setTimeout(r, 5)) });
+  await new Promise((r) => setTimeout(r, 80));
+  assert.equal(peak, 2); assert.equal(queue.length, 2, "the channel stops pulling while full");
+  while (release.length) { release.shift()(); await new Promise((r) => setTimeout(r, 30)); }
+  channel.stop();
+  assert.equal(queue.length, 0); assert.equal(peak, 2);
+});

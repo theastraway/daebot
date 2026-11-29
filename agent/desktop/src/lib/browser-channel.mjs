@@ -1,5 +1,8 @@
 // Desktop side of the browser bridge. Long-poll GET /browser/poll, run the command on the pane, POST /browser/result.
 // Auth is the gateway bearer token, the same header as POST /screen/frame. The token is never written to the log.
+// Commands run side by side (at most `maxInFlight`) and each has a ceiling: one CDP call that never returns (a capture on a page that
+// stopped painting) used to hold the only slot forever, so every later browser call, a likeness capture or the agent's own browser
+// tool, timed out until the app restarted. The gateway gives up on a call after at most 60 s, so the ceiling sits just above that.
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -15,6 +18,9 @@ export function startBrowserChannel(opts) {
   const wait = opts.sleep ?? sleep;
   const waitMs = opts.waitMs ?? 20000;
   const retryMs = opts.retryMs ?? 400;
+  const cmdTimeoutMs = opts.cmdTimeoutMs ?? 65000;
+  const maxInFlight = Math.max(1, opts.maxInFlight ?? 8);
+  let inFlight = 0;
   const headers = { authorization: `Bearer ${opts.token}` };
   const jsonHeaders = { ...headers, "content-type": "application/json" };
   let stopped = false;
@@ -40,12 +46,18 @@ export function startBrowserChannel(opts) {
   }
 
   async function runCommand(cmd) {
+    inFlight++;
+    let timer;
     try {
-      const result = await opts.pane.handle(cmd.op, cmd.args ?? {});
+      const ceiling = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`browser: ${String(cmd.op).slice(0, 40)} did not finish in ${Math.round(cmdTimeoutMs / 1000)} s`)), cmdTimeoutMs); });
+      const result = await Promise.race([Promise.resolve().then(() => opts.pane.handle(cmd.op, cmd.args ?? {})), ceiling]);
       await postResult(cmd.id, { ok: true, result });
     } catch (e) {
       const error = String(e?.message ?? e).split("\n")[0].slice(0, 300);
       try { await postResult(cmd.id, { ok: false, error }); } catch (err) { log("browser result failed:", String(err?.message ?? err).slice(0, 160)); }
+    } finally {
+      clearTimeout(timer);
+      inFlight--;
     }
     await postState();
   }
@@ -62,7 +74,9 @@ export function startBrowserChannel(opts) {
         for (const cmd of commands) {
           if (stopped) return;
           if (!cmd || typeof cmd.id !== "string" || typeof cmd.op !== "string") continue;
-          await runCommand(cmd);
+          while (inFlight >= maxInFlight && !stopped) await wait(25);
+          if (stopped) return;
+          void runCommand(cmd); // never awaited here: a slow command must not hold up the next one
         }
       } catch (e) {
         if (!stopped) {

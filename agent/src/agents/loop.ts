@@ -18,7 +18,10 @@ import type { Worktree, WorktreeOps } from "./worktree.ts";
 import { CRAFT_BAR, CRAFT_CAPABILITY, isLikenessGoal, previewUrl, referenceUrl } from "./craft.ts";
 import { measureLikeness, type LikenessResult, type PageCapture } from "../likeness/measure.ts";
 import { likenessMode, type Raster } from "../likeness/score.ts";
-import { previewFor } from "../likeness/preview.ts";
+import { extractHtml, previewFor } from "../likeness/preview.ts";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 export const DEFAULT_BAR = 9;
 export const MAX_CYCLES = 6;
@@ -105,6 +108,8 @@ export interface LoopOptions {
   /** Ceiling for one round's likeness measurement (default 75 s). It never blocks the loop past that. */
   likenessMs?: number;
   env?: Record<string, string | undefined>;
+  /** Desktop: where a write loop saves its whole result (the tool output clips it). Default: <tmp>/daebot-loop; never on hosted. */
+  saveDir?: string;
   /** Per helper (default 6 minutes; build helpers get twice that). */
   timeoutMs?: number;
   recallMs?: number;
@@ -116,6 +121,11 @@ const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n)}
 async function withTimeout<T>(p: Promise<T>, ms: number): Promise<T | undefined> {
   let t: ReturnType<typeof setTimeout> | undefined;
   try { return await Promise.race([p, new Promise<undefined>((r) => { t = setTimeout(() => r(undefined), ms); })]); } catch { return undefined; } finally { if (t) clearTimeout(t); }
+}
+
+/** The card's likeness line from a measurement. */
+function cardLikeness(l: LikenessResult): NonNullable<LoopProgress["likeness"]> {
+  return { measured: l.measured, ...(l.similarity !== undefined ? { similarity: l.similarity } : {}), ...(l.widths ? { widths: l.widths } : {}), ...(l.note ? { note: l.note } : {}) };
 }
 
 export function builderPrompt(o: { goal: string; rubric: readonly string[]; bar: number; cycle: number; maxCycles: number; mode: "build" | "write"; recall?: string; last?: { grade: Grade; score: number; artifact?: string }; likeness?: { reference: string; last?: LikenessResult } }): string {
@@ -245,9 +255,9 @@ export function createLoopTool(o: LoopOptions): Tool {
         }
         // Every helper of a build loop works in the one worktree (the work carries over); the loop itself owns it, so no per-helper worktree.
         const spawnIn: SpawnHelper = tree ? (task, so) => o.spawn(task, { ...so, cwd: tree!.cwd }) : o.spawn;
-        const history: { cycle: number; score: number; grade: Grade; artifact: string }[] = [];
+        const history: { cycle: number; score: number; grade: Grade; artifact: string; likeness?: LikenessResult }[] = [];
         // Write mode keeps the best draft: a round that scores lower never replaces it (the next round improves the best one, and the result is the best one).
-        let top: { cycle: number; score: number; grade: Grade; artifact: string } | undefined;
+        let top: { cycle: number; score: number; grade: Grade; artifact: string; likeness?: LikenessResult } | undefined;
         let artifact = "", lastReport = "", cost = 0;
         let last: { grade: Grade; score: number; artifact?: string } | undefined;
         let cleared = false, stopReason = "";
@@ -276,7 +286,7 @@ export function createLoopTool(o: LoopOptions): Tool {
                 : { measured: false, note: pv.note ?? "not measured: no page to photograph" };
             } finally { await pv.preview?.close().catch(() => undefined); }
             lastLikeness = likeness;
-            emit({ likeness: { measured: likeness.measured, ...(likeness.similarity !== undefined ? { similarity: likeness.similarity } : {}), ...(likeness.widths ? { widths: likeness.widths } : {}), ...(likeness.note ? { note: likeness.note } : {}) } });
+            emit({ likeness: cardLikeness(likeness) });
           }
           const gradeTask: HelperTask = { title: `Cycle ${cycle}: grade`, kind: "grade", prompt: graderPrompt({ goal, rubric: cats, bar, mode, artifact, builderReport: lastReport, likeness }) };
           const [g] = await runHelpers([gradeTask], { spawn: spawnIn, hub: o.hub, parallel: 1, timeoutMs, sessionId: ctx.sessionId, cwd: tree?.cwd ?? ctx.cwd, signal: ctx.signal, loop: lid ? { id: lid, cycle } : undefined });
@@ -289,8 +299,8 @@ export function createLoopTool(o: LoopOptions): Tool {
             grade.weakest = Object.entries(grade.scores).sort((x, y) => x[1] - y[1])[0]?.[0] ?? grade.weakest;
           }
           const score = overallScore(grade.scores);
-          history.push({ cycle, score, grade, artifact });
-          if (!top || score >= top.score) top = { cycle, score, grade, artifact };
+          history.push({ cycle, score, grade, artifact, ...(likeness ? { likeness } : {}) });
+          if (!top || score >= top.score) top = { cycle, score, grade, artifact, ...(likeness ? { likeness } : {}) };
           if (lid) o.hub?.updateLoop(lid, { score, weakest: grade.weakest });
           emit({ scores: [...live.scores, score], categories: { ...grade.scores }, weakest: grade.weakest });
           last = mode === "write" && top && top.score > score ? { grade: top.grade, score: top.score, artifact: top.artifact } : { grade, score, artifact };
@@ -308,7 +318,18 @@ export function createLoopTool(o: LoopOptions): Tool {
           tree = undefined;
           if (lid && branch) o.hub?.updateLoop(lid, { branch });
         }
-        emit({ phase: endPhase, done: true, endedAt: Date.now(), ...(branch ? { branch } : {}), ...(best ? { delivered: best.score, categories: { ...best.grade.scores }, weakest: best.grade.weakest } : {}) });
+        emit({ phase: endPhase, done: true, endedAt: Date.now(), ...(branch ? { branch } : {}), ...(best ? { delivered: best.score, categories: { ...best.grade.scores }, weakest: best.grade.weakest } : {}), ...(best?.likeness ? { likeness: cardLikeness(best.likeness) } : {}) });
+        // Desktop: the whole write result goes to a file (the output below is clipped), an HTML page as .html so it opens in a browser.
+        let savedAt = "";
+        if (mode === "write" && best && artifact && !o.hosted) {
+          try {
+            const dir = o.saveDir ?? join(tmpdir(), "daebot-loop");
+            mkdirSync(dir, { recursive: true });
+            const page = extractHtml(artifact);
+            savedAt = join(dir, `${live.id}${page ? ".html" : ".md"}`);
+            writeFileSync(savedAt, redactSecrets(page ?? artifact), "utf8");
+          } catch { savedAt = ""; }
+        }
         // remember: a cleared loop is a win in MIND (the next loop's study step finds it).
         let remembered = "";
         if (cleared && client && best) {
@@ -329,7 +350,7 @@ export function createLoopTool(o: LoopOptions): Tool {
           "Cycles:", ...(table.length ? table : ["- (none graded)"]),
           ...(stopReason ? [`Stopped: ${stopReason}`] : []),
           ...(best ? ["", `Grader's last notes: ${clip(best.grade.notes, 1500)}`, ...(best.grade.checks ? [`Checks the grader ran: ${best.grade.checks}`] : [])] : []),
-          ...(mode === "build" ? ["", branch ? `Branch with the work: ${branch} (${files.length} file(s): ${files.slice(0, 15).join(", ")}). Review it (git diff HEAD...${branch}), run the checks yourself, and merge only with the user's go if the branch is shared.` : "No file changed."] : ["", "Artifact (text only: the loop wrote no file. If the user wants a file, save this once with write_file; never search the disk for one):", clip(redactSecrets(artifact), 12_000)]),
+          ...(mode === "build" ? ["", branch ? `Branch with the work: ${branch} (${files.length} file(s): ${files.slice(0, 15).join(", ")}). Review it (git diff HEAD...${branch}), run the checks yourself, and merge only with the user's go if the branch is shared.` : "No file changed."] : ["", savedAt ? `The whole result is saved at ${savedAt} (the text below may be cut; read or copy that file, never search the disk for one).` : "", savedAt ? "Artifact:" : "Artifact (text only: the loop wrote no file. If the user wants a file, save this once with write_file; never search the disk for one):", clip(redactSecrets(artifact), 12_000)].filter((x, i) => i === 0 || x)),
           ...(remembered ? ["", remembered] : []),
           "", "Scores are the grader's reading, not your receipts: confirm the checks yourself before you say it works.",
         ].join("\n");
