@@ -16,6 +16,11 @@ export function parseCapabilities(v: unknown): string[] {
   return [...new Set(v.filter((x): x is string => typeof x === "string" && CLIENT_CAPABILITIES.has(x)))];
 }
 
+/** The capabilities a turn keeps when it runs somewhere else (a desktop's MIND Cloud session runs on daebot.live): the turn-shaping ones only. */
+export function cloudCapabilities(v: unknown): string[] {
+  return parseCapabilities(v).filter((c) => !DEVICE_CAPABILITIES.has(c));
+}
+
 const MAX_PENDING_PER_SESSION = 8;
 const MAX_RESULT_BYTES = 900_000;
 const MAX_ERROR_CHARS = 500;

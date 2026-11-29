@@ -56,7 +56,8 @@ export function scorecardModel(l, now = Date.now()) {
     phaseLabel: PHASE[l && l.phase] || "Working",
     round: `Round ${round} of ${cycles}`,
     bar: Number(l && l.bar) || 9,
-    last: scores.length ? scores[scores.length - 1] : null,
+    // Done: the score of what was handed back (the best draft), so the headline and "Best x" agree; running: the latest round.
+    last: l && l.done && Number.isFinite(l.delivered) ? l.delivered : scores.length ? scores[scores.length - 1] : null,
     categories: names.map((name) => ({ name, score: graded ? Number(cats[name]) : null, weakest: name === weakest })),
     rail: loopRail({ maxCycles: cycles, bar: Number(l && l.bar) || 9, scores, cycle: Number(l && l.cycle) || 0, endedAt: l && l.done ? (l.endedAt || 1) : 0 }),
     elapsed: elapsedText((l && l.done && l.endedAt ? l.endedAt : now) - (Number(l && l.startedAt) || now)),

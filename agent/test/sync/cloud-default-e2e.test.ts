@@ -233,3 +233,25 @@ test("the migration never runs on its own, runs once per account, and never undo
     assert.equal((await hosted.host(hosted.keys.alice, "POST", "/api/admin/sync/homes", { migrate: true })).status, 401, "only an admin starts it");
   } finally { await desk.close(); await hosted.close(); }
 });
+
+test("Craft from the desktop in a MIND Cloud session reaches daebot.live: the composer's capabilities ride with the turn (device ones do not)", async () => {
+  const hosted = await hostedRig({ script: [{ text: "crafted in the cloud" }, { text: "plain" }] });
+  const desk = await deskRig(hosted, hosted.keys.alice, { script: [{ text: "DESKTOP MODEL SHOULD NOT RUN" }] });
+  try {
+    const sid = JSON.parse((await desk.api("POST", "/sessions", { surface: "desktop", title: "craft in the cloud" })).body).sessionId;
+    const res = await desk.api("POST", `/sessions/${sid}/send`, { text: "write a launch plan for the new landing page", capabilities: ["craft", "apple_calendar"] });
+    assert.equal(res.status, 200, res.body);
+    assert.equal(String(res.headers["x-daebot-cloud"]), "1");
+    const evs = parseSse(res.body) as any[];
+    const sent = JSON.stringify(hosted.provider.requests[0] ?? {});
+    // The cloud runtime saw the Craft switch: either the model got the Craft instruction, or (no loop tool there) the honest notice.
+    assert.ok(/Craft mode: call the loop tool now/.test(sent) || evs.some((e) => e.type === "notice" && /Craft mode is not available/.test(e.text)), `${sent.slice(0, 400)} ${res.body.slice(0, 400)}`);
+    assert.ok(!evs.some((e) => e.type === "device_call"), "no device relay over the cloud route");
+    assert.equal(desk.provider.requests.length, 0);
+    // Without the switch it is a plain message.
+    const plain = await desk.api("POST", `/sessions/${sid}/send`, { text: "and a normal question" });
+    assert.equal(plain.status, 200, plain.body);
+    const lastUser = ((hosted.provider.requests[1] as any)?.messages ?? []).filter((m: any) => m.role === "user").at(-1);
+    assert.equal(lastUser?.content, "and a normal question");
+  } finally { await desk.close(); await hosted.close(); }
+});

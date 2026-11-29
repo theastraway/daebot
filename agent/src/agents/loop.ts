@@ -18,6 +18,7 @@ import type { Worktree, WorktreeOps } from "./worktree.ts";
 import { CRAFT_BAR, CRAFT_CAPABILITY, isLikenessGoal, previewUrl, referenceUrl } from "./craft.ts";
 import { measureLikeness, type LikenessResult, type PageCapture } from "../likeness/measure.ts";
 import { likenessMode, type Raster } from "../likeness/score.ts";
+import { previewFor } from "../likeness/preview.ts";
 
 export const DEFAULT_BAR = 9;
 export const MAX_CYCLES = 6;
@@ -130,7 +131,9 @@ export function builderPrompt(o: { goal: string; rubric: readonly string[]; bar:
   }
   if (o.likeness) {
     lines.push("", `It must look like ${o.likeness.reference} at 390, 768 and 1280 px wide; likeness is measured from screenshots and graded.`,
-      "Serve the built page locally and end your report with one line: PREVIEW: <http url where it opens>.");
+      o.mode === "write"
+        ? "Return the page as ONE complete, self-contained HTML document (<!doctype html> ... </html>, CSS inline, images by absolute https URL). The loop serves it and photographs it; do not start a server."
+        : "Leave the built page in your checkout as index.html (the root, dist/, build/, out/ or public/): the loop serves that folder and photographs it. Only if it needs a dev server: keep it running and end your report with one line: PREVIEW: <http url where it opens>.");
     if (o.likeness.last?.measured) lines.push(`Last measured likeness: ${o.likeness.last.similarity}% (${(o.likeness.last.widths ?? []).map((w) => `${w.width}px ${w.similarity}%`).join(", ")}). Fix the worst width first.`);
   }
   lines.push("", o.mode === "build"
@@ -214,7 +217,7 @@ export function createLoopTool(o: LoopOptions): Tool {
       const live: LoopProgress = {
         id: lid ?? `l${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`, goal: one(goal, 300), bar, cycle: 0, cycles: maxCycles, phase: "study",
         scores: [], categories: {}, rubric: cats, startedAt: Date.now(), done: false, mode, ...(craft ? { craft: true } : {}),
-        ...(isLikenessGoal(goal) ? { likeness: canMeasure ? { measured: false, note: "measured after the first build" } : { measured: false, note: !ref ? "not measured: no reference URL in the goal" : "not measured here (no browser to capture pages in this environment)" } } : {}),
+        ...(isLikenessGoal(goal) ? { likeness: canMeasure ? { measured: false, note: "measured after the first build" } : { measured: false, note: !ref ? "not measured: no reference URL in the goal" : o.hosted ? "not measured in MIND Cloud: turn on Run on a computer for this chat to measure likeness" : "not measured here (no browser to capture pages in this environment)" } } : {}),
       };
       const emit = (patch: Partial<LoopProgress> = {}): void => {
         Object.assign(live, patch);
@@ -242,7 +245,9 @@ export function createLoopTool(o: LoopOptions): Tool {
         }
         // Every helper of a build loop works in the one worktree (the work carries over); the loop itself owns it, so no per-helper worktree.
         const spawnIn: SpawnHelper = tree ? (task, so) => o.spawn(task, { ...so, cwd: tree!.cwd }) : o.spawn;
-        const history: { cycle: number; score: number; grade: Grade }[] = [];
+        const history: { cycle: number; score: number; grade: Grade; artifact: string }[] = [];
+        // Write mode keeps the best draft: a round that scores lower never replaces it (the next round improves the best one, and the result is the best one).
+        let top: { cycle: number; score: number; grade: Grade; artifact: string } | undefined;
         let artifact = "", lastReport = "", cost = 0;
         let last: { grade: Grade; score: number; artifact?: string } | undefined;
         let cleared = false, stopReason = "";
@@ -263,7 +268,13 @@ export function createLoopTool(o: LoopOptions): Tool {
           // Likeness (shadow-safe): measured with a ceiling; a failure is a note on the card, never a stop.
           let likeness: LikenessResult | undefined;
           if (canMeasure) {
-            likeness = await withTimeout(measureLikeness({ capture: o.likeness, reference: ref, build: previewUrl(b.text), signal: ctx.signal, refCache }), o.likenessMs ?? 75_000) ?? { measured: false, note: "not measured: the capture took too long" };
+            // The loop serves the page itself (a helper's server is gone by now, and a write-mode helper never had one).
+            const pv = await previewFor({ mode, report: b.text, cwd: tree?.cwd, claimed: previewUrl(b.text) }).catch((e) => ({ note: `not measured: ${String((e as Error)?.message ?? e).slice(0, 100)}` } as { url?: string; preview?: undefined; note?: string }));
+            try {
+              likeness = pv.url
+                ? await withTimeout(measureLikeness({ capture: o.likeness, reference: ref, build: pv.url, signal: ctx.signal, refCache }), o.likenessMs ?? 75_000) ?? { measured: false, note: "not measured: the capture took too long" }
+                : { measured: false, note: pv.note ?? "not measured: no page to photograph" };
+            } finally { await pv.preview?.close().catch(() => undefined); }
             lastLikeness = likeness;
             emit({ likeness: { measured: likeness.measured, ...(likeness.similarity !== undefined ? { similarity: likeness.similarity } : {}), ...(likeness.widths ? { widths: likeness.widths } : {}), ...(likeness.note ? { note: likeness.note } : {}) } });
           }
@@ -278,13 +289,16 @@ export function createLoopTool(o: LoopOptions): Tool {
             grade.weakest = Object.entries(grade.scores).sort((x, y) => x[1] - y[1])[0]?.[0] ?? grade.weakest;
           }
           const score = overallScore(grade.scores);
-          history.push({ cycle, score, grade });
+          history.push({ cycle, score, grade, artifact });
+          if (!top || score >= top.score) top = { cycle, score, grade, artifact };
           if (lid) o.hub?.updateLoop(lid, { score, weakest: grade.weakest });
           emit({ scores: [...live.scores, score], categories: { ...grade.scores }, weakest: grade.weakest });
-          last = { grade, score, artifact };
+          last = mode === "write" && top && top.score > score ? { grade: top.grade, score: top.score, artifact: top.artifact } : { grade, score, artifact };
           if (score >= bar) { cleared = true; break; }
         }
-        const best = history.length ? history[history.length - 1] : undefined;
+        // What is handed back: the best draft in write mode; in build mode the branch, which is the last round's state.
+        const best = mode === "write" ? top : history.length ? history[history.length - 1] : undefined;
+        if (best) artifact = best.artifact;
         const endPhase = cleared ? "cleared" : stopReason === "stopped" ? "stopped" : history.length ? "stopped" : "failed";
         if (lid) o.hub?.updateLoop(lid, { phase: endPhase });
         let branch: string | undefined, files: string[] = [];
@@ -294,7 +308,7 @@ export function createLoopTool(o: LoopOptions): Tool {
           tree = undefined;
           if (lid && branch) o.hub?.updateLoop(lid, { branch });
         }
-        emit({ phase: endPhase, done: true, endedAt: Date.now(), ...(branch ? { branch } : {}) });
+        emit({ phase: endPhase, done: true, endedAt: Date.now(), ...(branch ? { branch } : {}), ...(best ? { delivered: best.score, categories: { ...best.grade.scores }, weakest: best.grade.weakest } : {}) });
         // remember: a cleared loop is a win in MIND (the next loop's study step finds it).
         let remembered = "";
         if (cleared && client && best) {
@@ -319,7 +333,7 @@ export function createLoopTool(o: LoopOptions): Tool {
           ...(remembered ? ["", remembered] : []),
           "", "Scores are the grader's reading, not your receipts: confirm the checks yourself before you say it works.",
         ].join("\n");
-        const summary = cleared ? `loop cleared ${best!.score}/10 (bar ${bar}) in ${best!.cycle} cycle(s)` : best ? `loop stopped at ${best.score}/10 after ${history.length} cycle(s) (bar ${bar})` : "loop did not get a graded cycle";
+        const summary = cleared ? `loop cleared ${best!.score}/10 (bar ${bar}) in ${best!.cycle} cycle(s)` : best ? `loop stopped after ${history.length} cycle(s) (bar ${bar}); ${mode === "write" ? `the result is the best draft, ${best.score}/10 from cycle ${best.cycle}` : `the branch scored ${best.score}/10 in the last cycle`}` : "loop did not get a graded cycle";
         const meta = { cleared, cycles: history.length, ...(best ? { score: best.score } : {}), ...(branch ? { branch } : {}), ...(cost > 0 ? { costUsd: cost, model: "loop helpers" } : {}) };
         if (!best) return failed(summary + (stopReason ? `: ${stopReason}` : ""), { retry: "safe", stop: "after one retry, do the work directly", output: out, meta });
         return done(summary, { output: out, partial: !cleared, ...(branch ? { artifacts: [branch] } : {}), meta });

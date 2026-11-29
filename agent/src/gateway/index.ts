@@ -12,7 +12,7 @@ import { COOKIE_NAME, hostnameOf, isLocalHost, isLocalOrigin, loadOrCreateToken,
 import { HostedConfigError, LoginLimiter, MIN_TOKEN_LEN, SESSION_TTL_MS, issueSession, parseSession } from "../hosted.ts";
 import type { HostedOptions } from "../hosted.ts";
 import { RunRegistry } from "./runs.ts";
-import { DEVICE_CAPABILITIES, DeviceRelay, parseCapabilities } from "./device-relay.ts";
+import { DEVICE_CAPABILITIES, DeviceRelay, cloudCapabilities, parseCapabilities } from "./device-relay.ts";
 import type { Run } from "./runs.ts";
 import { BusyError, ForbiddenError, NotFoundError, SessionManager } from "./sessions.ts";
 import type { LiveSession } from "./sessions.ts";
@@ -1518,7 +1518,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (ls.bot) { const b = rt.bots?.get(ls.bot); return !!b && (!b.remote || (!!b.remoteDevice && !pinnedHereOf(owner, b))); }
     return rt.sessionInfo?.(ls.id)?.env?.kind === "cloud";
   }
-  async function routeCloud(res: ServerResponse, me: Principal, ls: { id: string; bot?: string; surface: string; title: string }, text: string, quote: MessageQuote | undefined, photos: unknown): Promise<void> {
+  async function routeCloud(res: ServerResponse, me: Principal, ls: { id: string; bot?: string; surface: string; title: string }, text: string, quote: MessageQuote | undefined, photos: unknown, capabilities: string[] = []): Promise<void> {
     const agent = syncAgent!;
     const slug = ls.bot ? manager.runtimeOf(me.id).bots?.get(ls.bot)?.slug : undefined;
     const run = runs.start(ls.id, text, undefined);
@@ -1530,7 +1530,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     void (async () => {
       try {
         await agent.pushSession(ls.id); // the thread as it is on this computer
-        await agent.cloudTurn({ sessionId: ls.id, text, surface: ls.surface, title: ls.title, ...(slug ? { botSlug: slug } : {}), ...(quote ? { quote } : {}), ...(Array.isArray(photos) && photos.length ? { photos: photos as { name: string; dataUrl: string }[] } : {}) }, (ev) => { run.publish(ev); broadcast(ls.id, ev); }, ctl.signal);
+        await agent.cloudTurn({ sessionId: ls.id, text, surface: ls.surface, title: ls.title, ...(slug ? { botSlug: slug } : {}), ...(quote ? { quote } : {}), ...(Array.isArray(photos) && photos.length ? { photos: photos as { name: string; dataUrl: string }[] } : {}), ...(capabilities.length ? { capabilities } : {}) }, (ev) => { run.publish(ev); broadcast(ls.id, ev); }, ctl.signal);
       } catch (e) {
         if (!ctl.signal.aborted) {
           const why = e instanceof SyncHttpError && e.status >= 400 && e.status < 500 ? e.message : "MIND Cloud could not be reached";
@@ -1836,7 +1836,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (qtext) quote = { ...(qid ? { id: qid } : {}), text: qtext };
     }
     if (remoteHub && (await routeRemote(res, principal, ls.id, homePlanOf(principal.id, ls.id, ls.bot), ls.surface, ls.title, text ?? "", quote, refs, { headers: { "x-daebot-session": ls.id }, first: { type: "session", sessionId: ls.id } }))) return;
-    return streamTurn(res, ls.id, text ?? "", { "x-daebot-session": ls.id }, { type: "session", sessionId: ls.id }, principal, false, refs, [], quote);
+    // A desktop's MIND Cloud session sends its composer's capabilities ("craft" runs the message as a loop); device ones have no relay on this route.
+    return streamTurn(res, ls.id, text ?? "", { "x-daebot-session": ls.id }, { type: "session", sessionId: ls.id }, principal, false, refs, cloudCapabilities(b.capabilities), quote);
   }
 
   // One turn, shared by POST /sessions/:id/send and POST /api/agent/turn. The turn is a server-owned run: it is started here
@@ -3273,7 +3274,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         const qb0 = b.quote;
         let q0: MessageQuote | undefined;
         if (qb0 && typeof qb0 === "object" && !Array.isArray(qb0)) { const qt = (optStr((qb0 as any).text, 600) ?? "").trim(); const qi = optStr((qb0 as any).id, 80); if (qt) q0 = { ...(qi ? { id: qi } : {}), text: qt }; }
-        return routeCloud(res, me, ls, text, q0, b.photos);
+        // The turn-shaping capabilities ride along ("craft": the Craft switch, "spoken"); a device capability cannot (no relay back to this window).
+        return routeCloud(res, me, ls, text, q0, b.photos, viewer ? [] : cloudCapabilities(b.capabilities));
       }
       let refs: PhotoRef[] | undefined;
       if (check.photos.length) {

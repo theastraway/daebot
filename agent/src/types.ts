@@ -179,6 +179,8 @@ export interface LoopProgress {
   branch?: string;
   /** Likeness (likeness/score.ts) for UI goals: measured per width, or why it was not measured in this environment. */
   likeness?: { measured: boolean; similarity?: number; widths?: { width: number; similarity: number }[]; note?: string };
+  /** When done: the score of what was handed back (write mode: the best draft; build mode: the branch, the last round). */
+  delivered?: number;
 }
 export type ToolProgressEvent = { type: "loop"; loop: LoopProgress };
 

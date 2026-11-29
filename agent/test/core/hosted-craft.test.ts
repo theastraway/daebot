@@ -121,3 +121,9 @@ test("hosted: a model that asks for a build loop is refused and nothing is spawn
 function grade(scores: Record<string, number>): string {
   return `{"scores": ${JSON.stringify(scores)}, "notes": "ship it", "checks": "read twice"}`;
 }
+
+test("cloudCapabilities: the turn-shaping capabilities only (a turn run on daebot.live has no device relay back)", async () => {
+  const { cloudCapabilities } = await import("../../src/gateway/device-relay.ts");
+  assert.deepEqual(cloudCapabilities(["craft", "apple_calendar", "spoken", "nope"]), ["craft", "spoken"]);
+  assert.deepEqual(cloudCapabilities(undefined), []);
+});
