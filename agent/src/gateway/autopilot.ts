@@ -9,7 +9,7 @@
 //   POST /autopilot/approvals/<todo>   {decision: "approve"|"reject", note?} records the owner's decision (the next cycle acts on it)
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Principal } from "../auth/users.ts";
-import { APPROVAL_PREFIX, cycleKey, findCeo, isApproval, parseApprovals, toBoardItem } from "../autopilot/core.ts";
+import { APPROVAL_PREFIX, LAUNCH_PROJECT_TITLE, PROJECT_TITLE, cycleKey, findCeo, isApproval, parseApprovals, toBoardItem } from "../autopilot/core.ts";
 import type { BotLite, CycleReport } from "../autopilot/core.ts";
 import { queueApprovalTodo, runCycle } from "../autopilot/cycle.ts";
 import { AutopilotStore } from "../autopilot/store.ts";
@@ -82,6 +82,38 @@ export function createAutopilot(d: AutopilotDeps) {
       }
       return n;
     } catch { return 0; }
+  }
+
+  /**
+   * The company's autopilot projects in MIND (Company Autopilot and the Launch checklist) as Daebot Studio project rows, so they show on
+   * the Studio Projects board beside the task-board projects. Cached a minute per owner; any MIND failure gives what the cache had (or none).
+   */
+  const projCache = new Map<string, { at: number; rows: { id: string; name: string; total: number; done: number; working: number; waiting: number; next: number }[] }>();
+  async function boardProjects(owner: string, signal?: AbortSignal): Promise<{ id: string; name: string; total: number; done: number; working: number; waiting: number; next: number }[]> {
+    const hit = projCache.get(owner);
+    if (hit && now() - hit.at < 60_000) return hit.rows;
+    if (!d.mindCall) return [];
+    try {
+      const call = mind(owner);
+      const wsj = await call("workspaces", { action: "list" }, signal) as Record<string, unknown>;
+      const ws = (Array.isArray(wsj?.workspaces) ? wsj.workspaces : []) as Record<string, unknown>[];
+      const personal = ws.find((w) => String(w.workspace_id ?? "").startsWith("ws_personal_")) ?? ws[0];
+      if (!personal) return [];
+      const pj = await call("projects", { action: "list", workspace_id: String(personal.workspace_id ?? personal.id) }, signal) as Record<string, unknown>;
+      const want = new Set([PROJECT_TITLE.toLowerCase(), LAUNCH_PROJECT_TITLE.toLowerCase()]);
+      const ps = ((Array.isArray(pj?.projects) ? pj.projects : []) as Record<string, unknown>[]).filter((p) => want.has(String(p.title ?? "").trim().toLowerCase()));
+      const rows = [];
+      for (const p of ps) {
+        const id = String(p.project_id ?? p.item_id ?? "");
+        if (!id) continue;
+        const tj = await call("todos", { action: "list", project_id: id }, signal) as Record<string, unknown>;
+        const items = (Array.isArray(tj?.todos) ? tj.todos : []).map(toBoardItem).filter((i): i is NonNullable<typeof i> => !!i);
+        rows.push({ id, name: String(p.title).trim(), total: items.length, done: items.filter((i) => i.status === "done").length,
+          working: items.filter((i) => i.status === "in_progress").length, waiting: items.filter((i) => i.status === "blocked").length, next: items.filter((i) => i.status === "open").length });
+      }
+      projCache.set(owner, { at: now(), rows });
+      return rows;
+    } catch { return hit?.rows ?? []; }
   }
 
   function ceoOf(owner: string): BotLite | undefined { return findCeo(d.bots(owner) ?? []); }
@@ -236,5 +268,5 @@ export function createAutopilot(d: AutopilotDeps) {
     return out;
   }
 
-  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted, routineApprovals };
+  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted, routineApprovals, boardProjects };
 }
