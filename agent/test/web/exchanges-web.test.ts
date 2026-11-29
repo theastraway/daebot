@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 // @ts-expect-error plain browser module
-import { clip, closesOnArrow, closesOnClick, historyOp, dividerLabel, involves, needsDivider, otherOf, titleOf, unreadList, safeColor } from "../../web/exchanges.js";
+import { clip, closesOnArrow, closesOnClick, historyOp, dividerLabel, involves, needsDivider, otherOf, titleOf, unreadList, safeColor, shouldSurface, INBOUND_FRESH_MS } from "../../web/exchanges.js";
 // @ts-expect-error plain browser module
 import { generalSessions } from "../../web/bots.js";
 
@@ -31,6 +31,28 @@ test("exchange helpers: the other end, title, who is involved, unread only", () 
   assert.equal(clip("a\n  b   c", 20), "a b c");
   assert.equal(clip("x".repeat(50), 10).length, 10);
   assert.equal(safeColor("javascript:alert(1)"), "#ffd25a");
+});
+
+test("inbound card: only a recent unread message from the other agent surfaces; a weeks-old one never does", () => {
+  const now = Date.parse("2026-11-29T14:30:00Z");
+  const ex = (o: any = {}) => ({ id: "e", a: { id: "b_dae", name: "Dae" }, b: { id: "main", name: "Daebot" }, unread: 1, last: { from: "b_dae", text: "hi", at: now - 60_000 }, ...o });
+  assert.equal(shouldSurface(ex(), "main", now), true, "a fresh message surfaces");
+  // the real report: Dae's Nov 13 exchange was injected into the open thread on every launch on Nov 29
+  assert.equal(shouldSurface(ex({ last: { from: "b_dae", text: "spin up a 3-bot team", at: Date.parse("2026-11-14T04:37:00Z") } }), "main", now), false);
+  assert.equal(shouldSurface(ex({ last: { from: "b_dae", text: "x", at: now - INBOUND_FRESH_MS - 1 } }), "main", now), false);
+  assert.equal(shouldSurface(ex({ last: { from: "b_dae", text: "x", at: new Date(now - 5000).toISOString() } }), "main", now), true, "ISO times work too");
+  assert.equal(shouldSurface(ex({ unread: 0 }), "main", now), false, "seen exchanges never surface");
+  assert.equal(shouldSurface(ex({ last: { from: "main", text: "x", at: now } }), "main", now), false, "never my own message");
+  assert.equal(shouldSurface(ex(), "b_other", now), false, "not this thread's agent");
+  assert.equal(shouldSurface(ex({ last: undefined }), "main", now), false);
+  assert.equal(shouldSurface(ex({ last: { from: "b_dae", text: "x", at: "garbage" } }), "main", now), false);
+});
+
+test("inbound card: surfacing marks the exchange seen so it cannot come back next launch", () => {
+  const src = readFileSync(new URL("../../web/exchanges.js", import.meta.url), "utf8");
+  const body = src.slice(src.indexOf("function surfaceInbound"), src.indexOf("// ------------------------------------------------------------ the card in the chat"));
+  assert.match(body, /shouldSurface\(ex, me\)/);
+  assert.match(body, /\/seen`, \{ method: "POST" \}/);
 });
 
 test("agent-to-agent DM threads never appear in the plain Sessions list", () => {

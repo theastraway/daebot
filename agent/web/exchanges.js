@@ -49,6 +49,19 @@ export function otherOf(ex, me) {
   return ex.a && ex.a.id === me ? ex.b : ex.a;
 }
 
+/**
+ * A "messaged you" card is news, so only a recent message earns one. Older unread exchanges stay in the Bots tab's Exchanges group.
+ * Without this, an exchange left unread (Nov 13 2026) was injected into whatever thread was open on every launch, weeks later.
+ */
+export const INBOUND_FRESH_MS = 24 * 60 * 60 * 1000;
+
+/** Should this unread exchange surface as a "messaged you" card in `me`'s thread right now? */
+export function shouldSurface(ex, me, now = Date.now()) {
+  if (!ex || !(ex.unread > 0) || !involves(ex, me) || !ex.last || ex.last.from === me) return false;
+  const at = typeof ex.last.at === "number" ? ex.last.at : Date.parse(ex.last.at);
+  return Number.isFinite(at) && now - at <= INBOUND_FRESH_MS;
+}
+
 /** Exchanges with something the user has not seen, newest first. */
 export function unreadList(list) {
   return (Array.isArray(list) ? list : []).filter((x) => x && x.unread > 0);
@@ -161,13 +174,15 @@ export function initExchanges(ctx) {
     const me = app.currentParty();
     if (!me) return;
     for (const ex of unreadList(st.list)) {
-      if (!involves(ex, me) || !ex.last || ex.last.from === me) continue;
+      if (!shouldSurface(ex, me)) continue;
       const key = `${me}|${ex.id}|${ex.last.at}`;
       if (st.shown.has(key)) continue;
       st.shown.add(key);
       const from = otherOf(ex, me);
       const self = ex.a.id === me ? ex.a : ex.b;
       app.addInbound({ kind: "xin", exchangeId: ex.id, from, to: self, message: ex.last.text, at: ex.last.at });
+      // Shown once is seen: the card must not come back on the next launch (st.shown only lives in memory).
+      json(`/exchanges/${encodeURIComponent(ex.id)}/seen`, { method: "POST" }).catch(() => {});
     }
   }
 
