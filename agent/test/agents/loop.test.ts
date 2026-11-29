@@ -96,7 +96,7 @@ test("a loop that never clears stops at max cycles, is partial and files no win;
   const r = await tool.run({ goal: "write something hard to get right", rubric: ["correctness", "completeness"], max_cycles: 2 }, ctx);
   assert.equal(r.ok, true);
   assert.equal((r.meta as any).contract.status, "partial");
-  assert.match(r.output, /^loop stopped at 5\/10 after 2 cycle/);
+  assert.match(r.output, /^loop stopped after 2 cycle\(s\) \(bar 9\); the result is the best draft, 5\/10 from cycle 2/);
   assert.equal(mind.saved.length, 0);
   const bad = createLoopTool({ spawn: async (t) => ({ ok: true, text: t.kind === "draft" ? "d" : "I think it is fine", calls: [], costUsd: 0 }) });
   const r2 = await bad.run({ goal: "write something to grade properly" }, ctx);

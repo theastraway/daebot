@@ -132,3 +132,12 @@ test("web/craft.js parses as a module", () => {
   const r = spawnSync(process.execPath, ["--check", "--input-type=module"], { input: web("craft.js"), encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
 });
+
+test("scorecard: when done, the headline is the delivered (best) score, so it agrees with 'Best x'; while running, the latest round", () => {
+  const snap = { id: "L", goal: "g", bar: 9, cycle: 3, cycles: 3, phase: "stopped", scores: [8.3, 3, 4], categories: { correctness: 9 }, rubric: ["correctness"], startedAt: 1, endedAt: 2, done: true, mode: "write", delivered: 8.3 };
+  const m = c.scorecardModel(snap, 3);
+  assert.equal(m.last, 8.3);
+  assert.match(m.finish, /^Best 8\.3 after 3 rounds/);
+  assert.equal(c.scorecardModel({ ...snap, done: false, delivered: undefined, phase: "build" }, 3).last, 4);
+  assert.equal(c.scorecardModel({ ...snap, delivered: undefined }, 3).last, 4, "an older snapshot without delivered keeps the old reading");
+});

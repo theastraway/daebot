@@ -8,6 +8,9 @@ import type { WorktreeOps } from "../../src/agents/worktree.ts";
 import type { PageCapture } from "../../src/likeness/measure.ts";
 import type { LoopProgress, ToolProgressEvent } from "../../src/types.ts";
 import { HistoryRecorder } from "../../src/events.ts";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const grade = (scores: Record<string, number>) => `{"scores": ${JSON.stringify(scores)}, "notes": "tighten it", "checks": "read it twice"}`;
 const solid = (w: number, hgt: number, rgb: [number, number, number]) => { const d = new Uint8Array(w * hgt * 4); for (let i = 0; i < w * hgt; i++) d.set([...rgb, 255], i * 4); return { width: w, height: hgt, data: d }; };
@@ -91,13 +94,20 @@ test("a stopped loop ends with done:true and its best score; a progress listener
 
 test("likeness: measured with a capture (a rubric category, the % on the card, the grader told); without one the card says not measured", async () => {
   const shots: string[] = [];
-  const capture: PageCapture = { available: () => true, async shot(url, width) { shots.push(`${url}@${width}`); return solid(width, 40, url.includes("localhost") ? [250, 250, 250] : [255, 255, 255]); } };
+  // The capture really opens the page the loop served (127.0.0.1, the draft's HTML), not the helper's claimed localhost:4000 (nothing runs there).
+  const served: string[] = [];
+  const capture: PageCapture = { available: () => true, async shot(url, width) {
+    shots.push(`${url}@${width}`);
+    if (url.startsWith("http://127.0.0.1:")) served.push(await (await fetch(url)).text());
+    return solid(width, 40, url.startsWith("http://127.0.0.1:") ? [250, 250, 250] : [255, 255, 255]);
+  } };
   const seen: HelperTask[] = [];
   let n = 0;
-  const spawn: SpawnHelper = async (task) => { seen.push(task); if (task.kind === "grade") { n++; return { ok: true, text: grade({ correctness: 9.5, completeness: 9.5, "design polish": 9.5, likeness: 9.5 }), calls: [], costUsd: 0 }; } return { ok: true, text: "Done.\nPREVIEW: http://localhost:4000/", calls: [], costUsd: 0 }; };
+  const page = "<!doctype html><html><body><h1>Example Domain</h1></body></html>";
+  const spawn: SpawnHelper = async (task) => { seen.push(task); if (task.kind === "grade") { n++; return { ok: true, text: grade({ correctness: 9.5, completeness: 9.5, "design polish": 9.5, likeness: 9.5 }), calls: [], costUsd: 0 }; } return { ok: true, text: `\`\`\`html\n${page}\n\`\`\`\nPREVIEW: http://localhost:4000/`, calls: [], costUsd: 0 }; };
   const evs: LoopProgress[] = [];
   const goal = "make the landing page look like https://example.com";
-  const r = await createLoopTool({ spawn, likeness: capture }).run({ goal }, { cwd: "/r", sessionId: "s3", capabilities: ["craft"], progress: (e) => evs.push(e.loop) });
+  const r = await createLoopTool({ spawn, likeness: capture, saveDir: mkdtempSync(join(tmpdir(), "loop-save-")) }).run({ goal }, { cwd: "/r", sessionId: "s3", capabilities: ["craft"], progress: (e) => evs.push(e.loop) });
   assert.equal(r.ok, true, r.output);
   assert.ok(evs[0].rubric.includes("likeness"));
   const last = evs.at(-1)!;
@@ -106,7 +116,17 @@ test("likeness: measured with a capture (a rubric category, the % on the card, t
   assert.deepEqual(last.likeness!.widths!.map((w) => w.width), [390, 768, 1280]);
   assert.deepEqual(shots.filter((s) => s.startsWith("https://example.com")).length, 3, "the reference is captured once per width");
   assert.match(seen.find((t) => t.kind === "grade")!.prompt, /Measured likeness to the original/);
-  assert.match(seen[0].prompt, /PREVIEW: <http url/);
+  assert.match(seen[0].prompt, /ONE complete, self-contained HTML document/);
+  assert.doesNotMatch(seen[0].prompt, /PREVIEW:/, "a write-mode helper has no shell: it is never asked to serve");
+  assert.ok(!shots.some((s) => s.includes("localhost:4000")), "the helper's dead PREVIEW URL is never opened");
+  assert.equal(served.length, 3); assert.ok(served.every((h) => h === page), "the capture got the draft's page from the loop's own server");
+  assert.match(r.output, /The whole result is saved at \S+\.html /, "an HTML result is saved as a page that opens in a browser");
+  assert.equal(readFileSync(/saved at (\S+\.html)/.exec(r.output)![1], "utf8"), page);
+  // A draft with no HTML in it: an honest note, no capture of anything.
+  const evsNo: LoopProgress[] = [];
+  const noHtml: SpawnHelper = async (task) => task.kind === "grade" ? { ok: true, text: grade({ correctness: 9.5, completeness: 9.5, "design polish": 9.5, likeness: 9.5 }), calls: [], costUsd: 0 } : { ok: true, text: "I made it.\nPREVIEW: http://localhost:8000/index.html", calls: [], costUsd: 0 };
+  await createLoopTool({ spawn: noHtml, likeness: capture }).run({ goal }, { cwd: "/r", sessionId: "s3b", capabilities: ["craft"], progress: (e) => evsNo.push(e.loop) });
+  assert.match(evsNo.at(-1)!.likeness!.note!, /the draft has no HTML page/);
   // No capture here (hosted, a CLI): no likeness category and an honest note.
   const evs2: LoopProgress[] = [];
   const { spawn: s2 } = writeSpawn([{ correctness: 10, completeness: 10, "design polish": 10 }]);
@@ -114,6 +134,11 @@ test("likeness: measured with a capture (a rubric category, the % on the card, t
   assert.ok(!evs2[0].rubric.includes("likeness"));
   assert.match(evs2.at(-1)!.likeness!.note!, /not measured here/);
   assert.equal(evs2.at(-1)!.likeness!.measured, false);
+  // MIND Cloud: says how to get it measured (run the chat on a computer).
+  const evsH: LoopProgress[] = [];
+  const { spawn: sH } = writeSpawn([{ correctness: 10, completeness: 10, "design polish": 10 }]);
+  await createLoopTool({ spawn: sH, hosted: true }).run({ goal }, { cwd: "/r", sessionId: "s4h", capabilities: ["craft"], progress: (e) => evsH.push(e.loop) });
+  assert.match(evsH.at(-1)!.likeness!.note!, /not measured in MIND Cloud: turn on Run on a computer/);
   // A capture that fails is a note, never a stop.
   const broken: PageCapture = { available: () => true, async shot() { throw new Error("tab crashed"); } };
   const evs3: LoopProgress[] = [];
@@ -174,4 +199,28 @@ test("review fixes: the loop stops before a cycle when over budget; hosted runs 
   const evs: ToolProgressEvent[] = [];
   await createLoopTool({ spawn: b.spawn, hosted: true }).run({ goal: "write a launch plan doc for the sales team", max_cycles: 6 }, { cwd: "/r", sessionId: "b2", capabilities: ["craft"], progress: (e) => evs.push(e) });
   assert.equal(evs.at(-1)!.loop.cycles, 3, "hosted cycles clamp to 3");
+});
+
+test("a round that scores lower never replaces the best draft: the next round improves the best, the result and the card are the best", async () => {
+  const { spawn, seen } = writeSpawn([{ correctness: 9, completeness: 8, clarity: 8 }, { correctness: 3, completeness: 3, clarity: 3 }, { correctness: 4, completeness: 4, clarity: 4 }]);
+  const evs: LoopProgress[] = [];
+  const saveDir = mkdtempSync(join(tmpdir(), "loop-save-"));
+  const r = await createLoopTool({ spawn, saveDir }).run({ goal: "write a launch plan doc for the team" }, { cwd: "/r", sessionId: "best1", capabilities: ["craft"], progress: (e) => evs.push(e.loop) });
+  assert.equal(r.ok, true);
+  assert.match(r.output, /the result is the best draft, 8\.1\/10 from cycle 1/);
+  assert.match(r.output, /Artifact:\nDRAFT 1/, "the best draft is handed back, not the last");
+  const saved = /The whole result is saved at (\S+\.md) /.exec(r.output)?.[1];
+  assert.ok(saved && saved.startsWith(saveDir), r.output);
+  assert.equal(readFileSync(saved!, "utf8"), "DRAFT 1");
+  // Hosted never writes a file and says so.
+  const { spawn: sp2 } = writeSpawn([{ correctness: 9, completeness: 8, clarity: 8 }]);
+  const rh = await createLoopTool({ spawn: sp2, hosted: true, saveDir }).run({ goal: "write a launch plan doc for the team", max_cycles: 1 }, { cwd: "/r", sessionId: "best2" });
+  assert.match(rh.output, /Artifact \(text only: the loop wrote no file/);
+  const drafts = seen.filter((t) => t.kind === "draft");
+  assert.match(drafts[2].prompt, /Last cycle scored 8.1\/10[\s\S]*DRAFT 1/, "round 3 improves the best draft, not the regressed one");
+  const last = evs.at(-1)!;
+  assert.equal(last.done, true);
+  assert.deepEqual(last.scores, [8.1, 3, 4]);
+  assert.equal(last.delivered, 8.1);
+  assert.equal(last.categories.correctness, 9, "the card shows the delivered draft's categories");
 });

@@ -253,8 +253,8 @@ export class SyncAgent {
    * Runs one user message of a session in MIND Cloud (POST /api/agent/turn on daebot.live, with this account's key) and hands every event of the turn to
    * `emit` as it streams. The cloud session is the same session (same id); when the turn ends the caller pulls the transcript back.
    */
-  async cloudTurn(a: { sessionId: string; text: string; surface: string; title?: string; botSlug?: string; quote?: { id?: string; text: string }; photos?: { name: string; dataUrl: string }[] }, emit: (ev: import("../types.ts").AgentEvent) => void, signal?: AbortSignal): Promise<void> {
-    await this.http.sse("/api/agent/turn", { text: a.text, sessionId: a.sessionId, surface: a.surface, ...(a.title ? { title: a.title } : {}), ...(a.botSlug ? { bot: a.botSlug } : {}), ...(a.quote ? { quote: a.quote } : {}), ...(a.photos?.length ? { photos: a.photos } : {}) }, (o) => {
+  async cloudTurn(a: { sessionId: string; text: string; surface: string; title?: string; botSlug?: string; quote?: { id?: string; text: string }; photos?: { name: string; dataUrl: string }[]; capabilities?: string[] }, emit: (ev: import("../types.ts").AgentEvent) => void, signal?: AbortSignal): Promise<void> {
+    await this.http.sse("/api/agent/turn", { text: a.text, sessionId: a.sessionId, surface: a.surface, ...(a.title ? { title: a.title } : {}), ...(a.botSlug ? { bot: a.botSlug } : {}), ...(a.quote ? { quote: a.quote } : {}), ...(a.photos?.length ? { photos: a.photos } : {}), ...(a.capabilities?.length ? { capabilities: a.capabilities } : {}) }, (o) => {
       const ev = o as { type?: string };
       if (!ev || typeof ev.type !== "string" || ev.type === "session") return;
       emit(o as import("../types.ts").AgentEvent);

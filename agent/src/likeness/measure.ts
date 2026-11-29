@@ -43,13 +43,21 @@ export async function measureLikeness(o: { capture?: PageCapture; reference?: st
   const widths = o.widths ?? LIKENESS_WIDTHS;
   const ms = o.timeoutMs ?? 20_000;
   const scores: WidthScore[] = [];
+  const cap = o.capture;
   try {
     for (const w of widths) {
+      // One retry in a fresh tab: a single tab that stops painting must not cost the whole round's measurement.
+      const shot = async (url: string): Promise<Raster> => {
+        try { return await within(cap.shot(url, w, o.signal), ms); } catch (e) {
+          if (o.signal?.aborted) throw e;
+          return within(cap.shot(url, w, o.signal), ms);
+        }
+      };
       if (o.signal?.aborted) return { measured: false, note: "not measured: stopped" };
       const key = `${o.reference}@${w}`;
       let ref = o.refCache?.get(key);
-      if (!ref) { ref = await within(o.capture.shot(o.reference, w, o.signal), ms); o.refCache?.set(key, ref); }
-      const got = await within(o.capture.shot(o.build, w, o.signal), ms);
+      if (!ref) { ref = await shot(o.reference); o.refCache?.set(key, ref); }
+      const got = await shot(o.build);
       scores.push(compareRasters(ref, got, w));
     }
   } catch (e) {
