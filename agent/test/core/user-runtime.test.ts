@@ -194,3 +194,16 @@ test("a signed-in user's runtime can record a voice chat transcript into their o
     assert.equal(await rt.appendVoiceTranscript!("no-such-session", [{ role: "user", text: "x" }]), false);
   } finally { await w.close(); }
 });
+
+test("the Studio Projects board reaches a signed-in user's OWN MIND: the hosted runtime forwards mindRest with that user's key", async () => {
+  const w = await world();
+  try {
+    const rt = w.auth.runtimeFor(w.principal("alice"));
+    assert.equal(typeof rt.mindRest, "function", "mindRest is forwarded by the tenancy wrapper");
+    const before = w.fake.seen.length;
+    const r = (await rt.mindRest!({ method: "GET", path: "/profile" })) as { username?: string };
+    assert.equal(r.username, "alice");
+    const hit = w.fake.seen.slice(before).find((s) => s.path.endsWith("/profile"));
+    assert.equal(hit?.key, w.keys.alice);
+  } finally { w.close(); }
+});
