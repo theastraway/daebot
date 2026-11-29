@@ -12,11 +12,11 @@
 //   8. log the cycle as an entry in the company MIND
 // Report mode writes the end-of-day report instead of steps 4-7.
 import {
-  APPROVAL_PREFIX, AUTO_TAG, GOALS_TITLE, MIN_OPEN, PROJECT_TITLE,
+  APPROVAL_PREFIX, AUTO_TAG, GOALS_TITLE, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
   FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
   isApproval, isOpenWork, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
 } from "./core.ts";
-import type { AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
+import type { Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
 import type { AutopilotStore } from "./store.ts";
 
 export interface TurnOut { ok: boolean; finalText: string; threadId: string; error?: string }
@@ -58,6 +58,8 @@ export class Cycle {
   private report: CycleReport;
   private company: PromptCompany = { name: "", goals: "", goalsProposed: false };
   private projectId = "";
+  /** The launch checklist project ("Launch"), when the company has one: its to-dos are on the board too. */
+  private launchId = "";
   /** Lowercased titles on the board (dedupes the fact-check items this cycle adds). */
   private titles = new Set<string>();
 
@@ -124,14 +126,15 @@ export class Cycle {
     const ws = listOf(await this.d.mind("workspaces", { action: "list" }, signal), "workspaces") as Record<string, unknown>[];
     const personal = ws.find((w) => String(w.workspace_id ?? "").startsWith("ws_personal_")) ?? ws[0];
     const wsId = personal ? String(personal.workspace_id ?? personal.id ?? "") : "";
+    const ps = wsId ? listOf(await this.d.mind("projects", { action: "list", workspace_id: wsId }, signal), "projects") as Record<string, unknown>[] : [];
+    const launch = ps.find((p) => String(p.title ?? "").trim().toLowerCase() === LAUNCH_PROJECT_TITLE.toLowerCase());
+    this.launchId = launch ? String(launch.project_id ?? launch.item_id ?? "") : "";
     if (st.data.projectId) {
       // Still there? (the owner may have deleted it)
       if (!wsId) return st.data.projectId;
-      const ps = listOf(await this.d.mind("projects", { action: "list", workspace_id: wsId }, signal), "projects") as Record<string, unknown>[];
       if (ps.some((p) => String(p.project_id ?? p.item_id) === st.data.projectId)) return st.data.projectId;
     }
     if (wsId) {
-      const ps = listOf(await this.d.mind("projects", { action: "list", workspace_id: wsId }, signal), "projects") as Record<string, unknown>[];
       const hit = ps.find((p) => String(p.title ?? "").trim().toLowerCase() === PROJECT_TITLE.toLowerCase());
       if (hit) { const id = String(hit.project_id ?? hit.item_id); st.set({ projectId: id }); return id; }
     }
@@ -144,7 +147,13 @@ export class Cycle {
 
   private async board(signal: AbortSignal): Promise<BoardItem[]> {
     const j = await this.d.mind("todos", { action: "list", project_id: this.projectId }, signal);
-    return listOf(j, "todos", "items").map(toBoardItem).filter((x): x is BoardItem => !!x);
+    const main = listOf(j, "todos", "items").map(toBoardItem).filter((x): x is BoardItem => !!x);
+    if (!this.launchId || this.launchId === this.projectId) return main;
+    // The launch checklist: a failed read leaves the board as it was (the checklist is extra work, never a reason to stop a cycle).
+    let launch: BoardItem[] = [];
+    try { launch = listOf(await this.d.mind("todos", { action: "list", project_id: this.launchId }, signal), "todos", "items").map(toBoardItem).filter((x): x is BoardItem => !!x); } catch { /* skip it this cycle */ }
+    const seen = new Set(main.map((i) => i.id));
+    return [...main, ...launch.filter((i) => !seen.has(i.id))];
   }
 
   // ---------------------------------------------------------------- goals
@@ -218,19 +227,10 @@ export class Cycle {
     }
   }
 
-  private async queueApproval(source: BoardItem, bot: BotLite, a: { action: string; to: string; draft: string; why: string }, signal: AbortSignal): Promise<boolean> {
-    const key = approvalKey(a, source.id);
-    if (this.d.store.hasApproval(key)) return false;
-    const title = cleanTitle(`${APPROVAL_PREFIX}${a.action}`).slice(0, 140);
-    const description = [`Requested by ${bot.name} (${bot.slug}) while working on: ${source.title}`, a.to ? `To: ${a.to}` : "", a.why ? `Why: ${a.why}` : "", a.draft ? `Draft:\n${a.draft}` : "", "", "Approve: mark this to-do done. Reject: comment \"reject\". The autopilot never performs it without your approval."].filter((x) => x !== undefined).join("\n");
-    const spec: AutoSpec = { kind: "approval", action: a.action, to: a.to, draft: a.draft.slice(0, 3000), why: a.why, source: source.id, bot: bot.slug, key, cycle: this.report.key };
-    const made = await this.d.mind("todos", { action: "create", project_id: this.projectId, title, description: description.slice(0, 5000), priority: "high", spec: { autopilot: spec } }, signal);
-    const id = idOf(made);
-    if (!id) return false;
-    await this.d.mind("todos", { action: "update", todo_id: id, status: "blocked" }, signal).catch(() => undefined);
-    this.d.store.noteApproval(key, id);
-    this.report.queuedForApproval.push(a.action);
-    return true;
+  private async queueApproval(source: BoardItem, bot: BotLite, a: Approval, signal: AbortSignal): Promise<boolean> {
+    const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId }, { id: source.id, title: source.title }, bot, a, this.report.key, signal);
+    if (id) this.report.queuedForApproval.push(a.action);
+    return !!id;
   }
 
   // ---------------------------------------------------------------- planning
@@ -323,6 +323,28 @@ export class Cycle {
     const j = await this.d.mind("remember", { type: "entry", title: cleanTitle(title), content, tags, source: "daebot-autopilot" }, signal);
     return idOf(j);
   }
+}
+
+/**
+ * One "Approval needed" to-do on the Company Autopilot board (blocked, high priority), deduped by approval key. Used by the cycle for a
+ * delegated item, and by a bot routine run whose reply asked for an outward step (source id "routine:<thread>"). Returns the to-do id,
+ * or undefined when it was already queued or could not be made.
+ */
+export async function queueApprovalTodo(
+  d: { mind: CycleDeps["mind"]; store: AutopilotStore; projectId: string },
+  source: { id: string; title: string }, bot: BotLite, a: Approval, cycle: string, signal?: AbortSignal,
+): Promise<string | undefined> {
+  const key = approvalKey(a, source.id);
+  if (d.store.hasApproval(key)) return undefined;
+  const title = cleanTitle(`${APPROVAL_PREFIX}${a.action}`).slice(0, 140);
+  const description = [`Requested by ${bot.name} (${bot.slug}) while working on: ${source.title}`, a.to ? `To: ${a.to}` : "", a.why ? `Why: ${a.why}` : "", a.draft ? `Draft:\n${a.draft}` : "", "", "Approve: mark this to-do done. Reject: comment \"reject\". The autopilot never performs it without your approval."].filter((x) => x !== undefined).join("\n");
+  const spec: AutoSpec = { kind: "approval", action: a.action, to: a.to, draft: a.draft.slice(0, 3000), why: a.why, source: source.id, bot: bot.slug, key, cycle };
+  const made = await d.mind("todos", { action: "create", project_id: d.projectId, title, description: description.slice(0, 5000), priority: "high", spec: { autopilot: spec } }, signal);
+  const id = idOf(made);
+  if (!id) return undefined;
+  await d.mind("todos", { action: "update", todo_id: id, status: "blocked" }, signal).catch(() => undefined);
+  d.store.noteApproval(key, id);
+  return id;
 }
 
 export function runCycle(d: CycleDeps, mode: "cycle" | "report", signal: AbortSignal, force = false): Promise<CycleReport> {

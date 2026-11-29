@@ -30,6 +30,10 @@ export interface AutoSpec {
   key?: string;             // dedupe key of the approval
   decided?: "approved" | "rejected";
   handled?: boolean;        // an approved item was handed back to its bot
+  // launch checklist items (project "Launch", written by launch-a-business)
+  human?: boolean;          // the owner does this one himself: never delegated, never counted as open work
+  phase?: number;           // checklist phase 1-9: an earlier phase goes first when scores tie
+  checklist?: string;       // checklist id, e.g. "launch-v1"
 }
 
 export interface BoardItem {
@@ -56,6 +60,8 @@ export const MAX_ATTEMPTS = 3;
 export const PLAN_MAX = 5;
 export const MIN_OPEN = 4;
 export const PROJECT_TITLE = "Company Autopilot";
+/** The launch checklist project (launch-a-business): its to-dos are on the board beside the Company Autopilot ones. */
+export const LAUNCH_PROJECT_TITLE = "Launch";
 export const GOALS_TITLE = "Company goals";
 export const APPROVAL_PREFIX = "Approval needed: ";
 
@@ -102,7 +108,7 @@ export function toBoardItem(row: unknown): BoardItem | undefined {
 }
 
 export const isApproval = (i: BoardItem): boolean => i.auto.kind === "approval" || i.title.startsWith(APPROVAL_PREFIX);
-export const isOpenWork = (i: BoardItem): boolean => !isApproval(i) && (i.status === "open" || i.status === "in_progress");
+export const isOpenWork = (i: BoardItem): boolean => !isApproval(i) && !i.auto.human && (i.status === "open" || i.status === "in_progress");
 
 const PRIORITY_WEIGHT: Record<string, number> = { urgent: 3, high: 2, medium: 1.2, low: 0.7, none: 1 };
 
@@ -123,7 +129,8 @@ export function scoreItem(i: BoardItem): number {
  */
 export function selectNext(items: BoardItem[], k: number, botOf?: (i: BoardItem) => string | undefined): BoardItem[] {
   const pool = items.filter((i) => isOpenWork(i) && clampInt(i.auto.attempts, 0, 99, 0) < MAX_ATTEMPTS);
-  pool.sort((a, b) => scoreItem(b) - scoreItem(a) || (a.createdAt ?? 0) - (b.createdAt ?? 0) || a.id.localeCompare(b.id));
+  const phase = (i: BoardItem): number => clampInt(i.auto.phase, 0, 99, 0);
+  pool.sort((a, b) => scoreItem(b) - scoreItem(a) || phase(a) - phase(b) || (a.createdAt ?? 0) - (b.createdAt ?? 0) || a.id.localeCompare(b.id));
   const out: BoardItem[] = [];
   const used = new Set<string>();
   for (const i of pool) {

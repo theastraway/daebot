@@ -9,9 +9,9 @@
 //   POST /autopilot/approvals/<todo>   {decision: "approve"|"reject", note?} records the owner's decision (the next cycle acts on it)
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Principal } from "../auth/users.ts";
-import { APPROVAL_PREFIX, findCeo, isApproval, toBoardItem } from "../autopilot/core.ts";
+import { APPROVAL_PREFIX, cycleKey, findCeo, isApproval, parseApprovals, toBoardItem } from "../autopilot/core.ts";
 import type { BotLite, CycleReport } from "../autopilot/core.ts";
-import { runCycle } from "../autopilot/cycle.ts";
+import { queueApprovalTodo, runCycle } from "../autopilot/cycle.ts";
 import { AutopilotStore } from "../autopilot/store.ts";
 import type { RoutineRunner, TurnResult } from "../routines/runner.ts";
 import { RoutineError } from "../routines/store.ts";
@@ -60,6 +60,28 @@ export function createAutopilot(d: AutopilotDeps) {
       turn: (botId, thread, text, sig) => d.runTurn({ owner, botId, thread, text, signal: sig, fresh: true }),
       turnTimeoutMs: d.turnTimeoutMs,
     }, mode, signal, force);
+  }
+
+  /**
+   * A bot's scheduled routine (not an autopilot one) finished: every APPROVAL NEEDED block in its reply becomes an "Approval needed" to-do on
+   * the Company Autopilot board, exactly like a delegated item's. Only for an owner whose autopilot board exists (the autopilot made it);
+   * otherwise the reply stays in the routine thread as before. Never throws. Returns how many were queued.
+   */
+  async function routineApprovals(owner: string, botId: string, thread: string, text: string, signal?: AbortSignal): Promise<number> {
+    try {
+      const approvals = parseApprovals(text ?? "");
+      const projectId = storeOf(owner).data.projectId;
+      if (!approvals.length || !projectId || !d.mindCall) return 0;
+      const bot = (d.bots(owner) ?? []).find((b) => b.id === botId);
+      if (!bot) return 0;
+      let n = 0;
+      const key = cycleKey("cycle", now(), tz).replace(/^cycle:/, "routine:");
+      for (const a of approvals) {
+        const id = await queueApprovalTodo({ mind: mind(owner), store: storeOf(owner), projectId }, { id: `routine:${thread}`.slice(0, 120), title: `routine "${thread}"` }, bot, a, key, signal).catch(() => undefined);
+        if (id) n++;
+      }
+      return n;
+    } catch { return 0; }
   }
 
   function ceoOf(owner: string): BotLite | undefined { return findCeo(d.bots(owner) ?? []); }
@@ -214,5 +236,5 @@ export function createAutopilot(d: AutopilotDeps) {
     return out;
   }
 
-  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted };
+  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted, routineApprovals };
 }
