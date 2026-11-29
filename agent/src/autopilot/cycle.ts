@@ -285,7 +285,7 @@ export class Cycle {
     const ac = new AbortController();
     const stop = () => ac.abort();
     outer.addEventListener("abort", stop, { once: true });
-    const limit = this.d.turnTimeoutMs ?? 8 * 60_000;
+    const limit = this.d.turnTimeoutMs ?? 10 * 60_000;
     let timer: NodeJS.Timeout | undefined;
     // The abort asks the turn to stop; the race makes sure the cycle moves on even if a turn ignores it (a hung turn never hangs the cycle).
     const late = new Promise<TurnOut>((resolve) => { timer = setTimeout(() => { stop(); setTimeout(() => resolve({ ok: false, finalText: "", threadId: "", error: `no answer within ${Math.max(1, Math.round(limit / 60_000))} minutes` }), Math.min(15_000, limit)); }, limit); });
