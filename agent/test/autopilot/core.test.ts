@@ -65,6 +65,7 @@ test("planning: JSON rows are validated, outward wording is flagged, duplicates 
   assert.equal(p[0].effort, 1);
   assert.equal(p[0].priority, "high");
   assert.equal(p[1].outward, true);         // "Email the waitlist" is an outward act even if the CEO forgot the flag
+  assert.equal(parsePlan('[{"title":"Draft the owner decision brief for Andrew","done":"brief","role":"ceo","outward":true}]')[0].outward, false); // presenting to the owner is not outward
   assert.equal(p[0].outward, false);
   const board = [item("z", { title: "Write launch content calendar", status: "done" })];
   assert.deepEqual(dedupePlan(p, board).map((x) => x.title), ["Draft the Q1 pricing comparison", "Email the waitlist about launch"]);
@@ -92,6 +93,11 @@ test("results: RESULT/SUMMARY lines, approval blocks with multi-line drafts, ker
   assert.equal(parseResult("").status, "blocked");
   assert.equal(parseResult("**RESULT:** partial\nSUMMARY: half").status, "partial");
   assert.equal(parseApprovals("nothing here").length, 0);
+  // internal bookkeeping is never an approval; a real send still is
+  assert.equal(parseApprovals("APPROVAL NEEDED\naction: File this decision brief as a MIND document in the owner's queue\nto: MIND").length, 0);
+  assert.equal(parseApprovals("APPROVAL NEEDED\naction: Send the brief to Andrew by email\nto: Andrew").length, 1);
+  // working notes before the first heading are dropped from an unfenced deliverable
+  assert.equal(parseResult("Now I have the receipts.\n\n# Funnel map\nStep 1\nRESULT: done\nSUMMARY: ok").body, "# Funnel map\nStep 1");
   // the fenced trailer (what the prompt asks for): read from the fence, left out of the deliverable body
   const fenced = parseResult("# Plan\n" + "line of work. ".repeat(30) + "\n```autopilot\nRESULT: done\nSUMMARY: Plan written\nAPPROVAL NEEDED\naction: Post the launch thread on X\nto: @hookandhalf\nwhy: launch\ndraft: We are live. $0 to join.\n```\n");
   assert.equal(fenced.status, "done");

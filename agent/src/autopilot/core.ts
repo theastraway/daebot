@@ -170,7 +170,9 @@ export function parsePlan(text: string, max = PLAN_MAX): PlannedItem[] {
     const description = block(r.description ?? r.why ?? "", 1500);
     const p = String(r.priority ?? "").toLowerCase();
     const priority = (["low", "medium", "high", "urgent"].includes(p) ? p : "medium") as PlannedItem["priority"];
-    const outward = r.outward === true || looksOutward(title);
+    // Outward only when the words say so: the CEO tends to flag anything "for Andrew" as outward, and under-flagging is safe
+    // (a worker can never perform an outward act; the kernel and the prompt both stop it).
+    const outward = looksOutward(title) || (r.outward === true && looksOutward(description));
     out.push({ title, description, done, role, value: clampInt(r.value, 1, 5, 3), effort: clampInt(r.effort, 1, 5, 3), outward, priority });
     if (out.length >= max) break;
   }
@@ -253,6 +255,11 @@ export function safeText(s: string, max = 6000): string {
 
 const FIELD = (name: string) => new RegExp(`^\\s*[-*]?\\s*\\**${name}\\**\\s*:\\s*(.*)$`, "i");
 
+/** An "approval" that is really internal bookkeeping the autopilot already does (filing in MIND, updating the board). */
+export function internalOnly(action: string): boolean {
+  return /\b(file|save|store|log|record|add|attach|put)\b[^.]*\b(MIND|document|doc|board|to-?do|folder|knowledge)\b/i.test(action) && !looksOutward(action);
+}
+
 /** Every "APPROVAL NEEDED" block of a worker reply: action, to, draft (multi-line), why. A block without an action is dropped. */
 export function parseApprovals(text: string): Approval[] {
   const out: Approval[] = [];
@@ -270,7 +277,7 @@ export function parseApprovals(text: string): Approval[] {
       if (inDraft) draft.push(l);
     }
     const a = line(action, 200);
-    if (!a) continue;
+    if (!a || internalOnly(a)) continue;
     out.push({ action: a, to: line(to, 200), draft: block(draft.join("\n"), 3000), why: line(why, 400) });
     if (out.length >= 5) break;
   }
@@ -291,7 +298,9 @@ export function parseResult(text: string): WorkResult {
   const status: WorkResult["status"] = m ? (m[1].toLowerCase() as WorkResult["status"]) : rest.trim().length > 200 ? "partial" : "blocked";
   const s = /^\s*\**SUMMARY\**\s*:\s*(.+)$/im.exec(t);
   const cut = rest.search(/^\s*#*\s*\**APPROVAL NEEDED\**:?\s*$/im);
-  const body = fencedDraft(rest) ?? (cut >= 0 ? rest.slice(0, cut) : rest).replace(/^\s*\**(RESULT|SUMMARY)\**\s*:.*$/gim, "").trim();
+  const plain = (cut >= 0 ? rest.slice(0, cut) : rest).replace(/^\s*\**(RESULT|SUMMARY)\**\s*:.*$/gim, "").trim();
+  const h = plain.search(/^#\s/m);                                   // working notes before the first heading are not the deliverable
+  const body = fencedDraft(rest) ?? (h > 0 ? plain.slice(h) : plain);
   const summary = line(s ? s[1] : body.split("\n").find((x) => x.trim()) ?? "", 300) || (status === "blocked" ? "no result" : "");
   return { status, summary, body, approvals: parseApprovals(full), kernelStopped: KERNEL_STOP.test(full) };
 }
