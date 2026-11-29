@@ -180,6 +180,8 @@ export function createRuntimeHub(o: HubOptions): { runtimeFor(p: Principal): Run
       ...(inner.team ? { team: (sid?: string) => inner.team!(sid) } : {}),
       ...(inner.routing ? { routing: () => inner.routing!() } : {}),
       ...(inner.botBoardRows ? { botBoardRows: (id: string) => inner.botBoardRows!(id) } : {}),
+      // The Studio Projects board (gateway/work.ts): this user's own MIND, with this user's own key (the inner runtime's client).
+      ...(inner.mindRest ? { mindRest: inner.mindRest } : {}),
     };
     return slot.runtime;
   }
