@@ -1,0 +1,474 @@
+// Company autopilot, the pure part: no network, no clock of its own, no model. Everything here is unit tested (test/autopilot).
+//
+// The autopilot is a CEO operating loop. Each cycle reads the company goals and the company board (MIND to-dos in one project of the
+// company's own MIND), tops the board up with new work when it runs low (the CEO bot proposes it), picks the next highest-value items,
+// hands each to the right bot by role, and logs every result back to the company MIND. Anything that would reach a real person or spend
+// money is NEVER done by the loop: it becomes an item in the approval queue (a blocked "Approval needed" to-do) that the owner decides on.
+// The kernel enforces the same rule underneath: autopilot turns run with origin "bot", which can never grant an outward-action confirmation.
+import { createHash } from "node:crypto";
+
+export type TodoStatus = "open" | "in_progress" | "blocked" | "done";
+
+/** The autopilot's own fields, kept in a to-do's `spec.autopilot`. */
+export interface AutoSpec {
+  kind?: "work" | "approval";
+  role?: string;
+  done?: string;            // definition of done
+  value?: number;           // 1-5, business value the CEO gave it
+  effort?: number;          // 1-5
+  outward?: boolean;        // the work itself is an outward act (send, post, spend): it goes to the approval queue, never to a worker
+  attempts?: number;
+  bot?: string;             // slug of the bot it was last delegated to
+  cycle?: string;           // cycle key that created it
+  last?: string;            // one-line result of the last attempt
+  // approval items
+  action?: string;
+  to?: string;
+  draft?: string;
+  why?: string;
+  source?: string;          // to-do id the approval came from
+  key?: string;             // dedupe key of the approval
+  decided?: "approved" | "rejected";
+  handled?: boolean;        // an approved item was handed back to its bot
+}
+
+export interface BoardItem {
+  id: string;
+  title: string;
+  status: TodoStatus;
+  priority?: string;
+  description?: string;
+  updatedAt?: number;
+  createdAt?: number;
+  auto: AutoSpec;
+  spec: Record<string, unknown>;
+}
+
+export interface BotLite { id: string; slug: string; name: string; purpose: string }
+
+export interface PlannedItem { title: string; description: string; done: string; role: string; value: number; effort: number; outward: boolean; priority: "low" | "medium" | "high" | "urgent" }
+
+export interface Approval { action: string; to: string; draft: string; why: string }
+
+export interface WorkResult { status: "done" | "partial" | "blocked"; summary: string; body: string; approvals: Approval[]; kernelStopped: boolean }
+
+export const MAX_ATTEMPTS = 3;
+export const PLAN_MAX = 5;
+export const MIN_OPEN = 4;
+export const PROJECT_TITLE = "Company Autopilot";
+export const GOALS_TITLE = "Company goals";
+export const APPROVAL_PREFIX = "Approval needed: ";
+
+// ------------------------------------------------------------------------------------------------ helpers
+const clampInt = (v: unknown, lo: number, hi: number, dflt: number): number => {
+  const n = Math.round(Number(v));
+  return Number.isFinite(n) ? Math.min(hi, Math.max(lo, n)) : dflt;
+};
+// eslint-disable-next-line no-control-regex
+const line = (v: unknown, max: number): string => String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+const block = (v: unknown, max: number): string => String(v ?? "").replace(/\r/g, "").trim().slice(0, max);
+
+/** Title compared for duplicates: lowercase words only. */
+export function normTitle(s: string): string {
+  return s.toLowerCase().replace(/^approval needed:\s*/, "").replace(/[^a-z0-9]+/g, " ").trim();
+}
+
+/** Two titles are the same work when their word sets mostly overlap (the model rewords freely). */
+export function sameWork(a: string, b: string): boolean {
+  const na = normTitle(a), nb = normTitle(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  const stop = new Set(["the", "a", "an", "and", "of", "for", "to", "in", "on", "with", "draft", "write", "create", "build", "plan"]);
+  const wa = new Set(na.split(" ").filter((w) => !stop.has(w))), wb = new Set(nb.split(" ").filter((w) => !stop.has(w)));
+  if (!wa.size || !wb.size) return false;
+  let both = 0;
+  for (const w of wa) if (wb.has(w)) both++;
+  return both / Math.min(wa.size, wb.size) >= 0.8 && both >= 2;
+}
+
+// ------------------------------------------------------------------------------------------------ the board
+/** A MIND to-do row (GET /todos) as the loop wants it. Rows that are not objects or have no id are dropped. */
+export function toBoardItem(row: unknown): BoardItem | undefined {
+  const r = row as Record<string, any> | null;
+  if (!r || typeof r !== "object") return undefined;
+  const id = String(r.todo_id ?? r.task_id ?? r.id ?? "");
+  if (!id) return undefined;
+  const st = String(r.status ?? "open");
+  const status: TodoStatus = st === "in_progress" || st === "blocked" || st === "done" ? st : st === "completed" ? "done" : "open";
+  const spec = r.spec && typeof r.spec === "object" && !Array.isArray(r.spec) ? (r.spec as Record<string, unknown>) : {};
+  const auto = spec.autopilot && typeof spec.autopilot === "object" ? (spec.autopilot as AutoSpec) : {};
+  const t = (v: unknown): number | undefined => { const n = Date.parse(String(v ?? "")); return Number.isFinite(n) ? n : undefined; };
+  return { id, title: line(r.title, 200), status, priority: r.priority ? String(r.priority) : undefined, description: r.description ? String(r.description) : undefined, updatedAt: t(r.updated_at), createdAt: t(r.created_at), auto, spec };
+}
+
+export const isApproval = (i: BoardItem): boolean => i.auto.kind === "approval" || i.title.startsWith(APPROVAL_PREFIX);
+export const isOpenWork = (i: BoardItem): boolean => !isApproval(i) && (i.status === "open" || i.status === "in_progress");
+
+const PRIORITY_WEIGHT: Record<string, number> = { urgent: 3, high: 2, medium: 1.2, low: 0.7, none: 1 };
+
+/** Value per effort, weighted by priority; work already started gets a small push so it gets finished; every failed attempt costs. */
+export function scoreItem(i: BoardItem): number {
+  const value = clampInt(i.auto.value, 1, 5, 3), effort = clampInt(i.auto.effort, 1, 5, 3);
+  const pw = PRIORITY_WEIGHT[String(i.priority ?? "none")] ?? 1;
+  const started = i.status === "in_progress" ? 1.25 : 1;
+  const tries = Math.pow(0.7, clampInt(i.auto.attempts, 0, 10, 0));
+  return (value / effort) * pw * started * tries;
+}
+
+/**
+ * The next items to delegate this cycle: open or started work only, never an approval, never one that already failed MAX_ATTEMPTS times.
+ * (An outward item IS delegated: the bot prepares it and the outward step itself comes back as an approval, never performed.)
+ * Highest score first; ties go to the older item. At most one item per bot when the caller passes `botOf` (two items for the same bot
+ * in one cycle would queue behind each other in one thread).
+ */
+export function selectNext(items: BoardItem[], k: number, botOf?: (i: BoardItem) => string | undefined): BoardItem[] {
+  const pool = items.filter((i) => isOpenWork(i) && clampInt(i.auto.attempts, 0, 99, 0) < MAX_ATTEMPTS);
+  pool.sort((a, b) => scoreItem(b) - scoreItem(a) || (a.createdAt ?? 0) - (b.createdAt ?? 0) || a.id.localeCompare(b.id));
+  const out: BoardItem[] = [];
+  const used = new Set<string>();
+  for (const i of pool) {
+    if (out.length >= k) break;
+    const b = botOf?.(i);
+    if (b) { if (used.has(b)) continue; used.add(b); }
+    out.push(i);
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------------------------------------ planning
+/** The first JSON array in a model reply (a ```json fence or bare). */
+export function extractJsonArray(text: string): unknown[] | undefined {
+  const fence = /```(?:json)?\s*([\s\S]*?)```/gi;
+  const tries: string[] = [];
+  for (let m; (m = fence.exec(text)); ) tries.push(m[1]);
+  const a = text.indexOf("["), z = text.lastIndexOf("]");
+  if (a >= 0 && z > a) tries.push(text.slice(a, z + 1));
+  for (const t of tries) {
+    try { const v = JSON.parse(t.trim()); if (Array.isArray(v)) return v; if (v && Array.isArray((v as any).items)) return (v as any).items; } catch { /* next */ }
+  }
+  return undefined;
+}
+
+const OUTWARD_WORDS = /\b(send|email|e-mail|post(?:ing)? (?:to|on)|publish|tweet|dm|message (?:to|the)|call (?:the|a)|text (?:the|a)|outreach to|pay|purchase|buy|spend|charge|refund|sign (?:the|a) contract|launch (?:the )?(?:ad|campaign)|go live|deploy to production|announce)\b/i;
+
+/** True when the words of a to-do describe an act toward real people or money (used as a backstop to the CEO's own `outward` flag). */
+export function looksOutward(text: string): boolean {
+  return OUTWARD_WORDS.test(text);
+}
+
+/** The CEO's proposals, checked field by field. Bad rows are dropped, never guessed. */
+export function parsePlan(text: string, max = PLAN_MAX): PlannedItem[] {
+  const arr = extractJsonArray(text) ?? [];
+  const out: PlannedItem[] = [];
+  for (const x of arr) {
+    const r = x as Record<string, unknown> | null;
+    if (!r || typeof r !== "object") continue;
+    const title = line(r.title, 140);
+    const done = block(r.done ?? r.definition_of_done ?? r.dod, 600);
+    const role = line(r.role ?? r.owner ?? r.bot, 40).toLowerCase();
+    if (title.length < 8 || !done || !role) continue;
+    const description = block(r.description ?? r.why ?? "", 1500);
+    const p = String(r.priority ?? "").toLowerCase();
+    const priority = (["low", "medium", "high", "urgent"].includes(p) ? p : "medium") as PlannedItem["priority"];
+    const outward = r.outward === true || looksOutward(title);
+    out.push({ title, description, done, role, value: clampInt(r.value, 1, 5, 3), effort: clampInt(r.effort, 1, 5, 3), outward, priority });
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** Proposals that are not already on the board (any status, approvals included) and not repeated within the batch. */
+export function dedupePlan(planned: PlannedItem[], board: BoardItem[]): PlannedItem[] {
+  const out: PlannedItem[] = [];
+  for (const p of planned) {
+    if (board.some((b) => sameWork(b.title, p.title))) continue;
+    if (out.some((o) => sameWork(o.title, p.title))) continue;
+    out.push(p);
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------------------------------------ delegation
+const ROLE_WORDS: Record<string, string[]> = {
+  ceo: ["ceo", "chief executive", "strategy", "executive"],
+  cfo: ["cfo", "finance", "financial", "budget", "pricing", "revenue", "cost", "billing", "accounting", "fundrais", "donor", "grant"],
+  coo: ["coo", "operations", "ops", "process", "operating", "vendor", "fulfil", "logistics", "support"],
+  cmo: ["cmo", "marketing", "brand", "content", "social", "growth", "seo", "audience", "campaign", "copy", "funnel", "community"],
+  cto: ["cto", "technology", "engineering", "product", "site", "website", "app", "code", "data", "infrastructure", "security", "uptime"],
+  dae: ["dae", "automation", "automations", "workflow", "integration", "routine", "bot"],
+  knowledge: ["knowledge", "records", "research", "facts", "librarian", "mind"],
+};
+
+const tokens = (s: string): string[] => s.toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length > 1);
+
+/** The executive role a free-text role names ("Marketing lead" -> cmo), or the text itself. */
+export function canonRole(role: string): string {
+  const r = role.toLowerCase().trim();
+  for (const [k, words] of Object.entries(ROLE_WORDS)) if (r === k || tokens(r).includes(k)) return k;
+  for (const [k, words] of Object.entries(ROLE_WORDS)) if (words.some((w) => r.includes(w))) return k;
+  return r;
+}
+
+/** Is this bot the executive for a role? Its slug ends in -<role> (or is the role), or its name says so ("CMO", "Chief Marketing"). */
+function isExec(b: BotLite, role: string): boolean {
+  const s = b.slug.toLowerCase();
+  if (s === role || s.endsWith(`-${role}`)) return true;
+  return new RegExp(`\\b${role}\\b`, "i").test(b.name);
+}
+
+/**
+ * The bot an item goes to. A role that is a bot's slug names that bot. An exact executive match for the role wins (the exec owns the outcome and can hand pieces to its team);
+ * otherwise the bot whose name and purpose share the most words with the role, title and description; otherwise the CEO; otherwise the first bot.
+ * Never undefined while there is at least one bot.
+ */
+export function pickBot(role: string, text: string, bots: BotLite[]): BotLite | undefined {
+  if (!bots.length) return undefined;
+  const bySlug = bots.find((b) => b.slug === role.trim().toLowerCase());
+  if (bySlug) return bySlug;                       // the CEO named a team member by slug
+  const r = canonRole(role || "");
+  const exec = bots.find((b) => isExec(b, r));
+  if (exec) return exec;
+  const want = new Set([...tokens(role), ...tokens(text), ...(ROLE_WORDS[r] ?? [])]);
+  let best: BotLite | undefined, bestN = 0;
+  for (const b of bots) {
+    const have = new Set(tokens(`${b.slug} ${b.name} ${b.purpose}`));
+    let n = 0;
+    for (const w of want) if (have.has(w)) n++;
+    if (n > bestN) { best = b; bestN = n; }
+  }
+  if (best && bestN >= 2) return best;
+  return bots.find((b) => isExec(b, "ceo")) ?? bots[0];
+}
+
+/** The CEO bot of a roster: slug ceo / *-ceo, or a name that says CEO. */
+export function findCeo(bots: BotLite[]): BotLite | undefined {
+  return bots.find((b) => isExec(b, "ceo"));
+}
+
+// ------------------------------------------------------------------------------------------------ results
+/** Strips anything that could pose as a kernel notice or close a code fence around data. */
+export function safeText(s: string, max = 6000): string {
+  return s.replace(/\[kernel/gi, "[ kernel").replace(/```/g, "'''").slice(0, max);
+}
+
+const FIELD = (name: string) => new RegExp(`^\\s*[-*]?\\s*\\**${name}\\**\\s*:\\s*(.*)$`, "i");
+
+/** Every "APPROVAL NEEDED" block of a worker reply: action, to, draft (multi-line), why. A block without an action is dropped. */
+export function parseApprovals(text: string): Approval[] {
+  const out: Approval[] = [];
+  const parts = text.split(/^\s*#*\s*\**APPROVAL NEEDED\**:?\s*$/im).slice(1);
+  for (const p of parts) {
+    const lines = p.split("\n");
+    let action = "", to = "", why = "", draft: string[] = [], inDraft = false;
+    for (const l of lines) {
+      if (/^\s*#*\s*\**(RESULT|SUMMARY|APPROVAL NEEDED)\**\s*:?/i.test(l)) break;
+      let m;
+      if ((m = FIELD("action").exec(l))) { action = m[1]; inDraft = false; continue; }
+      if ((m = FIELD("to").exec(l))) { to = m[1]; inDraft = false; continue; }
+      if ((m = FIELD("why").exec(l))) { why = m[1]; inDraft = false; continue; }
+      if ((m = FIELD("draft").exec(l))) { draft = m[1] ? [m[1]] : []; inDraft = true; continue; }
+      if (inDraft) draft.push(l);
+    }
+    const a = line(action, 200);
+    if (!a) continue;
+    out.push({ action: a, to: line(to, 200), draft: block(draft.join("\n"), 3000), why: line(why, 400) });
+    if (out.length >= 5) break;
+  }
+  return out;
+}
+
+const KERNEL_STOP = /needs your explicit go|needs-confirmation|awaiting (your )?decision|Reply 'send it'/i;
+
+/** A worker's final reply, read: RESULT line, SUMMARY line, the approvals it asked for, and whether the kernel stopped an outward call. */
+export function parseResult(text: string): WorkResult {
+  const t = text ?? "";
+  const m = /^\s*\**RESULT\**\s*:\s*\**\s*(done|partial|blocked)/im.exec(t);
+  const status: WorkResult["status"] = m ? (m[1].toLowerCase() as WorkResult["status"]) : t.trim().length > 200 ? "partial" : "blocked";
+  const s = /^\s*\**SUMMARY\**\s*:\s*(.+)$/im.exec(t);
+  const body = t.replace(/^\s*\**(RESULT|SUMMARY)\**\s*:.*$/gim, "").trim();
+  const summary = line(s ? s[1] : body.split("\n").find((x) => x.trim()) ?? "", 300) || (status === "blocked" ? "no result" : "");
+  return { status, summary, body, approvals: parseApprovals(t), kernelStopped: KERNEL_STOP.test(t) };
+}
+
+/** One approval is one item in the queue however many cycles propose it again. */
+export function approvalKey(a: Approval, source: string): string {
+  return createHash("sha256").update(`${source}|${normTitle(a.action)}|${a.to.toLowerCase().trim()}`).digest("hex").slice(0, 16);
+}
+
+/** Comments the autopilot writes itself start with this tag; they never count as the owner's decision. */
+export const AUTO_TAG = "[autopilot]";
+
+/** The owner's decision, read from an approval to-do: a "reject" comment wins, done = approved, an "approve" comment = approved, else pending. */
+export function approvalDecision(i: BoardItem, comments: string[] = []): "approved" | "rejected" | "pending" {
+  if (i.auto.decided) return i.auto.decided;
+  const said = comments.filter((c) => !c.trim().startsWith(AUTO_TAG)).join("\n");
+  if (/\b(reject(ed)?|decline(d)?)\b/i.test(said)) return "rejected";
+  if (i.status === "done") return "approved";
+  if (/\bapprove(d)?\b/i.test(said)) return "approved";
+  return "pending";
+}
+
+// ------------------------------------------------------------------------------------------------ cycle keys
+/** Wall-clock parts of `t` in a time zone. */
+export function zoned(t: number, tz: string): { date: string; hour: number; minute: number } {
+  const f = new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  const p: Record<string, string> = {};
+  for (const x of f.formatToParts(new Date(t))) p[x.type] = x.value;
+  return { date: `${p.year}-${p.month}-${p.day}`, hour: Number(p.hour), minute: Number(p.minute) };
+}
+
+/** One key per mode and local hour: a second fire in the same hour (a retry, a restart, a double click on Run now) is the same cycle. */
+export function cycleKey(mode: "cycle" | "report", t: number, tz: string): string {
+  const z = zoned(t, tz);
+  return `${mode}:${z.date}T${String(z.hour).padStart(2, "0")}`;
+}
+
+// ------------------------------------------------------------------------------------------------ prompts
+export interface PromptCompany { name: string; goals: string; goalsProposed: boolean }
+
+export const RULES = [
+  "Rules for this work (they are not optional):",
+  "- Internal work only: research, analysis, plans, drafts, content, checklists, organizing knowledge. You may read the company MIND with mind_query mind:\"main\" and the web with web_search / web_fetch.",
+  "- NEVER send, post, publish, email, message, call, buy, pay, sign or deploy anything, and never contact a real person. Anything like that becomes an APPROVAL NEEDED block in your reply; the owner decides. The autopilot never runs it for you.",
+  "- Use only this company's own material. Never another company's, never secrets.",
+  "- Do not invent facts or numbers. Mark anything you could not verify as UNKNOWN.",
+].join("\n");
+
+export const REPLY_FORMAT = [
+  "End your reply with exactly this shape (the autopilot reads it):",
+  "RESULT: done | partial | blocked",
+  "SUMMARY: <one line: what you produced or what stops you>",
+  "Then, only if an outward step is needed, one block per step:",
+  "APPROVAL NEEDED",
+  "action: <the exact act, e.g. Send the welcome email to the waitlist>",
+  "to: <who or where>",
+  "why: <one line>",
+  "draft: <the full text to send or post>",
+].join("\n");
+
+export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; previous?: string }): string {
+  const goals = c.goals ? `\n\nCompany goals${c.goalsProposed ? " (PROPOSED, not yet confirmed by the owner)" : ""}:\n${safeText(c.goals, 2500)}` : "";
+  return [
+    `[Company autopilot, cycle ${o.cycle}] You were handed this item from the ${c.name} board by the CEO. Nobody is watching this thread: do the work now, in this turn.`,
+    `Item: ${i.title}`,
+    i.description ? `Details: ${safeText(i.description, 1500)}` : "",
+    i.auto.done ? `Definition of done: ${safeText(i.auto.done, 600)}` : "",
+    o.previous ? `Last attempt ended: ${safeText(o.previous, 400)}. Continue from there; do not start over.` : "",
+    goals,
+    "",
+    RULES,
+    "- Your final reply IS the deliverable: write it in full (the document, the plan, the draft), not a description of it. The autopilot files it in the company MIND and on the board.",
+    "",
+    REPLY_FORMAT,
+  ].filter((x) => x !== "").join("\n");
+}
+
+export function planPrompt(c: PromptCompany, o: { board: BoardItem[]; roster: BotLite[]; cycle: string; want: number; lastCycle?: string }): string {
+  const open = o.board.filter(isOpenWork).map((i) => `- [${i.status}] ${i.title}`).slice(0, 25);
+  const done = o.board.filter((i) => !isApproval(i) && i.status === "done").sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).map((i) => `- ${i.title}${i.auto.last ? ` -> ${i.auto.last}` : ""}`).slice(0, 12);
+  const waiting = o.board.filter((i) => isApproval(i) && i.status !== "done").map((i) => `- ${i.title}`).slice(0, 10);
+  const roster = o.roster.map((b) => `- ${b.slug}: ${b.name}${b.purpose ? ` (${line(b.purpose, 120)})` : ""}`).slice(0, 40);
+  return [
+    `[Company autopilot, cycle ${o.cycle}] You are the CEO of ${c.name}. Plan the next work for your team. Nobody is watching this thread.`,
+    `Company goals${c.goalsProposed ? " (PROPOSED)" : ""}:\n${safeText(c.goals || "(none written yet)", 3000)}`,
+    `Open work on the board:\n${open.join("\n") || "(none)"}`,
+    `Recently finished:\n${done.join("\n") || "(none)"}`,
+    `Waiting on the owner's approval:\n${waiting.join("\n") || "(none)"}`,
+    o.lastCycle ? `Last cycle: ${safeText(o.lastCycle, 500)}` : "",
+    `Your team (role -> bot):\n${roster.join("\n")}`,
+    "",
+    `Propose the ${o.want} highest-value NEW items that move the goals forward and that your team can finish with internal work in one sitting (about 10 minutes of research, analysis or drafting each). Check the company MIND (mind_query mind:"main") for what already exists before you propose. Do not repeat anything already on the board.`,
+    "Good items produce a concrete deliverable: a researched plan, a draft, a price comparison, a checklist, a content calendar, a spec. Items that need a real person, money or a send are allowed only with outward:true (they go to the owner's approval queue).",
+    "Reply with ONLY a JSON array, no prose:",
+    '[{"title":"<imperative, specific>","description":"<why it matters, what to use>","done":"<definition of done: the exact deliverable>","role":"<cfo|coo|cmo|cto|dae|ceo or a team member slug>","value":1-5,"effort":1-5,"priority":"low|medium|high|urgent","outward":false}]',
+  ].filter((x) => x !== "").join("\n\n");
+}
+
+export function goalsPrompt(name: string): string {
+  return [
+    `[Company autopilot] Draft the "${GOALS_TITLE}" document for ${name}. Nobody is watching this thread.`,
+    `Use ONLY ${name}'s own material: search the company MIND with mind_query mind:"main" (mission, product, customers, launch status, revenue, open decisions). Several searches with different words. Never use another company's material.`,
+    "Write it in markdown with exactly these sections:",
+    "# Company goals",
+    "Status: PROPOSED by the CEO bot. The owner edits this document to change or confirm the goals.",
+    "## Mission (one or two sentences)",
+    "## Current state (bullets, each fact with where it came from)",
+    "## Goals for the next 90 days (3 to 5; each with a KPI, a target and a date)",
+    "## Weekly KPIs (a table: KPI, current value or UNKNOWN, target)",
+    "## Constraints (budget, approvals, what must never happen)",
+    "## Open questions for the owner",
+    "Mark anything you could not verify as UNKNOWN. Reply with the document only.",
+  ].join("\n");
+}
+
+/** A goals document still marked proposed (the owner has not confirmed it). */
+export function goalsProposed(text: string): boolean {
+  return /status:\s*proposed/i.test(text);
+}
+
+/** The document text a model reply contains: from the first "# " heading on (anything before it is chatter). */
+export function documentFrom(reply: string): string {
+  const i = reply.search(/^#\s/m);
+  return (i >= 0 ? reply.slice(i) : reply).trim();
+}
+
+// ------------------------------------------------------------------------------------------------ reports
+export interface CycleItemReport { todoId: string; title: string; bot: string; status: WorkResult["status"] | "error"; summary: string; docId?: string; approvals: number }
+export interface CycleReport {
+  key: string;
+  mode: "cycle" | "report";
+  skipped?: string;
+  goalsDocId?: string;
+  goalsDrafted?: boolean;
+  created: string[];
+  queuedForApproval: string[];
+  items: CycleItemReport[];
+  handedBack: string[];
+  summary: string;
+  logId?: string;
+  reportDocId?: string;
+}
+
+export function summarize(r: CycleReport): string {
+  if (r.skipped) return `skipped: ${r.skipped}`;
+  const parts: string[] = [];
+  if (r.goalsDrafted) parts.push("drafted the company goals (proposed)");
+  if (r.created.length) parts.push(`added ${r.created.length} item${r.created.length === 1 ? "" : "s"} to the board`);
+  const done = r.items.filter((i) => i.status === "done").length;
+  if (r.items.length) parts.push(`delegated ${r.items.length} (${done} done, ${r.items.filter((i) => i.status === "partial").length} partial, ${r.items.filter((i) => i.status === "blocked" || i.status === "error").length} blocked)`);
+  if (r.queuedForApproval.length) parts.push(`${r.queuedForApproval.length} waiting on owner approval`);
+  if (r.handedBack.length) parts.push(`${r.handedBack.length} approved item${r.handedBack.length === 1 ? "" : "s"} handed back`);
+  return parts.join("; ") || "nothing to do";
+}
+
+export function cycleLog(company: string, r: CycleReport): string {
+  const rows = r.items.map((i) => `- ${i.title} -> ${i.bot}: ${i.status.toUpperCase()}. ${i.summary}${i.docId ? ` (deliverable doc ${i.docId})` : ""}`);
+  return [
+    `${company} company autopilot ran cycle ${r.key}. ${summarize(r)}.`,
+    r.created.length ? `New board items: ${r.created.join("; ")}.` : "",
+    rows.length ? `Delegated work:\n${rows.join("\n")}` : "",
+    r.queuedForApproval.length ? `Waiting on the owner (approval queue, project ${PROJECT_TITLE}): ${r.queuedForApproval.join("; ")}.` : "",
+    "Nothing outward was sent, posted or spent by the autopilot.",
+  ].filter(Boolean).join("\n\n");
+}
+
+export function eodReport(company: string, date: string, o: { board: BoardItem[]; dayStart: number; cycles: { key: string; summary: string }[] }): string {
+  const today = (i: BoardItem) => (i.updatedAt ?? 0) >= o.dayStart;
+  const work = o.board.filter((i) => !isApproval(i));
+  const doneToday = work.filter((i) => i.status === "done" && today(i));
+  const inProgress = work.filter((i) => i.status === "in_progress");
+  const blocked = work.filter((i) => i.status === "blocked");
+  const openW = work.filter((i) => i.status === "open");
+  const waiting = o.board.filter((i) => isApproval(i) && i.status !== "done" && i.auto.decided !== "rejected");
+  const li = (i: BoardItem) => `- ${i.title}${i.auto.bot ? ` (${i.auto.bot})` : ""}${i.auto.last ? `: ${i.auto.last}` : ""}`;
+  const next = selectNext(work, 3).map((i) => `- ${i.title}`);
+  return [
+    `# End of day report - ${company} - ${date}`,
+    `Written by the CEO autopilot. Cycles today: ${o.cycles.length ? o.cycles.map((c) => `${c.key.split("T")[1] ?? c.key}:00 ${c.summary}`).join("; ") : "none"}.`,
+    `## Done today (${doneToday.length})\n${doneToday.map(li).join("\n") || "- nothing finished today"}`,
+    `## In progress (${inProgress.length})\n${inProgress.map(li).join("\n") || "- none"}`,
+    `## Blocked (${blocked.length})\n${blocked.map(li).join("\n") || "- none"}`,
+    `## Waiting on your approval (${waiting.length})\n${waiting.map((i) => `- ${i.title.replace(APPROVAL_PREFIX, "")}${i.auto.to ? ` -> ${i.auto.to}` : ""}${i.auto.why ? `: ${i.auto.why}` : ""}`).join("\n") || "- nothing"}\nApprove by marking the to-do done in the ${PROJECT_TITLE} project (or comment \"reject\"). Nothing outward happens without it.`,
+    `## Next up\n${next.join("\n") || `- the board is empty: the next cycle plans new work (${openW.length} open)`}`,
+  ].join("\n\n");
+}

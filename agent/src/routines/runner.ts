@@ -24,6 +24,9 @@ export interface RunnerDeps {
   ownerOk(seg: string): string | undefined;
   /** Polled triggers: one look at the user's MIND for this routine's trigger. Absent = polled triggers never run. */
   poll?(owner: string, botId: string, trigger: NonNullable<Routine["trigger"]>, now: number, signal: AbortSignal): Promise<PollItem[]>;
+  /** Company autopilot: runs an autopilot routine (a whole CEO cycle or the end-of-day report). Absent = such routines record an error. */
+  autopilot?(a: { owner: string; botId: string; mode: "cycle" | "report"; source: string; signal: AbortSignal }): Promise<{ ok: boolean; summary: string }>;
+  autopilotTimeoutMs?: number;   // default 40 min: a cycle is several bot turns
   /** The gateway runs on the user's own computer (the desktop app): app_opened and wake exist, and `local` is kept in step. */
   desktop?: boolean;
   /** Called every tick with the books on desktop: keeps folder watches and the screen listener in step with the routines. */
@@ -214,7 +217,7 @@ export class RoutineRunner {
   private start1(book: RoutineBook, r: Routine, source: string, payload?: string, at = this.now()): FireResult {
     const started = this.running.get(r.id);
     // A run that outlived its own timeout plus margin is dead weight (a hung turn that ignored the abort): it must never block the next run.
-    if (started !== undefined && at - started > (this.d.runTimeoutMs ?? 10 * 60_000) + (STALE_RUN_MS - 10 * 60_000)) this.running.delete(r.id);
+    if (started !== undefined && at - started > this.limitOf(r) + (STALE_RUN_MS - 10 * 60_000)) this.running.delete(r.id);
     if (this.running.has(r.id)) {
       if (source === "timer") book.recordRun(r.id, { at, source, status: "skipped", model: false, ms: 0, result: "skipped: the previous run is still going" });
       return { ok: false, code: 409, error: "a run of this routine is still going" };
@@ -241,6 +244,25 @@ export class RoutineRunner {
     return { ok: true, status: "started", routineId: r.id, done };
   }
 
+  private limitOf(r: Routine): number { return r.autopilot ? this.d.autopilotTimeoutMs ?? 40 * 60_000 : this.d.runTimeoutMs ?? 10 * 60_000; }
+
+  /** An autopilot routine: the whole CEO cycle (or the end-of-day report) is the run. It is recorded like any run. */
+  private async executeAutopilot(book: RoutineBook, r: Routine, source: string, t0: number): Promise<void> {
+    if (!this.d.autopilot) { book.recordRun(r.id, { at: t0, source, status: "error", model: false, ms: 0, result: "the company autopilot is not available on this deployment" }); return; }
+    book.markRunning(r.id, t0);
+    const ac = new AbortController();
+    let timedOut = false;
+    const limit = this.limitOf(r);
+    const timer = setTimeout(() => { timedOut = true; ac.abort(); }, limit);
+    let res: { ok: boolean; summary: string };
+    try { res = await this.d.autopilot({ owner: book.owner, botId: book.botId, mode: r.autopilot!, source, signal: ac.signal }); }
+    catch (e) { res = { ok: false, summary: String((e as Error)?.message ?? e).slice(0, 300) }; }
+    finally { clearTimeout(timer); }
+    this.stats.modelRuns++;
+    const skipped = res.ok && /^skipped:/.test(res.summary);
+    book.recordRun(r.id, { at: t0, source, status: timedOut || !res.ok ? "error" : skipped ? "skipped" : "ok", model: !skipped, ms: this.now() - t0, result: (timedOut ? `stopped after ${Math.round(limit / 60_000)} minutes. ` : "") + res.summary });
+  }
+
   private probe(book: RoutineBook): Probe | undefined {
     const st = this.d.state(book.owner, book.botId);
     return st ? probeBot({ threads: st.threads, board: st.board, routines: book.list().filter((x) => !x.builtin), now: this.now() }) : undefined;
@@ -248,6 +270,7 @@ export class RoutineRunner {
 
   private async execute(book: RoutineBook, r: Routine, source: string, payload: string | undefined, t0: number): Promise<void> {
     if (!this.d.state(book.owner, book.botId)) { book.recordRun(r.id, { at: t0, source, status: "error", model: false, ms: 0, result: "the bot no longer exists" }); return; }
+    if (r.autopilot) return this.executeAutopilot(book, r, source, t0);
     let digest = "";
     let surfacedAfter: Record<string, string> | undefined;
     let seenAfter: Record<string, number> | undefined;

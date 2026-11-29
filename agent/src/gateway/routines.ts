@@ -23,6 +23,7 @@ import { pollSource } from "../routines/poll.ts";
 import type { MindCall } from "../routines/poll.ts";
 import { LocalSources } from "../routines/watchers.ts";
 import type { ScreenFeed } from "../screen/feed.ts";
+import { createAutopilot } from "./autopilot.ts";
 
 export const WEBHOOK_MAX_BODY = 64 * 1024;
 export const GITHUB_MAX_BODY = 1024 * 1024;
@@ -117,6 +118,11 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
     local,
     poll: d.mindCall ? (owner, _botId, trigger, now, signal) => pollSource(d.mindCall!, owner, trigger, now, signal) : undefined,
     runTurn,
+    // The company autopilot: an autopilot routine runs a whole CEO cycle (several bot turns), see src/autopilot.
+    autopilot: async (a) => {
+      const r = await autopilot.run(a.owner, a.mode, a.signal);
+      return { ok: !r.summary.startsWith("error:"), summary: r.skipped ? `skipped: ${r.skipped}` : r.summary };
+    },
     ownerOk: d.ownerOk,
     state(owner, botId) {
       const rt = manager.runtimeOf(owner);
@@ -131,6 +137,13 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
       return { threads, board };
     },
     ...d.runner,
+  });
+
+  const autopilot = createAutopilot({
+    hub: d.hub, runner: () => runner, runTurn, mindCall: d.mindCall,
+    bots: (owner) => manager.runtimeOf(owner).bots?.snapshot().map((b) => ({ id: b.id, slug: b.slug, name: b.name, purpose: b.purpose })),
+    username: (owner) => d.principalOf(owner)?.username ?? owner,
+    readJson: d.readJson, sendJson: d.sendJson,
   });
 
   // Folder and screen watches follow the routines at once (the runner also re-checks them every tick).
@@ -397,5 +410,5 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
     }
   }
 
-  return { runner, hooks, webhook, github, api, deliverGithub, setupFor };
+  return { runner, hooks, webhook, github, api, deliverGithub, setupFor, autopilot };
 }

@@ -159,6 +159,16 @@ export function routeFor(toolIn: string, args: Record<string, unknown>): Route {
         assign: (a) => ({ method: "POST", path: `/tasks/${need(a, "task_id", tool, "assign")}/assign`, body: clean(a, ["task_id"]) }),
       });
     case "todos": return todosRoute(args, action || "list");
+    case "workspaces":
+      // Read-only: the workspaces the key's user belongs to (the company autopilot finds its personal workspace here).
+      if (action === "list" || action === "") return { method: "GET", path: "/workspaces" };
+      throw new Error(`workspaces: unknown action '${action}'`);
+    case "projects":
+      // Projects of one workspace (GET /workspaces/{id}/projects). A project is a LIFE item of type project: create posts one
+      // with no focus, which lands in the personal workspace. Never retried (a second POST is a second project).
+      if (action === "list" || action === "") return { method: "GET", path: `/workspaces/${need(args, "workspace_id", tool, "list")}/projects`, query: toQuery(pick(args, ["status", "limit"])) };
+      if (action === "create") { need(args, "title", tool, action); return { method: "POST", path: "/life/items", body: { ...pick(args, ["title", "description"]), item_type: "project" }, noRetry: true }; }
+      throw new Error(`projects: unknown action '${action}'`);
     case "agents":
       return crud(tool, "/admin/agents", "slug", args, {
         heartbeat: (a) => ({ method: "POST", path: `/admin/agents/${need(a, "slug", tool, "heartbeat")}/heartbeat`, body: clean(a, ["slug"]) }),

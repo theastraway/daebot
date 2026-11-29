@@ -2997,6 +2997,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
     if (path === "/permissions" || path.startsWith("/permissions/")) return permissionsApi(req, res, path, method, me);
     if (routines && botsOn() && (path === "/routines/preview" || path === "/routines/triggers" || /^\/bots\/[^/]+\/routines(\/|$)/.test(path))) { if (await routines.api(req, res, path, method, me)) return; }
+    if (routines && botsOn() && (path === "/autopilot" || path.startsWith("/autopilot/"))) { if (await routines.autopilot.api(req, res, path, method, me)) return; }
     if (path === "/envs/rename" && method === "POST") return renameEnvApi(req, res, me);
     if (path === "/envs" && method === "GET") return sendJson(res, 200, { envs: envsFor(me.id, []) });
     if (path === "/exchanges" || path.startsWith("/exchanges/")) return exchangesApi(res, path, method, me);

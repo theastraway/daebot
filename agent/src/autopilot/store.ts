@@ -1,0 +1,96 @@
+// Autopilot state of one owner: DATA_DIR/autopilot/<owner>.json (0600, atomic rename). What it holds is only what makes a cycle
+// idempotent and cheap: the board project id, the goals document id, the cycle ledger and the approval keys already queued.
+// The work itself (board, deliverables, logs) lives in the company MIND.
+import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+export interface CycleRecord { key: string; status: "running" | "done" | "error"; startedAt: number; finishedAt?: number; summary?: string }
+export interface AutopilotData {
+  v: 1;
+  projectId?: string;
+  goalsDocId?: string;
+  perCycle?: number;
+  cycles: CycleRecord[];
+  approvals: Record<string, string>;   // approval key -> to-do id
+}
+
+/** A cycle that has been "running" longer than this died with its process; the same key may run again. */
+export const STALE_CYCLE_MS = 50 * 60_000;
+const KEEP = 60;
+
+const safe = (s: string): string => { const v = s.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80); return v === "" || v === "." || v === ".." ? "_" : v; };
+
+export class AutopilotStore {
+  private file: string;
+  private dir: string;
+  data: AutopilotData;
+
+  constructor(root: string, owner: string) {
+    this.dir = join(root, "autopilot");
+    this.file = join(this.dir, `${safe(owner)}.json`);
+    this.data = { v: 1, cycles: [], approvals: {} };
+    try {
+      const j = JSON.parse(readFileSync(this.file, "utf8"));
+      if (j && j.v === 1) this.data = { v: 1, projectId: typeof j.projectId === "string" ? j.projectId : undefined, goalsDocId: typeof j.goalsDocId === "string" ? j.goalsDocId : undefined, perCycle: Number(j.perCycle) > 0 ? Number(j.perCycle) : undefined, cycles: Array.isArray(j.cycles) ? j.cycles : [], approvals: j.approvals && typeof j.approvals === "object" ? j.approvals : {} };
+    } catch { /* absent or torn: start empty */ }
+  }
+
+  save(): void {
+    mkdirSync(this.dir, { recursive: true, mode: 0o700 });
+    const tmp = `${this.file}.${process.pid}.tmp`;
+    writeFileSync(tmp, JSON.stringify(this.data), { mode: 0o600 });
+    renameSync(tmp, this.file);
+    try { chmodSync(this.file, 0o600); } catch { /* best effort */ }
+  }
+
+  /**
+   * Claims a cycle key BEFORE any work (saved to disk), so a second fire of the same key (a retry, a restart, Run now twice) does nothing.
+   * A finished key runs again only with `force`; a running key never runs twice unless it is stale.
+   */
+  begin(key: string, now: number, force = false): { ok: true } | { ok: false; why: string } {
+    const have = this.data.cycles.find((c) => c.key === key);
+    if (have) {
+      if (have.status === "running" && now - have.startedAt < STALE_CYCLE_MS) return { ok: false, why: `cycle ${key} is already running` };
+      if (have.status === "done" && !force) return { ok: false, why: `cycle ${key} already ran` };
+      have.status = "running"; have.startedAt = now; delete have.finishedAt; delete have.summary;
+    } else {
+      this.data.cycles.push({ key, status: "running", startedAt: now });
+      this.data.cycles = this.data.cycles.slice(-KEEP);
+    }
+    this.save();
+    return { ok: true };
+  }
+
+  finish(key: string, now: number, status: "done" | "error", summary: string): void {
+    const c = this.data.cycles.find((x) => x.key === key);
+    if (!c) return;
+    c.status = status; c.finishedAt = now; c.summary = summary.slice(0, 400);
+    this.save();
+  }
+
+  lastDone(mode: "cycle" | "report"): CycleRecord | undefined {
+    return [...this.data.cycles].reverse().find((c) => c.status === "done" && c.key.startsWith(`${mode}:`));
+  }
+
+  cyclesOn(date: string): CycleRecord[] {
+    return this.data.cycles.filter((c) => c.key.startsWith(`cycle:${date}`) && c.status === "done");
+  }
+
+  /** Remembers an approval key; false when it was already queued (the same ask from a later cycle is not a second item). */
+  noteApproval(key: string, todoId: string): boolean {
+    if (this.data.approvals[key]) return false;
+    this.data.approvals[key] = todoId;
+    const keys = Object.keys(this.data.approvals);
+    if (keys.length > 500) for (const k of keys.slice(0, keys.length - 500)) delete this.data.approvals[k];
+    this.save();
+    return true;
+  }
+  hasApproval(key: string): boolean { return !!this.data.approvals[key]; }
+
+  set(p: { projectId?: string; goalsDocId?: string; perCycle?: number }): void {
+    if (p.projectId !== undefined) this.data.projectId = p.projectId || undefined;
+    if (p.goalsDocId !== undefined) this.data.goalsDocId = p.goalsDocId || undefined;
+    if (p.perCycle !== undefined) this.data.perCycle = p.perCycle > 0 ? Math.min(6, Math.round(p.perCycle)) : undefined;
+    this.save();
+  }
+}

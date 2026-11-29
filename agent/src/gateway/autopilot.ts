@@ -1,0 +1,179 @@
+// Company autopilot, gateway side: runs a cycle for an owner (the routine runner calls `run`), and the REST under /autopilot that the
+// owner (the signed-in company account) uses to turn it on, run it, read it and decide approvals.
+//
+//   GET  /autopilot                    status: CEO bot, routines, board project, goals doc, recent cycles, pending approvals
+//   POST /autopilot/enable             {cycle?: cron, report?: cron, tz?} creates or turns on the two routines on the CEO bot
+//   POST /autopilot/disable            turns both off (nothing is deleted)
+//   POST /autopilot/run                {mode?: "cycle"|"report", force?: true} runs one now (recorded like any routine run)
+//   PUT  /autopilot/config             {goalsDocId?, perCycle?}
+//   POST /autopilot/approvals/<todo>   {decision: "approve"|"reject", note?} records the owner's decision (the next cycle acts on it)
+import type { IncomingMessage, ServerResponse } from "node:http";
+import type { Principal } from "../auth/users.ts";
+import { APPROVAL_PREFIX, findCeo, isApproval, toBoardItem } from "../autopilot/core.ts";
+import type { BotLite, CycleReport } from "../autopilot/core.ts";
+import { runCycle } from "../autopilot/cycle.ts";
+import { AutopilotStore } from "../autopilot/store.ts";
+import type { RoutineRunner, TurnResult } from "../routines/runner.ts";
+import { RoutineError } from "../routines/store.ts";
+import type { RoutineHub, Routine } from "../routines/store.ts";
+
+export const AUTOPILOT_CYCLE_NAME = "Company autopilot";
+export const AUTOPILOT_REPORT_NAME = "End-of-day report";
+export const DEFAULT_CYCLE_CRON = "0 8,12,16 * * *";
+export const DEFAULT_REPORT_CRON = "30 17 * * *";
+const BRIEF_LINE = "Also include the company autopilot: the to-dos titled \"Approval needed\" in the Company Autopilot project that are still waiting on the owner (one line each: what, to whom), and the newest end-of-day report.";
+
+export interface AutopilotDeps {
+  hub: RoutineHub;
+  runner: () => RoutineRunner;
+  runTurn(a: { owner: string; botId: string; thread: string; text: string; signal: AbortSignal; fresh: true }): Promise<TurnResult>;
+  /** One MIND call with the owner's own key. Returns the raw text the MIND client gives back (JSON as text). */
+  mindCall?(owner: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<string>;
+  bots(owner: string): BotLite[] | undefined;
+  username(owner: string): string;
+  readJson(req: IncomingMessage): Promise<Record<string, unknown>>;
+  sendJson(res: ServerResponse, status: number, body: unknown): void;
+  tz?: string;
+  now?: () => number;
+  turnTimeoutMs?: number;
+}
+
+const parse = (t: string): unknown => { try { return JSON.parse(t); } catch { return t; } };
+
+export function createAutopilot(d: AutopilotDeps) {
+  const now = d.now ?? Date.now;
+  const tz = d.tz ?? "America/New_York";
+  const stores = new Map<string, AutopilotStore>();
+  const forced = new Set<string>();
+  const storeOf = (owner: string): AutopilotStore => { let s = stores.get(owner); if (!s) { s = new AutopilotStore(d.hub.dir, owner); stores.set(owner, s); } return s; };
+  const mind = (owner: string) => async (tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> => {
+    if (!d.mindCall) throw new Error("this deployment has no MIND access for the autopilot");
+    return parse(await d.mindCall(owner, tool, args, signal));
+  };
+
+  /** One cycle (or report) for an owner. The routine runner calls this; so does /autopilot/run through the runner. */
+  async function run(owner: string, mode: "cycle" | "report", signal: AbortSignal): Promise<CycleReport> {
+    const force = forced.delete(`${owner}|${mode}`);
+    return runCycle({
+      company: d.username(owner), tz, store: storeOf(owner), mind: mind(owner), now,
+      bots: () => d.bots(owner) ?? [],
+      turn: (botId, thread, text, sig) => d.runTurn({ owner, botId, thread, text, signal: sig, fresh: true }),
+      turnTimeoutMs: d.turnTimeoutMs,
+    }, mode, signal, force);
+  }
+
+  function ceoOf(owner: string): BotLite | undefined { return findCeo(d.bots(owner) ?? []); }
+  function routinesOf(owner: string, ceo: BotLite): { cycle?: Routine; report?: Routine } {
+    const list = d.hub.book(owner, ceo.id).list();
+    return { cycle: list.find((r) => r.autopilot === "cycle"), report: list.find((r) => r.autopilot === "report") };
+  }
+
+  async function pendingApprovals(owner: string, signal?: AbortSignal): Promise<Record<string, unknown>[]> {
+    const pid = storeOf(owner).data.projectId;
+    if (!pid || !d.mindCall) return [];
+    try {
+      const j = await mind(owner)("todos", { action: "list", project_id: pid }, signal) as Record<string, unknown>;
+      return (Array.isArray(j?.todos) ? j.todos : []).map(toBoardItem).filter((i): i is NonNullable<typeof i> => !!i && isApproval(i) && i.status !== "done" && !i.auto.decided)
+        .map((i) => ({ todoId: i.id, action: i.auto.action ?? i.title.replace(APPROVAL_PREFIX, ""), to: i.auto.to ?? "", why: i.auto.why ?? "", draft: i.auto.draft ?? "", bot: i.auto.bot ?? "", source: i.auto.source ?? "" }));
+    } catch { return []; }
+  }
+
+  /** Creates or turns on the cycle and report routines on the CEO bot, and adds the approval queue to the CEO's morning brief. */
+  function enable(owner: string, o: { cycle?: unknown; report?: unknown; tz?: unknown }): { ceo: BotLite; cycle: Routine; report: Routine; briefUpdated: boolean } {
+    const ceo = ceoOf(owner);
+    if (!ceo) throw new RoutineError(409, "this account has no CEO bot (a bot whose slug is ceo or ends in -ceo)");
+    const book = d.hub.book(owner, ceo.id);
+    const zone = typeof o.tz === "string" && o.tz ? o.tz : tz;
+    const ensure = (mode: "cycle" | "report", name: string, expr: string, prompt: string): Routine => {
+      const have = book.list().find((r) => r.autopilot === mode);
+      if (have) return book.update(have.id, { enabled: true, expression: expr, tz: zone });
+      return book.add({ name, kind: "timed", expression: expr, tz: zone, enabled: true, autopilot: mode, thread: `Autopilot: ${mode === "cycle" ? "cycles" : "reports"}`, prompt });
+    };
+    const cycle = ensure("cycle", AUTOPILOT_CYCLE_NAME, typeof o.cycle === "string" && o.cycle ? o.cycle : DEFAULT_CYCLE_CRON,
+      "Company autopilot cycle: read the company goals and board, plan new work when the board runs low, delegate the top items to the right bots, file results in the company MIND, queue every outward step for the owner's approval.");
+    const report = ensure("report", AUTOPILOT_REPORT_NAME, typeof o.report === "string" && o.report ? o.report : DEFAULT_REPORT_CRON,
+      "Company autopilot end-of-day report: what was done today, what is in progress or blocked, what waits on the owner's approval, what is next. Filed as a document in the company MIND.");
+    let briefUpdated = false;
+    const brief = book.list().find((r) => !r.autopilot && !r.builtin && /morning brief/i.test(r.name));
+    if (brief && !brief.prompt.includes("Approval needed") && Buffer.byteLength(`${brief.prompt}\n${BRIEF_LINE}`, "utf8") <= 4096) {
+      book.update(brief.id, { prompt: `${brief.prompt}\n${BRIEF_LINE}` });
+      briefUpdated = true;
+    }
+    return { ceo, cycle, report, briefUpdated };
+  }
+
+  async function api(req: IncomingMessage, res: ServerResponse, path: string, method: string, me: Principal): Promise<boolean> {
+    if (path !== "/autopilot" && !path.startsWith("/autopilot/")) return false;
+    const owner = me.id;
+    try {
+      if (path === "/autopilot") {
+        if (method !== "GET") return d.sendJson(res, 405, { error: "method not allowed" }), true;
+        const ceo = ceoOf(owner);
+        const rs = ceo ? routinesOf(owner, ceo) : {};
+        const st = storeOf(owner).data;
+        const view = (r?: Routine) => r ? { id: r.id, name: r.name, enabled: r.enabled, expression: r.timing?.expression, tz: r.timing?.tz, nextRunAt: r.enabled ? r.nextDueAt ?? null : null, lastRunAt: r.lastRunAt ?? null, lastStatus: r.lastStatus ?? null, lastResult: r.lastResult ?? null } : null;
+        return d.sendJson(res, 200, {
+          enabled: !!rs.cycle?.enabled, ceo: ceo ?? null, cycle: view(rs.cycle), report: view(rs.report),
+          projectId: st.projectId ?? null, goalsDocId: st.goalsDocId ?? null, perCycle: st.perCycle ?? 3,
+          cycles: st.cycles.slice(-10).reverse(), approvals: await pendingApprovals(owner),
+        }), true;
+      }
+      if (path === "/autopilot/enable") {
+        if (method !== "POST") return d.sendJson(res, 405, { error: "method not allowed" }), true;
+        const b = await d.readJson(req);
+        const r = enable(owner, b);
+        return d.sendJson(res, 200, { ok: true, ceo: r.ceo, cycle: { id: r.cycle.id, expression: r.cycle.timing?.expression, nextRunAt: r.cycle.nextDueAt ?? null }, report: { id: r.report.id, expression: r.report.timing?.expression, nextRunAt: r.report.nextDueAt ?? null }, briefUpdated: r.briefUpdated }), true;
+      }
+      if (path === "/autopilot/disable") {
+        if (method !== "POST") return d.sendJson(res, 405, { error: "method not allowed" }), true;
+        const ceo = ceoOf(owner);
+        if (ceo) { const book = d.hub.book(owner, ceo.id); for (const r of book.list()) if (r.autopilot && r.enabled) book.update(r.id, { enabled: false }); }
+        return d.sendJson(res, 200, { ok: true }), true;
+      }
+      if (path === "/autopilot/run") {
+        if (method !== "POST") return d.sendJson(res, 405, { error: "method not allowed" }), true;
+        const b = await d.readJson(req);
+        const mode = b.mode === "report" ? "report" : "cycle";
+        const ceo = ceoOf(owner);
+        if (!ceo) return d.sendJson(res, 409, { error: "no_ceo", message: "this account has no CEO bot" }), true;
+        const r = routinesOf(owner, ceo)[mode];
+        if (!r) return d.sendJson(res, 409, { error: "not_enabled", message: "turn the autopilot on first (POST /autopilot/enable)" }), true;
+        if (b.force === true) forced.add(`${owner}|${mode}`);
+        const f = d.runner().runNow(owner, ceo.id, r.id);
+        if (!f.ok) { forced.delete(`${owner}|${mode}`); return d.sendJson(res, f.code, { error: f.error }), true; }
+        return d.sendJson(res, 202, { ok: true, started: true, routineId: r.id, mode }), true;
+      }
+      if (path === "/autopilot/config") {
+        if (method !== "PUT") return d.sendJson(res, 405, { error: "method not allowed" }), true;
+        const b = await d.readJson(req);
+        storeOf(owner).set({
+          ...(typeof b.goalsDocId === "string" ? { goalsDocId: b.goalsDocId.slice(0, 80) } : {}),
+          ...(typeof b.perCycle === "number" ? { perCycle: b.perCycle } : {}),
+        });
+        return d.sendJson(res, 200, { ok: true, ...storeOf(owner).data, cycles: undefined, approvals: undefined }), true;
+      }
+      const m = /^\/autopilot\/approvals\/([0-9a-f-]{8,64})$/i.exec(path);
+      if (m) {
+        if (method !== "POST") return d.sendJson(res, 405, { error: "method not allowed" }), true;
+        const b = await d.readJson(req);
+        const decision = b.decision === "approve" ? "approved" : b.decision === "reject" ? "rejected" : undefined;
+        if (!decision) return d.sendJson(res, 400, { error: "decision must be approve or reject" }), true;
+        const call = mind(owner);
+        const j = await call("todos", { action: "get", todo_id: m[1] }) as Record<string, unknown>;
+        const item = toBoardItem((j && typeof j === "object" && (j as any).todo) || j);
+        if (!item || !isApproval(item)) return d.sendJson(res, 404, { error: "not an autopilot approval" }), true;
+        // The decision is recorded as the OWNER's (this request is the signed-in owner). The next cycle hands an approved step back to its bot.
+        await call("todos", { action: "update", todo_id: item.id, spec: { ...item.spec, autopilot: { ...item.auto, decided: decision } } });
+        const note = typeof b.note === "string" ? b.note.slice(0, 1000) : "";
+        await call("todos", { action: "comment", todo_id: item.id, body: `${decision === "approved" ? "Approved" : "Rejected"} by the owner.${note ? ` ${note}` : ""}` }).catch(() => undefined);
+        return d.sendJson(res, 200, { ok: true, todoId: item.id, decision }), true;
+      }
+      return d.sendJson(res, 404, { error: "not found" }), true;
+    } catch (e) {
+      if (e instanceof RoutineError) return d.sendJson(res, e.status, { error: "autopilot", message: e.message }), true;
+      return d.sendJson(res, 502, { error: "autopilot", message: String((e as Error)?.message ?? e).slice(0, 300) }), true;
+    }
+  }
+
+  return { run, api, enable, storeOf, pendingApprovals };
+}
