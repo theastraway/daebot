@@ -443,9 +443,9 @@ export interface Runtime {
   decisionDoc?(id: string): Promise<{ title: string; content: string } | undefined>;
   /** Task board rows of ONE bot's own threads (the Heartbeat's cheap check reads these). */
   botBoardRows?(botId: string): import("./board/board.ts").BoardRow[];
-  /** Daebot Studio: the user's bots as workers on the floor (studio/index.ts), from this owner's bots, sessions, board rows and pending permission cards. */
   /** One REST call on the user's own MIND (/developer/v1) with THIS runtime's key: the Studio Projects board (gateway/work.ts). */
   mindRest?: NonNullable<MindClient["rest"]>;
+  /** Daebot Studio: the user's bots as workers on the floor (studio/index.ts), from this owner's bots, sessions, board rows and pending permission cards. */
   studio?(extra: { exchanges: readonly import("./studio/index.ts").StudioExchangeIn[] }): Promise<import("./studio/index.ts").StudioView & { live?: ReturnType<import("./agents/hub.ts").HelperHub["list"]> }>;
   /** Daebot Studio's Live room: this owner's helpers and loops right now (agents/hub.ts). Cheap: polled every few seconds while something runs. */
   studioLive?(): ReturnType<import("./agents/hub.ts").HelperHub["list"]>;
