@@ -62,6 +62,7 @@ import { handleAdmin, isAdminPath } from "./admin.ts";
 import { AdminLedger } from "./mistakes.ts";
 import { AngerLedger } from "./anger.ts";
 import { MindFeed } from "./mind-feed.ts";
+import { createWorkApi } from "./work.ts";
 import { fetchUsage, setAdditional, UsageError } from "./usage.ts";
 import { loadSkills } from "../skills/index.ts";
 import { fetchSpendCaps, putSpendCaps, SpendCapsError, toMindBody, validBotId } from "./spendcaps.ts";
@@ -2056,7 +2057,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     // ---- API surface: everything below needs the token (except opted-out webhooks)
-    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/envs/rename";
+    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/envs/rename" || path.startsWith("/work/");
     if (isApi) {
       if (!openHook && !authorized(req, query, false)) {
         res.setHeader("www-authenticate", "Bearer");
@@ -2957,6 +2958,18 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       try { await Promise.race([rt.boardSync?.(), new Promise((r) => setTimeout(r, 4000))]); } catch { /* the floor shows what it has */ }
       const exchanges = botsOn() && exchangeHub ? exchangeHub.list(me.id).map((x) => ({ id: x.id, a: x.a, b: x.b, updatedAt: x.updatedAt, count: x.count, ...(x.last ? { last: { from: x.last.from, text: x.last.text, at: x.last.at, kind: x.last.kind } } : {}) })) : [];
       return sendJson(res, 200, await rt.studio({ exchanges }));
+    }
+    if (path.startsWith("/work/")) {
+      // The Studio Projects board: Workspace > Project > To-do on this user's own MIND (gateway/work.ts), the rows the Astra AI portal shows.
+      const rt = manager.runtimeOf(me.id);
+      if (!rt.mindRest) return sendJson(res, 404, { error: "MIND is not connected on this deployment" });
+      const work = createWorkApi({
+        rest: rt.mindRest, readJson: (r) => readJson(r), sendJson,
+        bots: botsOn() && rt.bots ? () => rt.bots!.snapshot().map((b) => ({ id: b.id, slug: b.slug, name: b.name, color: b.color })) : undefined,
+        runBotTurn: botsOn() && routines ? (a) => routines.runTurn({ owner: me.id, botId: a.botId, thread: a.thread, text: a.text, signal: a.signal }) : undefined,
+      });
+      if (await work.handle(req, res, path, _query, method)) return;
+      return sendJson(res, 404, { error: "not found" });
     }
     if (path === "/board") {
       // Every task Daebot declared across THIS signed-in user's sessions. The runtime is the user's own, so another user's sessions can never appear.

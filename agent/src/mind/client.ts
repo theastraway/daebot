@@ -196,6 +196,9 @@ export function createMindClient(cfg: Config, fetchImpl?: typeof fetch, opts: Mi
       const id = data?.id ?? data?.entry_id ?? data?.document_id ?? data?.doc_id;
       return id ? `saved ${type} ${id}` : `saved ${type}: ${JSON.stringify(data).slice(0, 300)}`;
     },
+    async rest(r, signal) {
+      return parse(await request(`${r.method} ${r.path.split("?")[0]}`, { method: r.method, path: r.path, ...(r.query ? { query: r.query } : {}), ...(r.body !== undefined ? { body: r.body as Record<string, unknown> } : {}), ...(r.noRetry ? { noRetry: true } : {}), ...(r.timeoutMs ? { timeoutMs: r.timeoutMs } : {}) }, signal));
+    },
     async call(tool, args, signal) {
       const name = tool.replace(/^mind_/, "");
       if (name === "context") return client.context(args.sections as string[] | undefined, args.for_task as string | undefined, signal);

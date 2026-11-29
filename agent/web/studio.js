@@ -11,6 +11,7 @@
 import { faceSvg } from "./faces.js";
 import { proofChips } from "./board.js";
 import { markFor } from "./apps-icons.js";
+import { initProjects } from "./projects.js";
 
 const NS = "http://www.w3.org/2000/svg";
 export const REFRESH_MS = 10000;
@@ -18,12 +19,12 @@ export const VIEW_W = 1000, VIEW_H = 640;
 export const STATUS = { idle: "Idle", working: "Working", blocked: "Needs you" };
 export const FILTERS = [["all", "All"], ["waiting", "Waiting"], ["in_progress", "In progress"], ["not_started", "Backlog"], ["ready_to_test", "Done"]];
 export const LIGHT = { not_started: "red", in_progress: "yellow", ready_to_test: "green", stopped: "red", cancelled: "grey" };
-export const ROOMS = [["overview", "Overview"], ["live", "Live"], ["office", "Manager office"], ["meeting", "Meeting room"], ["lounge", "Lounge"], ["workspaces", "Workspaces"], ["team", "Token team"], ["pipelines", "Pipelines"]];
+export const ROOMS = [["overview", "Overview"], ["projects", "Projects"], ["live", "Live"], ["office", "Manager office"], ["meeting", "Meeting room"], ["lounge", "Lounge"], ["workspaces", "Workspaces"], ["team", "Token team"], ["pipelines", "Pipelines"]];
 /** Stage marks for an island: done ✓, running ◐, failed ✗, todo ○. */
 /** The Live room (helpers and loops, agents/hub.ts) refreshes this often while something runs or the room is open. */
 export const LIVE_MS = 2000;
 /** Rooms every office has, whatever its saved layout lists. */
-export const ALWAYS_ROOMS = ["overview", "live"];
+export const ALWAYS_ROOMS = ["overview", "projects", "live"];
 export const KIND_LABEL = { explore: "Explore", research: "Research", review: "Review", plan: "Plan", build: "Build", grade: "Grade", draft: "Draft" };
 export const PHASE_LABEL = { study: "Studying MIND", build: "Building", grade: "Grading", cleared: "Cleared", stopped: "Stopped", failed: "Failed" };
 /** Counts for the Live room's tiles and the top bar's live chip. */
@@ -370,6 +371,8 @@ export function initStudio({ json, h, ago, app, els }) {
   zoomBox.append(zIn, zOut, zReset);
   const roomBox = h("div", "oc-roombox");
   stage.append(floor, hud, zoomBox, roomBox);
+  // The Projects room: MIND workspaces, projects and to-dos (web/projects.js), the same rows as MIND and the Astra AI portal.
+  const projects = initProjects({ json, h, ago, app });
 
   // ---- the right column: a new task, the filters, the cards (or the agent communication log) ----
   const aside = h("aside", "oc-col"); aside.setAttribute("aria-label", "Task status and agent communication");
@@ -966,6 +969,15 @@ export function initStudio({ json, h, ago, app, els }) {
 
   function paintStage() {
     const v = st.view;
+    els.section.classList.toggle("pj-room", st.room === "projects");
+    if (projects) projects.show(st.room === "projects" && st.open);
+    if (st.room === "projects") {
+      // The Projects room keeps its own DOM and state between refreshes (typing and the open card must survive the floor's poll),
+      // and it does not need the floor's /studio read to work.
+      floor.hidden = true; hud.hidden = true; zoomBox.hidden = true; roomBox.hidden = false; stage.classList.add("room");
+      if (projects && (roomBox.childNodes.length !== 1 || roomBox.firstChild !== projects.el)) roomBox.replaceChildren(projects.el);
+      return;
+    }
     if (!v) return;
     const onFloor = st.room === "overview";
     floor.hidden = !onFloor; hud.hidden = !onFloor; zoomBox.hidden = !onFloor; roomBox.hidden = onFloor;
@@ -1239,6 +1251,7 @@ export function initStudio({ json, h, ago, app, els }) {
     els.section.hidden = !st.open;
     document.body.classList.toggle("studio-on", st.open);
     clearInterval(st.timer); st.timer = 0; clearInterval(st.clockTimer); st.clockTimer = 0; clearInterval(st.liveTimer); st.liveTimer = 0;
+    if (!st.open && projects) projects.show(false);
     if (st.open) { void load(); st.timer = setInterval(tick, REFRESH_MS); st.clockTimer = setInterval(tickClock, 1000); st.liveTimer = setInterval(liveTick, LIVE_MS); requestAnimationFrame(fit); }
   }
   document.addEventListener("visibilitychange", () => { if (st.open && document.visibilityState === "visible") void load(); });

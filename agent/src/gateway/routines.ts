@@ -410,5 +410,5 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
     }
   }
 
-  return { runner, hooks, webhook, github, api, deliverGithub, setupFor, autopilot };
+  return { runner, hooks, webhook, github, api, deliverGithub, setupFor, autopilot, runTurn };
 }

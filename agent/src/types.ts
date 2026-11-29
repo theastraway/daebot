@@ -250,6 +250,8 @@ export interface MindClient {
   query(query: string, opts?: { mode?: string; maxContextTokens?: number; signal?: AbortSignal }): Promise<string>;
   remember(a: { type?: "entry" | "document"; title: string; content: string; tags?: string[]; source?: string; supersedes?: string[]; origin?: MemoryOrigin }, signal?: AbortSignal): Promise<string>;
   call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<string>; // generic /developer/v1/<tool>; signal aborts the HTTP request
+  /** One REST call on /developer/v1 with this client's key, parsed JSON back (the Studio Projects board, gateway/work.ts). Absent on fakes. */
+  rest?(route: { method: "GET" | "POST" | "PATCH" | "DELETE"; path: string; query?: Record<string, string>; body?: unknown; noRetry?: boolean; timeoutMs?: number }, signal?: AbortSignal): Promise<unknown>;
 }
 
 export interface SessionSync {
@@ -442,6 +444,8 @@ export interface Runtime {
   /** Task board rows of ONE bot's own threads (the Heartbeat's cheap check reads these). */
   botBoardRows?(botId: string): import("./board/board.ts").BoardRow[];
   /** Daebot Studio: the user's bots as workers on the floor (studio/index.ts), from this owner's bots, sessions, board rows and pending permission cards. */
+  /** One REST call on the user's own MIND (/developer/v1) with THIS runtime's key: the Studio Projects board (gateway/work.ts). */
+  mindRest?: NonNullable<MindClient["rest"]>;
   studio?(extra: { exchanges: readonly import("./studio/index.ts").StudioExchangeIn[] }): Promise<import("./studio/index.ts").StudioView & { live?: ReturnType<import("./agents/hub.ts").HelperHub["list"]> }>;
   /** Daebot Studio's Live room: this owner's helpers and loops right now (agents/hub.ts). Cheap: polled every few seconds while something runs. */
   studioLive?(): ReturnType<import("./agents/hub.ts").HelperHub["list"]>;
