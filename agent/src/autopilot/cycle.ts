@@ -13,7 +13,7 @@
 // Report mode writes the end-of-day report instead of steps 4-7.
 import {
   APPROVAL_PREFIX, AUTO_TAG, GOALS_TITLE, MIN_OPEN, PROJECT_TITLE,
-  approvalDecision, approvalKey, cycleKey, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
+  FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
   isApproval, isOpenWork, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
 } from "./core.ts";
 import type { AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
@@ -58,6 +58,8 @@ export class Cycle {
   private report: CycleReport;
   private company: PromptCompany = { name: "", goals: "", goalsProposed: false };
   private projectId = "";
+  /** Lowercased titles on the board (dedupes the fact-check items this cycle adds). */
+  private titles = new Set<string>();
 
   constructor(d: CycleDeps, mode: "cycle" | "report") {
     this.d = d;
@@ -94,6 +96,7 @@ export class Cycle {
       }
       const k = Math.max(1, Math.min(6, this.d.perCycle ?? this.d.store.data.perCycle ?? 3));
       const pick = (i: BoardItem) => pickBot(i.auto.role ?? "", `${i.title} ${i.description ?? ""}`, bots);
+      this.titles = new Set(board.map((i) => i.title.trim().toLowerCase()));
       const chosen = selectNext(board, k, (i) => pick(i)?.id);
       const results = await Promise.allSettled(chosen.map((i) => this.work(i, pick(i)!, signal)));
       results.forEach((x, n) => { if (x.status === "rejected") r.items.push({ todoId: chosen[n].id, title: chosen[n].title, bot: pick(chosen[n])?.slug ?? "?", status: "error", summary: String((x.reason as Error)?.message ?? x.reason).slice(0, 200), approvals: 0 }); });
@@ -258,9 +261,20 @@ export class Cycle {
     const out = await this.timedTurn(bot.id, threadFor(i.title), text, signal);
     const res: WorkResult = out.ok ? parseResult(out.finalText) : { status: "blocked", summary: `the turn failed: ${(out.error ?? "no reply").slice(0, 200)}`, body: "", approvals: [], kernelStopped: false };
     const row: CycleItemReport = { todoId: i.id, title: i.title, bot: bot.slug, status: res.status, summary: res.summary, approvals: 0 };
+    // Deliverable review, fact-check: figures with legal or tax meaning need a primary source beside them. A yellow flag, never a block.
+    const flags = res.status !== "blocked" ? factCheckFlags(res.body) : [];
+    if (flags.length) row.factCheck = flags.length;
+    const flagNote = flags.length ? `> FACT-CHECK FLAG: ${flags.length} figure${flags.length === 1 ? "" : "s"} with legal or tax meaning ${flags.length === 1 ? "has" : "have"} no primary source next to ${flags.length === 1 ? "it" : "them"}. Do not rely on ${flags.length === 1 ? "it" : "them"} until the fact-check item on the board is done:\n${flags.map((f) => `> - ${f}`).join("\n")}\n\n` : "";
     // The deliverable goes into the company MIND (the bot's own writes land in its bot MIND; the company needs it in main).
     if (res.status !== "blocked" && res.body.length >= 300) {
-      row.docId = await this.saveDoc(cleanTitle(i.title), `# ${cleanTitle(i.title)}\n\n${this.d.company} - produced by ${bot.name} for the company autopilot, cycle ${r.key}. Board to-do ${i.id}.\n\n${res.body}`, ["autopilot", "deliverable", bot.slug], signal).catch(() => undefined);
+      row.docId = await this.saveDoc(cleanTitle(i.title), `# ${cleanTitle(i.title)}\n\n${this.d.company} - produced by ${bot.name} for the company autopilot, cycle ${r.key}. Board to-do ${i.id}.\n\n${flagNote}${res.body}`, ["autopilot", "deliverable", bot.slug, ...(flags.length ? ["fact-check-needed"] : [])], signal).catch(() => undefined);
+    }
+    if (flags.length && !i.title.startsWith(FACT_CHECK_PREFIX.trim())) {
+      const fc = factCheckItem(cleanTitle(i.title), row.docId, flags);
+      if (!this.titles.has(cleanTitle(fc.title).toLowerCase())) {
+        this.titles.add(cleanTitle(fc.title).toLowerCase());
+        await this.createItem({ title: fc.title, description: fc.description, done: fc.done, role: bot.slug, value: 4, effort: 1, priority: "high", outward: false }, signal).catch(() => undefined);
+      }
     }
     for (const a of res.approvals) if (await this.queueApproval(i, bot, a, signal).catch(() => false)) row.approvals++;
     if (res.kernelStopped && !res.approvals.length) {
@@ -269,7 +283,7 @@ export class Cycle {
     const attempts = (i.auto.attempts ?? 0) + 1;
     const spec: AutoSpec = { ...i.auto, kind: "work", attempts, bot: bot.slug, last: `${res.status}: ${res.summary}`.slice(0, 300) };
     await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: spec } }, signal).catch(() => undefined);
-    const note = `${AUTO_TAG} ${bot.name}: ${res.status.toUpperCase()}. ${res.summary}${row.docId ? ` Deliverable: MIND document ${row.docId}.` : ""}${row.approvals ? ` ${row.approvals} step${row.approvals === 1 ? "" : "s"} queued for the owner's approval.` : ""}`;
+    const note = `${AUTO_TAG} ${bot.name}: ${res.status.toUpperCase()}. ${res.summary}${row.docId ? ` Deliverable: MIND document ${row.docId}.` : ""}${row.approvals ? ` ${row.approvals} step${row.approvals === 1 ? "" : "s"} queued for the owner's approval.` : ""}${flags.length ? ` Fact-check flag: ${flags.length} legal or tax figure${flags.length === 1 ? "" : "s"} without a primary source; a fact-check item is on the board.` : ""}`;
     await this.d.mind("todos", { action: "comment", todo_id: i.id, body: note.slice(0, 4000) }, signal).catch(() => undefined);
     if (res.status === "done" && !(i.auto.outward && !row.approvals)) {
       if (i.auto.outward) await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: "Prepared; waiting on the owner's approval (see the Approval needed to-do)." }, signal).catch(() => undefined);

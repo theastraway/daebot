@@ -16,18 +16,18 @@ import { FakeProvider, baseCfg, call, collect } from "./helpers.ts";
 
 const rnd = () => randomBytes(18).toString("hex");
 
-async function world(o: { userCap?: string; globalCap?: number; rounds?: ConstructorParameters<typeof FakeProvider>[0] } = {}) {
-  const keys = { alice: "mind_" + rnd(), boss: "mind_" + rnd() };
-  const fake = await startFakeMind({ [keys.alice]: "alice", [keys.boss]: "boss" });
+async function world(o: { userCap?: string; globalCap?: number; uncapped?: string; rounds?: ConstructorParameters<typeof FakeProvider>[0] } = {}) {
+  const keys = { alice: "mind_" + rnd(), boss: "mind_" + rnd(), acsquared: "mind_" + rnd() };
+  const fake = await startFakeMind({ [keys.alice]: "alice", [keys.boss]: "boss", [keys.acsquared]: "ACsquared" });
   const provider = new FakeProvider(o.rounds ?? [{ text: "ok" }]);
   const cfg = baseCfg({ mindBaseUrl: fake.base, mindApiKey: "server-owner-key-" + rnd() });
   const globalCap = new DailyCostCap(o.globalCap ?? 50);
   const ownerRuntime = createRuntime(cfg, { provider, hosted: { dailyUsdCap: 50, sharedCap: globalCap } });
   const hosted = { token: rnd(), allowedHosts: ["daebot.live"] };
-  const env = { DATA_DIR: mkdtempSync(join(tmpdir(), "daebot-rt-")), DAEBOT_SECRET_KEY: rnd() + rnd(), DAEBOT_ADMINS: "boss", MIND_OAUTH_BASE_URL: fake.url, ...(o.userCap ? { MINDCLAW_USER_DAILY_USD_CAP: o.userCap } : {}) };
+  const env = { DATA_DIR: mkdtempSync(join(tmpdir(), "daebot-rt-")), DAEBOT_SECRET_KEY: rnd() + rnd(), DAEBOT_ADMINS: "boss", MIND_OAUTH_BASE_URL: fake.url, ...(o.userCap ? { MINDCLAW_USER_DAILY_USD_CAP: o.userCap } : {}), ...(o.uncapped ? { DAEBOT_UNCAPPED_USERS: o.uncapped } : {}) };
   const auth = createAuthContext({ env, cfg, hosted, ownerRuntime, globalCap, provider });
   const principal = (name: string) => {
-    auth.store.upsert(name, { kind: "key", mindKey: keys[name as "alice" | "boss"] });
+    auth.store.upsert(name, { kind: "key", mindKey: keys[name as keyof typeof keys] });
     return auth.store.principal(userIdFor(name))!;
   };
   return { fake, provider, auth, keys, principal, globalCap, close: () => fake.close() };
@@ -92,6 +92,25 @@ test("per-user daily cost cap: stops that user only; admins exempt from both cap
     const s2 = await w.auth.runtimeFor(w.principal("alice")).openSession({ surface: "web" });
     assert.ok((await collect(s2.send("d"))).some((e) => e.type === "notice"), "non-admin blocked by the global cap");
     assert.ok((await collect(sb.send("c"))).some((e) => e.type === "text"), "admin is exempt from the global cap");
+  } finally { await w.close(); }
+});
+
+test("DAEBOT_UNCAPPED_USERS: the named accounts (the owner's own companies) skip both caps but stay staff; everyone else stays capped", async () => {
+  const w = await world({ userCap: "0.001", uncapped: " acsquared , hookandhalf" });
+  try {
+    const co = w.principal("acsquared");
+    assert.equal(co.tier, "staff", "uncapped is not admin");
+    const s = await w.auth.runtimeFor(co).openSession({ surface: "web" });
+    for (const m of ["one", "two", "three"]) assert.ok((await collect(s.send(m))).some((e) => e.type === "text"), `uncapped turn "${m}" runs past the per-user cap`);
+    // its spend does not count toward the shared cap, and the shared cap does not stop it
+    assert.equal(w.globalCap.total(), 0);
+    w.globalCap.add(1000);
+    assert.ok((await collect(s.send("four"))).some((e) => e.type === "text"), "uncapped account keeps working past the shared cap");
+    await collect(s.send("please post this to the feed"));
+    assert.ok(!w.provider.requests.at(-1)!.tools.map((t) => t.name).includes("mind_feed_post"), "still no public/outward tools");
+    // a stranger is still capped
+    const a = await w.auth.runtimeFor(w.principal("alice")).openSession({ surface: "web" });
+    assert.ok((await collect(a.send("x"))).some((e) => e.type === "notice"), "non-listed staff stay capped");
   } finally { await w.close(); }
 });
 

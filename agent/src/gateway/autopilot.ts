@@ -175,5 +175,44 @@ export function createAutopilot(d: AutopilotDeps) {
     }
   }
 
-  return { run, api, enable, storeOf, pendingApprovals };
+  /**
+   * Resumes every autopilot cycle (or report) a restart cut off: a deploy or crash kills in-flight cycles, and the routine timer only fires
+   * at the next scheduled hour. Walks the loaded routine books (the runner scans them on its first tick), and for each owner with an
+   * autopilot routine starts the interrupted mode again through the runner, like Run now. Idempotent: a record resumes once (it is
+   * closed before the run starts), a mode already running is left for the next pass, and a turned-off autopilot is not restarted.
+   */
+  function resumeInterrupted(): { owner: string; mode: "cycle" | "report"; key: string; started: boolean; why?: string }[] {
+    const out: { owner: string; mode: "cycle" | "report"; key: string; started: boolean; why?: string }[] = [];
+    const t = now();
+    const seen = new Set<string>();
+    for (const book of d.hub.all()) {
+      const owner = book.owner;
+      const routines = book.list().filter((r) => r.autopilot === "cycle" || r.autopilot === "report");
+      if (!routines.length || seen.has(owner)) continue;
+      seen.add(owner);
+      const st = storeOf(owner);
+      const done = new Set<string>();
+      for (const rec of st.interrupted(t)) {
+        const mode: "cycle" | "report" = rec.key.startsWith("report:") ? "report" : "cycle";
+        if (done.has(mode)) { st.markResumed(rec.key, t, "interrupted by a restart; a newer run of the same mode resumed instead"); continue; }
+        const r = routines.find((x) => x.autopilot === mode);
+        if (!r || !r.enabled) { st.markResumed(rec.key, t, "interrupted by a restart; not resumed (the autopilot is turned off)"); out.push({ owner, mode, key: rec.key, started: false, why: "turned off" }); continue; }
+        if (d.runner().isRunning(r.id)) { out.push({ owner, mode, key: rec.key, started: false, why: "already running" }); continue; }
+        st.markResumed(rec.key, t);
+        const f = d.runner().runNow(owner, book.botId, r.id);
+        if (!f.ok) {
+          // Put it back: the next pass tries again.
+          const c = st.data.cycles.find((x) => x.key === rec.key);
+          if (c) { c.status = "running"; delete c.finishedAt; delete c.summary; st.save(); }
+          out.push({ owner, mode, key: rec.key, started: false, why: f.error });
+          continue;
+        }
+        done.add(mode);
+        out.push({ owner, mode, key: rec.key, started: true });
+      }
+    }
+    return out;
+  }
+
+  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted };
 }
