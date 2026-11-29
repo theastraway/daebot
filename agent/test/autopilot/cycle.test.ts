@@ -173,12 +173,14 @@ test("idempotency: the same hour never runs twice, a restart mid-cycle does not 
   assert.equal(r.turns.length, n);
   assert.equal(r.m.todos.size, todos);
   // a new process (fresh store object on the same dir) sees the same ledger
-  const fresh = new AutopilotStore(r.dir, "u_co");
+  const fresh = new AutopilotStore(r.dir, "u_co", "boot-2");
   const rep = await runCycle({ ...r.deps, store: fresh }, "cycle", new AbortController().signal);
   assert.match(rep.skipped ?? "", /already ran/);
   // a running mark blocks a second start
   assert.equal(fresh.begin("cycle:2026-11-29T09", T0).ok, true);
   assert.equal(fresh.begin("cycle:2026-11-29T09", T0 + 60_000).ok, false);
+  // a cycle left "running" by a process that died (deploy, restart) may run again at once in the next process
+  assert.equal(new AutopilotStore(r.dir, "u_co", "another-boot").begin("cycle:2026-11-29T09", T0 + 120_000).ok, true);
   // force runs a finished key again, and the board is not duplicated (titles are deduped)
   const forced = await runCycle({ ...r.deps, store: fresh }, "cycle", new AbortController().signal, true);
   assert.equal(forced.skipped, undefined);
