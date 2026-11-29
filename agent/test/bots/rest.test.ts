@@ -58,7 +58,7 @@ async function rig() {
     const r = await http(gw.url, method, path, { headers: who, body });
     return { status: r.status, json: r.body && r.headers["content-type"]?.toString().includes("json") ? JSON.parse(r.body) : r.body, raw: r.body };
   };
-  return { gw, fake, keys, provider, credits, cfg, dir, login, call, close: async () => { await gw.close(); await fake.close(); } };
+  return { gw, fake, keys, provider, credits, cfg, dir, login, call, authCtx, close: async () => { await gw.close(); await fake.close(); } };
 }
 
 test("bots REST happy path: create, list, patch, instructions, sessions by bot, delete; keys never appear", async () => {
@@ -481,5 +481,30 @@ test("bot model override over REST: validated against the model list, pinned to 
     assert.equal(await turn(botThread, "e"), "m/default");
     assert.equal((await r.call(alice, "PATCH", `/sessions/${botThread}`, { model: "vendor/small" })).status, 200, "unpinned again");
     assert.equal(await turn(botThread, "f"), "vendor/small");
+  } finally { await r.close(); }
+});
+
+test("signing in again with a key keeps the live runtime (a second sign-in never kills in-flight turns or routine runs)", async () => {
+  const r = await rig();
+  try {
+    const evicted: string[] = [];
+    const real = r.authCtx.evict.bind(r.authCtx);
+    r.authCtx.evict = (uid: string) => { evicted.push(uid); real(uid); };
+    const realRekey = r.authCtx.rekey?.bind(r.authCtx);
+    const alice = await r.login(r.keys.alice);
+    assert.equal(evicted.length, 1, "first sign-in builds fresh");
+    assert.equal((await r.call(alice, "POST", "/bots", { slug: "ops", name: "Ops", purpose: "p" })).status, 201); // the runtime is live now
+    await r.login(r.keys.alice);
+    await r.login(r.keys.alice);
+    assert.equal(evicted.length, 1, "the same key again does not evict");
+    // another key of the same user is swapped in place while the runtime is live
+    const second = "mind_" + rnd();
+    r.fake.keys.set(second, "alice");
+    let swapped = 0;
+    r.authCtx.rekey = (uid: string, key: string) => { swapped++; return realRekey ? realRekey(uid, key) : false; };
+    const res = await http(r.gw.url, "POST", "/auth/key", { headers: H, body: { key: second } });
+    assert.equal(res.status, 200, res.body);
+    assert.equal(swapped, 1);
+    assert.equal(evicted.length, 1, "another key of the same user is swapped in, not rebuilt");
   } finally { await r.close(); }
 });
