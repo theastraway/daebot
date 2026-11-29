@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
-  approvalDecision, approvalKey, canonRole, cycleKey, dedupePlan, eodReport, findCeo, parseApprovals, parsePlan, parseResult,
+  approvalDecision, approvalKey, canonRole, documentFrom, cycleKey, dedupePlan, eodReport, findCeo, parseApprovals, parsePlan, parseResult,
   pickBot, sameWork, scoreItem, selectNext, toBoardItem, workPrompt,
 } from "../../src/autopilot/core.ts";
 import type { BoardItem, BotLite } from "../../src/autopilot/core.ts";
@@ -99,6 +99,10 @@ test("results: RESULT/SUMMARY lines, approval blocks with multi-line drafts, ker
   assert.equal(fenced.approvals.length, 1);
   assert.equal(fenced.approvals[0].draft, "We are live. $0 to join.");
   assert.ok(!fenced.body.includes("autopilot") && !fenced.body.includes("APPROVAL") && fenced.body.startsWith("# Plan"));
+  const md = parseResult("Draft below.\n```markdown\n# Pricing brief\nThe plan is done when Andrew picks one.\n```\n```autopilot\nRESULT: done\nSUMMARY: Brief drafted\n```");
+  assert.equal(md.body, "# Pricing brief\nThe plan is done when Andrew picks one.");
+  assert.equal(md.status, "done");
+  assert.equal(documentFrom("MIND✓ #c1 x\n```markdown\n# Company goals\nStatus: PROPOSED\n```"), "# Company goals\nStatus: PROPOSED");
   assert.equal(parsePlan('```json\n[{"title":"Draft the pricing page copy","deliverable":"A page draft","role":"cmo"}]\n```')[0].done, "A page draft");
 });
 

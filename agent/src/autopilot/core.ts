@@ -291,7 +291,7 @@ export function parseResult(text: string): WorkResult {
   const status: WorkResult["status"] = m ? (m[1].toLowerCase() as WorkResult["status"]) : rest.trim().length > 200 ? "partial" : "blocked";
   const s = /^\s*\**SUMMARY\**\s*:\s*(.+)$/im.exec(t);
   const cut = rest.search(/^\s*#*\s*\**APPROVAL NEEDED\**:?\s*$/im);
-  const body = (cut >= 0 ? rest.slice(0, cut) : rest).replace(/^\s*\**(RESULT|SUMMARY)\**\s*:.*$/gim, "").trim();
+  const body = fencedDraft(rest) ?? (cut >= 0 ? rest.slice(0, cut) : rest).replace(/^\s*\**(RESULT|SUMMARY)\**\s*:.*$/gim, "").trim();
   const summary = line(s ? s[1] : body.split("\n").find((x) => x.trim()) ?? "", 300) || (status === "blocked" ? "no result" : "");
   return { status, summary, body, approvals: parseApprovals(full), kernelStopped: KERNEL_STOP.test(full) };
 }
@@ -366,7 +366,7 @@ export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; p
     goals,
     "",
     RULES,
-    "- Your final reply IS the deliverable: write it in full (the document, the plan, the draft), not a description of it. The autopilot files it in the company MIND and on the board.",
+    "- Your reply carries the deliverable in full (the document, the plan, the draft), not a description of it, inside ONE ```markdown fenced block: it is a draft for the owner's review, and the autopilot files it in the company MIND and on the board. Do not save it yourself (no mind_remember). Outside the fences write at most two plain sentences.",
     "",
     REPLY_FORMAT,
   ].filter((x) => x !== "").join("\n");
@@ -406,7 +406,7 @@ export function goalsPrompt(name: string): string {
     "## Weekly KPIs (a table: KPI, current value or UNKNOWN, target)",
     "## Constraints (budget, approvals, what must never happen)",
     "## Open questions for the owner",
-    "Mark anything you could not verify as UNKNOWN. Reply with the document only.",
+    "Mark anything you could not verify as UNKNOWN. Reply with the document inside ONE ```markdown fenced block (it is a draft for the owner to confirm), nothing else. Do not save it yourself.",
   ].join("\n");
 }
 
@@ -416,7 +416,16 @@ export function goalsProposed(text: string): boolean {
 }
 
 /** The document text a model reply contains: from the first "# " heading on (anything before it is chatter). */
+/** The draft inside the longest ```markdown (or ```md) fence of a reply, if there is one. */
+export function fencedDraft(reply: string): string | undefined {
+  let best: string | undefined;
+  for (const m of reply.matchAll(/```(?:markdown|md)[^\n]*\n([\s\S]*?)(?:\n```|$)/gi)) if (!best || m[1].length > best.length) best = m[1];
+  return best?.trim() || undefined;
+}
+
 export function documentFrom(reply: string): string {
+  const fenced = fencedDraft(reply);
+  if (fenced) return fenced;
   const i = reply.search(/^#\s/m);
   return (i >= 0 ? reply.slice(i) : reply).trim();
 }
