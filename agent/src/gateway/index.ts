@@ -1250,8 +1250,12 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       return sendJson(res, 403, { error: "That MIND account is not enabled for Daebot." });
     }
     limiter.success(ip);
+    const had = auth.store.creds(userIdFor(name));
     const user = auth.store.upsert(name, { kind: "key", mindKey: key });
-    auth.evict(user.id);
+    // Signing in again (another browser, a script, a second device) must not throw away the live runtime: that killed in-flight
+    // turns, routine runs included. Same key: nothing to do. Another key of the same user: swap it in place. Only a user with no live
+    // runtime (or a stored OAuth login being replaced) is rebuilt.
+    if (!(had?.kind === "key" && (had.mindKey === key || auth.rekey?.(user.id, key)))) auth.evict(user.id);
     res.setHeader("set-cookie", userCookie(req, user.id));
     return sendJson(res, 200, { ok: true, username: user.username });
   }
