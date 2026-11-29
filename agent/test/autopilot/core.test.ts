@@ -92,6 +92,14 @@ test("results: RESULT/SUMMARY lines, approval blocks with multi-line drafts, ker
   assert.equal(parseResult("").status, "blocked");
   assert.equal(parseResult("**RESULT:** partial\nSUMMARY: half").status, "partial");
   assert.equal(parseApprovals("nothing here").length, 0);
+  // the fenced trailer (what the prompt asks for): read from the fence, left out of the deliverable body
+  const fenced = parseResult("# Plan\n" + "line of work. ".repeat(30) + "\n```autopilot\nRESULT: done\nSUMMARY: Plan written\nAPPROVAL NEEDED\naction: Post the launch thread on X\nto: @hookandhalf\nwhy: launch\ndraft: We are live. $0 to join.\n```\n");
+  assert.equal(fenced.status, "done");
+  assert.equal(fenced.summary, "Plan written");
+  assert.equal(fenced.approvals.length, 1);
+  assert.equal(fenced.approvals[0].draft, "We are live. $0 to join.");
+  assert.ok(!fenced.body.includes("autopilot") && !fenced.body.includes("APPROVAL") && fenced.body.startsWith("# Plan"));
+  assert.equal(parsePlan('```json\n[{"title":"Draft the pricing page copy","deliverable":"A page draft","role":"cmo"}]\n```')[0].done, "A page draft");
 });
 
 test("approval queue: keys are stable per source and action; decisions read from status and owner comments only", () => {
@@ -121,7 +129,7 @@ test("the work prompt forbids outward acts and asks for the machine-readable end
   assert.match(p, /APPROVAL NEEDED/);
   assert.match(p, /RESULT: done \| partial \| blocked/);
   assert.match(p, /PROPOSED/);
-  assert.ok(!p.includes("```"));            // data cannot close a fence
+  assert.ok(!p.includes("500 members ```")); // data cannot close a fence
   assert.ok(!p.includes("[kernel"));        // nor pose as a kernel notice
 });
 
