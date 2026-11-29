@@ -329,7 +329,7 @@ export function createLoopTool(o: LoopOptions): Tool {
           "Cycles:", ...(table.length ? table : ["- (none graded)"]),
           ...(stopReason ? [`Stopped: ${stopReason}`] : []),
           ...(best ? ["", `Grader's last notes: ${clip(best.grade.notes, 1500)}`, ...(best.grade.checks ? [`Checks the grader ran: ${best.grade.checks}`] : [])] : []),
-          ...(mode === "build" ? ["", branch ? `Branch with the work: ${branch} (${files.length} file(s): ${files.slice(0, 15).join(", ")}). Review it (git diff HEAD...${branch}), run the checks yourself, and merge only with the user's go if the branch is shared.` : "No file changed."] : ["", "Artifact:", clip(redactSecrets(artifact), 12_000)]),
+          ...(mode === "build" ? ["", branch ? `Branch with the work: ${branch} (${files.length} file(s): ${files.slice(0, 15).join(", ")}). Review it (git diff HEAD...${branch}), run the checks yourself, and merge only with the user's go if the branch is shared.` : "No file changed."] : ["", "Artifact (text only: the loop wrote no file. If the user wants a file, save this once with write_file; never search the disk for one):", clip(redactSecrets(artifact), 12_000)]),
           ...(remembered ? ["", remembered] : []),
           "", "Scores are the grader's reading, not your receipts: confirm the checks yourself before you say it works.",
         ].join("\n");

@@ -202,7 +202,7 @@ test("a round that scores lower never replaces the best draft: the next round im
   const r = await createLoopTool({ spawn }).run({ goal: "write a launch plan doc for the team" }, { cwd: "/r", sessionId: "best1", capabilities: ["craft"], progress: (e) => evs.push(e.loop) });
   assert.equal(r.ok, true);
   assert.match(r.output, /the result is the best draft, 8.1\/10 from cycle 1/);
-  assert.match(r.output, /Artifact:\nDRAFT 1/, "the best draft is handed back, not the last");
+  assert.match(r.output, /Artifact \(text only: the loop wrote no file[^\n]*\nDRAFT 1/, "the best draft is handed back, not the last, and it says no file was written");
   const drafts = seen.filter((t) => t.kind === "draft");
   assert.match(drafts[2].prompt, /Last cycle scored 8.1\/10[\s\S]*DRAFT 1/, "round 3 improves the best draft, not the regressed one");
   const last = evs.at(-1)!;
