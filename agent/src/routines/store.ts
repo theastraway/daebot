@@ -49,6 +49,8 @@ export interface Routine {
   /** Title of the bot thread each run lands in. Default "Routine: <name>". */
   thread?: string;
   builtin?: "heartbeat";
+  /** Company autopilot (src/autopilot): this routine runs the CEO operating loop ("cycle") or the end-of-day report ("report") instead of one model turn. */
+  autopilot?: "cycle" | "report";
   /** Device sync: this routine was made on another device of the same user and arrived by sync. That device runs it; here it is only shown (definition, status, runs) and can be edited or deleted, which travels back. */
   foreign?: boolean;
   createdAt: number;
@@ -99,6 +101,7 @@ export interface RoutineInput {
   name?: unknown; prompt?: unknown; enabled?: unknown; kind?: unknown;
   timing?: unknown; expression?: unknown; tz?: unknown;
   trigger?: unknown; thread?: unknown; filter?: unknown;
+  autopilot?: unknown;
 }
 
 function newId(taken: Set<string>): string {
@@ -261,6 +264,11 @@ export class RoutineBook {
     const t = this.now();
     const r: Routine = { id: newId(new Set(this.routines.map((x) => x.id))), name, prompt, enabled: input.enabled !== false, kind, createdAt: t, updatedAt: t };
     if (typeof input.thread === "string" && input.thread.trim()) r.thread = oneLine(input.thread, 60);
+    if (input.autopilot !== undefined && input.autopilot !== null) {
+      if (input.autopilot !== "cycle" && input.autopilot !== "report") throw new RoutineError(400, 'autopilot must be "cycle" or "report"');
+      if (kind !== "timed") throw new RoutineError(400, "an autopilot routine is timed");
+      r.autopilot = input.autopilot;
+    }
     if (kind === "timed") {
       const tm = this.timingOf(input);
       r.timing = this.checkTiming(tm.expression, tm.tz, tzDefault, tm.filter);
@@ -293,6 +301,7 @@ export class RoutineBook {
     if (patch.kind !== undefined && patch.kind !== r.kind) {
       if (patch.kind !== "timed" && patch.kind !== "trigger") throw new RoutineError(400, 'kind must be "timed" or "trigger"');
       r.kind = patch.kind;
+      if (r.kind === "trigger") delete r.autopilot; // the autopilot is timed only
       if (r.kind === "timed") { delete r.trigger; delete r.secret; delete r.tstate; delete r.health; delete r.push; } else { delete r.timing; delete r.nextDueAt; }
     }
     if (r.kind === "timed") {
