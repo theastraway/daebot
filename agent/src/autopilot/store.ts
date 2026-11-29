@@ -1,10 +1,11 @@
 // Autopilot state of one owner: DATA_DIR/autopilot/<owner>.json (0600, atomic rename). What it holds is only what makes a cycle
 // idempotent and cheap: the board project id, the goals document id, the cycle ledger and the approval keys already queued.
 // The work itself (board, deliverables, logs) lives in the company MIND.
+import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
-export interface CycleRecord { key: string; status: "running" | "done" | "error"; startedAt: number; finishedAt?: number; summary?: string }
+export interface CycleRecord { key: string; status: "running" | "done" | "error"; startedAt: number; finishedAt?: number; summary?: string; /** which process ran it */ boot?: string }
 export interface AutopilotData {
   v: 1;
   projectId?: string;
@@ -17,6 +18,8 @@ export interface AutopilotData {
 /** A cycle that has been "running" longer than this died with its process; the same key may run again. */
 export const STALE_CYCLE_MS = 50 * 60_000;
 const KEEP = 60;
+/** This process. A "running" cycle stamped by another process died with it (a deploy or restart): its key may run again at once. */
+export const BOOT = randomUUID();
 
 const safe = (s: string): string => { const v = s.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80); return v === "" || v === "." || v === ".." ? "_" : v; };
 
@@ -25,7 +28,10 @@ export class AutopilotStore {
   private dir: string;
   data: AutopilotData;
 
-  constructor(root: string, owner: string) {
+  private boot: string;
+
+  constructor(root: string, owner: string, boot: string = BOOT) {
+    this.boot = boot;
     this.dir = join(root, "autopilot");
     this.file = join(this.dir, `${safe(owner)}.json`);
     this.data = { v: 1, cycles: [], approvals: {} };
@@ -50,11 +56,11 @@ export class AutopilotStore {
   begin(key: string, now: number, force = false): { ok: true } | { ok: false; why: string } {
     const have = this.data.cycles.find((c) => c.key === key);
     if (have) {
-      if (have.status === "running" && now - have.startedAt < STALE_CYCLE_MS) return { ok: false, why: `cycle ${key} is already running` };
+      if (have.status === "running" && have.boot === this.boot && now - have.startedAt < STALE_CYCLE_MS) return { ok: false, why: `cycle ${key} is already running` };
       if (have.status === "done" && !force) return { ok: false, why: `cycle ${key} already ran` };
-      have.status = "running"; have.startedAt = now; delete have.finishedAt; delete have.summary;
+      have.status = "running"; have.startedAt = now; have.boot = this.boot; delete have.finishedAt; delete have.summary;
     } else {
-      this.data.cycles.push({ key, status: "running", startedAt: now });
+      this.data.cycles.push({ key, status: "running", startedAt: now, boot: this.boot });
       this.data.cycles = this.data.cycles.slice(-KEEP);
     }
     this.save();
