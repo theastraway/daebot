@@ -117,7 +117,13 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
     desktop: d.desktop === true,
     local,
     poll: d.mindCall ? (owner, _botId, trigger, now, signal) => pollSource(d.mindCall!, owner, trigger, now, signal) : undefined,
-    runTurn,
+    // A bot routine's reply may ask for an outward step (APPROVAL NEEDED block): it goes to the company's approval queue on the
+    // Company Autopilot board. The autopilot's own cycles call runTurn directly and queue their approvals themselves.
+    runTurn: async (a) => {
+      const r = await runTurn(a);
+      if (r.ok && a.botId !== MAIN_BOT_ID && r.finalText) void autopilot.routineApprovals(a.owner, a.botId, a.thread, r.finalText).catch(() => undefined);
+      return r;
+    },
     // The company autopilot: an autopilot routine runs a whole CEO cycle (several bot turns), see src/autopilot.
     autopilot: async (a) => {
       const r = await autopilot.run(a.owner, a.mode, a.signal);

@@ -2956,7 +2956,14 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (!rt.studio) return sendJson(res, 404, { error: "the studio is not available on this deployment" });
       try { await Promise.race([rt.boardSync?.(), new Promise((r) => setTimeout(r, 4000))]); } catch { /* the floor shows what it has */ }
       const exchanges = botsOn() && exchangeHub ? exchangeHub.list(me.id).map((x) => ({ id: x.id, a: x.a, b: x.b, updatedAt: x.updatedAt, count: x.count, ...(x.last ? { last: { from: x.last.from, text: x.last.text, at: x.last.at, kind: x.last.kind } } : {}) })) : [];
-      return sendJson(res, 200, await rt.studio({ exchanges }));
+      const view = await rt.studio({ exchanges });
+      // The company autopilot's MIND projects (Company Autopilot, the Launch checklist) join the Projects board.
+      if (routines && botsOn() && view && Array.isArray((view as { projects?: unknown }).projects)) {
+        const extra = await Promise.race([routines.autopilot.boardProjects(me.id).catch(() => []), new Promise<[]>((r) => setTimeout(() => r([]), 4000))]);
+        const v = view as { projects: { id: string }[] };
+        for (const p of extra) if (!v.projects.some((x) => x.id === p.id)) v.projects.push(p);
+      }
+      return sendJson(res, 200, view);
     }
     if (path === "/board") {
       // Every task Daebot declared across THIS signed-in user's sessions. The runtime is the user's own, so another user's sessions can never appear.
