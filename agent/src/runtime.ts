@@ -1340,6 +1340,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       try { await L.store.flush(2); } catch { /* the delta is kept and flushed later */ }
       return true;
     },
+    mindRest: (r, signal) => (client.rest ? client.rest(r, signal) : Promise.reject(new Error("MIND is not connected on this runtime"))),
     async studio(extra) {
       const bots = botStore ? await botStore.list() : [];
       const cutoff = Date.now() - BOARD_WINDOW_MS;
