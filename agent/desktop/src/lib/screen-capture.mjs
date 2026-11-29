@@ -19,6 +19,9 @@ export class ScreenCapture {
    * @param {() => {state: string, askable?: boolean, canOpenSettings?: boolean}} o.getAccess  current OS permission (screen-permission.mjs)
    * @param {(frame: object) => Promise<void>} o.post  upload one frame to the gateway
    * @param {(state: {watching: boolean, permission: string, fps: number, error?: string}) => void} o.report  tell the gateway and the UI
+   * @param {(a: {display: object, geo: object}) => Promise<object>} [o.grab]  optional frame source returning a NativeImage already sized to
+   *   geo.width x geo.height. macOS passes one: repeated desktopCapturer.getSources calls leaked WindowServer IOSurfaces until the system hit
+   *   its 65535-surface limit and WindowServer aborted, logging the user out (AJC M5 MAX, Nov 22-28 2026).
    */
   constructor(o) {
     this.o = o;
@@ -47,6 +50,21 @@ export class ScreenCapture {
     this.fails = 0;
     this.errored = false;
     await this.#evaluate();
+    return this.snapshot();
+  }
+
+  /**
+   * Something outside the loop (the IOSurface guard) says capture must stop now. Like stop(), but the reason stays visible to the user
+   * until they turn the switch on again.
+   */
+  halt(reason) {
+    this.clearTimer(this.timer);
+    this.timer = null;
+    this.mode = "off";
+    this.errored = true;
+    this.lastError = String(reason ?? "screen capture stopped").slice(0, 200);
+    this.log("screen feed halted:", this.lastError);
+    this.#report();
     return this.snapshot();
   }
 
@@ -125,10 +143,16 @@ export class ScreenCapture {
     const { desktopCapturer, screen } = this.o;
     const display = screen.getPrimaryDisplay();
     const geo = captureGeometry({ width: display.size.width, height: display.size.height, scaleFactor: display.scaleFactor });
-    const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: geo.width, height: geo.height }, fetchWindowIcons: false });
-    const src = sources.find((s) => String(s.display_id) === String(display.id)) ?? sources[0];
-    if (!src || !src.thumbnail || src.thumbnail.isEmpty()) throw new Error("the system returned no picture of the screen");
-    const img = src.thumbnail;
+    let img;
+    if (this.o.grab) {
+      // macOS: a short-lived capture process (screen-grab-mac.mjs). Every capture buffer dies with it, so nothing can pile up in Daebot.
+      img = await this.o.grab({ display, geo });
+    } else {
+      const sources = await desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: geo.width, height: geo.height }, fetchWindowIcons: false });
+      const src = sources.find((s) => String(s.display_id) === String(display.id)) ?? sources[0];
+      img = src?.thumbnail;
+    }
+    if (!img || img.isEmpty()) throw new Error("the system returned no picture of the screen");
     const size = img.getSize();
     const jpeg = img.toJPEG(Math.round(this.quality));
     const small = img.resize({ width: SIG_W, height: SIG_H, quality: "good" });

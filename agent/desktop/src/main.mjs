@@ -26,6 +26,8 @@ import { buildConfirmNotification, createRateLimiter, shouldNotify, validateNoti
 import { ConfirmWatcher } from "./lib/watcher.mjs";
 import { createUpdater } from "./lib/updater.mjs";
 import { ScreenCapture } from "./lib/screen-capture.mjs";
+import { createMacScreenGrab } from "./lib/screen-grab-mac.mjs";
+import { createSurfaceGuard } from "./lib/surface-guard.mjs";
 import { screenAccess, permissionSettingsUrl } from "./lib/screen-permission.mjs";
 import { frameQuery, redDotBitmap } from "./lib/screen-frame.mjs";
 import { CALENDAR_CHANNEL, createCalendarBridge, createCalendarHandler, findCalendarHelper } from "./lib/calendar.mjs";
@@ -621,6 +623,8 @@ const screenGatewayPut = async (body) => {
 };
 const screenCapture = new ScreenCapture({
   desktopCapturer, screen,
+  // macOS: frames come from a short-lived screencapture process; desktopCapturer in this process leaked WindowServer IOSurfaces (see screen-grab-mac.mjs).
+  grab: process.platform === "darwin" ? createMacScreenGrab({ nativeImage }) : undefined,
   getAccess: () => screenAccess({ platform: process.platform, status: process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("screen") : undefined }),
   post: async (f) => {
     if (!gatewayInfo) return;
@@ -635,6 +639,17 @@ const screenCapture = new ScreenCapture({
   },
   log,
 });
+// Belt and braces for the leak above: if the system-wide IOSurface count nears the point where WindowServer aborts, stop the feed first.
+const surfaceGuard = process.platform === "darwin" ? createSurfaceGuard({
+  active: () => screenCapture.running,
+  onHigh: (n) => {
+    screenCapture.halt(`Stopped watching the screen: macOS is running low on screen buffers (${n} in use). Restart Daebot before turning it back on.`);
+    applyScreenIndicator();
+    try { if (Notification.isSupported()) new Notification({ title: "Daebot stopped watching your screen", body: "macOS was running low on screen buffers. Restart Daebot before turning it back on." }).show(); } catch { /* ignore */ }
+  },
+  log,
+}) : null;
+surfaceGuard?.start();
 function applyScreenIndicator() {
   if (!SMOKE && tray && !tray.isDestroyed()) {
     const watching = screenState.watching && screenState.permission === "granted";
