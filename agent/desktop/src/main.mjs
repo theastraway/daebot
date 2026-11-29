@@ -34,6 +34,7 @@ import { CALENDAR_CHANNEL, createCalendarBridge, createCalendarHandler, findCale
 import { devicesShotsFromArgv, ptyShotProbe, shotFilesFor, shotProbeFor } from "./lib/devices-shots.mjs";
 import { createBrowserPane } from "./lib/browser-pane.mjs";
 import { startBrowserChannel } from "./lib/browser-channel.mjs";
+import { UI_STORAGE_LOAD, UI_STORAGE_SAVE, loadUiStorage, saveUiStorage, uiStoragePath } from "./lib/ui-storage.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
 const SMOKE = process.argv.includes("--mindclaw-smoke");
@@ -398,6 +399,15 @@ ipcMain.on("desktop:titlebar-theme", (e, dark) => {
 
 const fromOurUi = (e) => classifyUrl(e.senderFrame?.url ?? "", gatewayInfo?.origin) === "internal";
 ipcMain.on("desktop:browser-viewport", (e, rect) => { if (fromOurUi(e)) browserPane?.setViewport(rect); });
+// The UI's localStorage survives a restart through ui-storage.json (see lib/ui-storage.mjs). Load is sync: the preload seeds
+// localStorage before the page's own scripts read it. null = nothing saved yet (or not our UI), so the preload leaves storage as is.
+const uiStorageFile = () => (SMOKE && smokeHome ? join(smokeHome, "ui-storage.json") : uiStoragePath());
+ipcMain.on(UI_STORAGE_LOAD, (e) => { e.returnValue = fromOurUi(e) ? loadUiStorage(uiStorageFile()) : null; });
+ipcMain.on(UI_STORAGE_SAVE, (e, items) => {
+  if (!fromOurUi(e)) return;
+  try { if (!saveUiStorage(items, uiStorageFile())) log("ui storage: snapshot rejected (shape or size)"); }
+  catch (err) { log("could not save ui storage:", String(err?.message ?? err)); }
+});
 // Apple Calendar (Mac only): the bundled EventKit helper, run once per call and answered to our own window only. On other systems the channel
 // does not exist and the preload exposes no `calendar`, so the web UI sees no Calendar bridge.
 if (process.platform === "darwin") {
