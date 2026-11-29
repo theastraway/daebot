@@ -63,6 +63,8 @@ export interface HubOptions {
   bots?: BotsContext;
   /** MCP servers users connect from the web UI. */
   mcpConnect?: import("../mcpconnect/service.ts").McpConnectService;
+  /** DAEBOT_UNCAPPED_USERS (lowercased MIND usernames): staff accounts with no Daebot USD caps (the owner's own companies). Tier is unchanged. */
+  uncapped?: string[];
   /** DAEBOT_CODERS, parsed: lowercase MIND username to the GitHub repos that user may write to. Staff only; absent = nobody. */
   coders?: Map<string, CoderGrant>;
 }
@@ -102,6 +104,8 @@ export function createRuntimeHub(o: HubOptions): { runtimeFor(p: Principal): Run
   }
 
   function build(p: Principal): Runtime {
+    // Admins, and the accounts named in DAEBOT_UNCAPPED_USERS, are exempt from BOTH caps. Uncapped staff keep the staff tier (no outward tools).
+    const exempt = p.tier === "admin" || (o.uncapped ?? []).includes(p.username.trim().toLowerCase());
     const creds = o.store.creds(p.id);
     // No readable credentials: a runtime that fails closed (every session open is refused; the client signs in again).
     if (!creds) return { openSession: async () => { throw new Error("Your MIND sign-in expired. Sign in again."); }, listSessions: () => [] };
@@ -123,11 +127,11 @@ export function createRuntimeHub(o: HubOptions): { runtimeFor(p: Principal): Run
         dailyUsdCap: o.globalCap.capUsd,
         sharedCap: o.globalCap,
         // Admins are exempt from BOTH caps (so strangers can never lock them out); non-admin spend counts toward the global cap.
-        exempt: p.tier === "admin",
+        exempt,
         // Learning (admin tier only, see runtime.ts) uses THIS user's client above and files their model under their MIND username.
         username: p.username,
         coder: p.tier === "staff" ? o.coders?.get(p.username.trim().toLowerCase()) : undefined,
-        userCap: p.tier === "admin" ? undefined : userCap(p.id),
+        userCap: exempt ? undefined : userCap(p.id),
         now: o.now,
         persona: `You are Daebot (Dae), a personal agent for the MIND user "${p.username}". Their MIND is your memory and the only source of truth about their world; never assume it holds anything about anyone else.`,
         sourceKey: (surface) => `daebot-${surface}`,

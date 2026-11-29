@@ -3699,6 +3699,16 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     server.listen(opts.port ?? 7777, host, () => resolve());
   });
   routines?.runner.start(); // the one timer loop (unref'd; stopped in close)
+  // Company autopilot: a deploy or crash cuts off in-flight cycles. Resume them on their own once the runner has scanned the routine books
+  // (its first tick), then look again every few minutes (a resume refused because the routine was busy is retried).
+  const autopilotResume = (): void => {
+    try {
+      for (const r of routines?.autopilot.resumeInterrupted() ?? []) process.stderr.write(`[daebot] autopilot ${r.mode} ${r.key} for ${r.owner}: ${r.started ? "resumed after a restart" : `not resumed (${r.why})`}\n`);
+    } catch (e) { process.stderr.write(`[daebot] autopilot resume failed: ${String((e as Error)?.message ?? e).split("\n")[0]!.slice(0, 200)}\n`); }
+  };
+  const resumeFirst = routines ? setTimeout(autopilotResume, 45_000) : undefined;
+  const resumeEvery = routines ? setInterval(autopilotResume, 5 * 60_000) : undefined;
+  resumeFirst?.unref(); resumeEvery?.unref();
   engineer?.start();
   syncAgent?.start();
   remoteAgent?.start();
@@ -3731,6 +3741,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     },
     async close() {
       clearInterval(pinger);
+      if (resumeFirst) clearTimeout(resumeFirst);
+      if (resumeEvery) clearInterval(resumeEvery);
       routines?.runner.stop();
       engineer?.stop();
       if (!hosted) ccJobs.stopAll("Daebot is closing");

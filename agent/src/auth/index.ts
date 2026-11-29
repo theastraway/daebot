@@ -63,6 +63,7 @@ export function createAuthContext(o: {
   const hub = createRuntimeHub({
     baseCfg: o.cfg, ownerRuntime: o.ownerRuntime, store, oauth, globalCap: o.globalCap,
     userCapUsd: parseUserCap(env.MINDCLAW_USER_DAILY_USD_CAP), fetchImpl: o.fetchImpl, provider: o.provider, now: o.now, sessionStore: o.sessionStore, bootCache: o.bootCache, credits: o.credits, bots: o.bots, mcpConnect: o.mcpConnect, coders: coderGrants.coders,
+    uncapped: parseList(env.DAEBOT_UNCAPPED_USERS),
   });
   return {
     store, oauth, allowedUsers: parseList(env.DAEBOT_ALLOWED_USERS),

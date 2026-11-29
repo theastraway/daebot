@@ -57,3 +57,5 @@ services:
         sync: false
       - key: MINDCLAW_USER_DAILY_USD_CAP   # per signed-in user per UTC day (admins exempt); the global cap above still applies
         sync: false
+      - key: DAEBOT_UNCAPPED_USERS   # MIND usernames (comma list) exempt from both USD caps but kept on the staff tier: the owner's own companies
+        sync: false

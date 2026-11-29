@@ -18,6 +18,8 @@ export interface AutopilotData {
 /** A cycle that has been "running" longer than this died with its process; the same key may run again. */
 export const STALE_CYCLE_MS = 50 * 60_000;
 const KEEP = 60;
+/** An interrupted cycle resumes on its own when it was started at most this long ago. */
+export const RESUME_WINDOW_MS = 3 * 60 * 60_000;
 /** This process. A "running" cycle stamped by another process died with it (a deploy or restart): its key may run again at once. */
 export const BOOT = randomUUID();
 
@@ -71,6 +73,31 @@ export class AutopilotStore {
     const c = this.data.cycles.find((x) => x.key === key);
     if (!c) return;
     c.status = status; c.finishedAt = now; c.summary = summary.slice(0, 400);
+    this.save();
+  }
+
+  /**
+   * Cycles a restart cut off: still "running", stamped by another process (a deploy or crash killed it), started within `maxAgeMs`.
+   * Older ones are closed as errors here so they never resume a day late. The caller resumes the fresh ones and marks each one it
+   * restarted with `markResumed`, so a cycle resumes once.
+   */
+  interrupted(now: number, maxAgeMs: number = RESUME_WINDOW_MS): CycleRecord[] {
+    const out: CycleRecord[] = [];
+    let dirty = false;
+    for (const c of this.data.cycles) {
+      if (c.status !== "running" || c.boot === this.boot) continue;
+      if (now - c.startedAt > maxAgeMs) { c.status = "error"; c.finishedAt = now; c.summary = "interrupted by a restart; too old to resume"; dirty = true; continue; }
+      out.push(c);
+    }
+    if (dirty) this.save();
+    return out;
+  }
+
+  /** Closes an interrupted record (the resumed run claims its own key, which may be the same hour again). */
+  markResumed(key: string, now: number, note = "interrupted by a restart; resumed automatically"): void {
+    const c = this.data.cycles.find((x) => x.key === key);
+    if (!c || c.status !== "running" || c.boot === this.boot) return;
+    c.status = "error"; c.finishedAt = now; c.summary = note;
     this.save();
   }
 

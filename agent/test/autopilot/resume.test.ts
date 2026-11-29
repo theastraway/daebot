@@ -1,0 +1,82 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { AutopilotStore, RESUME_WINDOW_MS } from "../../src/autopilot/store.ts";
+import { createAutopilot } from "../../src/gateway/autopilot.ts";
+import { RoutineHub } from "../../src/routines/store.ts";
+import { RoutineRunner } from "../../src/routines/runner.ts";
+
+const T = Date.parse("2026-11-29T17:05:00Z"); // 12:05 New York
+
+test("store: a running cycle stamped by a dead process is interrupted; too-old ones close; this process's own never are", () => {
+  const dir = mkdtempSync(join(tmpdir(), "ap-resume-"));
+  const dead = new AutopilotStore(dir, "u_co", "boot-dead");
+  dead.begin("cycle:2026-11-29T12", T - 60_000);
+  dead.begin("cycle:2026-11-29T08", T - RESUME_WINDOW_MS - 60_000);
+  const live = new AutopilotStore(dir, "u_co", "boot-live");
+  const got = live.interrupted(T);
+  assert.deepEqual(got.map((c) => c.key), ["cycle:2026-11-29T12"]);
+  assert.equal(live.data.cycles.find((c) => c.key === "cycle:2026-11-29T08")!.status, "error", "a cycle older than the window is closed, not resumed");
+  live.markResumed("cycle:2026-11-29T12", T);
+  assert.deepEqual(live.interrupted(T), [], "a record resumes once");
+  // the resumed run may claim the same hour again
+  assert.deepEqual(live.begin("cycle:2026-11-29T12", T), { ok: true });
+  assert.deepEqual(live.interrupted(T), [], "the new run belongs to this process");
+  // and a restart while it runs makes it interrupted again for the next process
+  assert.deepEqual(new AutopilotStore(dir, "u_co", "boot-next").interrupted(T + 60_000).map((c) => c.key), ["cycle:2026-11-29T12"]);
+});
+
+function rig(o: { enabled?: boolean } = {}) {
+  const dir = mkdtempSync(join(tmpdir(), "ap-resume-gw-"));
+  let t = T;
+  const hub = new RoutineHub(dir, { now: () => t });
+  const runs: { owner: string; mode: string; source: string }[] = [];
+  let release: () => void = () => {};
+  const gate = new Promise<void>((r) => { release = r; });
+  const runner = new RoutineRunner({
+    hub, now: () => t, jitterMs: 0,
+    runTurn: async () => ({ ok: true, threadId: "", finalText: "" }),
+    state: () => ({ threads: [], board: [] }), ownerOk: (s) => s,
+    autopilot: async (a) => { runs.push({ owner: a.owner, mode: a.mode, source: a.source }); await gate; return { ok: true, summary: "delegated 3" }; },
+  });
+  const book = hub.book("u_co", "b_000000000001");
+  const r = book.add({ name: "Company autopilot", kind: "timed", expression: "0 8,12,16 * * *", tz: "America/New_York", autopilot: "cycle", prompt: "cycle", enabled: o.enabled ?? true });
+  const ap = createAutopilot({
+    hub, runner: () => runner, runTurn: async () => ({ ok: true, threadId: "", finalText: "" }),
+    bots: () => [{ id: "b_000000000001", slug: "co-ceo", name: "CEO", purpose: "Runs the company" }], username: () => "Co",
+    readJson: async () => ({}), sendJson: () => {}, now: () => t,
+  });
+  return { dir, hub, runner, ap, book, routine: r, runs, release: () => release(), setClock: (x: number) => { t = x; } };
+}
+
+test("a cycle a deploy cut off resumes on its own after the restart, once, through the runner", async () => {
+  const r = rig();
+  // the previous process claimed the 12:00 cycle and died mid-way (a deploy)
+  new AutopilotStore(r.dir, "u_co", "boot-dead").begin("cycle:2026-11-29T12", T - 3 * 60_000);
+  const out = r.ap.resumeInterrupted();
+  assert.deepEqual(out.map((x) => [x.owner, x.mode, x.key, x.started]), [["u_co", "cycle", "cycle:2026-11-29T12", true]]);
+  await new Promise((res) => setImmediate(res));
+  assert.deepEqual(r.runs, [{ owner: "u_co", mode: "cycle", source: "manual" }]);
+  // a second pass while it runs does nothing (the record was closed before the run started)
+  assert.deepEqual(r.ap.resumeInterrupted(), []);
+  r.release();
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(r.book.get(r.routine.id)!.lastStatus, "ok");
+  assert.match(r.ap.storeOf("u_co").data.cycles.find((c) => c.key === "cycle:2026-11-29T12")!.summary ?? "", /resumed automatically/);
+  assert.deepEqual(r.ap.resumeInterrupted(), [], "nothing left to resume");
+});
+
+test("a turned-off autopilot is not resumed; nothing interrupted means nothing runs", () => {
+  const none = rig();
+  assert.deepEqual(none.ap.resumeInterrupted(), []);
+  assert.equal(none.runs.length, 0);
+  const off = rig({ enabled: false });
+  new AutopilotStore(off.dir, "u_co", "boot-dead").begin("cycle:2026-11-29T12", T - 60_000);
+  const out = off.ap.resumeInterrupted();
+  assert.equal(out[0].started, false);
+  assert.equal(out[0].why, "turned off");
+  assert.equal(off.runs.length, 0);
+  assert.deepEqual(off.ap.resumeInterrupted(), [], "closed, not retried forever");
+});

@@ -347,6 +347,7 @@ export const RULES = [
   "- NEVER send, post, publish, email, message, call, buy, pay, sign or deploy anything, and never contact a real person. Anything like that becomes an APPROVAL NEEDED block in your reply; the owner decides. The autopilot never runs it for you.",
   "- Use only this company's own material. Never another company's, never secrets.",
   "- Do not invent facts or numbers. Mark anything you could not verify as UNKNOWN.",
+  "- Fact-check legal and tax numbers: every figure with legal, tax or regulatory meaning (state taxes, filing and annual-report fees, penalties, deadlines, statutory limits) must be checked in this turn against a primary source, the government agency's or the statute's own page (for example a .gov site), with that URL written right next to the figure. If you cannot reach a primary source, write UNVERIFIED next to the figure. Never quote such a figure from memory or from a blog.",
   "- Stay on this item. Use at most about 6 tool calls; do not re-check the site, deploys or health unless this item is about them. Finish within 5 minutes.",
 ].join("\n");
 
@@ -440,7 +441,52 @@ export function documentFrom(reply: string): string {
 }
 
 // ------------------------------------------------------------------------------------------------ reports
-export interface CycleItemReport { todoId: string; title: string; bot: string; status: WorkResult["status"] | "error"; summary: string; docId?: string; approvals: number }
+export interface CycleItemReport { todoId: string; title: string; bot: string; status: WorkResult["status"] | "error"; summary: string; docId?: string; approvals: number; /** figures with legal or tax meaning that had no primary source next to them */ factCheck?: number }
+
+// ------------------------------------------------------------------------------------------------ fact-check
+export const FACT_CHECK_PREFIX = "Fact-check: ";
+/** Words that give a number legal, tax or regulatory meaning. */
+const LEGAL_RE = /\b(tax(?:es|ed)?|franchise|filing|annual report|fee|fees|statut\w*|penalt\w*|fine|fines|withholding|irs|secretary of state|department of state|division of corporations|publication requirement|license|licen[cs]e fee|permit|registration|incorporat\w*|llc|corporation|deadline|due date|minimum wage|surcharge|levy|duty|duties)\b/i;
+const FIGURE_RE = /\$\s?\d[\d,]*(?:\.\d+)?|\b\d+(?:\.\d+)?\s?%|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars|usd)\b/i;
+/** A primary source: a government domain or an official code/statute host. */
+const PRIMARY_RE = /https?:\/\/[^\s)>\]]*?(?:\.gov\b|\.mil\b|\.state\.[a-z]{2}\.us\b|\.[a-z]{2}\.us\b|\.gc\.ca\b|\.gov\.[a-z]{2}\b|legislature\.|legis\.|delcode\.|codes\.|law\.cornell\.edu)/i;
+
+/**
+ * The deliverable review's fact-check: lines that state a figure with legal or tax meaning (a $ amount or a percentage next to words like
+ * tax, fee, filing, statute, penalty) without a primary source (a government or official code URL) on the same line or in the footnote the
+ * line cites, and not marked UNVERIFIED / UNKNOWN. Code fences are skipped. A yellow flag, never a block: the cycle files the deliverable,
+ * marks it, and puts a fact-check item on the board.
+ */
+export function factCheckFlags(body: string, max = 8): string[] {
+  const lines = body.replace(/```[\s\S]*?```/g, "").split("\n");
+  const notes = new Map<string, string>();
+  for (const l of lines) { const m = /^\s*\[\^?([\w-]{1,8})\]:?\s*(.*)$/.exec(l); if (m) notes.set(m[1], m[2]); }
+  const out: string[] = [];
+  for (const raw of lines) {
+    const l = raw.trim();
+    if (!l || /^\s*\[\^?[\w-]{1,8}\]:/.test(l)) continue;
+    if (!FIGURE_RE.test(l) || !LEGAL_RE.test(l)) continue;
+    if (/\b(UNVERIFIED|UNKNOWN)\b/.test(l) || PRIMARY_RE.test(l)) continue;
+    const refs = [...l.matchAll(/\[\^?([\w-]{1,8})\]/g)].map((m) => notes.get(m[1]) ?? "");
+    if (refs.some((n) => PRIMARY_RE.test(n))) continue;
+    out.push(l.replace(/\s+/g, " ").slice(0, 240));
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
+/** The board item that sends a flagged deliverable back for a fact-check against primary sources. */
+export function factCheckItem(title: string, docId: string | undefined, flags: string[]): { title: string; description: string; done: string } {
+  const t = `${FACT_CHECK_PREFIX}${title}`.slice(0, 150);
+  const description = [
+    `The deliverable "${title}"${docId ? ` (MIND document ${docId})` : ""} states figures with legal or tax meaning without a primary source next to them:`,
+    ...flags.map((f) => `- ${f}`),
+    "",
+    "Check each figure against the government agency's or the statute's own page (a .gov site or the official code). Correct anything wrong, and write the source URL next to every figure.",
+  ].join("\n");
+  const done = "A corrected copy of the deliverable in ONE markdown block: every flagged figure checked against a primary source with its URL beside it, and a short list of what changed (old value -> new value, source).";
+  return { title: t, description, done };
+}
 export interface CycleReport {
   key: string;
   mode: "cycle" | "report";
