@@ -1,5 +1,5 @@
 {
-  "version": "0.3.63",
+  "version": "0.3.64",
   "releasedAt": "2026-11-13T14:30:00Z",
   "platforms": {
     "mac": {
@@ -9,11 +9,11 @@
         {
           "label": "Download for Mac",
           "kind": "dmg",
-          "file": "Daebot-0.3.63-mac-universal.dmg",
-          "url": "https://download.m-i-n-d.ai/download/daebot/Daebot-0.3.63-mac-universal.dmg",
-          "size": 317232140,
-          "sha256": "39a6bb35e77bdff03b7ce87102956f63013cbdf5a6511c32b4b1fcc2bdb9c69b",
-          "version": "0.3.63"
+          "file": "Daebot-0.3.64-mac-universal.dmg",
+          "url": "https://download.m-i-n-d.ai/download/daebot/Daebot-0.3.64-mac-universal.dmg",
+          "size": 317220782,
+          "sha256": "4253e4aa61fb96ac283c43e600d8f23b0c51f73f74756ec2dbc2c99bd02e8929",
+          "version": "0.3.64"
         }
       ]
     },
@@ -24,20 +24,20 @@
         {
           "label": "Download for Windows",
           "kind": "exe",
-          "file": "Daebot-Setup-0.3.63-x64.exe",
-          "url": "https://download.m-i-n-d.ai/download/daebot/Daebot-Setup-0.3.63-x64.exe",
-          "size": 162513850,
-          "sha256": "60f58aa1efca21436cddd872983923b3811216b4139b87b4c336101ec76bc16b",
-          "version": "0.3.63"
+          "file": "Daebot-Setup-0.3.64-x64.exe",
+          "url": "https://download.m-i-n-d.ai/download/daebot/Daebot-Setup-0.3.64-x64.exe",
+          "size": 162516677,
+          "sha256": "73ae600233f9f8710833e4782f3bd56fc365f0087b81558e010f3080f88fcbc3",
+          "version": "0.3.64"
         },
         {
           "label": "Windows on ARM (arm64)",
           "kind": "exe",
-          "file": "Daebot-Setup-0.3.63-arm64.exe",
-          "url": "https://download.m-i-n-d.ai/download/daebot/Daebot-Setup-0.3.63-arm64.exe",
-          "size": 151495015,
-          "sha256": "485b9db8f19be0f294d9b9a168a8c869f21802241b61a74fb89a1a595cec1d56",
-          "version": "0.3.63"
+          "file": "Daebot-Setup-0.3.64-arm64.exe",
+          "url": "https://download.m-i-n-d.ai/download/daebot/Daebot-Setup-0.3.64-arm64.exe",
+          "size": 151498003,
+          "sha256": "71dea777db11bf694bee8d3fc2c362c2dba41f1b274efb25ebff6ad549bb0b99",
+          "version": "0.3.64"
         }
       ]
     },
@@ -48,20 +48,20 @@
         {
           "label": "Download for Linux",
           "kind": "AppImage",
-          "file": "Daebot-0.3.63-linux-x86_64.AppImage",
-          "url": "https://download.m-i-n-d.ai/download/daebot/Daebot-0.3.63-linux-x86_64.AppImage",
-          "size": 186350182,
-          "sha256": "57880a9f2ee6952f58fafdb1c30bbc41dda0e36d7df82abb83bfa2a8a296da3d",
-          "version": "0.3.63"
+          "file": "Daebot-0.3.64-linux-x86_64.AppImage",
+          "url": "https://download.m-i-n-d.ai/download/daebot/Daebot-0.3.64-linux-x86_64.AppImage",
+          "size": 186354313,
+          "sha256": "2e99d26a8da5ef533e1b86031a74d68d57659f10a25aaa5bd4edb488e8bb4934",
+          "version": "0.3.64"
         },
         {
           "label": "Debian and Ubuntu (.deb)",
           "kind": "deb",
-          "file": "Daebot-0.3.63-linux-amd64.deb",
-          "url": "https://download.m-i-n-d.ai/download/daebot/Daebot-0.3.63-linux-amd64.deb",
-          "size": 148468244,
-          "sha256": "5015f4991a276adaa0dadfa90ac1f05a07f38ca90529a6752a590492f48a9a0f",
-          "version": "0.3.63"
+          "file": "Daebot-0.3.64-linux-amd64.deb",
+          "url": "https://download.m-i-n-d.ai/download/daebot/Daebot-0.3.64-linux-amd64.deb",
+          "size": 148469964,
+          "sha256": "6fda69d2b0b660669ad5c7ec07f824104251ae6b3b9969a2031c2130c7cb9f68",
+          "version": "0.3.64"
         }
       ]
     }
