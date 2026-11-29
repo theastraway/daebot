@@ -91,3 +91,13 @@ test("browser capture: own tab, width via device metrics, a PNG of the viewport,
   assert.equal(createBrowserCapture(() => undefined).available(), false);
   assert.equal(likenessMode({}), "off");
 });
+
+test("measureLikeness: a shot that fails once is retried in a fresh tab; twice is an honest note", async () => {
+  const fails = new Map<string, number>();
+  const flaky = (n: number): PageCapture => ({ available: () => true, async shot(url, w) { const k = `${url}@${w}`; const c = fails.get(k) ?? 0; fails.set(k, c + 1); if (c < n) throw new Error("tab stuck"); return solid(w, 20, 255); } });
+  const once = await measureLikeness({ capture: flaky(1), reference: "ref", build: "b1" });
+  assert.equal(once.measured, true, JSON.stringify(once));
+  fails.clear();
+  const twice = await measureLikeness({ capture: flaky(2), reference: "ref", build: "b2" });
+  assert.equal(twice.measured, false); assert.match(twice.note!, /tab stuck/);
+});

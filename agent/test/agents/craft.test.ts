@@ -107,7 +107,7 @@ test("likeness: measured with a capture (a rubric category, the % on the card, t
   const spawn: SpawnHelper = async (task) => { seen.push(task); if (task.kind === "grade") { n++; return { ok: true, text: grade({ correctness: 9.5, completeness: 9.5, "design polish": 9.5, likeness: 9.5 }), calls: [], costUsd: 0 }; } return { ok: true, text: `\`\`\`html\n${page}\n\`\`\`\nPREVIEW: http://localhost:4000/`, calls: [], costUsd: 0 }; };
   const evs: LoopProgress[] = [];
   const goal = "make the landing page look like https://example.com";
-  const r = await createLoopTool({ spawn, likeness: capture }).run({ goal }, { cwd: "/r", sessionId: "s3", capabilities: ["craft"], progress: (e) => evs.push(e.loop) });
+  const r = await createLoopTool({ spawn, likeness: capture, saveDir: mkdtempSync(join(tmpdir(), "loop-save-")) }).run({ goal }, { cwd: "/r", sessionId: "s3", capabilities: ["craft"], progress: (e) => evs.push(e.loop) });
   assert.equal(r.ok, true, r.output);
   assert.ok(evs[0].rubric.includes("likeness"));
   const last = evs.at(-1)!;

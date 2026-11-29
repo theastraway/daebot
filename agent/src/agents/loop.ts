@@ -20,7 +20,6 @@ import { measureLikeness, type LikenessResult, type PageCapture } from "../liken
 import { likenessMode, type Raster } from "../likeness/score.ts";
 import { extractHtml, previewFor } from "../likeness/preview.ts";
 import { mkdirSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export const DEFAULT_BAR = 9;
@@ -108,7 +107,7 @@ export interface LoopOptions {
   /** Ceiling for one round's likeness measurement (default 75 s). It never blocks the loop past that. */
   likenessMs?: number;
   env?: Record<string, string | undefined>;
-  /** Desktop: where a write loop saves its whole result (the tool output clips it). Default: <tmp>/daebot-loop; never on hosted. */
+  /** Desktop: where a write loop saves its whole result (the tool output clips it). Unset: nothing is saved (hosted never saves). */
   saveDir?: string;
   /** Per helper (default 6 minutes; build helpers get twice that). */
   timeoutMs?: number;
@@ -321,9 +320,9 @@ export function createLoopTool(o: LoopOptions): Tool {
         emit({ phase: endPhase, done: true, endedAt: Date.now(), ...(branch ? { branch } : {}), ...(best ? { delivered: best.score, categories: { ...best.grade.scores }, weakest: best.grade.weakest } : {}), ...(best?.likeness ? { likeness: cardLikeness(best.likeness) } : {}) });
         // Desktop: the whole write result goes to a file (the output below is clipped), an HTML page as .html so it opens in a browser.
         let savedAt = "";
-        if (mode === "write" && best && artifact && !o.hosted) {
+        if (mode === "write" && best && artifact && !o.hosted && o.saveDir) {
           try {
-            const dir = o.saveDir ?? join(tmpdir(), "daebot-loop");
+            const dir = o.saveDir;
             mkdirSync(dir, { recursive: true });
             const page = extractHtml(artifact);
             savedAt = join(dir, `${live.id}${page ? ".html" : ".md"}`);
