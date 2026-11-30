@@ -11,7 +11,7 @@ import { AutopilotStore } from "../../src/autopilot/store.ts";
 import type { BotLite } from "../../src/autopilot/core.ts";
 import { classifyApproval, setupTopic } from "../../src/autopilot/core.ts";
 import { parseGrade, passes, gradeNote } from "../../src/autopilot/quality.ts";
-import { triage, namedDate, partialApproval, digestDoc } from "../../src/autopilot/decisions.ts";
+import { triage, namedDate, partialApproval, digestDoc, parsePicks } from "../../src/autopilot/decisions.ts";
 
 const BOTS: BotLite[] = [
   { id: "b_1", slug: "co-ceo", name: "CEO", purpose: "Runs the company" },
@@ -196,7 +196,7 @@ test("decision load: the CEO decides the calendar, the posts become one decision
   const dg = [...f.docs.values()].find((d) => d.tags.includes("owner-digest"))!;
   assert.match(dg.title, /Owner decisions digest Co 2026-11-30/);
   assert.ok(dg.content.indexOf("File Articles") < dg.content.indexOf("Posts and outreach"));
-  assert.match(dg.content, /Recommended: \*\*DECIDE\*\*/);
+  assert.match(dg.content, /Recommended: \*\*decide\*\*/);
   assert.match(dg.content, /daebot.live\/autopilot\/digest/);
   assert.equal(store.data.digestDate, "2026-11-30");
   // the owner approves only step 2 of the packet: only that step goes back to its bot
@@ -208,4 +208,12 @@ test("decision load: the CEO decides the calendar, the posts become one decision
   assert.equal(handed.length, 1);
   assert.match(handed[0].text, /Post to Pinterest/);
   assert.equal(f.todos.get(packet.todo_id)!.spec.autopilot.handled, true);
+});
+
+test("the CEO's digest picks: a concrete pick per decision; 'decide' and unknown ids are dropped", () => {
+  const m = parsePicks('```json\n[{"id": "a", "pick": "Option B: 7-day refunds", "why": "matches the free-first goal"}, {"id": "b", "pick": "decide", "why": "x"}, {"id": "zz", "pick": "approve", "why": "y"}]\n```', ["a", "b"]);
+  assert.deepEqual([...m.keys()], ["a"]);
+  assert.equal(m.get("a")!.pick, "Option B: 7-day refunds");
+  assert.equal(m.get("a")!.by, "ceo");
+  assert.equal(parsePicks("no json", ["a"]).size, 0);
 });

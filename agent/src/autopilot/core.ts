@@ -39,7 +39,7 @@ export interface AutoSpec {
   children?: { id: string; action: string; to?: string; draft?: string; why?: string; bot?: string }[];
   handedIds?: string[];     // packet children already handed back after the owner approved
   mergedInto?: string;      // the packet a merged step now lives in
-  recommend?: { pick: "approve" | "reject" | "decide"; why: string };
+  recommend?: { pick: string; why: string; by?: "ceo" | "rule" };
   // quality gate (v3)
   grade?: { score: number; errors: number; unverified: number; reasons: string[]; attempt: number; passed: boolean };
   // launch checklist items (project "Launch", written by launch-a-business)
