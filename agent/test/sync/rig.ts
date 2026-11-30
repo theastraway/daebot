@@ -46,7 +46,9 @@ export async function hostedRig(o: { script?: ConstructorParameters<typeof FakeP
       let body = "";
       res.setEncoding("utf8");
       res.on("data", (c: string) => (body += c));
-      res.on("end", () => resolve(new Response(body, { status: res.statusCode ?? 0, headers: { "content-type": "application/json" } })));
+      // the hosted answer's own headers come through (x-daebot-wire tells the device it may envelope its bodies)
+      const keep = Object.fromEntries(Object.entries(res.headers).filter(([k, v]) => typeof v === "string" && !["content-length", "transfer-encoding", "connection", "content-type"].includes(k))) as Record<string, string>;
+      res.on("end", () => resolve(new Response(body, { status: res.statusCode ?? 0, headers: { ...keep, "content-type": "application/json" } })));
     });
     req.on("error", reject);
     const sig = init?.signal;
@@ -67,7 +69,7 @@ export async function hostedRig(o: { script?: ConstructorParameters<typeof FakeP
 
 export type HostedRig = Awaited<ReturnType<typeof hostedRig>>;
 
-export async function deskRig(hosted: HostedRig, userKey: string, o: { script?: ConstructorParameters<typeof FakeProvider>[0]; intervalMs?: number; sync?: boolean; deviceId?: string; deviceName?: string; kind?: "machine" | "server"; dir?: string } = {}) {
+export async function deskRig(hosted: HostedRig, userKey: string, o: { script?: ConstructorParameters<typeof FakeProvider>[0]; intervalMs?: number; sync?: boolean; deviceId?: string; deviceName?: string; kind?: "machine" | "server"; dir?: string; fetchWrap?: (f: typeof fetch) => typeof fetch } = {}) {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "daebot-desk-"));
   const provider = new FakeProvider(o.script ?? [{ text: "desktop says hi" }]);
   const cfg = baseCfg({ mindBaseUrl: hosted.fake.base, mindApiKey: userKey });
@@ -77,7 +79,7 @@ export async function deskRig(hosted: HostedRig, userKey: string, o: { script?: 
   const st = tmpStatic();
   const gw = await startGateway({
     runtime, cfg, port: 0, staticDir: st.dir, tokenPath: join(dir, "tok"), localLlmDir: dir, bots: bots as never, botsEnabled: () => true, sessionStore: store,
-    sync: o.sync === false ? undefined : { enabled: true, stateFile: join(dir, "sync-state.json"), url: "https://daebot.live", fetchImpl: hosted.bridge(), intervalMs: o.intervalMs ?? 150, deviceId: o.deviceId ?? "d_" + "1".repeat(16), deviceName: o.deviceName ?? "Test Mac", remoteWaitSec: 2, botEveryMs: 200 },
+    sync: o.sync === false ? undefined : { enabled: true, stateFile: join(dir, "sync-state.json"), url: "https://daebot.live", fetchImpl: o.fetchWrap ? o.fetchWrap(hosted.bridge()) : hosted.bridge(), intervalMs: o.intervalMs ?? 150, deviceId: o.deviceId ?? "d_" + "1".repeat(16), deviceName: o.deviceName ?? "Test Mac", remoteWaitSec: 2, botEveryMs: 200 },
   });
   const a = bearer(gw.token);
   return { gw, store, dir, provider, a, api: (method: string, path: string, body?: unknown) => http(gw.url, method, path, { headers: a, body }), close: () => gw.close() };

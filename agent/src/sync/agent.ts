@@ -10,7 +10,7 @@ import { defaultHome, isEnvBy, normalizeEnv } from "../env.ts";
 import type { EnvBy, EnvGroup, EnvTag } from "../env.ts";
 import { NOT_SYNCED_SURFACES, fromWire, toWire } from "./wire.ts";
 import type { WireRecord } from "./wire.ts";
-import { SyncHttp } from "./http.ts";
+import { SyncHttp, SyncHttpError } from "./http.ts";
 import { TombstoneBook } from "./tombstones.ts";
 import type { PhotoStore } from "../photos.ts";
 import { photoIdsIn, reconcilePhotos } from "./photos.ts";
@@ -94,6 +94,10 @@ export class SyncAgent {
   private peopleAgent?: PeopleSyncAgent;
   private peopleErr = "";
   private peopleDue = 0;
+  /** Sessions the server could not take even pushed on their own (an edge firewall page, a body too large): held back so the rest still sync.
+   *  Retried when the session changes or after QUARANTINE_MS. */
+  private quarantine = new Map<string, { sig: string; at: number; error: string }>();
+  private roundError = "";
 
   constructor(deps: SyncAgentDeps) {
     this.deps = deps;
@@ -191,13 +195,15 @@ export class SyncAgent {
       await this.peopleRound(full);
       this.fails = 0;
       this.status.lastOkAt = Date.now();
-      this.status.lastError = "";
+      this.roundError = "";
+      this.status.lastError = this.quarantineNote();
       this.status.rounds++;
       if (full) this.lastFull = Date.now();
     } catch (e) {
       this.fails++;
       const msg = String((e as Error)?.message ?? e).slice(0, 160);
       if (msg !== this.status.lastError) this.deps.log?.(`sync: ${msg}`);
+      this.roundError = msg;
       this.status.lastError = msg;
     }
     this.status.dirty = this.dirty.size;
@@ -273,7 +279,9 @@ export class SyncAgent {
     if (!this.deps.store.load(id)) return;
     this.dirty.add(id);
     await this.round(false);
-    if (this.status.lastError) throw new Error(this.status.lastError);
+    if (this.roundError) throw new Error(this.roundError);
+    const q = this.quarantine.get(id);
+    if (q) throw new Error(`session ${id} could not be sent: ${q.error}`);
   }
 
   /**
@@ -403,8 +411,61 @@ export class SyncAgent {
     }
   }
 
+  /** The lastError a round that otherwise went fine reports: which sessions are held back and why (empty when none). */
+  private quarantineNote(): string {
+    if (!this.quarantine.size) return "";
+    const [[id, q]] = [...this.quarantine];
+    const more = this.quarantine.size - 1;
+    return `session ${id} held back: ${q.error}${more ? ` (+${more} more)` : ""}`.slice(0, 240);
+  }
+
+  /** One push of a batch. A batch the edge refuses as a whole (an HTML page, not our server) or that is too large is split in half until the one
+   *  record at fault is found; that record is held back (quarantined) and every other one still goes up. */
+  private async pushBatch(sent: WireRecord[]): Promise<void> {
+    let r: { results: PushResult[] };
+    try {
+      r = await this.http.json<{ results: PushResult[] }>("POST", "/api/sync/sessions", { records: sent, ...(this.deps.device ? { device: this.deps.device } : {}) });
+    } catch (e) {
+      if (!splittable(e)) throw e;
+      if (sent.length > 1) {
+        const mid = Math.ceil(sent.length / 2);
+        await this.pushBatch(sent.slice(0, mid));
+        await this.pushBatch(sent.slice(mid));
+        return;
+      }
+      const id = sent[0].id;
+      const local = this.deps.store.load(id);
+      const error = String((e as Error).message).slice(0, 160);
+      this.quarantine.set(id, { sig: local ? recordSig(local) : "", at: Date.now(), error });
+      this.deps.log?.(`sync: session ${id} held back: ${error}`);
+      return;
+    }
+    for (const x of r.results) {
+      this.quarantine.delete(x.id);
+      if (x.status === "ok" || x.status === "same") {
+        const local = this.deps.store.load(x.id);
+        if (local && x.sig && recordSig(local) === x.sig) this.synced.set(x.id, x.sig);
+        this.dirty.delete(x.id);
+        this.retries.delete(x.id);
+        if (x.status === "ok") this.status.pushed++;
+        if (local) await this.syncPhotos(x.id, local.history);
+        if (x.status === "ok" && x.sig && local && recordSig(local) !== x.sig) this.retryPull.add(x.id); // the server merged in more than we sent
+      } else if (x.status === "deleted") {
+        await this.applyRemoteDelete(x.id).catch(() => {});
+        this.retries.delete(x.id);
+      } else if (x.status === "busy" || x.status === "nobot" || x.status === "error") {
+        const n = (this.retries.get(x.id) ?? 0) + 1;
+        this.retries.set(x.id, n);
+        if (n >= 8) this.dirty.delete(x.id);
+      } else {
+        this.dirty.delete(x.id); // forbidden, invalid, toolarge: never going to be accepted as it is
+      }
+    }
+  }
+
   private async flush(): Promise<void> {
     await this.flushDeletes();
+    for (const [id, q] of this.quarantine) if (!this.dirty.has(id) || Date.now() - q.at > QUARANTINE_MS) this.quarantine.delete(id);
     if (!this.dirty.size) return;
     const ids = [...this.dirty];
     let batch: WireRecord[] = [];
@@ -413,32 +474,14 @@ export class SyncAgent {
       if (!batch.length) return;
       const sent = batch;
       batch = []; bytes = 0;
-      const r = await this.http.json<{ results: PushResult[] }>("POST", "/api/sync/sessions", { records: sent, ...(this.deps.device ? { device: this.deps.device } : {}) });
-      for (const x of r.results) {
-        if (x.status === "ok" || x.status === "same") {
-          const local = this.deps.store.load(x.id);
-          if (local && x.sig && recordSig(local) === x.sig) this.synced.set(x.id, x.sig);
-          this.dirty.delete(x.id);
-          this.retries.delete(x.id);
-          if (x.status === "ok") this.status.pushed++;
-          if (local) await this.syncPhotos(x.id, local.history);
-          if (x.status === "ok" && x.sig && local && recordSig(local) !== x.sig) this.retryPull.add(x.id); // the server merged in more than we sent
-        } else if (x.status === "deleted") {
-          await this.applyRemoteDelete(x.id).catch(() => {});
-          this.retries.delete(x.id);
-        } else if (x.status === "busy" || x.status === "nobot" || x.status === "error") {
-          const n = (this.retries.get(x.id) ?? 0) + 1;
-          this.retries.set(x.id, n);
-          if (n >= 8) this.dirty.delete(x.id);
-        } else {
-          this.dirty.delete(x.id); // forbidden, invalid, toolarge: never going to be accepted as it is
-        }
-      }
+      await this.pushBatch(sent);
     };
     for (const id of ids) {
       if (this.tombs.has(SYNC_OWNER, id)) { this.dirty.delete(id); continue; }
       const rec = this.deps.store.load(id);
       if (!rec) { this.dirty.delete(id); continue; }
+      const q = this.quarantine.get(id);
+      if (q) { if (q.sig === recordSig(rec)) continue; this.quarantine.delete(id); } // held back, unchanged since: wait (it stays dirty, and counts as such)
       let w = toWire(rec, this.bots());
       if (!w && (rec.bot || rec.peer) && !NOT_SYNCED_SURFACES.has(rec.surface)) {
         try { await this.bots()?.list(); } catch { /* MIND unreachable */ }
@@ -456,4 +499,15 @@ export class SyncAgent {
     await send();
     this.status.dirty = this.dirty.size;
   }
+}
+
+/** How long a held-back session waits before it is tried again unchanged (the edge's rules, or the server, may have changed). */
+const QUARANTINE_MS = 30 * 60_000;
+
+/** A push failure worth splitting the batch for: the edge refused it (an HTML page, not our server's JSON), or it was too large. A rate limit or a
+ *  bad key is about the device, not a record, so it fails the round as before. */
+function splittable(e: unknown): boolean {
+  if (!(e instanceof SyncHttpError)) return false;
+  if (e.status === 413) return true;
+  return e.edge && e.status >= 400 && e.status < 500 && e.status !== 401 && e.status !== 407 && e.status !== 408 && e.status !== 429;
 }

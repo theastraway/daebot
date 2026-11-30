@@ -119,6 +119,7 @@ import { PortalEngineer, defaultEngineerDir, readDesktopAccounts } from "../engi
 import type { EngineerAccount } from "../engineer/portal-engineer.ts";
 import { claudeJobs as sharedClaudeJobs } from "../engineer/claude-code.ts";
 import type { ClaudeJobs } from "../engineer/claude-code.ts";
+import { ENVELOPE_ENC, EnvelopeError, WIRE_HEADER, decodeEnvelope, isEnvelope } from "../sync/envelope.ts";
 
 // ---------- inbound webhooks (channel adapters register here) ----------
 export interface WebhookRequest {
@@ -275,18 +276,23 @@ const jsonBodies = new WeakMap<IncomingMessage, Record<string, unknown>>();
 async function readJson(req: IncomingMessage, limit = MAX_BODY): Promise<Record<string, unknown>> {
   const have = jsonBodies.get(req);
   if (have) return have;
-  const b = parseJsonObject(await readBody(req, limit));
+  const b = parseJsonObject(await readBody(req, limit), limit);
   jsonBodies.set(req, b);
   return b;
 }
 
-function parseJsonObject(buf: Buffer): Record<string, unknown> {
+/** A JSON object body. A device may send it in the wire envelope ({enc:"gzip+b64",data}, see src/sync/envelope.ts) so the host's edge firewall cannot
+ * pattern-match chat text; that is unwrapped here, capped at `maxDecoded` bytes once inflated (default: the largest plain body any JSON route takes). */
+function parseJsonObject(buf: Buffer, maxDecoded = 8 * 1024 * 1024): Record<string, unknown> {
   if (buf.length === 0) return {};
   let v: unknown;
   try {
     v = JSON.parse(buf.toString("utf8"));
   } catch {
     throw new HttpError(400, "invalid JSON");
+  }
+  if (isEnvelope(v)) {
+    try { v = decodeEnvelope(v, maxDecoded); } catch (e) { throw e instanceof EnvelopeError ? new HttpError(e.status, e.message) : e; }
   }
   if (typeof v !== "object" || v === null || Array.isArray(v)) throw new HttpError(400, "expected a JSON object");
   return v as Record<string, unknown>;
@@ -1419,7 +1425,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   // POST /api/sync/device/poll {deviceId, name, bots:[{slug,remote,at}], wait}: a desktop checks in, trades Remote flags (last writer wins), and waits for work.
   async function devicePoll(req: IncomingMessage, res: ServerResponse, me: Principal): Promise<void> {
     if (!remoteHub) return sendJson(res, 404, { error: "remote bots are not available on this deployment" });
-    const b = parseJsonObject(await readBody(req, 256 * 1024));
+    const b = parseJsonObject(await readBody(req, 256 * 1024), 256 * 1024);
     const deviceId = typeof b.deviceId === "string" && /^d_[0-9a-f]{16}$/.test(b.deviceId) ? b.deviceId : "";
     if (!deviceId) return sendJson(res, 400, { error: "deviceId required" });
     const name = optStr(b.name, 60) ?? "Desktop";
@@ -1457,7 +1463,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   // POST /api/sync/device/jobs/:id/events {events, done?, error?}: the device streams the reply of a job it ran; the sender's run feed gets it live.
   async function deviceJobEvents(req: IncomingMessage, res: ServerResponse, me: Principal, jobId: string): Promise<void> {
     if (!remoteHub) return sendJson(res, 404, { error: "remote bots are not available on this deployment" });
-    const b = parseJsonObject(await readBody(req, 4 * 1024 * 1024));
+    const b = parseJsonObject(await readBody(req, 4 * 1024 * 1024), 4 * 1024 * 1024);
     const job = remoteHub.job(me.id, jobId);
     if (!job) return sendJson(res, 404, { error: "no such job" });
     const error = typeof b.error === "string" ? b.error : undefined;
@@ -1655,7 +1661,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (photoBodies >= MAX_BIG_BODIES) { res.setHeader("retry-after", "5"); return sendJson(res, 429, { error: "too many photo uploads at once; try again in a moment" }); }
     photoBodies++;
     try {
-      const b = parseJsonObject(await readBody(req, MAX_PHOTO_BODY));
+      const b = parseJsonObject(await readBody(req, MAX_PHOTO_BODY), MAX_PHOTO_BODY);
       const meta = b.meta as PhotoMeta | undefined;
       if (!meta || typeof meta !== "object" || meta.id !== pid || typeof b.data !== "string") return sendJson(res, 400, { error: "meta and data required" });
       const data = Buffer.from(b.data, "base64");
@@ -1666,6 +1672,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
 
   // /api/sync/*: device session sync. GET sessions?since&limit (rows), GET sessions/:id (one record), POST sessions {records} (merge in).
   async function syncApi(req: IncomingMessage, res: ServerResponse, path: string, query: URLSearchParams): Promise<void> {
+    res.setHeader(WIRE_HEADER, ENVELOPE_ENC); // this server decodes the wire envelope (src/sync/envelope.ts): a device may send bodies in it from now on
     const me = await keyPrincipal(req, res);
     if (!me) return;
     if (!syncSvc) return sendJson(res, 404, { error: "sync is not available on this deployment" });
@@ -1677,7 +1684,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         return sendJson(res, 200, { ...syncSvc.list(me.id, since, limit), ...envShare(me.id) });
       }
       if (method === "POST") {
-        const b = parseJsonObject(await readBody(req, 8 * 1024 * 1024));
+        const b = parseJsonObject(await readBody(req, 8 * 1024 * 1024), 8 * 1024 * 1024);
         if (!Array.isArray(b.records)) return sendJson(res, 400, { error: "records must be an array" });
         const d = b.device as { id?: unknown; name?: unknown; kind?: unknown } | undefined;
         const pusher = d && typeof d === "object" && typeof d.id === "string" && /^d_[0-9a-f]{16}$/.test(d.id) ? canonEnv({ id: d.id, kind: d.kind === "server" ? "server" : "machine", name: typeof d.name === "string" ? d.name : "Computer" }, remoteHub?.envGroups(me.id) ?? []) : undefined;
@@ -1698,7 +1705,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (!routineSync) return sendJson(res, 404, { error: "routine sync is not available on this deployment" });
       if (method === "GET") return sendJson(res, 200, routineSync.list(me.id, Math.max(0, Number(query.get("since") ?? 0) || 0)));
       if (method === "POST") {
-        const b = parseJsonObject(await readBody(req, 4 * 1024 * 1024));
+        const b = parseJsonObject(await readBody(req, 4 * 1024 * 1024), 4 * 1024 * 1024);
         if (!Array.isArray(b.routines)) return sendJson(res, 400, { error: "routines must be an array" });
         return sendJson(res, 200, { results: await routineSync.push(me.id, b.routines, Array.isArray(b.deletes) ? b.deletes : []) });
       }
@@ -1729,7 +1736,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (path === "/api/sync/bots") {
       if (!botSync || !botsOn()) return sendJson(res, 404, { error: "bot sync is not available on this deployment" });
       if (method === "GET") return sendJson(res, 200, await botSync.exchange(me.id, {}));
-      if (method === "POST") return sendJson(res, 200, await botSync.exchange(me.id, parseJsonObject(await readBody(req, 4 * 1024 * 1024))));
+      if (method === "POST") return sendJson(res, 200, await botSync.exchange(me.id, parseJsonObject(await readBody(req, 4 * 1024 * 1024), 4 * 1024 * 1024)));
       return sendJson(res, 405, { error: "method not allowed" });
     }
     // POST /api/sync/sessions/:id/abort: a desktop stops a MIND Cloud turn it started (the key is the only credential it has here).
@@ -1744,7 +1751,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     // POST /api/sync/simulator {sessionId, action, args}: a Windows or Linux desktop asks the paired Mac to drive the Simulator.
     if (path === "/api/sync/simulator" && method === "POST") {
       if (!remoteHub) return sendJson(res, 404, { error: "remote hub is not available" });
-      const b = parseJsonObject(await readBody(req, 64 * 1024));
+      const b = parseJsonObject(await readBody(req, 64 * 1024), 64 * 1024);
       const args = b.args && typeof b.args === "object" ? b.args as Record<string, unknown> : {};
       const r = routeSimulatorRequest(remoteHub, me.id, { sessionId: typeof b.sessionId === "string" ? b.sessionId : "", action: typeof b.action === "string" ? b.action : "", args, surface: "web" });
       return r.ok ? sendJson(res, 200, { ok: true, jobId: r.job.id, deviceId: r.job.deviceId, deviceName: r.deviceName }) : sendJson(res, r.status, { error: r.error });
@@ -1839,6 +1846,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   }
 
   async function agentTurn(req: IncomingMessage, res: ServerResponse): Promise<void> {
+    res.setHeader(WIRE_HEADER, ENVELOPE_ENC);
     if (req.method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
     const principal = await agentPrincipal(req, res, { limitTurns: true });
     if (!principal) return;
@@ -1850,7 +1858,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     let b: Record<string, unknown>;
     try {
       const raw = await readBody(req, MAX_PHOTO_BODY);
-      b = parseJsonObject(raw);
+      b = parseJsonObject(raw, MAX_PHOTO_BODY);
       if (raw.length > MAX_BODY && b.photos === undefined) throw new HttpError(413, "body too large");
     } finally { if (big) photoBodies--; }
     const text = optStr(b.text, 200_000);
@@ -3394,7 +3402,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (big) photoBodies++;
     try {
       const raw = await readBody(req, MAX_PHOTO_BODY);
-      const b = parseJsonObject(raw);
+      const b = parseJsonObject(raw, MAX_PHOTO_BODY);
       if (raw.length > MAX_BODY && b.photos === undefined) throw new HttpError(413, "body too large");
       // A guest of a shared thread: the message is theirs, so it carries their name (the page shows it above the message, the bot reads who is speaking).
       const text = viewer ? ((t0) => (t0.trim() ? attribute(viewer.p.username, t0) : ""))(optStr(b.text, 200_000) ?? "") : optStr(b.text, 200_000) ?? "";
