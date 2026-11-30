@@ -9,7 +9,7 @@
 //   POST /autopilot/approvals/<todo>   {decision: "approve"|"reject", note?} records the owner's decision (the next cycle acts on it)
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Principal } from "../auth/users.ts";
-import { APPROVAL_PREFIX, LAUNCH_PROJECT_TITLE, PROJECT_TITLE, cycleKey, findCeo, isApproval, parseApprovals, toBoardItem } from "../autopilot/core.ts";
+import { APPROVAL_PREFIX, BOARD_LIMIT, LAUNCH_PROJECT_TITLE, PROJECT_TITLE, cycleKey, findCeo, isApproval, parseApprovals, toBoardItem } from "../autopilot/core.ts";
 import type { BotLite, CycleReport } from "../autopilot/core.ts";
 import { queueApprovalTodo, runCycle } from "../autopilot/cycle.ts";
 import { AutopilotStore } from "../autopilot/store.ts";
@@ -106,7 +106,7 @@ export function createAutopilot(d: AutopilotDeps) {
       for (const p of ps) {
         const id = String(p.project_id ?? p.item_id ?? "");
         if (!id) continue;
-        const tj = await call("todos", { action: "list", project_id: id }, signal) as Record<string, unknown>;
+        const tj = await call("todos", { action: "list", project_id: id, limit: BOARD_LIMIT }, signal) as Record<string, unknown>;
         const items = (Array.isArray(tj?.todos) ? tj.todos : []).map(toBoardItem).filter((i): i is NonNullable<typeof i> => !!i);
         rows.push({ id, name: String(p.title).trim(), total: items.length, done: items.filter((i) => i.status === "done").length,
           working: items.filter((i) => i.status === "in_progress").length, waiting: items.filter((i) => i.status === "blocked").length, next: items.filter((i) => i.status === "open").length });
@@ -126,8 +126,8 @@ export function createAutopilot(d: AutopilotDeps) {
     const pid = storeOf(owner).data.projectId;
     if (!pid || !d.mindCall) return [];
     try {
-      const j = await mind(owner)("todos", { action: "list", project_id: pid }, signal) as Record<string, unknown>;
-      return (Array.isArray(j?.todos) ? j.todos : []).map(toBoardItem).filter((i): i is NonNullable<typeof i> => !!i && isApproval(i) && i.status !== "done" && !i.auto.decided)
+      const j = await mind(owner)("todos", { action: "list", project_id: pid, limit: BOARD_LIMIT }, signal) as Record<string, unknown>;
+      return (Array.isArray(j?.todos) ? j.todos : []).map(toBoardItem).filter((i): i is NonNullable<typeof i> => !!i && isApproval(i) && i.status !== "done" && !i.auto.decided && !i.auto.dismissed)
         .map((i) => ({ todoId: i.id, action: i.auto.action ?? i.title.replace(APPROVAL_PREFIX, ""), to: i.auto.to ?? "", why: i.auto.why ?? "", draft: i.auto.draft ?? "", bot: i.auto.bot ?? "", source: i.auto.source ?? "" }));
     } catch { return []; }
   }
