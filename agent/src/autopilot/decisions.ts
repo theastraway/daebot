@@ -1,0 +1,193 @@
+// Company autopilot, the decision load: what the CEO loop decides itself, what it merges, and the owner's daily top-5 digest.
+// Pure functions only (the cycle applies them to the board); unit tested in test/autopilot/decisions.test.ts.
+//
+// Policy (Autopilot v3, Nov 30 2026), per company: the CEO may decide a queued approval itself only when it is reversible and costs
+// nothing: spend <= $0, no outward send or post, no contact with a new outside party, no legal or money commitment. That covers:
+//   - approving an internal working document as the working direction (a calendar, roadmap, plan, goals, spec, snapshot, standup)
+//   - internal work that was queued as an approval (split a routine, run a read-only check, file or restore a document)
+//   - meta asks ("approve the 6 stalled items", "re-prompt"): the digest already carries the items themselves
+//   - posts whose date slot has passed: skipped, the team re-plans them
+// Everything else stays with the owner, merged into one decision per theme (all the staged posts are one decision, all the outreach
+// drafts are one, all the entity and banking steps are one), and the top 5 of those are the owner's daily digest.
+import { APPROVAL_PREFIX, isApproval, looksOutward, normTitle, sameWork } from "./core.ts";
+import type { BoardItem } from "./core.ts";
+
+export type Triage =
+  | { kind: "ceo"; why: string }        // the CEO approves it itself (internal, reversible, $0)
+  | { kind: "internal"; why: string }   // internal work: back on the board for the bot that asked
+  | { kind: "meta"; why: string }       // an ask about the queue itself: closed
+  | { kind: "expired"; why: string }    // a dated post whose slot has passed: skipped
+  | { kind: "setup"; topic: string }
+  | { kind: "owner"; theme: Theme };
+
+export type Theme = "legal" | "spend" | "production" | "outward" | "questions" | "other";
+
+export const THEME_LABEL: Record<Theme, string> = {
+  legal: "Entity, legal and banking",
+  spend: "Spend, domains and accounts",
+  production: "Merges, deploys and site changes",
+  outward: "Posts and outreach drafts",
+  questions: "Questions only you can answer",
+  other: "Other decisions",
+};
+/** How much a theme weighs in the top 5 (money and legal deadlines first, posts last). */
+const THEME_WEIGHT: Record<Theme, number> = { legal: 5, spend: 4.5, production: 4, questions: 4, outward: 2.5, other: 2.5 };
+
+const SPEND = /\$\s?\d|\b(purchase|buy|paid|fees?|subscription|upgrade|tier|budget|spend|costs?|price|invoice|metered|per-minute|engage\w*|retain\w*)\b/i;
+const LEGAL = /\b(sign|countersign|articles of organi[sz]ation|formation|incorporat\w*|counsel|attorney|lawyer|legal|entity|LLC|EIN|bank|banking|payment accounts?|trademark|USPTO|privacy policy|refund policy|terms|cookie notice|liability|compliance|reinstatement)\b/i;
+const PRODUCTION = /\b(merge|merging|deploy|redeploy|go-?live|env(ironment)? (var|flag)|set [A-Z][A-Z0-9_]{2,}\s*=|NOINDEX|production|publish|release|rebase|PR \d+|pull request|static deploy|footer link)\b/i;
+const DOMAINS = /\b(domains?|registrar|afternic|hugedomains|porkbun|namecheap|godaddy|\.(com|ai|app|io)\b|handles?|social accounts?|facebook page|x account)\b/i;
+const SOCIAL = /\b(post|posts|carousel|pin|stage for|instagram|pinterest|linkedin|tiktok|youtube|threads|facebook|bluesky|twitter|x\.com|show hn|hacker news|article|blog)\b/i;
+const OUTREACH = /\b(outreach|intro|introduction|pitch|partner\w*|apply to|application|influencer|prospects?|sponsor|cross-?promo|editor|press)\b/i;
+const QUESTION = /^\W*(answer|reply with|supply|provide|confirm|tell|name|send (the )?(\d+ |nine |eight )?(funnel |pricing |formation |entity[- ]documents )?(questions|request|inputs)|send the .{0,60}\bto andrew|send the .{0,60}\bto anthony|hand the .{0,80}\bto andrew|book (a |the )?\d+-minute)/i;
+
+const REVIEW = /^\W*(\*\*\s*)?(review|approve|confirm|accept|sign[- ]off on|amend|edit|okay|ok)\b/i;
+const ARTIFACT = /\b(calendar|roadmap|plan|goals?|kpis?|spec|checklist|stand-?up|standup note|blocker list|brief|snapshot|direction|priorities|strategy|report|sheet|keyword strategy|content plan|article briefs|config spec)\b/i;
+const META = /\b(approve or batch-?reject|review and resolve the \d+ (blocked|stalled) approval|re-?prompt|the \d+ stalled approval|(stalled|blocked) approval items)\b/i;
+const INTERNAL = /\b(split\b[^.]{0,40}\broutines?|narrower prompts|routines? into|triage sweep|post to company autopilot board|company autopilot board|verification step|measurement only|instrumented .{0,30}run|repo discovery|scope assessment|restore or re-?issue|re-?save|full-account json export|archive \d{4}|superseded|drafts? only|no send)\b/i;
+const OUTSIDE_TO = /@[a-z0-9_.]{2,}|\b(substack|contact form|via .{0,30}contact|linkedin dm|\.org\b|\.com\b)/i;
+
+const MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+
+/** The latest calendar date a text names ("Nov 29", "2026-11-30", "Nov 29-30"), as YYYY-MM-DD in `year`, or undefined. */
+export function namedDate(text: string, year: number): string | undefined {
+  const out: string[] = [];
+  for (const m of text.matchAll(/\b(20\d\d)-(\d\d)-(\d\d)\b/g)) out.push(`${m[1]}-${m[2]}-${m[3]}`);
+  for (const m of text.matchAll(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?\b/gi)) {
+    const mo = MONTHS[m[1].toLowerCase().slice(0, 3)];
+    const d = Number(m[3] ?? m[2]);
+    if (d >= 1 && d <= 31) out.push(`${year}-${String(mo + 1).padStart(2, "0")}-${String(d).padStart(2, "0")}`);
+  }
+  return out.sort().pop();
+}
+
+/** The owner theme of a decision (first match wins: money and legal before posts). */
+export function themeOf(text: string): Theme {
+  const action = text;
+  if (QUESTION.test(action)) return "questions";
+  if (/^\W*(post|stage|draft)\b/i.test(action)) return "outward";
+  if (LEGAL.test(action)) return "legal";
+  if (DOMAINS.test(action) && /\b(buy|register|purchase|acquisition|asking price|claim|create|verify ownership|appeal|pick the one|close or repurpose)\b/i.test(action)) return "spend";
+  if (OUTREACH.test(action) || looksOutward(action)) return "outward";
+  if (SOCIAL.test(action) && !PRODUCTION.test(action.replace(/\bpublish(ing)?\b/gi, ""))) return "outward";
+  if (PRODUCTION.test(action)) return "production";
+  if (SPEND.test(action)) return "spend";
+  return "other";
+}
+
+/**
+ * What the CEO loop does with one pending approval. `setup` comes from the existing classifier (the caller passes it in so there is one
+ * source of truth for setup topics). `today` is the company's local date (YYYY-MM-DD).
+ */
+export function triage(a: { action: string; to?: string; why?: string; draft?: string }, o: { setupTopic?: string; today: string }): Triage {
+  const action = a.action.replace(/^[\s*#>-]+/, "").replace(/\*\*/g, "").trim();
+  const to = (a.to ?? "").replace(/\*\*/g, "").trim();
+  const all = `${action} ${to}`;
+  if (META.test(action)) return { kind: "meta", why: "an ask about the approval queue itself; the digest carries the items" };
+  if (o.setupTopic) return { kind: "setup", topic: o.setupTopic };
+  if (/^\W*(connect|reconnect|share)\b[^.]{0,60}\b(billing|payment source|token|financial data|stripe)\b|\bdecide on connecting\b/i.test(action) && !/\$\s?\d/.test(action)) return { kind: "setup", topic: /stripe|billing|payment|financial/i.test(action) ? "finance-data" : `other:${normTitle(action).split(" ").slice(0, 4).join(" ")}` };
+  const social = SOCIAL.test(action) || /\b(instagram|pinterest|linkedin|threads|bluesky|facebook|x)\b/i.test(to) && /\b(post|stage|draft|approve)\b/i.test(action);
+  if (social) {
+    const date = namedDate(`${action} ${to} ${a.why ?? ""}`, Number(o.today.slice(0, 4)));
+    if (date && date < o.today) return { kind: "expired", why: `the post was planned for ${date}, which has passed; the team re-plans it` };
+  }
+  if (/^\W*split\b[^.]{0,80}\broutines?\b|^\W*authori[sz]e dae to split\b/i.test(action)) return { kind: "internal", why: "internal work the team can do itself (a routine change); no owner needed" };
+  const money = SPEND.test(all) && !/\bno (spend|purchase|commitment)\b/i.test(all);
+  const legal = LEGAL.test(action);
+  const prod = PRODUCTION.test(action);
+  const outward = looksOutward(action) || OUTREACH.test(action) || social || OUTSIDE_TO.test(to);
+  if (!money && !legal && !prod && !outward && INTERNAL.test(all)) return { kind: "internal", why: "internal work the team can do itself; no owner needed" };
+  if (!money && !legal && !prod && !outward && REVIEW.test(action) && ARTIFACT.test(action)) {
+    return { kind: "ceo", why: "approved by the CEO as the working direction: an internal document, reversible, $0, nothing sent or posted. Any send, post, spend or legal step in it still comes to the owner on its own." };
+  }
+  return { kind: "owner", theme: themeOf(all) };
+}
+
+// ------------------------------------------------------------------------------------------------ packets (merged decisions)
+export interface PacketChild { id: string; action: string; to?: string; draft?: string; why?: string; bot?: string }
+
+/** The merged decision for one theme: its title, its description (every child listed) and the recommendation. */
+export function packetText(company: string, theme: Theme, kids: PacketChild[]): { title: string; description: string; recommend: Recommendation } {
+  const rec = recommend(theme, kids);
+  const title = `${APPROVAL_PREFIX}${THEME_LABEL[theme]} - ${kids.length} item${kids.length === 1 ? "" : "s"}`;
+  const description = [
+    `${company}: ${kids.length} queued step${kids.length === 1 ? "" : "s"} merged into one decision by the CEO autopilot.`,
+    `Recommended: ${rec.pick.toUpperCase()}. ${rec.why}`,
+    "",
+    ...kids.map((k, n) => `${n + 1}. ${k.action}${k.to ? ` -> ${k.to}` : ""}${k.bot ? ` (asked by ${k.bot})` : ""}${k.why ? `\n   Why: ${k.why}` : ""}`),
+    "",
+    "Approve all: mark this to-do done (or tap Approve on the daebot.live digest). Reject all: comment \"reject\". Approve only some: comment \"approve 1,3\".",
+    "Approving hands each step back to the bot that asked; anything outward still waits for your final \"send it\" in that bot's thread. Nothing is sent, posted, bought or signed by the autopilot.",
+  ].join("\n");
+  return { title: title.slice(0, 140), description: description.slice(0, 5000), recommend: rec };
+}
+
+export interface Recommendation { pick: "approve" | "reject" | "decide"; why: string }
+
+/** The CEO's recommended pick per theme. Deterministic: it never invents facts about the items. */
+export function recommend(theme: Theme, kids: PacketChild[]): Recommendation {
+  const n = kids.length;
+  switch (theme) {
+    case "outward": return { pick: "decide", why: `${n} draft${n === 1 ? "" : "s"} the team staged: posts for the company's own accounts and first contact with new outside parties. Approve the posts you like and only the contacts you want the company known by ("approve 1,3"); every send or post still waits for your final "send it".` };
+    case "legal": return { pick: "decide", why: "legal and money commitments are yours alone; the team has prepared the inputs and drafts." };
+    case "spend": return { pick: "decide", why: "each one costs money or changes an account (plans, domains, handles); the autopilot policy is $0 spend, so approve only what is already in your budget." };
+    case "production": return { pick: "approve", why: "site and code changes the team staged; approving lets the engineer open the PR, and the merge and deploy still follow the normal release." };
+    case "questions": return { pick: "decide", why: "the team needs your answers to continue; each question is listed." };
+    default: return { pick: "decide", why: "listed below as asked." };
+  }
+}
+
+/** Parses "approve 1,3" / "approve 2" in an owner comment: the 1-based child numbers approved, or undefined when it is not that. */
+export function partialApproval(comments: string[]): number[] | undefined {
+  for (const c of comments) {
+    const m = /\bapprove\s+((?:\d+\s*(?:,|and|&|\s)\s*)*\d+)\b/i.exec(c);
+    if (m) return [...new Set(m[1].split(/[^\d]+/).filter(Boolean).map(Number))].filter((n) => n >= 1);
+  }
+  return undefined;
+}
+
+// ------------------------------------------------------------------------------------------------ the digest
+export interface DigestEntry { id: string; title: string; theme: Theme | "setup" | "single"; items: number; recommend: Recommendation; ageHours: number; score: number }
+
+/** Rank of an open owner decision: theme weight, how many steps it carries, and how long it has waited. */
+export function digestScore(theme: Theme | "setup" | "single", items: number, ageHours: number): number {
+  const w = theme === "setup" ? 3 : theme === "single" ? 2.5 : THEME_WEIGHT[theme];
+  return w + Math.min(items, 6) * 0.3 + Math.min(ageHours, 72) / 24;
+}
+
+/** The open owner decisions on a board (approval items still waiting), each as a digest entry, best first. */
+export function digestEntries(board: BoardItem[], now: number): DigestEntry[] {
+  const out: DigestEntry[] = [];
+  for (const i of board) {
+    if (!isApproval(i) || i.status === "done" || i.auto.decided || i.auto.dismissed || i.auto.handled) continue;
+    const theme = (i.auto.theme as Theme | "setup" | undefined) ?? "single";
+    const items = Array.isArray(i.auto.children) ? i.auto.children.length : 1;
+    const ageHours = Math.max(0, (now - (i.createdAt ?? now)) / 3_600_000);
+    const rec = (i.auto.recommend as Recommendation | undefined) ?? { pick: "decide" as const, why: i.auto.why ?? "" };
+    out.push({ id: i.id, title: i.title.replace(APPROVAL_PREFIX, ""), theme, items, recommend: rec, ageHours, score: digestScore(theme, items, ageHours) });
+  }
+  return out.sort((a, b) => b.score - a.score || b.ageHours - a.ageHours);
+}
+
+/** The daily digest document: the top 5 decisions with a recommended pick and the one-tap approve, then the setup asks, then the rest. */
+export function digestDoc(company: string, date: string, entries: DigestEntry[], o: { decidedByCeo: number; merged: number; closed: number }): string {
+  const decisions = entries.filter((e) => e.theme !== "setup");
+  const setup = entries.filter((e) => e.theme === "setup");
+  const top = decisions.slice(0, 5);
+  const rest = decisions.slice(5);
+  const li = (e: DigestEntry, n: number) => `${n}. **${e.title}** (${e.items} step${e.items === 1 ? "" : "s"}, waiting ${Math.round(e.ageHours)}h)\n   Recommended: **${e.recommend.pick.toUpperCase()}**. ${e.recommend.why}\n   One tap: approve at https://daebot.live/autopilot/digest, or mark MIND to-do ${e.id} done. Reject: comment "reject" on it.`;
+  return [
+    `# Owner decisions digest - ${company} - ${date}`,
+    `Written by the CEO autopilot. ${decisions.length} decision${decisions.length === 1 ? "" : "s"} wait on you${setup.length ? `, plus ${setup.length} account connection${setup.length === 1 ? "" : "s"}` : ""}. Since the last digest the CEO decided ${o.decidedByCeo} in-policy item${o.decidedByCeo === 1 ? "" : "s"} itself (internal, reversible, $0), merged ${o.merged} into the decisions below, and closed ${o.closed} that never needed you.`,
+    `## Today's top ${top.length}\n${top.map((e, n) => li(e, n + 1)).join("\n") || "Nothing waits on you."}`,
+    setup.length ? `## Accounts only you can connect\n${setup.map((e) => `- ${e.title}: ${e.recommend.why} (MIND to-do ${e.id})`).join("\n")}` : "",
+    rest.length ? `## Also waiting (${rest.length})\n${rest.map((e) => `- ${e.title} (to-do ${e.id})`).join("\n")}` : "",
+    "Nothing is sent, posted, bought or signed by the autopilot. Approving hands the step back to the bot that asked; outward steps still need your final \"send it\".",
+  ].filter(Boolean).join("\n\n");
+}
+
+/** Two pending owner asks are the same decision (same words, same destination). */
+export function sameDecision(a: { action: string; to?: string }, b: { action: string; to?: string }): boolean {
+  const ta = normTitle(a.to ?? ""), tb = normTitle(b.to ?? "");
+  return sameWork(a.action, b.action) && (!ta || !tb || ta === tb || sameWork(ta, tb));
+}

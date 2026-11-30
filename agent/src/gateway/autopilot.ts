@@ -7,9 +7,13 @@
 //   POST /autopilot/run                {mode?: "cycle"|"report", force?: true} runs one now (recorded like any routine run)
 //   PUT  /autopilot/config             {goalsDocId?, perCycle?}
 //   POST /autopilot/approvals/<todo>   {decision: "approve"|"reject", note?} records the owner's decision (the next cycle acts on it)
+//   GET  /autopilot/digest             the owner's decisions today: top 5 with a recommended pick, setup asks, the rest (?format=html:
+//                                      the same as a page with one-tap Approve / Reject buttons)
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Principal } from "../auth/users.ts";
 import { APPROVAL_PREFIX, BOARD_LIMIT, LAUNCH_PROJECT_TITLE, PROJECT_TITLE, cycleKey, findCeo, isApproval, parseApprovals, toBoardItem } from "../autopilot/core.ts";
+import { digestEntries } from "../autopilot/decisions.ts";
+import type { DigestEntry } from "../autopilot/decisions.ts";
 import type { BotLite, CycleReport } from "../autopilot/core.ts";
 import { queueApprovalTodo, runCycle } from "../autopilot/cycle.ts";
 import { AutopilotStore } from "../autopilot/store.ts";
@@ -36,6 +40,8 @@ export interface AutopilotDeps {
   tz?: string;
   now?: () => number;
   turnTimeoutMs?: number;
+  /** v3 quality gate on deliverables (default on). */
+  gate?: boolean;
 }
 
 const parse = (t: string): unknown => { try { return JSON.parse(t); } catch { return t; } };
@@ -58,7 +64,7 @@ export function createAutopilot(d: AutopilotDeps) {
       company: d.username(owner), tz, store: storeOf(owner), mind: mind(owner), now,
       bots: () => d.bots(owner) ?? [],
       turn: (botId, thread, text, sig) => d.runTurn({ owner, botId, thread, text, signal: sig, fresh: true }),
-      turnTimeoutMs: d.turnTimeoutMs,
+      turnTimeoutMs: d.turnTimeoutMs, gate: d.gate ?? true,
     }, mode, signal, force);
   }
 
@@ -116,6 +122,21 @@ export function createAutopilot(d: AutopilotDeps) {
     } catch { return hit?.rows ?? []; }
   }
 
+  /** The owner's open decisions right now (the live digest): top 5 decisions, the setup asks, the rest. */
+  async function digest(owner: string, signal?: AbortSignal): Promise<{ date: string; top: DigestEntry[]; setup: DigestEntry[]; rest: DigestEntry[]; ownerOpen: number; docId: string | null; children: Record<string, { action: string; to?: string }[]> }> {
+    const st = storeOf(owner).data;
+    const pid = st.projectId;
+    const empty = { date: st.digestDate ?? "", top: [], setup: [], rest: [], ownerOpen: 0, docId: st.digestDocId ?? null, children: {} };
+    if (!pid || !d.mindCall) return empty;
+    const j = await mind(owner)("todos", { action: "list", project_id: pid, limit: BOARD_LIMIT }, signal) as Record<string, unknown>;
+    const board = (Array.isArray(j?.todos) ? j.todos : []).map(toBoardItem).filter((i): i is NonNullable<typeof i> => !!i);
+    const all = digestEntries(board, now());
+    const decisions = all.filter((e) => e.theme !== "setup");
+    const children: Record<string, { action: string; to?: string }[]> = {};
+    for (const i of board) if (i.auto.packet && Array.isArray(i.auto.children)) children[i.id] = i.auto.children.map((c) => ({ action: c.action, to: c.to }));
+    return { date: st.digestDate ?? "", top: decisions.slice(0, 5), setup: all.filter((e) => e.theme === "setup"), rest: decisions.slice(5), ownerOpen: decisions.length, docId: st.digestDocId ?? null, children };
+  }
+
   function ceoOf(owner: string): BotLite | undefined { return findCeo(d.bots(owner) ?? []); }
   function routinesOf(owner: string, ceo: BotLite): { cycle?: Routine; report?: Routine } {
     const list = d.hub.book(owner, ceo.id).list();
@@ -171,6 +192,17 @@ export function createAutopilot(d: AutopilotDeps) {
           projectId: st.projectId ?? null, goalsDocId: st.goalsDocId ?? null, perCycle: st.perCycle ?? 3,
           cycles: st.cycles.slice(-10).reverse(), approvals: await pendingApprovals(owner),
         }), true;
+      }
+      if (path === "/autopilot/digest") {
+        if (method !== "GET") return d.sendJson(res, 405, { error: "method not allowed" }), true;
+        const dg = await digest(owner);
+        const url = new URL(req.url ?? "/", "http://x");
+        if (url.searchParams.get("format") === "html" || /text\/html/.test(String(req.headers.accept ?? ""))) {
+          res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+          res.end(digestHtml(d.username(owner), dg));
+          return true;
+        }
+        return d.sendJson(res, 200, dg), true;
       }
       if (path === "/autopilot/enable") {
         if (method !== "POST") return d.sendJson(res, 405, { error: "method not allowed" }), true;
@@ -268,5 +300,28 @@ export function createAutopilot(d: AutopilotDeps) {
     return out;
   }
 
-  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted, routineApprovals, boardProjects };
+  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted, routineApprovals, boardProjects, digest };
+}
+
+const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
+
+/** The digest as a page: the top 5 with the recommended pick and one-tap Approve / Reject (POST /autopilot/approvals/<id>). */
+export function digestHtml(company: string, dg: { top: DigestEntry[]; setup: DigestEntry[]; rest: DigestEntry[]; ownerOpen: number; children: Record<string, { action: string; to?: string }[]> }): string {
+  const card = (e: DigestEntry, n?: number) => {
+    const kids = dg.children[e.id] ?? [];
+    return `<div class="c" id="d-${esc(e.id)}"><div class="t">${n ? `${n}. ` : ""}${esc(e.title)}</div>
+<div class="m">${e.items} step${e.items === 1 ? "" : "s"} · waiting ${Math.round(e.ageHours)}h</div>
+<div class="r"><b>Recommended: ${esc(e.recommend.pick.toUpperCase())}</b> ${esc(e.recommend.why)}</div>
+${kids.length ? `<ol>${kids.map((k) => `<li>${esc(k.action)}${k.to ? ` <span class="m">→ ${esc(k.to)}</span>` : ""}</li>`).join("")}</ol>` : ""}
+<div class="b"><button onclick="act('${esc(e.id)}','approve')">Approve</button><button class="x" onclick="act('${esc(e.id)}','reject')">Reject</button><span class="s"></span></div></div>`;
+  };
+  return `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${esc(company)} decisions</title>
+<style>body{font:15px/1.45 -apple-system,system-ui,sans-serif;max-width:760px;margin:24px auto;padding:0 16px;color:#111;background:#fafafa}h1{font-size:22px}h2{font-size:16px;margin-top:28px}.c{background:#fff;border:1px solid #e3e3e3;border-radius:10px;padding:14px;margin:10px 0}.t{font-weight:600}.m{color:#666;font-size:13px}.r{margin:8px 0}button{background:#111;color:#fff;border:0;border-radius:7px;padding:8px 16px;margin-right:8px;font-size:14px;cursor:pointer}button.x{background:#fff;color:#111;border:1px solid #bbb}ol{margin:6px 0 8px 18px;padding:0}.s{color:#2a7;font-size:13px}</style></head><body>
+<h1>${esc(company)}: ${dg.ownerOpen} decision${dg.ownerOpen === 1 ? "" : "s"} for you</h1>
+<p class="m">The CEO autopilot decides the internal, reversible, $0 items itself and merges the rest by theme. Approving hands each step back to the bot that asked; nothing is sent, posted, bought or signed without your final "send it".</p>
+<h2>Today's top ${dg.top.length}</h2>${dg.top.map((e, n) => card(e, n + 1)).join("") || "<p>Nothing waits on you.</p>"}
+${dg.setup.length ? `<h2>Accounts only you can connect</h2>${dg.setup.map((e) => card(e)).join("")}` : ""}
+${dg.rest.length ? `<h2>Also waiting</h2>${dg.rest.map((e) => card(e)).join("")}` : ""}
+<script>async function act(id,decision){const el=document.querySelector('#d-'+CSS.escape(id)+' .s');el.textContent='…';try{const r=await fetch('/autopilot/approvals/'+id,{method:'POST',credentials:'include',headers:{'content-type':'application/json'},body:JSON.stringify({decision})});el.textContent=r.ok?(decision==='approve'?'Approved. The next cycle hands it to the team.':'Rejected.'):'Failed ('+r.status+')';}catch(e){el.textContent='Failed';}}</script>
+</body></html>`;
 }
