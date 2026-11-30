@@ -1,8 +1,7 @@
 ---
 name: gods-eye
 description: Live world intel through gods_eye (EarthMind's God's Eye) - aircraft, ships, satellites, earthquakes, fires, public cameras, news and space weather near a place, OSINT lookups, and a globe link to show it.
-group: work
-triggers: \b(?:god'?s ?eye|flying over|flights? (?:over|near|above)|planes? (?:over|near|above)|aircraft|ships?|vessels?|maritime|chokepoint|strait|satellites? (?:over|above)|overhead|earthquakes?|quakes?|seismic|wildfires?|fires? near|live cams?|cctv|traffic cams?|space weather|solar storm|whois|sanctions?|ofac|cve-\d{4}|osint)\b
+triggers: \b(?:god'?s ?eye|flying over|flights? (?:over|near|above)|planes? (?:over|near|above)|aircraft|ships? (?:in|at|near|through|off)|vessels?|maritime|chokepoint|strait|satellites? (?:over|above)|overhead|earthquakes?|quakes?|seismic|wildfires?|fires? near|live cams?|cctv|traffic cams?|space weather|solar storm|whois|sanctions?|ofac|cve-\d{4}|osint)\b
 tools: gods_eye
 needs: gods_eye
 priority: 40
