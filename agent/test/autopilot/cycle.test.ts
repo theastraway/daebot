@@ -101,7 +101,7 @@ test("a first cycle drafts the goals, builds the board, delegates by role and fi
   assert.equal(new Set(bots).size, 3);
   assert.ok(bots.includes("hh-cfo"));
   // every worker prompt carries the rules and the definition of done
-  for (const t of r.turns.filter((x) => x.thread.startsWith("Autopilot: ") && !["Autopilot: planning", "Autopilot: company goals"].includes(x.thread))) {
+  for (const t of r.turns.filter((x) => x.thread.startsWith("Autopilot: ") && !["Autopilot: planning", "Autopilot: company goals", "Autopilot: owner digest"].includes(x.thread))) {
     assert.match(t.text, /NEVER send, post, publish/);
     assert.match(t.text, /Definition of done/);
   }

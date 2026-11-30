@@ -122,7 +122,8 @@ export function packetText(company: string, theme: Theme, kids: PacketChild[]): 
   return { title: title.slice(0, 140), description: description.slice(0, 5000), recommend: rec };
 }
 
-export interface Recommendation { pick: "approve" | "reject" | "decide"; why: string }
+/** pick: "approve", "reject", or for a choice the option the CEO recommends (e.g. "Option B: 7-day refunds", "approve 1,2,4"). */
+export interface Recommendation { pick: string; why: string; by?: "ceo" | "rule" }
 
 /** The CEO's recommended pick per theme. Deterministic: it never invents facts about the items. */
 export function recommend(theme: Theme, kids: PacketChild[]): Recommendation {
@@ -175,7 +176,7 @@ export function digestDoc(company: string, date: string, entries: DigestEntry[],
   const setup = entries.filter((e) => e.theme === "setup");
   const top = decisions.slice(0, 5);
   const rest = decisions.slice(5);
-  const li = (e: DigestEntry, n: number) => `${n}. **${e.title}** (${e.items} step${e.items === 1 ? "" : "s"}, waiting ${Math.round(e.ageHours)}h)\n   Recommended: **${e.recommend.pick.toUpperCase()}**. ${e.recommend.why}\n   One tap: approve at https://daebot.live/autopilot/digest, or mark MIND to-do ${e.id} done. Reject: comment "reject" on it.`;
+  const li = (e: DigestEntry, n: number) => `${n}. **${e.title}** (${e.items} step${e.items === 1 ? "" : "s"}, waiting ${Math.round(e.ageHours)}h)\n   Recommended${e.recommend.by === "ceo" ? " by the CEO" : ""}: **${e.recommend.pick}**. ${e.recommend.why}\n   One tap: approve at https://daebot.live/autopilot/digest, or mark MIND to-do ${e.id} done. Reject: comment "reject" on it.`;
   return [
     `# Owner decisions digest - ${company} - ${date}`,
     `Written by the CEO autopilot. ${decisions.length} decision${decisions.length === 1 ? "" : "s"} wait on you${setup.length ? `, plus ${setup.length} account connection${setup.length === 1 ? "" : "s"}` : ""}. Since the last digest the CEO decided ${o.decidedByCeo} in-policy item${o.decidedByCeo === 1 ? "" : "s"} itself (internal, reversible, $0), merged ${o.merged} into the decisions below, and closed ${o.closed} that never needed you.`,
@@ -190,4 +191,33 @@ export function digestDoc(company: string, date: string, entries: DigestEntry[],
 export function sameDecision(a: { action: string; to?: string }, b: { action: string; to?: string }): boolean {
   const ta = normTitle(a.to ?? ""), tb = normTitle(b.to ?? "");
   return sameWork(a.action, b.action) && (!ta || !tb || ta === tb || sameWork(ta, tb));
+}
+
+// ------------------------------------------------------------------------------------------------ the CEO's picks for the digest
+/** The prompt for the CEO's one daily pass over the top decisions: one concrete pick and one line of why per decision. */
+export function picksPrompt(company: string, top: { id: string; title: string; detail: string }[]): string {
+  return [
+    `[Company autopilot, owner digest] You are the CEO of ${company}. Nobody is watching this thread. The owner will read today's top ${top.length} decisions in one digest and tap approve or reject. For each, recommend ONE concrete pick and say why in one line.`,
+    "A pick is \"approve\", \"reject\", \"approve 1,3\" (only some steps of a merged decision, by number), or for an either-or question the exact option you recommend (e.g. \"Option B: 7-day refunds\"). Never \"decide\" or \"it depends\": choose. Base it on the company goals and the company MIND (mind_query mind:\"main\", at most 3 searches); the policy is $0 spend unless budgeted, no contact with new outside parties unless it moves a 90-day goal, legal steps only when the inputs are ready. Do not invent facts; if a pick needs a fact you lack, pick the safe option and say what is missing. Finish within 3 minutes.",
+    ...top.map((t, n) => `${n + 1}. [${t.id}] ${t.title}\n${t.detail}`),
+    "Reply with ONLY a fenced JSON array: ```json\n[{\"id\": \"<id>\", \"pick\": \"<pick>\", \"why\": \"<one line>\"}]\n```",
+  ].join("\n\n");
+}
+
+/** The CEO's picks from its reply, by decision id. Bad rows are dropped. */
+export function parsePicks(text: string, ids: string[]): Map<string, Recommendation> {
+  const out = new Map<string, Recommendation>();
+  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(text ?? "");
+  const raw = fence ? fence[1] : (text ?? "").slice((text ?? "").indexOf("["), (text ?? "").lastIndexOf("]") + 1);
+  let arr: unknown;
+  try { arr = JSON.parse(raw.trim()); } catch { return out; }
+  if (!Array.isArray(arr)) return out;
+  for (const r of arr as Record<string, unknown>[]) {
+    const id = String(r?.id ?? "").trim();
+    const pick = String(r?.pick ?? "").replace(/\s+/g, " ").trim().slice(0, 120);
+    const why = String(r?.why ?? "").replace(/\s+/g, " ").trim().slice(0, 300);
+    if (!ids.includes(id) || !pick || /^(decide|it depends|tbd|unknown)$/i.test(pick)) continue;
+    out.set(id, { pick, why, by: "ceo" });
+  }
+  return out;
 }

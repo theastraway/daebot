@@ -18,7 +18,7 @@ import {
 } from "./core.ts";
 import type { Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
 import type { AutopilotStore } from "./store.ts";
-import { THEME_LABEL, digestDoc, digestEntries, packetText, partialApproval, recommend, sameDecision, triage } from "./decisions.ts";
+import { THEME_LABEL, digestDoc, digestEntries, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, triage } from "./decisions.ts";
 import type { PacketChild, Theme } from "./decisions.ts";
 import { gradeNote, gradePrompt, parseGrade, passes, revisePrompt } from "./quality.ts";
 import type { Grade } from "./quality.ts";
@@ -395,6 +395,28 @@ export class Cycle {
     const date = zoned(this.d.now(), this.d.tz).date;
     const st = this.d.store;
     if (st.data.digestDate === date) return;
+    // Once a day the CEO turns "decide" into a concrete pick for each of the top 5 (a short turn; the rule-based text stays if it fails).
+    const top = entries.filter((e) => e.theme !== "setup").slice(0, 5);
+    const ceo = findCeo(this.d.bots());
+    if (ceo && top.length) {
+      const byId = new Map(board.map((i) => [i.id, i]));
+      const detail = (id: string): string => {
+        const i = byId.get(id);
+        if (!i) return "";
+        const kids = Array.isArray(i.auto.children) ? i.auto.children : [];
+        if (kids.length) return kids.map((k, n) => `   ${n + 1}) ${k.action}${k.to ? ` -> ${k.to}` : ""}${k.why ? ` (why: ${k.why})` : ""}`).join("\n").slice(0, 1500);
+        return [i.auto.to ? `   to: ${i.auto.to}` : "", i.auto.why ? `   why: ${i.auto.why}` : "", i.auto.draft ? `   draft: ${i.auto.draft.slice(0, 600)}` : ""].filter(Boolean).join("\n");
+      };
+      const out = await this.timedTurn(ceo.id, "Autopilot: owner digest", picksPrompt(this.d.company, top.map((e) => ({ id: e.id, title: e.title, detail: detail(e.id) }))), signal, 4 * 60_000).catch(() => undefined);
+      const picks = out?.ok ? parsePicks(out.finalText, top.map((e) => e.id)) : new Map();
+      for (const e of top) {
+        const p = picks.get(e.id);
+        if (!p) continue;
+        e.recommend = p;
+        const i = byId.get(e.id);
+        if (i) await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: { ...i.auto, recommend: p } } }, signal).catch(() => undefined);
+      }
+    }
     const text = digestDoc(this.d.company, date, entries, { decidedByCeo: this.report.ceoDecided ?? 0, merged: this.report.merged ?? 0, closed: this.report.tidied ?? 0 });
     const id = await this.saveDoc(`Owner decisions digest ${cleanTitle(this.d.company)} ${date}`, text, ["autopilot", "owner-digest"], signal).catch(() => undefined);
     if (id) { st.set({ digestDate: date, digestDocId: id }); this.report.digestDocId = id; }

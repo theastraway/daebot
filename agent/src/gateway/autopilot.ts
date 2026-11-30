@@ -311,7 +311,7 @@ export function digestHtml(company: string, dg: { top: DigestEntry[]; setup: Dig
     const kids = dg.children[e.id] ?? [];
     return `<div class="c" id="d-${esc(e.id)}"><div class="t">${n ? `${n}. ` : ""}${esc(e.title)}</div>
 <div class="m">${e.items} step${e.items === 1 ? "" : "s"} · waiting ${Math.round(e.ageHours)}h</div>
-<div class="r"><b>Recommended: ${esc(e.recommend.pick.toUpperCase())}</b> ${esc(e.recommend.why)}</div>
+<div class="r"><b>Recommended${e.recommend.by === "ceo" ? " by the CEO" : ""}: ${esc(e.recommend.pick)}</b> ${esc(e.recommend.why)}</div>
 ${kids.length ? `<ol>${kids.map((k) => `<li>${esc(k.action)}${k.to ? ` <span class="m">→ ${esc(k.to)}</span>` : ""}</li>`).join("")}</ol>` : ""}
 <div class="b"><button onclick="act('${esc(e.id)}','approve')">Approve</button><button class="x" onclick="act('${esc(e.id)}','reject')">Reject</button><span class="s"></span></div></div>`;
   };
