@@ -136,6 +136,8 @@ export function botSessionTools(tools: Tool[], opts: { localTools?: boolean } = 
   const drop = opts.localTools ? ["apple_calendar"] : ["bash", "process", "terminal", "simulator", "browser", "write_file", "edit_file", "apple_calendar", "claude_code"];
   return tools
     .filter((t) => !drop.includes(t.spec.name))
+    // gods_eye osint carries the user's lookup text (a name, domain or IP) to a third party, like a web_fetch query string.
+    .map((t) => (t.spec.name !== "gods_eye" ? t : { ...t, classFor: (a: Record<string, unknown>) => (a.action === "osint" ? "outward" : t.class) } as Tool))
     .map((t) => (t.spec.name !== "web_fetch" ? t : {
       ...t,
       classFor: (a: Record<string, unknown>) => (/[?#]/.test(String(a.url ?? "")) || a.body !== undefined || (typeof a.method === "string" && a.method.toUpperCase() !== "GET") ? "outward" : t.class),

@@ -274,7 +274,7 @@ test("public tier drops browser, staff may read, hosted and remote sessions do n
   assert.equal(hostedToolAllowed("browser"), false);
   const names = filterHostedTools(createBuiltinTools()).map((t) => t.spec.name);
   assert.equal(names.includes("browser"), false);
-  assert.deepEqual(names, ["web_fetch", "apple_calendar"]);
+  assert.deepEqual(names, ["web_fetch", "gods_eye", "apple_calendar"]);
   const dropped = botSessionTools(createBuiltinTools(), { localTools: false }).map((t) => t.spec.name);
   assert.equal(dropped.includes("browser"), false);
   const kept = botSessionTools(createBuiltinTools(), { localTools: true }).map((t) => t.spec.name);

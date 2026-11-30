@@ -249,7 +249,7 @@ test("arguments: only known fields reach the device; bad times and missing field
 test("hosted allowlist: apple_calendar runs on the user's device, so it is allowed; the host tools still are not", () => {
   assert.equal(hostedToolAllowed("apple_calendar"), true);
   for (const n of ["bash", "read_file", "write_file", "process", "apple_calendar_x", "calendar"]) assert.equal(hostedToolAllowed(n), false, n);
-  assert.deepEqual(filterHostedTools(createBuiltinTools()).map((t) => t.spec.name), ["web_fetch", "apple_calendar"]);
+  assert.deepEqual(filterHostedTools(createBuiltinTools()).map((t) => t.spec.name), ["web_fetch", "gods_eye", "apple_calendar"]);
 });
 
 test("hosted kernel gate lets apple_calendar through (it runs on the user's device) and still blocks the host tools", () => {
