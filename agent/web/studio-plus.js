@@ -14,6 +14,8 @@ import { proofChips } from "./board.js";
 export const PERSON_COLORS = ["#ff8a65", "#4fc3f7", "#aed581", "#ba68c8", "#ffd54f", "#4db6ac", "#f06292", "#9fa8da"];
 export const STATUS_TEXT = { idle: "Idle", working: "Working", blocked: "Needs you" };
 const LIGHTS = { not_started: "red", in_progress: "yellow", ready_to_test: "green", stopped: "red", cancelled: "grey" };
+/** A phone department card shows at most this many desks. */
+export const PHONE_DESKS = 3;
 export const STATUS_WORD = { not_started: "To do", in_progress: "In progress", ready_to_test: "Done", stopped: "Waiting on you", cancelled: "Cancelled" };
 
 /** "Maya Ortiz" -> "MO", "sam" -> "S". */
@@ -447,8 +449,11 @@ export function phoneOffice(ctx, onBot, onDept) {
     head.append(h("i", "sp-isle-dot"), h("strong", "", d.name), h("span", "", `${d.bots.length} ${d.bots.length === 1 ? "bot" : "bots"}`));
     head.addEventListener("click", () => onDept(d));
     const desks = h("div", "sp-isle-desks");
-    for (const id of d.bots) {
-      const b = bots.get(id); if (!b) continue;
+    const here = d.bots.map((id) => bots.get(id)).filter(Boolean);
+    // Busy and blocked bots first; a card shows at most PHONE_DESKS desks so the swipe row stays short, the rest are one tap away.
+    const rank = { blocked: 0, working: 1, idle: 2 };
+    here.sort((x, y) => (rank[x.status] ?? 3) - (rank[y.status] ?? 3));
+    for (const b of here.slice(0, PHONE_DESKS)) {
       const desk = h("button", `sp-desk ${b.status}`); desk.type = "button"; desk.setAttribute("aria-label", `${b.name}: ${STATUS_TEXT[b.status]}${b.task ? `, ${b.task.title}` : ""}`);
       const info = h("span", "sp-desk-info"); info.append(h("strong", "", b.name), h("span", "", b.task ? b.task.title : STATUS_TEXT[b.status]));
       desk.append(avatarFor(h, b, 40), info);
@@ -456,6 +461,7 @@ export function phoneOffice(ctx, onBot, onDept) {
       desk.addEventListener("click", () => onBot(b));
       desks.append(desk);
     }
+    if (here.length > PHONE_DESKS) { const more = h("button", "sp-isle-more", `${here.length - PHONE_DESKS} more ${here.length - PHONE_DESKS === 1 ? "bot" : "bots"}`); more.type = "button"; more.addEventListener("click", () => onDept(d)); desks.append(more); }
     if (!d.bots.length) desks.append(h("p", "sp-hint", "No bots here yet."));
     const flow = h("div", "sp-isle-flow");
     for (const [k, n] of [["doing", d.counts.working], ["next", d.counts.next], ["done", d.counts.done]]) { const x = h("span", ""); x.append(h("b", "", String(n)), document.createTextNode(` ${k}`)); flow.append(x); }

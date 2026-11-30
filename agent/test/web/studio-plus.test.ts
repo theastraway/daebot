@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error plain browser module
-import { initials, personColor, mentionAt, mentionMatches, parseMentions, mergePeople, paletteItems, timeline, partOfDay, briefFor, PERSON_COLORS, QUICK_REPLIES, dropBrief, joinBrief } from "../../web/studio-plus.js";
+import { initials, personColor, mentionAt, mentionMatches, parseMentions, mergePeople, paletteItems, timeline, partOfDay, briefFor, PERSON_COLORS, QUICK_REPLIES, dropBrief, joinBrief, PHONE_DESKS } from "../../web/studio-plus.js";
 // @ts-expect-error plain browser module
 import { ROOMS, ALWAYS_ROOMS, BUSY_MS, REFRESH_MS, PAL } from "../../web/studio.js";
 
@@ -103,4 +103,5 @@ test("joining two bots' talk: the bot you address hears the other's name and the
   assert.equal(joinBrief(m, "b1", "Try Ohio."), `I'm joining your conversation with Dae. The last word was Dae's: "Go wider". Try Ohio.`);
   assert.match(joinBrief({ ...m, last: undefined }, "main", "hi"), /^I'm joining your conversation with Scout\. hi$/);
   for (const k of ["question", "decision", "review"]) assert.ok(QUICK_REPLIES[k].length >= 2);
+  assert.equal(PHONE_DESKS, 3);
 });

@@ -2556,8 +2556,7 @@ button.sp-tile { cursor: pointer; }
 
 .oc-tool.find { gap: 8px; }
 .oc-tool.find span { flex: 1; text-align: left; }
-.sp-rail { align-items: stretch; }
-.sp-isle-flow { margin-top: auto; }
+.sp-rail { align-items: start; }
 @media (max-width: 760px) {
   .oc-tool.find::before { content: none; }
   .oc-tool.find svg { width: 18px; height: 18px; }
@@ -2582,3 +2581,4 @@ button.sp-tile { cursor: pointer; }
 .oc-tcard-btn[draggable="true"]:active, .st-task-btn[draggable="true"]:active { cursor: grabbing; }
 @media (max-width: 760px) { .sp-react-chip { min-height: 44px; padding: 10px 14px; } .sp-join .sp-select { max-width: none; } }
 @media (prefers-reduced-motion: reduce) { .sp-react-chip { transition: none; } }
+.sp-isle-more { min-height: 44px; border: 0; border-radius: 12px; background: none; box-shadow: inset 0 0 0 1px var(--o-line-2); color: var(--o-ink-2); font: 600 13.5px var(--sans); cursor: pointer; }
