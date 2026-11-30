@@ -26,7 +26,7 @@ export interface RunnerDeps {
   poll?(owner: string, botId: string, trigger: NonNullable<Routine["trigger"]>, now: number, signal: AbortSignal): Promise<PollItem[]>;
   /** Company autopilot: runs an autopilot routine (a whole CEO cycle or the end-of-day report). Absent = such routines record an error. */
   autopilot?(a: { owner: string; botId: string; mode: "cycle" | "report"; source: string; signal: AbortSignal }): Promise<{ ok: boolean; summary: string }>;
-  autopilotTimeoutMs?: number;   // default 60 min: a cycle is several bot turns, and each deliverable is graded (and may be revised once)
+  autopilotTimeoutMs?: number;   // default 90 min: a cycle is several bot turns, and each deliverable is graded (and may be revised once)
   /** The gateway runs on the user's own computer (the desktop app): app_opened and wake exist, and `local` is kept in step. */
   desktop?: boolean;
   /** Called every tick with the books on desktop: keeps folder watches and the screen listener in step with the routines. */
@@ -244,7 +244,7 @@ export class RoutineRunner {
     return { ok: true, status: "started", routineId: r.id, done };
   }
 
-  private limitOf(r: Routine): number { return r.autopilot ? this.d.autopilotTimeoutMs ?? 60 * 60_000 : this.d.runTimeoutMs ?? 10 * 60_000; }
+  private limitOf(r: Routine): number { return r.autopilot ? this.d.autopilotTimeoutMs ?? 90 * 60_000 : this.d.runTimeoutMs ?? 10 * 60_000; }
 
   /** An autopilot routine: the whole CEO cycle (or the end-of-day report) is the run. It is recorded like any run. */
   private async executeAutopilot(book: RoutineBook, r: Routine, source: string, t0: number): Promise<void> {

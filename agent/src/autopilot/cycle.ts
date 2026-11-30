@@ -53,6 +53,15 @@ const TIDY_MAX = 80;
 const HANDBACK_MAX = 8;
 /** A hand-back turn only prepares the approved step: 5 minutes. */
 const HANDBACK_MS = 5 * 60_000;
+/**
+ * Turn limits. A deliverable turn on the hosted fast models runs about 15 tool rounds at 30-40 s each (Nov 30 16:00 cycles: every
+ * worker turn was still drafting at the old 10-minute mark, every grader still checking claims at 6), so the limits sit above that.
+ * Worst case: planning 15, then per item (side by side) work 15 + grade 9 + retry 5 + revision 15 + grade 9 + retry 5, then the
+ * digest 4: about 77 min, inside the 90-minute cycle limit.
+ */
+export const WORK_TURN_MS = 15 * 60_000;
+export const GRADE_TURN_MS = 9 * 60_000;
+export const GRADE_RETRY_MS = 5 * 60_000;
 const threadFor = (title: string): string => `Autopilot: ${title}`.replace(/\s+/g, " ").slice(0, THREAD_MAX);
 /** MIND titles: no slash, parentheses or em dash. */
 export const cleanTitle = (s: string): string => s.replace(/[\\/()—–[\]]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
@@ -527,12 +536,12 @@ export class Cycle {
     if (!ceo) return undefined;
     const prompt = gradePrompt({ company: this.d.company, title: i.title, done: i.auto.done, body, flags });
     const thread = threadFor(`grade ${attempt} ${i.title}`);
-    const out = await this.timedTurn(ceo.id, thread, prompt, signal, this.d.gradeTimeoutMs ?? 6 * 60_000);
+    const out = await this.timedTurn(ceo.id, thread, prompt, signal, this.d.gradeTimeoutMs ?? GRADE_TURN_MS);
     const g = out.ok ? parseGrade(out.finalText) : undefined;
     if (!out.ok) why.error = out.error ?? "the grader turn failed";
     if (g || !out.ok) return g;
     // It answered without a verdict (or ran out before its final text). Every turn starts fresh, so the retry carries the whole prompt.
-    const again = await this.timedTurn(ceo.id, `${thread} retry`.slice(0, 60), `${prompt}\n\nIMPORTANT: your previous attempt ended without the grade block. Check at most 3 claims, then reply with the grade block.`, signal, 4 * 60_000);
+    const again = await this.timedTurn(ceo.id, `${thread} retry`.slice(0, 60), `${prompt}\n\nIMPORTANT: your previous attempt ended without the grade block. Check at most 3 claims, then reply with the grade block.`, signal, GRADE_RETRY_MS);
     const g2 = again.ok ? parseGrade(again.finalText) : undefined;
     if (!g2) why.error = again.ok ? "the grader answered without a grade block" : again.error ?? "the grader turn failed";
     return g2;
@@ -543,10 +552,12 @@ export class Cycle {
     const ac = new AbortController();
     const stop = () => ac.abort();
     outer.addEventListener("abort", stop, { once: true });
-    const limit = limitMs ?? this.d.turnTimeoutMs ?? 10 * 60_000;
+    const limit = limitMs ?? this.d.turnTimeoutMs ?? WORK_TURN_MS;
     let timer: NodeJS.Timeout | undefined;
+    let overLimit = false;
+    const limitNote = `ran past the ${Math.max(1, Math.round(limit / 60_000))}-minute turn limit while still working (stopped by the cycle, not a model failure)`;
     // The abort asks the turn to stop; the race makes sure the cycle moves on even if a turn ignores it (a hung turn never hangs the cycle).
-    const late = new Promise<TurnOut>((resolve) => { timer = setTimeout(() => { stop(); setTimeout(() => resolve({ ok: false, finalText: "", threadId: "", error: `no answer within ${Math.max(1, Math.round(limit / 60_000))} minutes` }), Math.min(15_000, limit)); }, limit); });
+    const late = new Promise<TurnOut>((resolve) => { timer = setTimeout(() => { overLimit = true; stop(); setTimeout(() => resolve({ ok: false, finalText: "", threadId: "", error: `no answer within ${Math.max(1, Math.round(limit / 60_000))} minutes` }), Math.min(15_000, limit)); }, limit); });
     try {
       let out = await Promise.race([this.d.turn(botId, thread, text, ac.signal), late]);
       // A turn that came back "[aborted]" or empty although nobody stopped it (a model request timed out under load) gets one retry
@@ -558,6 +569,8 @@ export class Cycle {
       }
       // An aborted or empty turn is a failure, never an empty success.
       const t = out.finalText.trim();
+      // Our own limit stopped it: say so (it was working, the model did not fail), so a held card points at the real cause.
+      if (overLimit && (out.ok ? !t || t === "[aborted]" : !/^no answer within/.test(out.error ?? ""))) return { ...out, ok: false, error: limitNote };
       if (out.ok && (!t || t === "[aborted]")) return { ...out, ok: false, error: t ? "the turn was stopped before it answered (a model request failed; retried once)" : "the turn ended without an answer" };
       return out;
     }

@@ -19,7 +19,7 @@ export interface AutopilotData {
 }
 
 /** A cycle that has been "running" longer than this died with its process; the same key may run again. */
-export const STALE_CYCLE_MS = 65 * 60_000;
+export const STALE_CYCLE_MS = 95 * 60_000; // a little over the 90-minute cycle limit (routines/runner.ts)
 const KEEP = 60;
 /** An interrupted cycle resumes on its own when it was started at most this long ago. */
 export const RESUME_WINDOW_MS = 3 * 60 * 60_000;
