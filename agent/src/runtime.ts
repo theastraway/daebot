@@ -1370,6 +1370,13 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       return { ...view, live: helperHub.list() };
     },
     studioLive() { return helperHub.list(); },
+    studioPeople(change) {
+      if (!studioStore) return [];
+      if (change && "add" in change && change.add) return studioStore.addPerson(change.add);
+      if (change && "remove" in change) return studioStore.removePerson(change.remove);
+      if (change && "touch" in change) studioStore.touchPerson(change.touch);
+      return studioStore.people();
+    },
     async studioRebuild() {
       if (!studioBuilder) throw new Error("the studio is not available on this deployment");
       const l = await studioBuilder.rebuild();

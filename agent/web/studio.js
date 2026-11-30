@@ -12,6 +12,7 @@ import { faceSvg } from "./faces.js";
 import { proofChips } from "./board.js";
 import { markFor } from "./apps-icons.js";
 import { initProjects } from "./projects.js";
+import { createSheet, handoffPicker, botSheet, personSheet, needCard, addPersonForm, phoneOffice, avatarFor, mergePeople, mentionAt, mentionMatches, parseMentions, paletteItems, timeline, partOfDay, briefFor, STATUS_WORD, reactions, joinForm, QUICK_REPLIES, dropBrief } from "./studio-plus.js";
 
 const NS = "http://www.w3.org/2000/svg";
 export const REFRESH_MS = 10000;
@@ -19,12 +20,16 @@ export const VIEW_W = 1000, VIEW_H = 640;
 export const STATUS = { idle: "Idle", working: "Working", blocked: "Needs you" };
 export const FILTERS = [["all", "All"], ["waiting", "Waiting"], ["in_progress", "In progress"], ["not_started", "Backlog"], ["ready_to_test", "Done"]];
 export const LIGHT = { not_started: "red", in_progress: "yellow", ready_to_test: "green", stopped: "red", cancelled: "grey" };
-export const ROOMS = [["overview", "Overview"], ["projects", "Projects"], ["live", "Live"], ["office", "Manager office"], ["meeting", "Meeting room"], ["lounge", "Lounge"], ["workspaces", "Workspaces"], ["team", "Token team"], ["pipelines", "Pipelines"]];
+export const ROOMS = [["overview", "Overview"], ["projects", "Projects"], ["people", "People"], ["today", "Today"], ["live", "Live"], ["office", "Manager office"], ["meeting", "Meeting room"], ["lounge", "Lounge"], ["workspaces", "Workspaces"], ["team", "Token team"], ["pipelines", "Pipelines"]];
 /** Stage marks for an island: done ✓, running ◐, failed ✗, todo ○. */
 /** The Live room (helpers and loops, agents/hub.ts) refreshes this often while something runs or the room is open. */
 export const LIVE_MS = 2000;
 /** Rooms every office has, whatever its saved layout lists. */
-export const ALWAYS_ROOMS = ["overview", "projects", "live"];
+export const ALWAYS_ROOMS = ["overview", "projects", "people", "today", "live"];
+/** Studio 7: the floor refreshes this often while a bot works or something waits on you (otherwise every REFRESH_MS). */
+export const BUSY_MS = 4000;
+/** Under this width the Studio is the phone office (cards, not the isometric floor). */
+export const PHONE_MAX = 760;
 export const KIND_LABEL = { explore: "Explore", research: "Research", review: "Review", plan: "Plan", build: "Build", grade: "Grade", draft: "Draft" };
 export const PHASE_LABEL = { study: "Studying MIND", build: "Building", grade: "Grading", cleared: "Cleared", stopped: "Stopped", failed: "Failed" };
 /** Counts for the Live room's tiles and the top bar's live chip. */
@@ -180,10 +185,10 @@ export const progressPct = (p) => (p && p.total > 0 ? Math.round((100 * p.done) 
 
 /** Island colours by palette key: [top, left side, right side, glow]. */
 export const PAL = {
-  green: ["#34c27a", "#1f8a55", "#176b42", "#4dffa6"], teal: ["#3b9fe0", "#2470a8", "#1b5884", "#6cc8ff"],
-  pink: ["#e0679d", "#a8466f", "#863757", "#ff9cc7"], purple: ["#9161dc", "#6a43a8", "#543585", "#c39bff"],
-  indigo: ["#5d6ff0", "#4150b8", "#333f92", "#93a0ff"], yellow: ["#d8b53e", "#a2862a", "#7f6920", "#ffe27a"],
-  orange: ["#e8874a", "#ad6233", "#894d27", "#ffb27f"], cyan: ["#33c6c6", "#22918f", "#1a7271", "#7ff4f2"],
+  green: ["#3aa874", "#287a54", "#1f5f41", "#7fe3ad"], teal: ["#3c93c4", "#2a6c92", "#215572", "#8fd2f2"],
+  pink: ["#d9607a", "#a1455a", "#7f3546", "#ffa0b3"], purple: ["#8b6bd0", "#664d9b", "#503c7a", "#c5adff"],
+  indigo: ["#6b74cf", "#4d559c", "#3d437c", "#a9afff"], yellow: ["#e9b844", "#b08a2f", "#8b6c23", "#ffdf85"],
+  orange: ["#e2864c", "#ab6236", "#874c29", "#ffbb8c"], cyan: ["#3db3a8", "#2b847b", "#226861", "#89e9df"],
 };
 export const palOf = (k) => PAL[k] || PAL.indigo;
 /** Grid step of the iso floor (one slot), the island and the Brain sizes, in world units. */
@@ -305,30 +310,36 @@ export function brainNodes(n = 16, seed = 7) {
 
 export function initStudio({ json, h, ago, app, els }) {
   if (!els || !els.section) return null;
-  const st = { open: false, view: null, prev: null, filter: "all", room: "overview", dept: "", right: "tasks", timer: 0, clockTimer: 0, loading: false, error: "", meeting: null, log: [], logAt: 0, sendTo: "main", team: null, teamAt: 0, skills: null, skillsAt: 0, skillsError: "", apps: null, appsAt: 0, zoom: { k: 1, x: 0, y: 0 }, sig: "", building: false, liveTimer: 0, liveLoading: false };
+  const st = { open: false, view: null, prev: null, filter: "all", room: "overview", dept: "", right: "tasks", timer: 0, clockTimer: 0, loading: false, error: "", meeting: null, log: [], logAt: 0, sendTo: "main", team: null, teamAt: 0, skills: null, skillsAt: 0, skillsError: "", apps: null, appsAt: 0, zoom: { k: 1, x: 0, y: 0 }, sig: "", building: false, liveTimer: 0, liveLoading: false, people: [], teammates: [], threads: [], peopleAt: 0, loadedAt: 0, seenNeeds: null, notify: false, needsOpen: false };
   const S = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs || {}) n.setAttribute(k, String(attrs[k])); return n; };
   const T = (x, y, cls, text, attrs) => { const t = S("text", { x, y, class: cls, ...(attrs || {}) }); t.textContent = text; return t; };
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
   const OFFICE_KEY = "daebot.studio.office";
-  const readTheme = () => { try { return localStorage.getItem(OFFICE_KEY) === "light" ? "light" : "dark"; } catch { return "dark"; } };
+  // The office follows the app's light or dark theme until its own lights are switched (then that choice is kept per viewer).
+  const appTheme = () => { const t = document.documentElement.dataset.theme; return t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; };
+  const readTheme = () => { try { const v = localStorage.getItem(OFFICE_KEY); return v === "light" || v === "dark" ? v : appTheme(); } catch { return appTheme(); } };
   els.section.dataset.office = readTheme();
+  const followApp = () => { let own = null; try { own = localStorage.getItem(OFFICE_KEY); } catch { /* none */ } if (own !== "light" && own !== "dark") { els.section.dataset.office = appTheme(); if (typeof paintThemeBtn === "function") paintThemeBtn(); } };
+  if (typeof MutationObserver === "function") new MutationObserver(followApp).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+  try { matchMedia("(prefers-color-scheme: light)").addEventListener("change", followApp); } catch { /* old engines */ }
+  const narrow = () => matchMedia(`(max-width: ${PHONE_MAX}px)`).matches;
 
   // ---- the top bar: title, workspace, connected to, runs headless on, the clock; the rooms under it ----
   const top = h("header", "oc-top");
   const brand = h("div", "oc-brand");
   const logo = h("img", "oc-logo"); logo.src = "/brand/daebot-head.webp"; logo.alt = ""; logo.width = 26; logo.height = 26;
-  const title = h("strong", "oc-title", "DAEBOT STUDIO");
+  const title = h("strong", "oc-title"); title.append(h("span", "oc-title-a", "Daebot"), h("span", "oc-title-b", "Studio"));
   const ver = h("span", "oc-ver", "");
   const sep1 = h("span", "oc-sep", "·");
   const who = h("span", "oc-ws", "");
   brand.append(logo, title, ver, sep1, who);
-  const conn = h("div", "oc-conn"); conn.append(h("i", "oc-live"), h("span", "oc-label", "CONNECTED TO"));
+  const conn = h("div", "oc-conn"); conn.append(h("i", "oc-live"), h("span", "oc-label", "Connected to"));
   const connIcons = h("div", "oc-icons"); conn.append(connIcons);
-  const runs = h("div", "oc-runs"); runs.append(h("i", "oc-live"), h("span", "oc-label", "RUNS HEADLESS ON"));
+  const runs = h("div", "oc-runs"); runs.append(h("i", "oc-live"), h("span", "oc-label", "Runs on"));
   const chipModel = h("span", "oc-chip", ""); chipModel.title = "The model new turns run on, and the router's mode";
   const chipHost = h("span", "oc-chip", "");
-  const chipNeeds = h("button", "oc-chip warn"); chipNeeds.type = "button"; chipNeeds.hidden = true; chipNeeds.title = "Open the task board to reply";
-  chipNeeds.addEventListener("click", () => app.openBoard());
+  const chipNeeds = h("button", "oc-chip warn"); chipNeeds.type = "button"; chipNeeds.hidden = true; chipNeeds.title = "Answer what waits on you";
+  chipNeeds.addEventListener("click", () => openNeeds());
   const chipLive = h("button", "oc-chip live"); chipLive.type = "button"; chipLive.hidden = true; chipLive.title = "Helpers and loops working right now: open the Live room";
   chipLive.addEventListener("click", () => { st.room = "live"; paintRooms(); paintStage(); });
   runs.append(chipModel, chipHost, chipLive, chipNeeds);
@@ -348,7 +359,24 @@ export function initStudio({ json, h, ago, app, els }) {
   const paintThemeBtn = () => { const dark = els.section.dataset.office !== "light"; themeBtn.textContent = dark ? "☾" : "☀"; themeBtn.title = dark ? "Office lights on (light floor)" : "Office lights off (dark floor)"; themeBtn.setAttribute("aria-label", themeBtn.title); };
   themeBtn.addEventListener("click", () => { const next = els.section.dataset.office === "light" ? "dark" : "light"; els.section.dataset.office = next; try { localStorage.setItem(OFFICE_KEY, next); } catch { /* per-viewer only */ } paintThemeBtn(); });
   paintThemeBtn();
-  tools.append(rebuildBtn, themeBtn);
+  const findBtn = h("button", "oc-tool find"); findBtn.type = "button"; findBtn.title = "Search bots, people, tasks and rooms (Ctrl K)";
+  const lens = document.createElementNS(NS, "svg"); lens.setAttribute("viewBox", "0 0 20 20"); lens.setAttribute("width", "16"); lens.setAttribute("height", "16"); lens.setAttribute("aria-hidden", "true");
+  for (const [tag, at] of [["circle", { cx: 8.6, cy: 8.6, r: 5.2 }], ["path", { d: "M12.6 12.6l4 4" }]]) { const n = document.createElementNS(NS, tag); for (const k in at) n.setAttribute(k, String(at[k])); n.setAttribute("fill", "none"); n.setAttribute("stroke", "currentColor"); n.setAttribute("stroke-width", "1.7"); n.setAttribute("stroke-linecap", "round"); lens.append(n); }
+  findBtn.append(lens, h("span", "", "Search"), h("kbd", "", /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? "⌘K" : "Ctrl K"));
+  findBtn.addEventListener("click", () => openPalette());
+  const bellBtn = h("button", "oc-tool icon bell"); bellBtn.type = "button";
+  const bellIcon = (on) => { const svg = document.createElementNS(NS, "svg"); svg.setAttribute("viewBox", "0 0 20 20"); svg.setAttribute("width", "16"); svg.setAttribute("height", "16"); svg.setAttribute("aria-hidden", "true"); const p = document.createElementNS(NS, "path"); p.setAttribute("d", "M10 3.2a4.6 4.6 0 0 0-4.6 4.6v2.6L4 13h12l-1.4-2.6V7.8A4.6 4.6 0 0 0 10 3.2zM8.2 15.2a1.9 1.9 0 0 0 3.6 0"); p.setAttribute("fill", "none"); p.setAttribute("stroke", "currentColor"); p.setAttribute("stroke-width", "1.6"); p.setAttribute("stroke-linejoin", "round"); svg.append(p); if (!on) { const l = document.createElementNS(NS, "path"); l.setAttribute("d", "M3.5 3.5l13 13"); l.setAttribute("stroke", "currentColor"); l.setAttribute("stroke-width", "1.6"); l.setAttribute("stroke-linecap", "round"); svg.append(l); } return svg; };
+  const paintBell = () => { bellBtn.replaceChildren(bellIcon(st.notify)); bellBtn.title = st.notify ? "Notifications on: you get a desktop notification when a bot needs you" : "Turn on notifications when a bot needs you"; bellBtn.setAttribute("aria-label", bellBtn.title); bellBtn.setAttribute("aria-pressed", String(st.notify)); };
+  try { st.notify = localStorage.getItem("daebot.studio.notify") === "1" && typeof Notification === "function" && Notification.permission === "granted"; } catch { st.notify = false; }
+  bellBtn.addEventListener("click", async () => {
+    if (st.notify) { st.notify = false; }
+    else if (typeof Notification !== "function") { note.textContent = "This browser cannot show notifications."; note.hidden = false; return; }
+    else { const p = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission; st.notify = p === "granted"; if (!st.notify) { note.textContent = "Notifications are blocked for this site in the browser settings."; note.hidden = false; } }
+    try { localStorage.setItem("daebot.studio.notify", st.notify ? "1" : "0"); } catch { /* per viewer */ }
+    paintBell();
+  });
+  paintBell();
+  tools.append(findBtn, bellBtn, rebuildBtn, themeBtn);
   bar.append(rooms, tools);
   const note = h("p", "oc-note", ""); note.hidden = true; note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
   const body = h("div", "oc-body");
@@ -362,7 +390,7 @@ export function initStudio({ json, h, ago, app, els }) {
   floor.append(world, leaders, cardsLayer);
   const hud = h("div", "oc-hud");
   const kpi = (label) => { const box = h("div", "oc-kpi"); const v = h("b", "", "–"); box.append(v, h("span", "", label)); hud.append(box); return v; };
-  const kActive = kpi("ACTIVE"), kRunning = kpi("RUNNING"), kHelpers = kpi("HELPERS LIVE"), kDone = kpi("DONE TODAY"), kWaiting = kpi("WAITING ON YOU");
+  const kActive = kpi("active"), kRunning = kpi("running"), kHelpers = kpi("helpers live"), kDone = kpi("done today"), kWaiting = kpi("waiting on you");
   const zoomBox = h("div", "oc-zoom");
   const zIn = h("button", "oc-zbtn", "+"), zOut = h("button", "oc-zbtn", "−"), zReset = h("button", "oc-zbtn", "⌂");
   zIn.type = zOut.type = zReset.type = "button";
@@ -370,44 +398,100 @@ export function initStudio({ json, h, ago, app, els }) {
   zIn.addEventListener("click", () => zoomBy(1.2)); zOut.addEventListener("click", () => zoomBy(1 / 1.2)); zReset.addEventListener("click", () => { st.zoom = { k: 1, x: 0, y: 0 }; fit(); });
   zoomBox.append(zIn, zOut, zReset);
   const roomBox = h("div", "oc-roombox");
-  stage.append(floor, hud, zoomBox, roomBox);
+  // The people in the office, on the floor: your teammates' faces, a tap opens one; + adds a teammate.
+  const teamStrip = h("div", "sp-team-strip"); teamStrip.setAttribute("aria-label", "Your team");
+  stage.append(floor, hud, zoomBox, teamStrip, roomBox);
   // The Projects room: MIND workspaces, projects and to-dos (web/projects.js), the same rows as MIND and the Astra AI portal.
   const projects = initProjects({ json, h, ago, app });
 
   // ---- the right column: a new task, the filters, the cards (or the agent communication log) ----
   const aside = h("aside", "oc-col"); aside.setAttribute("aria-label", "Task status and agent communication");
   const taskBox = h("form", "oc-add"); taskBox.setAttribute("aria-label", "New task for the team");
-  const taskArea = h("input", "oc-add-text"); taskArea.type = "text"; taskArea.placeholder = "Type a task for your team…"; taskArea.setAttribute("aria-label", "The task"); taskArea.maxLength = 4000;
+  const taskArea = h("input", "oc-add-text"); taskArea.type = "text"; taskArea.placeholder = "Give the team a task… @ a bot or a teammate"; taskArea.setAttribute("aria-label", "The task"); taskArea.maxLength = 4000;
+  taskArea.setAttribute("autocomplete", "off"); taskArea.setAttribute("role", "combobox"); taskArea.setAttribute("aria-autocomplete", "list"); taskArea.setAttribute("aria-expanded", "false");
+  const mentionBox = h("ul", "sp-mentions"); mentionBox.id = "sp-mentions"; mentionBox.setAttribute("role", "listbox"); mentionBox.hidden = true; taskArea.setAttribute("aria-controls", mentionBox.id);
   const taskRow = h("div", "oc-add-row");
   const taskDept = h("select", "oc-select"); taskDept.setAttribute("aria-label", "Department");
   const taskTo = h("select", "oc-select"); taskTo.setAttribute("aria-label", "Who gets it");
-  const taskSend = h("button", "oc-add-btn", "ADD"); taskSend.type = "submit";
+  const taskSend = h("button", "oc-add-btn", "Send"); taskSend.type = "submit";
   taskRow.append(taskDept, taskTo, taskSend);
   const taskState = h("span", "oc-add-state", ""); taskState.setAttribute("role", "status");
-  taskBox.append(taskArea, taskRow, taskState);
+  const taskWrap = h("div", "sp-mention-wrap"); taskWrap.append(taskArea, mentionBox);
+  taskBox.append(taskWrap, taskRow, taskState);
   taskDept.addEventListener("change", () => fillRecipients());
+  // @mentions: a bot named first takes the task; every teammate named gets the thread shared with them (MIND notifies them).
+  let mIdx = 0, mList = [];
+  const closeMentions = () => { mentionBox.hidden = true; mList = []; taskArea.setAttribute("aria-expanded", "false"); taskArea.removeAttribute("aria-activedescendant"); };
+  const pickMention = (m) => {
+    const at = mentionAt(taskArea.value, taskArea.selectionStart);
+    if (!at) return closeMentions();
+    const handle = m.kind === "bot" ? (m.id === "main" ? "dae" : m.handle) : m.handle;
+    const v = taskArea.value;
+    taskArea.value = `${v.slice(0, at.start)}@${String(handle).replace(/\s+/g, "")} ${v.slice(taskArea.selectionStart)}`;
+    closeMentions(); taskArea.focus();
+  };
+  const paintMentions = () => {
+    const at = mentionAt(taskArea.value, taskArea.selectionStart);
+    if (!at || !st.view) return closeMentions();
+    mList = mentionMatches(at.q, st.view.bots, st.people.filter((p) => p.teammate));
+    if (!mList.length) return closeMentions();
+    mIdx = Math.min(mIdx, mList.length - 1);
+    mentionBox.replaceChildren(...mList.map((m, i) => {
+      const li = h("li", "sp-mention"); li.id = `sp-m-${i}`; li.setAttribute("role", "option"); li.setAttribute("aria-selected", String(i === mIdx));
+      li.append(avatarFor(h, m.kind === "person" ? { ...m, username: m.id } : m, 24));
+      const t = h("span", ""); t.append(h("strong", "", m.label), h("span", "", m.kind === "person" ? `@${m.handle} · teammate` : m.sub));
+      li.append(t);
+      li.addEventListener("mousedown", (e) => { e.preventDefault(); pickMention(m); });
+      return li;
+    }));
+    mentionBox.hidden = false; taskArea.setAttribute("aria-expanded", "true"); taskArea.setAttribute("aria-activedescendant", `sp-m-${mIdx}`);
+  };
+  taskArea.addEventListener("input", () => { mIdx = 0; paintMentions(); });
+  taskArea.addEventListener("blur", () => setTimeout(closeMentions, 120));
+  taskArea.addEventListener("keydown", (e) => {
+    if (mentionBox.hidden) return;
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); mIdx = (mIdx + (e.key === "ArrowDown" ? 1 : mList.length - 1)) % mList.length; paintMentions(); }
+    else if (e.key === "Enter" || e.key === "Tab") { e.preventDefault(); pickMention(mList[mIdx]); }
+    else if (e.key === "Escape") { e.preventDefault(); closeMentions(); }
+  });
   taskBox.addEventListener("submit", async (e) => {
     e.preventDefault();
     const text = taskArea.value.trim();
     if (!text) { taskArea.focus(); return; }
-    taskSend.disabled = true; taskState.textContent = "Sending…";
-    try { await app.sendTo(taskTo.value || "main", text); taskArea.value = ""; taskState.textContent = ""; }
-    catch (err) { taskState.textContent = (err && err.message) || "Could not send it."; }
+    const v = st.view;
+    const named = parseMentions(text, v ? v.bots : [], st.people.filter((p) => p.teammate));
+    let to = taskTo.value || "main", persons = [...named.people];
+    if (to.startsWith("person:")) { persons = [...new Set([to.slice(7), ...persons])]; to = "main"; }
+    if (named.bots.length) to = named.bots[0];
+    const people = persons.map((u) => st.people.find((p) => p.username === u)).filter(Boolean);
+    taskSend.disabled = true; taskState.textContent = "Sending…"; taskState.className = "oc-add-state";
+    try {
+      const first = people.length === 1 ? briefFor(people[0], text) : text;
+      const sid = await app.startThread(to, first, text);
+      for (const p of people) { await share(sid, p.username); touch(p.username); }
+      const bot = v && v.bots.find((b) => b.id === to);
+      taskArea.value = "";
+      taskState.textContent = `${bot ? bot.name : "Dae"} has it${people.length ? `, shared with ${people.map((p) => p.label).join(", ")}` : ""}.`; taskState.className = "oc-add-state ok";
+      setTimeout(() => { if (taskState.className.includes("ok")) { taskState.textContent = ""; taskState.className = "oc-add-state"; } }, 6000);
+      void load();
+    } catch (err) { taskState.textContent = (err && err.message) || "Could not send it."; taskState.className = "oc-add-state err"; }
     finally { taskSend.disabled = false; }
   });
   const colHead = h("div", "oc-col-head");
-  const colTitle = h("strong", "oc-col-title", "TASK STATUS");
+  const colTitle = h("strong", "oc-col-title", "Tasks");
   const rightTabs = h("div", "oc-col-tabs"); rightTabs.setAttribute("role", "tablist");
-  const tabTasks = h("button", "oc-col-tab", "Tasks"); tabTasks.type = "button"; tabTasks.setAttribute("role", "tab");
+  const tabTasks = h("button", "oc-col-tab", "Status"); tabTasks.type = "button"; tabTasks.setAttribute("role", "tab");
   const tabLog = h("button", "oc-col-tab", "Bot talk"); tabLog.type = "button"; tabLog.setAttribute("role", "tab");
   rightTabs.append(tabTasks, tabLog);
   colHead.append(colTitle, rightTabs);
   const filters = h("div", "oc-pills"); filters.setAttribute("role", "group"); filters.setAttribute("aria-label", "Filter tasks");
   const list = h("ul", "oc-cards");
   const logList = h("ul", "oc-cards oc-log"); logList.hidden = true;
-  const pickRight = (k) => { st.right = k; colTitle.textContent = k === "log" ? "AGENT COMMUNICATION" : "TASK STATUS"; tabTasks.setAttribute("aria-selected", String(k === "tasks")); tabLog.setAttribute("aria-selected", String(k === "log")); filters.hidden = k !== "tasks"; list.hidden = k !== "tasks"; logList.hidden = k !== "log"; if (k === "log") void loadLog(true); };
+  const pickRight = (k) => { st.right = k; colTitle.textContent = k === "log" ? "Bot talk" : "Tasks"; tabTasks.setAttribute("aria-selected", String(k === "tasks")); tabLog.setAttribute("aria-selected", String(k === "log")); filters.hidden = k !== "tasks"; list.hidden = k !== "tasks"; logList.hidden = k !== "log"; if (k === "log") void loadLog(true); };
   tabTasks.addEventListener("click", () => pickRight("tasks")); tabLog.addEventListener("click", () => pickRight("log"));
-  aside.append(taskBox, colHead, filters, list, logList);
+  // What waits on you, answered right here (a reply into the session, allow/deny a permission, or hand it to a teammate).
+  const needsBox = h("section", "sp-needs"); needsBox.setAttribute("aria-label", "Waiting on you"); needsBox.hidden = true;
+  aside.append(taskBox, needsBox, colHead, filters, list, logList);
   body.append(stage, aside);
   els.section.replaceChildren(top, bar, note, body);
   pickRight("tasks");
@@ -429,6 +513,169 @@ export function initStudio({ json, h, ago, app, els }) {
     if (liveTab) { liveTab.classList.toggle("on-air", n.working + n.loops > 0); liveTab.textContent = n.working + n.loops > 0 ? `Live · ${n.working + n.loops}` : "Live"; }
   }
   const statusChip = (bot) => h("span", `st-status ${bot.status}`, STATUS[bot.status] || bot.status);
+
+  // ---- Studio 7: people, sheets, the needs strip and the command bar (web/studio-plus.js) ----
+  const sheet = createSheet(h, els.section);
+  const share = (sessionId, username) => json(`/sessions/${encodeURIComponent(sessionId)}/members`, { method: "POST", body: JSON.stringify({ username, role: "editor" }) });
+  const touch = (username) => { void json(`/studio/people/${encodeURIComponent(username)}/touch`, { method: "POST", body: "{}" }).then((r) => { st.teammates = r.people || st.teammates; mergeNow(); }).catch(() => {}); };
+  const mergeNow = () => { st.people = mergePeople(st.teammates, st.threads); paintTeamStrip(); if (st.room === "people" || (st.room === "overview" && narrow())) paintStage(true); fillRecipients(); };
+  async function loadPeople(force) {
+    if (!force && Date.now() - st.peopleAt < 30_000) return;
+    st.peopleAt = Date.now();
+    const [tm, th] = await Promise.all([json("/studio/people").then((r) => r.people || []).catch(() => null), json("/shared-threads").then((r) => r.threads || []).catch(() => [])]);
+    if (tm) st.teammates = tm;
+    st.threads = th;
+    mergeNow();
+  }
+  const addPerson = async (p) => { const r = await json("/studio/people", { method: "POST", body: JSON.stringify(p) }); st.teammates = r.people || []; mergeNow(); };
+  const removePerson = async (u) => { const r = await json(`/studio/people/${encodeURIComponent(u)}`, { method: "DELETE" }); st.teammates = r.people || []; mergeNow(); };
+  const ctx = () => ({ h, ago, json, app, view: st.view, people: st.people, share, touch, addPerson, removePerson, refresh: () => void load(), closeSheet: () => sheet.close(), isleColor: (d) => palOf(d.palette)[3], openNeeds: () => openNeeds() });
+  function openBot(bot) { if (!st.view) return; sheet.open(bot.id === "main" ? "Your main Daebot" : "Bot", botSheet(ctx(), bot), { kind: `bot:${bot.id}` }); }
+  function openPerson(p) { if (!st.view) return; sheet.open(p.teammate ? "Teammate" : "Person", personSheet(ctx(), p), { kind: `person:${p.username}` }); }
+  function openAddPerson() { sheet.open("Add a teammate", [h("p", "sp-hint", "Teammates are MIND accounts. Add someone here, then hand them a task or a whole thread: MIND notifies them and they work it from their own Daebot."), addPersonForm(ctx())], { kind: "add-person" }); }
+  function openNeeds() {
+    const v = st.view; if (!v) return;
+    if (!v.needsYou.length) { sheet.open("Nothing waits on you", [h("p", "sp-hint", "When a bot asks a question, needs a decision or wants to run a risky tool, it shows here and you can answer without leaving the Studio.")], { kind: "needs" }); return; }
+    sheet.open(`${v.needsYou.length} waiting on you`, v.needsYou.map((n) => needCard(ctx(), n)), { kind: "needs" });
+  }
+  function openTask(t) {
+    const v = st.view; if (!v) return;
+    const bot = v.bots.find((b) => b.id === t.bot);
+    const body = [];
+    const top = h("div", "sp-hero"); if (bot) top.append(avatarFor(h, bot, 44));
+    const id = h("div", "sp-hero-id"); id.append(h("strong", "sp-hero-name", t.title), h("span", "sp-hero-sub", `${STATUS_WORD[t.status] || t.status} · ${t.botName}${t.project ? ` · ${t.project}` : ""} · ${ago(t.updatedAt)}`));
+    top.append(id); body.push(top);
+    if (t.progress) { const bar = h("div", "sp-progress"); const fill = h("i", ""); fill.style.width = `${t.progress}%`; bar.append(fill); body.push(bar, h("p", "sp-hint", `${t.progress}% of this plan is done.`)); }
+    const need = v.needsYou.find((n) => n.sessionId === t.sessionId && (n.taskId === t.id || n.kind === "permission"));
+    if (need) body.push(needCard(ctx(), need));
+    const acts = h("div", "sp-actions");
+    const open = h("button", "sp-btn primary", "Open the thread"); open.type = "button"; open.addEventListener("click", () => { sheet.close(); app.openSession(t.sessionId); });
+    acts.append(open);
+    if (bot) { const b = h("button", "sp-btn", `About ${bot.name}`); b.type = "button"; b.addEventListener("click", () => openBot(bot)); acts.append(b); }
+    if (t.status === "ready_to_test") { const rv = h("div", "sp-proof"); rv.append(h("h3", "sp-h", `Tell ${t.botName} what you think`), reactions(ctx(), t.sessionId, t.botName, QUICK_REPLIES.review, `Review ${t.title}`)); body.push(rv); }
+    body.push(acts);
+    const others = v.bots.filter((b) => b.id !== t.bot);
+    if (others.length && t.status !== "cancelled") body.push(botHandoffBox(t, others));
+    if (st.people.some((p) => p.teammate)) body.push(handoffBox(t.sessionId));
+    sheet.open("Task", body, { kind: `task:${t.sessionId}/${t.id}` });
+  }
+  /** Give a task to another bot: the touch version of dragging its card onto a desk. */
+  function botHandoffBox(t, others) {
+    const box = h("div", "sp-proof"); box.append(h("h3", "sp-h", "Give it to another bot"));
+    const wrap = h("div", "sp-handoff");
+    const sel = h("select", "sp-select"); sel.setAttribute("aria-label", "Choose a bot");
+    const first = h("option", "", "Choose a bot"); first.value = ""; sel.append(first);
+    for (const b of others) { const o = h("option", "", `${b.name}${b.purpose ? ` · ${b.purpose}` : ""}`); o.value = b.id; sel.append(o); }
+    const state = h("span", "sp-state", ""); state.setAttribute("role", "status");
+    sel.addEventListener("change", async () => {
+      const b = others.find((x) => x.id === sel.value); if (!b) return;
+      sel.disabled = true; state.textContent = "Handing it over…"; state.className = "sp-state";
+      try { await giveToBot(t, b); state.textContent = `${b.name} has it now. It is on the board.`; state.className = "sp-state ok"; }
+      catch (e) { state.textContent = (e && e.message) || "Could not hand it over."; state.className = "sp-state err"; }
+      finally { sel.disabled = false; sel.value = ""; }
+    });
+    wrap.append(sel, state); box.append(wrap);
+    return box;
+  }
+  const giveToBot = async (t, b) => { await app.startThread(b.id, dropBrief(t, b), t.title); void load(); };
+  // ---- drag a task card onto a bot's desk (it takes the task) or a teammate's face (the thread is shared with them) ----
+  const DRAG_TYPE = "application/x-daebot-task";
+  let dragging = null;
+  function dragTask(el, t) {
+    if (t.status === "cancelled") return;
+    el.draggable = true;
+    el.addEventListener("dragstart", (e) => { dragging = t; els.section.classList.add("dragging"); if (e.dataTransfer) { e.dataTransfer.effectAllowed = "copy"; e.dataTransfer.setData(DRAG_TYPE, `${t.sessionId}/${t.id}`); e.dataTransfer.setData("text/plain", t.title); } });
+    el.addEventListener("dragend", () => { dragging = null; els.section.classList.remove("dragging"); for (const z of els.section.querySelectorAll(".sp-drop-over")) z.classList.remove("sp-drop-over"); });
+  }
+  function dropZone(el, target) {
+    el.addEventListener("dragover", (e) => { if (!dragging || (target.bot && target.bot.id === dragging.bot)) return; e.preventDefault(); if (e.dataTransfer) e.dataTransfer.dropEffect = "copy"; el.classList.add("sp-drop-over"); });
+    el.addEventListener("dragleave", () => el.classList.remove("sp-drop-over"));
+    el.addEventListener("drop", async (e) => {
+      e.preventDefault(); el.classList.remove("sp-drop-over");
+      const t = dragging; dragging = null; els.section.classList.remove("dragging");
+      if (!t) return;
+      note.hidden = false;
+      try {
+        if (target.bot) { note.textContent = `Handing "${t.title}" to ${target.bot.name}…`; await giveToBot(t, target.bot); note.textContent = `${target.bot.name} took "${t.title}". It is on the board.`; }
+        else if (target.person) { const p = target.person; note.textContent = `Sharing "${t.title}" with ${p.label}…`; await share(t.sessionId, p.username); touch(p.username); note.textContent = `${p.label} can open "${t.title}" now. MIND told them.`; }
+      } catch (err) { note.textContent = (err && err.message) || "That hand-off did not go through."; }
+    });
+  }
+  const handoffBox = (sid) => { const box = h("div", "sp-proof"); box.append(h("h3", "sp-h", "Hand it to a teammate"), handoffPicker(ctx(), sid, "Choose a teammate")); return box; };
+  function paintTeamStrip() {
+    const team = st.people.filter((p) => p.teammate).slice(0, 6);
+    teamStrip.replaceChildren();
+    const label = h("span", "sp-team-label", team.length ? "Team" : "Add your team");
+    teamStrip.append(label);
+    for (const p of team) { const b = h("button", "sp-team-av"); b.type = "button"; b.title = `${p.label}${p.role ? ` · ${p.role}` : ""}`; b.setAttribute("aria-label", b.title); b.append(avatarFor(h, { ...p, kind: "person" }, 30)); b.addEventListener("click", () => openPerson(p)); dropZone(b, { person: p }); teamStrip.append(b); }
+    const more = st.people.filter((p) => p.teammate).length - team.length;
+    if (more > 0) { const m = h("button", "sp-team-more", `+${more}`); m.type = "button"; m.addEventListener("click", () => { st.room = "people"; paintRooms(); paintStage(); }); teamStrip.append(m); }
+    const add = h("button", "sp-team-add", "+"); add.type = "button"; add.title = "Add a teammate"; add.setAttribute("aria-label", "Add a teammate"); add.addEventListener("click", openAddPerson);
+    teamStrip.append(add);
+  }
+  function paintNeeds() {
+    const v = st.view;
+    needsBox.replaceChildren();
+    if (!v || !v.needsYou.length) { needsBox.hidden = true; return; }
+    needsBox.hidden = false;
+    const head = h("button", "sp-needs-head"); head.type = "button"; head.setAttribute("aria-expanded", String(st.needsOpen));
+    head.append(h("i", "sp-needs-mark", "!"), h("strong", "", `${v.needsYou.length} waiting on you`), h("span", "sp-needs-sub", v.needsYou.slice(0, 3).map((n) => n.botName).filter((x, i, a) => a.indexOf(x) === i).join(", ")), h("span", "sp-needs-chev", st.needsOpen ? "Hide" : "Answer"));
+    head.addEventListener("click", () => { st.needsOpen = !st.needsOpen; paintNeeds(); });
+    needsBox.append(head);
+    if (st.needsOpen) { const list = h("div", "sp-needs-list"); for (const n of v.needsYou.slice(0, 6)) list.append(needCard(ctx(), n)); if (v.needsYou.length > 6) { const more = h("button", "sp-btn ghost", `All ${v.needsYou.length}`); more.type = "button"; more.addEventListener("click", openNeeds); list.append(more); } needsBox.append(list); }
+  }
+  /** Desktop notifications for new things that wait on you (opt-in with the bell). */
+  function notifyNeeds() {
+    const v = st.view; if (!v) return;
+    const ids = v.needsYou.map((n) => `${n.kind}:${n.sessionId}:${n.taskId || n.pendingId || ""}`);
+    if (st.seenNeeds && st.notify && typeof Notification === "function" && Notification.permission === "granted") {
+      for (let i = 0; i < ids.length; i++) if (!st.seenNeeds.has(ids[i])) { const n = v.needsYou[i]; try { const x = new Notification(`${n.botName} needs you`, { body: n.question || n.title, tag: ids[i], icon: "/brand/icon-512.png" }); x.onclick = () => { window.focus(); openNeeds(); x.close(); }; } catch { /* no notifications here */ } }
+    }
+    st.seenNeeds = new Set(ids);
+  }
+
+  // ---- the command bar (Cmd/Ctrl-K) ----
+  function openPalette() {
+    const input = h("input", "sp-input big"); input.type = "search"; input.placeholder = "Find a bot, a teammate, a task or a room…"; input.setAttribute("aria-label", "Search the Studio"); input.autofocus = true;
+    const list = h("ul", "sp-pal"); list.setAttribute("role", "listbox");
+    let idx = 0, items = [];
+    const run = (it) => {
+      sheet.close();
+      if (it.kind === "room") { st.room = it.id; paintRooms(); paintStage(); }
+      else if (it.kind === "bot") { const b = st.view && st.view.bots.find((x) => x.id === it.id); if (b) openBot(b); }
+      else if (it.kind === "person") { const p = st.people.find((x) => x.username === it.id); if (p) openPerson(p); }
+      else if (it.kind === "task") { const t = st.view && st.view.tasks.find((x) => `${x.sessionId}/${x.id}` === it.id); if (t) openTask(t); }
+      else if (it.id === "task") taskArea.focus();
+      else if (it.id === "person") openAddPerson();
+      else if (it.id === "lights") themeBtn.click();
+      else if (it.id === "rebuild") void rebuild();
+    };
+    const paint = () => {
+      items = paletteItems(st.view, st.people, ROOMS, input.value);
+      idx = Math.min(idx, Math.max(0, items.length - 1));
+      list.replaceChildren(...items.map((it, i) => {
+        const li = h("li", "sp-pal-row"); li.setAttribute("role", "option"); li.setAttribute("aria-selected", String(i === idx));
+        const ic = it.kind === "bot" ? avatarFor(h, it, 26) : it.kind === "person" ? avatarFor(h, { ...it, username: it.id, kind: "person" }, 26) : h("span", `sp-pal-ic ${it.kind}`, it.kind === "room" ? "▦" : it.kind === "task" ? "◉" : "↵");
+        const t = h("span", "sp-pal-text"); t.append(h("strong", "", it.label), h("span", "", it.sub));
+        li.append(ic, t);
+        li.addEventListener("click", () => run(it));
+        return li;
+      }));
+      if (!items.length) list.append(h("li", "sp-pal-none", "Nothing matches."));
+    };
+    input.addEventListener("input", () => { idx = 0; paint(); });
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); if (items.length) idx = (idx + (e.key === "ArrowDown" ? 1 : items.length - 1)) % items.length; paint(); list.children[idx]?.scrollIntoView({ block: "nearest" }); }
+      else if (e.key === "Enter" && items[idx]) { e.preventDefault(); run(items[idx]); }
+    });
+    paint();
+    sheet.open("Search the Studio", [input, list], { kind: "palette" });
+  }
+  document.addEventListener("keydown", (e) => {
+    if (!st.open || !(e.metaKey || e.ctrlKey) || e.key.toLowerCase() !== "k" || e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    if (sheet.isOpen() && sheet.kind() === "palette") sheet.close(); else openPalette();
+  });
 
   // ---- pan and zoom (one transform on the world: the floor, the lines and the cards move together) ----
   let base = { s: 1, x: 0, y: 0 }, box = { x: 0, y: 0, w: 1000, h: 660, padTop: 150, padBottom: 24, padSide: 16 };
@@ -520,11 +767,16 @@ export function initStudio({ json, h, ago, app, els }) {
     // the worker: body and head in the bot's colour, seated at the front edge
     const w = S("g", { class: "oc-worker", transform: "translate(7 3)" });
     const body = S("path", { class: "oc-torso", d: "M-6,6 Q-6,-4 0,-4 Q6,-4 6,6 Z" }); body.style.fill = c;
-    const head = S("circle", { class: "oc-head", cx: 0, cy: -9, r: 4.6 }); head.style.fill = c;
+    // The head is the Daebot LED screen: a dark plate with the bot's eyes and smile lit in its colour (the M's dot-matrix face).
+    const head = S("g", { class: "oc-led-head", transform: "translate(0 -10)" });
+    head.append(S("rect", { class: "oc-led-plate", x: -6.2, y: -5.4, width: 12.4, height: 10.4, rx: 3 }));
+    for (const ex of [-2.4, 2.4]) { const e = S("circle", { class: "oc-led-eye", cx: ex, cy: -1.4, r: 1.25 }); e.style.fill = c; head.append(e); }
+    const mouth = S("path", { class: "oc-led-mouth", d: bot.status === "blocked" ? "M-2.2,2.8 L2.2,2.8" : "M-2.4,1.6 Q0,4 2.4,1.6" }); mouth.style.stroke = c; head.append(mouth);
     w.append(body, head);
     g.append(w);
     if (bot.needs > 0) { const b = S("g", { class: "oc-need", transform: "translate(10 -38)" }); b.append(S("circle", { r: 7 })); b.append(T(0, 3.6, "oc-need-mark", "!", { "text-anchor": "middle" })); g.append(b); }
-    const open = () => { if (bot.task && bot.task.sessionId) app.openSession(bot.task.sessionId); else app.pickBot(bot.id); };
+    const open = () => openBot(bot);
+    dropZone(g, { bot });
     g.addEventListener("click", open);
     g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
     return g;
@@ -613,19 +865,19 @@ export function initStudio({ json, h, ago, app, els }) {
     c.style.setProperty("--isl", pal[3]);
     const head = h("div", "oc-card-head");
     const dot = h("i", `oc-sdot ${d.counts.working ? "on" : d.needsYou ? "warn" : ""}`);
-    head.append(dot, h("span", "oc-card-name", d.name.toUpperCase()));
-    const agents = h("div", "oc-agents"); agents.append(h("b", "", String(d.bots.length)), h("span", "", d.bots.length === 1 ? "AGENT" : "AGENTS"));
+    head.append(dot, h("span", "oc-card-name", d.name));
+    const agents = h("div", "oc-agents"); agents.append(h("b", "", String(d.bots.length)), h("span", "", d.bots.length === 1 ? "bot" : "bots"));
     const stats = h("div", "oc-stats");
-    for (const s of d.stats || []) { const row = h("div", "oc-stat"); row.append(h("span", "", s.label.toUpperCase()), h("b", "", fmtNum(s.value))); stats.append(row); }
+    for (const s of d.stats || []) { const row = h("div", "oc-stat"); row.append(h("span", "", s.label), h("b", "", fmtNum(s.value))); stats.append(row); }
     const flow = h("div", "oc-flow");
-    for (const [k, n] of [["DOING", d.counts.working], ["NEXT", d.counts.next], ["DONE", d.counts.done]]) { const x = h("span", ""); x.append(document.createTextNode(`${k} `), h("b", "", String(n))); flow.append(x); }
+    for (const [k, n] of [["doing", d.counts.working], ["next", d.counts.next], ["done", d.counts.done]]) { const x = h("span", ""); x.append(h("b", "", String(n)), document.createTextNode(` ${k}`)); flow.append(x); }
     c.append(head, agents, stats, flow);
-    if (d.pipeline) c.append(h("div", "oc-pipe", `STAGE ${d.pipeline.stage}/${d.pipeline.of} ${stageMarks(d.pipeline.marks)}`));
+    if (d.pipeline) c.append(h("div", "oc-pipe", `Stage ${d.pipeline.stage} of ${d.pipeline.of} ${stageMarks(d.pipeline.marks)}`));
     if (d.needsYou > 0) {
       const wb = h("button", "oc-wait"); wb.type = "button";
-      wb.append(h("i", "oc-wait-mark", "▲"), document.createTextNode(` ${badgeText(d.needsYou).toUpperCase()}`));
-      wb.setAttribute("aria-label", `${d.name}: ${badgeText(d.needsYou)}. Open the task board to reply.`);
-      wb.addEventListener("click", () => app.openBoard());
+      wb.append(h("i", "oc-wait-mark", "!"), document.createTextNode(` ${d.needsYou} waiting on you`));
+      wb.setAttribute("aria-label", `${d.name}: ${badgeText(d.needsYou)}. Answer here.`);
+      wb.addEventListener("click", () => openNeeds());
       c.append(wb);
     }
     c.title = `${d.name}: double-click the island to open its workspace`;
@@ -653,7 +905,7 @@ export function initStudio({ json, h, ago, app, els }) {
     const pill = h("div", "oc-brain-pill");
     pill.dataset.x = "0"; pill.dataset.y = String(BH + BD + 12); // under the Brain's front edge: the one spot no island or desk tag reaches
     const mark = h("img", "oc-mind"); mark.src = "/brand/mind-flame.png"; mark.alt = ""; mark.width = 14; mark.height = 14;
-    pill.append(mark, h("span", "", "THE BRAIN"), h("b", "", String(v.brain.inMind)), h("span", "dim", v.brain.inMind === 1 ? "FILED" : "FILED"), h("b", "", String(v.brain.sessions)), h("span", "dim", "SESSIONS"));
+    pill.append(mark, h("span", "", "The Brain"), h("b", "", String(v.brain.inMind)), h("span", "dim", "filed to MIND"), h("b", "", String(v.brain.sessions)), h("span", "dim", "sessions"));
     cards.append(pill);
     cardsLayer.replaceChildren(...cards.childNodes);
     fit();
@@ -693,6 +945,10 @@ export function initStudio({ json, h, ago, app, els }) {
     if (face) av.append(face); else av.textContent = (bot.name || "?").slice(0, 1).toUpperCase();
     const nm = h("div", "st-botcard-name"); nm.append(h("strong", "", bot.name), statusChip(bot));
     head.append(av, nm);
+    head.classList.add("clickable"); head.tabIndex = 0; head.setAttribute("role", "button"); head.setAttribute("aria-label", `About ${bot.name}`);
+    head.addEventListener("click", () => openBot(bot));
+    head.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openBot(bot); } });
+    dropZone(card, { bot });
     card.append(head);
     if (bot.purpose) card.append(h("p", "st-botcard-purpose", bot.purpose));
     if (bot.counters && bot.counters.length) card.append(h("p", "st-botcard-counters", countersLine(bot.counters)));
@@ -763,7 +1019,7 @@ export function initStudio({ json, h, ago, app, els }) {
       if (m.last) btn.append(h("div", "st-meeting-last", `${m.last.fromName}: ${m.last.text}`));
       btn.addEventListener("click", () => { st.meeting = st.meeting === m.id ? null : m.id; paintStage(); });
       li.append(btn);
-      if (st.meeting === m.id) { const tr = h("div", "st-transcript", "Loading…"); li.append(tr); void loadTranscript(m.id, tr); }
+      if (st.meeting === m.id) { const tr = h("div", "st-transcript", "Loading…"); li.append(tr, joinForm(ctx(), m)); void loadTranscript(m.id, tr); }
       ul.append(li);
     }
     wrap.append(ul);
@@ -777,7 +1033,7 @@ export function initStudio({ json, h, ago, app, els }) {
       const log = mergeLog([ex], 500).reverse();
       if (!log.length) box.append(h("p", "st-muted", "Empty exchange."));
       for (const m of log) { const p = h("div", `st-tr-msg ${m.kind}`); const w = h("strong", "", `${m.from} → ${m.to}`); w.style.color = safeColor(m.fromColor); p.append(w, h("span", "st-muted", ` ${ago(m.at)}`), h("p", "", m.text)); box.append(p); }
-      box.append(h("p", "st-muted", "Read-only. Bots talk to each other here; you reply on the task board when they need you."));
+      box.append(h("p", "st-muted", "Bots wrote this to each other. Join in below to message either of them; your words start a thread with that bot."));
     } catch (e) { box.textContent = `Could not load the exchange: ${(e && e.message) || "error"}`; }
   }
 
@@ -962,7 +1218,8 @@ export function initStudio({ json, h, ago, app, els }) {
     main.append(meta);
     if (t.status === "stopped" && t.question) main.append(h("div", "st-task-q", t.question));
     btn.append(dot, main);
-    btn.addEventListener("click", () => app.openSession(t.sessionId));
+    btn.addEventListener("click", () => openTask(t));
+    dragTask(btn, t);
     li.append(btn);
     return li;
   }
@@ -979,9 +1236,17 @@ export function initStudio({ json, h, ago, app, els }) {
       return;
     }
     if (!v) return;
-    const onFloor = st.room === "overview";
-    floor.hidden = !onFloor; hud.hidden = !onFloor; zoomBox.hidden = !onFloor; roomBox.hidden = onFloor;
+    // Phones: the overview is the phone office (cards with the bots' faces), not the isometric floor.
+    const phone = narrow();
+    els.section.classList.toggle("phone", phone);
+    const onFloor = st.room === "overview" && !phone;
+    floor.hidden = !onFloor; hud.hidden = !onFloor; zoomBox.hidden = !onFloor; teamStrip.hidden = !onFloor; roomBox.hidden = onFloor;
     stage.classList.toggle("room", !onFloor);
+    if (st.room === "overview" && phone) {
+      roomBox.replaceChildren(phoneHud(v), phoneOffice(ctx(), openBot, (d) => { st.dept = d.slug; st.room = "workspaces"; paintRooms(); paintStage(); }), phoneTeam());
+      st.sig = "";
+      return;
+    }
     if (onFloor) {
       // Redraw the floor only when something on it changed, so the walking dots keep walking between refreshes.
       const sig = JSON.stringify([v.departments, v.links, v.bots.map((b) => [b.id, b.status, b.needs, b.name, b.color]), v.brain]);
@@ -989,13 +1254,104 @@ export function initStudio({ json, h, ago, app, els }) {
       return;
     }
     roomBox.replaceChildren();
-    if (st.room === "live") roomBox.append(roomLive(v));
+    if (st.room === "people") { roomBox.append(roomPeople(v)); void loadPeople(); }
+    else if (st.room === "today") roomBox.append(roomToday(v));
+    else if (st.room === "live") roomBox.append(roomLive(v));
     else if (st.room === "office") roomBox.append(roomOffice(v));
     else if (st.room === "meeting") roomBox.append(roomMeeting(v));
     else if (st.room === "lounge") roomBox.append(roomLounge(v));
     else if (st.room === "workspaces") roomBox.append(roomWorkspaces(v));
     else if (st.room === "team") { roomBox.append(roomTeam(v)); if (!st.team || Date.now() - st.teamAt > REFRESH_MS) void loadTeam(); }
     else if (st.room === "pipelines") { roomBox.append(roomPipelines(v)); if (st.skills && Date.now() - st.skillsAt > 60_000) void loadSkills(); }
+  }
+
+  // ---- Studio 7 rooms: People and Today; the phone office's header and team row ----
+  function phoneHud(v) {
+    const row = h("div", "sp-phone-hud");
+    const tile = (n, label, cls, onClick) => { const b = h(onClick ? "button" : "div", `sp-tile ${cls || ""}`); if (onClick) { b.type = "button"; b.addEventListener("click", onClick); } b.append(h("b", "", String(n)), h("span", "", label)); return b; };
+    row.append(tile(`${v.bots.filter((b) => b.status !== "idle").length}/${v.bots.length}`, "active"), tile(v.tasks.filter((t) => t.status === "in_progress").length, "running"), tile(v.today.completed, "done today"), tile(v.needsYou.length, "waiting on you", v.needsYou.length ? "warn" : "", openNeeds));
+    return row;
+  }
+  function phoneTeam() {
+    const box = h("section", "sp-phone-team");
+    const head = h("div", "sp-row-head"); head.append(h("h3", "sp-h", "Your team"));
+    const add = h("button", "sp-btn ghost", "Add a teammate"); add.type = "button"; add.addEventListener("click", openAddPerson); head.append(add);
+    box.append(head);
+    const team = st.people.filter((p) => p.teammate);
+    if (!team.length) { box.append(h("p", "sp-hint", "Add the people you work with. Hand them a task or a whole thread from here; MIND tells them.")); return box; }
+    const row = h("div", "sp-people-row");
+    for (const p of team) { const b = h("button", "sp-person-chip"); b.type = "button"; b.append(avatarFor(h, { ...p, kind: "person" }, 32), h("span", "", p.label.split(" ")[0])); b.addEventListener("click", () => openPerson(p)); row.append(b); }
+    box.append(row);
+    return box;
+  }
+  function roomPeople(v) {
+    const wrap = h("div", "sp-room");
+    const head = h("div", "sp-room-head");
+    const tb = h("div", ""); tb.append(h("h2", "sp-room-title", "People"), h("p", "sp-room-sub", "Your team and your bots, in one office. Hand anyone a task: bots start on it now; teammates get the thread shared with them and MIND notifies them."));
+    const add = h("button", "sp-btn primary", "Add a teammate"); add.type = "button"; add.addEventListener("click", openAddPerson);
+    head.append(tb, add);
+    wrap.append(head);
+    const team = st.people.filter((p) => p.teammate), others = st.people.filter((p) => !p.teammate);
+    wrap.append(h("h3", "sp-h", `Teammates · ${team.length}`));
+    const grid = h("div", "sp-grid");
+    if (!team.length) { const e = h("div", "sp-empty"); e.append(h("strong", "", "No teammates yet."), h("p", "", "Add someone by their MIND username. Then @mention them in a task, or open their card to hand them work.")); const b = h("button", "sp-btn primary", "Add your first teammate"); b.type = "button"; b.addEventListener("click", openAddPerson); e.append(b); grid.append(e); }
+    for (const p of team) grid.append(personCard(p, v));
+    wrap.append(grid);
+    if (others.length) {
+      wrap.append(h("h3", "sp-h", `Sharing threads with you · ${others.length}`));
+      const g2 = h("div", "sp-grid"); for (const p of others) g2.append(personCard(p, v)); wrap.append(g2);
+    }
+    wrap.append(h("h3", "sp-h", `Bots · ${v.bots.length}`));
+    const g3 = h("div", "sp-grid");
+    for (const b of v.bots) {
+      const c = h("button", `sp-card ${b.status}`); c.type = "button"; c.style.setProperty("--bot", safeColor(b.color));
+      const t = h("div", "sp-card-id"); t.append(h("strong", "", b.name), h("span", "", b.task ? b.task.title : (b.purpose || STATUS[b.status])));
+      c.append(avatarFor(h, b, 44), t, h("span", `sp-status ${b.status}`, STATUS[b.status]));
+      c.addEventListener("click", () => openBot(b));
+      g3.append(c);
+    }
+    wrap.append(g3);
+    return wrap;
+  }
+  function personCard(p, v) {
+    const c = h("button", "sp-card person"); c.type = "button";
+    const t = h("div", "sp-card-id");
+    t.append(h("strong", "", p.label), h("span", "", [p.role, p.department, p.teammate ? (p.lastAt ? `last handoff ${ago(p.lastAt)}` : "") : `${p.sharedWithMe} shared with you`].filter(Boolean).join(" · ") || `@${p.username}`));
+    c.append(avatarFor(h, { ...p, kind: "person" }, 44), t, h("span", "sp-handle", `@${p.username}`));
+    c.addEventListener("click", () => openPerson(p));
+    return c;
+  }
+  function roomToday(v) {
+    const wrap = h("div", "sp-room");
+    const head = h("div", "sp-room-head");
+    const tb = h("div", ""); tb.append(h("h2", "sp-room-title", "Today"), h("p", "sp-room-sub", "What your office did in the last 24 hours: tasks picked up, finished and waiting, and what the bots told each other."));
+    head.append(tb);
+    const sum = h("div", "sp-today-sum");
+    const k = (n, l) => { const x = h("div", "sp-tile"); x.append(h("b", "", String(n)), h("span", "", l)); return x; };
+    sum.append(k(v.today.completed, "finished"), k(v.today.moved, "threads moved"), k(v.needsYou.length, "waiting on you"), k(v.meetings.length, "conversations"));
+    head.append(sum);
+    wrap.append(head);
+    const rows = timeline(v);
+    if (!rows.length) { wrap.append(h("p", "sp-hint", "Nothing moved in the last day. Give the team a task and it shows up here as it happens.")); return wrap; }
+    const list = h("ol", "sp-timeline");
+    let part = "";
+    for (const r of rows) {
+      const pd = partOfDay(r.at);
+      if (pd !== part) { part = pd; list.append(h("li", "sp-tl-part", pd)); }
+      const li = h("li", `sp-tl ${r.kind}`);
+      const bot = v.bots.find((b) => b.id === r.whoId);
+      const b = h("button", "sp-tl-btn"); b.type = "button";
+      b.append(avatarFor(h, bot || { name: r.who, color: r.color }, 30));
+      const text = h("div", "sp-tl-text");
+      const line = h("p", ""); line.append(h("strong", "", r.who), document.createTextNode(` ${r.verb} `), h("span", "sp-tl-what", r.text));
+      text.append(line, h("span", "sp-tl-when", `${new Date(r.at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}${r.project ? ` · ${r.project}` : ""}`));
+      b.append(text);
+      b.addEventListener("click", () => { if (r.sessionId) { const t = v.tasks.find((x) => x.sessionId === r.sessionId && x.title === r.text); if (t) openTask(t); else app.openSession(r.sessionId); } else if (r.meeting) { st.room = "meeting"; st.meeting = r.meeting; paintRooms(); paintStage(); } });
+      li.append(b);
+      list.append(li);
+    }
+    wrap.append(list);
+    return wrap;
   }
 
   // ---- the Live room: helpers and loops at work right now (GET /studio/live, agents/hub.ts) ----
@@ -1138,6 +1494,9 @@ export function initStudio({ json, h, ago, app, els }) {
       const o = h("option", "", id === "main" ? `${b.name} (main)` : b.name); o.value = b.id; taskTo.append(o);
     }
     if (!taskTo.options.length) { const o = h("option", "", `${v.name} (main)`); o.value = "main"; taskTo.append(o); }
+    // Teammates: the task starts with Dae and the thread is shared with them.
+    const team = st.people.filter((p) => p.teammate);
+    if (team.length) { const g = h("optgroup", ""); g.label = "Teammates"; for (const p of team) { const o = h("option", "", p.label); o.value = `person:${p.username}`; g.append(o); } taskTo.append(g); }
     taskTo.value = [...taskTo.options].some((o) => o.value === prev) ? prev : taskTo.options[0].value;
   }
 
@@ -1149,10 +1508,12 @@ export function initStudio({ json, h, ago, app, els }) {
     const top = h("div", "oc-tcard-top");
     top.append(h("span", `oc-tpill ${p.cls}`, p.text), h("span", "oc-tcard-title", t.title), h("span", "oc-tcard-time", ago(t.updatedAt)));
     const dept = (v.departments.find((d) => d.slug === t.department) || {}).name || t.department;
-    const meta = h("div", "oc-tcard-meta", `${dept} · ${t.botName}${t.project ? ` · ${t.project}` : ""}`.toUpperCase());
+    const meta = h("div", "oc-tcard-meta", `${dept} · ${t.botName}${t.project ? ` · ${t.project}` : ""}`);
     btn.append(top, meta);
     if (t.status === "stopped" && t.question) btn.append(h("div", "oc-tcard-q", t.question));
-    btn.addEventListener("click", () => app.openSession(t.sessionId));
+    if (t.status === "in_progress" && t.progress > 0) { const bar = h("div", "sp-progress thin"); const f = h("i", ""); f.style.width = `${t.progress}%`; bar.append(f); btn.append(bar); }
+    btn.addEventListener("click", () => openTask(t));
+    dragTask(btn, t);
     li.append(btn);
     return li;
   }
@@ -1162,7 +1523,7 @@ export function initStudio({ json, h, ago, app, els }) {
     const top = h("div", "oc-tcard-top");
     top.append(h("span", "oc-tpill sched", "⏱"), h("span", "oc-tcard-title", r.name), h("span", "oc-tcard-time", dueText(r.nextDueAt)));
     const dept = (v.departments.find((d) => d.slug === r.department) || {}).name || r.department;
-    btn.append(top, h("div", "oc-tcard-meta", `${dept} · ${r.botName} · ${new Date(r.nextDueAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`.toUpperCase()));
+    btn.append(top, h("div", "oc-tcard-meta", `${dept} · ${r.botName} · ${new Date(r.nextDueAt).toLocaleString([], { weekday: "short", hour: "numeric", minute: "2-digit" })}`));
     btn.addEventListener("click", () => app.pickBot(r.bot));
     li.append(btn);
     return li;
@@ -1210,13 +1571,14 @@ export function initStudio({ json, h, ago, app, els }) {
     const v = st.view;
     if (!v) return;
     who.textContent = `${v.name}'s office`;
+    title.title = "Daebot Studio: your bots and your team at work";
     ver.textContent = `v${(v.layout && v.layout.v) || 1}`;
     ver.title = v.layout ? `Layout schema ${v.layout.v} · renderer ${v.layout.renderer} · built by ${v.layout.builtBy}` : "";
     chipModel.textContent = v.chip.model.split("/").pop();
     chipModel.title = `New turns run on ${v.chip.model}${v.chip.mode && v.chip.mode !== "off" ? ` · router ${v.chip.mode}` : ""}`;
     chipHost.textContent = /^(localhost|127\.|\[::1\])/.test(location.hostname) ? "this computer" : "Daebot cloud";
     chipNeeds.hidden = !v.needsYou.length;
-    chipNeeds.textContent = v.needsYou.length ? `${v.needsYou.length} NEED${v.needsYou.length === 1 ? "S" : ""} YOU` : "";
+    chipNeeds.textContent = v.needsYou.length ? `${v.needsYou.length} waiting on you` : "";
     connIcons.replaceChildren();
     const mind = h("span", "oc-app mind"); const mi = h("img", ""); mi.src = "/brand/mind-flame.png"; mi.alt = ""; mi.width = 16; mi.height = 16; mind.append(mi); mind.title = "MIND: the Brain"; connIcons.append(mind);
     for (const a of (st.apps || []).slice(0, 9)) {
@@ -1236,7 +1598,9 @@ export function initStudio({ json, h, ago, app, els }) {
       st.prev = st.view; st.view = v;
       st.error = "";
       if (!st.building) { note.textContent = ""; note.hidden = true; }
-      paintTop(); paintRooms(); paintHud(); paintLiveBits(); fillDepts(); paintStage(); paintTasks();
+      st.loadedAt = Date.now();
+      paintTop(); paintRooms(); paintHud(); paintLiveBits(); fillDepts(); paintStage(); paintTasks(); paintNeeds(); notifyNeeds();
+      void loadPeople(false);
       if (st.right === "log") void loadLog(false);
       void loadApps();
     } catch (e) {
@@ -1245,16 +1609,26 @@ export function initStudio({ json, h, ago, app, els }) {
     } finally { st.loading = false; }
   }
 
-  function tick() { if (st.open && document.visibilityState !== "hidden") void load(); }
+  // Studio 7: while a bot works or something waits on you the floor refreshes every BUSY_MS; when the office is quiet, every REFRESH_MS.
+  function tick() {
+    if (!st.open || document.visibilityState === "hidden") return;
+    const v = st.view;
+    const busy = !!v && (v.bots.some((b) => b.status !== "idle") || v.needsYou.length > 0);
+    if (busy || Date.now() - st.loadedAt >= REFRESH_MS - 200) void load();
+  }
   function show(on) {
     st.open = !!on;
     els.section.hidden = !st.open;
     document.body.classList.toggle("studio-on", st.open);
     clearInterval(st.timer); st.timer = 0; clearInterval(st.clockTimer); st.clockTimer = 0; clearInterval(st.liveTimer); st.liveTimer = 0;
     if (!st.open && projects) projects.show(false);
-    if (st.open) { void load(); st.timer = setInterval(tick, REFRESH_MS); st.clockTimer = setInterval(tickClock, 1000); st.liveTimer = setInterval(liveTick, LIVE_MS); requestAnimationFrame(fit); }
+    if (!st.open) sheet.close();
+    if (st.open) { void load(); void loadPeople(true); st.timer = setInterval(tick, BUSY_MS); st.clockTimer = setInterval(tickClock, 1000); st.liveTimer = setInterval(liveTick, LIVE_MS); requestAnimationFrame(fit); }
   }
   document.addEventListener("visibilitychange", () => { if (st.open && document.visibilityState === "visible") void load(); });
+  // Crossing the phone width swaps the floor for the phone office (and back).
+  let wasNarrow = narrow();
+  window.addEventListener("resize", () => { const n = narrow(); if (n !== wasNarrow) { wasNarrow = n; st.sig = ""; if (st.open) paintStage(); } });
 
   return { show, refresh: load, isOpen: () => st.open, view: () => st.view, room: (r) => { if (ROOMS.some((x) => x[0] === r)) { st.room = r; paintRooms(); paintStage(); } } };
 }

@@ -8,6 +8,8 @@ import { PhotoStore } from "../photos.ts";
 import { createServer, request as httpRequest } from "node:http";
 import { startGateway } from "./index.ts";
 import { createBotsFake } from "./dev-fake-bots.ts";
+import { studioFixture, teamFixture, seedPeople } from "./dev-fake-studio.ts";
+import { StudioStore } from "../studio/store.ts";
 import { PermissionService } from "../permissions/index.ts";
 import type { SessionPermMode } from "../permissions/index.ts";
 import { mkdtempSync } from "node:fs";
@@ -50,6 +52,9 @@ export function createFakeRuntime(opts: { speed?: number } = {}): Runtime {
   const permissions = new PermissionService({ dir: mkdtempSync(join(tmpdir(), "dev-fake-perms-")), owner: "owner" });
   // Photos are real too (validation, storage, the GET route); only the vision read below is scripted.
   const photos = new PhotoStore({ dir: mkdtempSync(join(tmpdir(), "dev-fake-photos-")), owner: "owner" });
+  // Studio 7 people: a real store in a temp dir, seeded with three teammates.
+  const studioStore = new StudioStore({ dir: mkdtempSync(join(tmpdir(), "dev-fake-studio-")), owner: "owner" });
+  seedPeople(studioStore);
   const recorders = new Map<string, HistoryRecorder>();
   const recorderFor = (id: string) => { let r = recorders.get(id); if (!r) recorders.set(id, (r = new HistoryRecorder())); return r; };
   let n = 0;
@@ -145,6 +150,16 @@ export function createFakeRuntime(opts: { speed?: number } = {}): Runtime {
     listSessions: () => [...sessions.values()],
     permissions,
     photos,
+    // The seeded office (dev-fake-studio.ts): the Studio opens with a real floor on a laptop or a phone, no MIND account needed.
+    async studio() { return studioFixture(); },
+    team() { return teamFixture(); },
+    studioPeople(change) {
+      if (change && "add" in change && change.add) return studioStore.addPerson(change.add);
+      if (change && "remove" in change) return studioStore.removePerson(change.remove);
+      if (change && "touch" in change) studioStore.touchPerson(change.touch);
+      return studioStore.people();
+    },
+    studioLive() { return { helpers: [], loops: [], running: 0 } as unknown as ReturnType<NonNullable<Runtime["studioLive"]>>; },
     history(id): HistoryEvent[] | undefined {
       if (id === "seed-claims") return SEED_HISTORY;
       if (id === "seed-many") return MANY_HISTORY;

@@ -2057,7 +2057,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     // ---- API surface: everything below needs the token (except opted-out webhooks)
-    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/envs/rename" || path.startsWith("/work/");
+    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/envs/rename" || path.startsWith("/work/");
     if (isApi) {
       if (!openHook && !authorized(req, query, false)) {
         res.setHeader("www-authenticate", "Bearer");
@@ -2941,6 +2941,30 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       const rt = manager.runtimeOf(me.id);
       if (!rt.studioRebuild) return sendJson(res, 404, { error: "the studio is not available on this deployment" });
       try { return sendJson(res, 200, await rt.studioRebuild()); } catch (e) { return sendJson(res, 500, { error: String((e as Error)?.message ?? e).slice(0, 200) }); }
+    }
+    if (path === "/studio/people" || path.startsWith("/studio/people/")) {
+      // Studio 7, People: the teammates shown in this owner's office (studio/store.ts). Adding one stores their MIND username and label;
+      // giving them work goes through the thread share (/sessions/:id/members), which MIND notifies them about.
+      const rt = manager.runtimeOf(me.id);
+      if (!rt.studioPeople) return sendJson(res, 404, { error: "the studio is not available on this deployment" });
+      try {
+        if (path === "/studio/people" && method === "GET") return sendJson(res, 200, { people: rt.studioPeople() });
+        if (path === "/studio/people" && method === "POST") {
+          const b = await readJson(req);
+          return sendJson(res, 200, { people: rt.studioPeople({ add: { username: String(b.username ?? ""), ...(b.label !== undefined ? { label: String(b.label) } : {}), ...(b.avatar !== undefined ? { avatar: String(b.avatar) } : {}), ...(b.role !== undefined ? { role: String(b.role) } : {}), ...(b.department !== undefined ? { department: String(b.department) } : {}) } }) });
+        }
+        const pm = /^\/studio\/people\/([^/]+)(\/touch)?$/.exec(path);
+        if (pm) {
+          let u: string;
+          try { u = decodeURIComponent(pm[1]); } catch { return sendJson(res, 400, { error: "bad username" }); }
+          if (pm[2] && method === "POST") return sendJson(res, 200, { people: rt.studioPeople({ touch: u }) });
+          if (!pm[2] && method === "DELETE") return sendJson(res, 200, { people: rt.studioPeople({ remove: u }) });
+        }
+        return sendJson(res, 405, { error: "method not allowed" });
+      } catch (e) {
+        const code = (e as { code?: string }).code;
+        return sendJson(res, code === "no_person" ? 404 : code ? 400 : 500, { error: String((e as Error)?.message ?? e).slice(0, 200) });
+      }
     }
     if (path === "/studio/team") {
       // The token team: the route log's bill per tier (today, all time, one session) with the all-frontier counterfactual, and the rules in play.
