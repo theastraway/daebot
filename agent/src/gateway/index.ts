@@ -1545,6 +1545,24 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     })();
   }
 
+  /** Stops whatever turn this session has in flight, wherever it runs: here, in MIND Cloud, or on a remote device (and drops a message
+   *  still waiting for a sleeping device). True when something was stopped. */
+  function stopTurn(owner: string, id: string): boolean {
+    const waiting = remoteHub?.cancelQueued(owner, id) ?? [];
+    for (const j of waiting) { const e = remoteRuns.get(j.id); if (e) { remoteRuns.delete(j.id); e.run.publish({ type: "notice", level: "info", text: "Stopped before the device picked it up." }); e.run.finish(); } }
+    const cloud = cloudRuns.get(id);
+    if (cloud) { cloud.abort(); void syncAgent?.abortCloud(id); }
+    return manager.abort(id) || waiting.length > 0 || (remoteHub?.requestAbort(owner, id) ?? false) || !!cloud;
+  }
+  const turnBusy = (owner: string, id: string): boolean => !!manager.get(id)?.busy || cloudRuns.has(id) || !!remoteHub?.activeFor(owner, id);
+  /** Resolves true once no turn of this session is in flight anywhere (false after `ms`). */
+  async function waitTurnIdle(owner: string, id: string, ms: number): Promise<boolean> {
+    const deadline = Date.now() + ms;
+    if (!(await manager.whenIdle(id, ms))) return false;
+    while (turnBusy(owner, id)) { if (Date.now() >= deadline) return false; await new Promise((r) => setTimeout(r, 50)); }
+    return true;
+  }
+
   /**
    * The person chose where a session runs: "cloud" (MIND Cloud, the standard) or "local" (a computer: this one on a desktop; on daebot.live the given
    * device, else the first computer that is online). A bot thread follows its bot, so the choice turns the bot's "Run on a computer" on or off. A message
@@ -3273,14 +3291,9 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
     if (action === "abort") {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
-      const waiting = remoteHub?.cancelQueued(me.id, id) ?? [];
-      for (const j of waiting) { const e = remoteRuns.get(j.id); if (e) { remoteRuns.delete(j.id); e.run.publish({ type: "notice", level: "info", text: "Stopped before the device picked it up." }); e.run.finish(); } }
-      const cloud = cloudRuns.get(id);
-      if (cloud) { cloud.abort(); void syncAgent?.abortCloud(id); }
-      const aborted = manager.abort(id) || waiting.length > 0 || (remoteHub?.requestAbort(me.id, id) ?? false) || !!cloud;
-      // Answer once the turn has actually let go (a stop is near-instant now that tools and streams race the signal), so the
-      // client can send the next message straight away. idle=false only when a remote device or cloud run is still unwinding.
-      const idle = await manager.whenIdle(id, 5000);
+      const aborted = stopTurn(me.id, id);
+      // Answer once the turn has actually let go (here, in MIND Cloud or on a remote device), so the client can send the next message straight away.
+      const idle = await waitTurnIdle(me.id, id, 5000);
       return sendJson(res, 200, { aborted, idle });
     }
     if (action === "suggest") {
@@ -3317,7 +3330,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (!text.trim() && check.photos.length === 0) return sendJson(res, 400, { error: "text required" });
       if (viewer && !text.trim()) return sendJson(res, 400, { error: "text required" }); // a guest's photo alone has no name on it
       // interrupt: this message replaces the turn in flight ("Send now" in the queue). Stop it and wait for it to let go, then run.
-      if (b.interrupt === true && ls.busy && !viewer) { manager.abort(id); await manager.whenIdle(id, 5000); }
+      if (b.interrupt === true && !viewer && (ls.busy || cloudRuns.has(id) || remoteHub?.activeFor(me.id, id))) { stopTurn(me.id, id); await waitTurnIdle(me.id, id, 5000); }
       if (ls.busy || remoteHub?.activeFor(me.id, id) || cloudRuns.has(id)) return sendJson(res, 409, { error: "session is busy with another turn" });
       // Desktop: a session that lives in MIND Cloud runs there; this computer is the window onto it.
       if (runsInCloud(me.id, ls)) {
