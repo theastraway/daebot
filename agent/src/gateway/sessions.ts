@@ -206,6 +206,7 @@ export class SessionManager {
       ls.busy = false;
       ls.abort = null;
       ls.lastUsed = Date.now();
+      for (const w of [...(this.idleWaiters.get(id) ?? [])]) w(true);
       if (!aborted && !ls.peer && ls.surface !== "routine" && this.onTurnDone) { try { this.onTurnDone(ls, { ok: !failedMsg, text: failedMsg || finalText }); } catch { /* a routine hook never breaks a turn */ } }
     }
   }
@@ -279,6 +280,21 @@ export class SessionManager {
     ls.abort.abort();
     return true;
   }
+
+  /** Resolves true once the session has no turn in flight (false after `ms`). Used by "stop, then send": the new message waits for the
+   *  stopped turn to release instead of the client polling. An unknown session is idle. */
+  whenIdle(id: string, ms: number): Promise<boolean> {
+    const ls = this.live.get(id);
+    if (!ls || !ls.busy) return Promise.resolve(true);
+    return new Promise((resolve) => {
+      const waiters = (this.idleWaiters.get(id) ?? new Set<(v: boolean) => void>());
+      this.idleWaiters.set(id, waiters);
+      const done = (v: boolean) => { clearTimeout(t); waiters.delete(done); if (!waiters.size) this.idleWaiters.delete(id); resolve(v); };
+      const t = setTimeout(() => done(false), ms);
+      waiters.add(done);
+    });
+  }
+  private idleWaiters = new Map<string, Set<(v: boolean) => void>>();
 
   async close(id: string, summary?: string): Promise<boolean> {
     const ls = this.live.get(id);

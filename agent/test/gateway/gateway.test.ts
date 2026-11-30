@@ -104,13 +104,35 @@ test("concurrent send returns 409; abort ends the busy turn with done", async ()
     const second = await http(gw.url, "POST", `/sessions/${sessionId}/send`, { headers: auth(gw.token), body: { text: "b" } });
     assert.equal(second.status, 409);
     const ab = await http(gw.url, "POST", `/sessions/${sessionId}/abort`, { headers: auth(gw.token) });
-    assert.deepEqual(JSON.parse(ab.body), { aborted: true });
+    assert.deepEqual(JSON.parse(ab.body), { aborted: true, idle: true }); // answers only once the turn has let go
     const r = await first;
     const evs = parseSse(r.body);
     assert.equal(evs.at(-1)?.type, "done");
     assert.ok(evs.some((e) => e.type === "notice" && /abort/i.test(e.text)));
     // idle again: abort is a no-op, and a new turn is accepted
-    assert.deepEqual(JSON.parse((await http(gw.url, "POST", `/sessions/${sessionId}/abort`, { headers: auth(gw.token) })).body), { aborted: false });
+    assert.deepEqual(JSON.parse((await http(gw.url, "POST", `/sessions/${sessionId}/abort`, { headers: auth(gw.token) })).body), { aborted: false, idle: true });
+  } finally { await gw.close(); }
+});
+
+test("send with interrupt replaces the running turn in one request (queue Send now)", async () => {
+  async function* slow(m: string, signal?: AbortSignal): AsyncGenerator<AgentEvent> {
+    if (m === "a") { yield { type: "text", delta: "working" }; await waitAbort(signal); if (signal?.aborted) return; }
+    yield { type: "text", delta: `reply to ${m}` };
+    yield { type: "done", finalText: `reply to ${m}` };
+  }
+  const { gw } = await boot({ script: slow });
+  try {
+    const { sessionId } = JSON.parse((await http(gw.url, "POST", "/sessions", { headers: auth(gw.token), body: {} })).body);
+    let started!: () => void;
+    const gotFirst = new Promise<void>((r) => (started = r));
+    const first = http(gw.url, "POST", `/sessions/${sessionId}/send`, { headers: auth(gw.token), body: { text: "a" }, onChunk: (c) => { if (c.includes("working")) started(); } });
+    await gotFirst;
+    const t0 = Date.now();
+    const second = await http(gw.url, "POST", `/sessions/${sessionId}/send`, { headers: auth(gw.token), body: { text: "b", interrupt: true } });
+    assert.equal(second.status, 200);
+    assert.ok(Date.now() - t0 < 2000);
+    assert.ok(parseSse(second.body).some((e) => e.type === "text" && /reply to b/.test((e as any).delta)));
+    assert.equal(parseSse((await first).body).at(-1)?.type, "done");
   } finally { await gw.close(); }
 });
 
