@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { CHECK_INTERVAL_MS, FEED_URL, FIRST_CHECK_DELAY_MS, createUpdater, feedChannel, updaterDisabledReason } from "../src/lib/updater.mjs";
+import { CHECK_INTERVAL_MS, FEED_URL, FIRST_CHECK_DELAY_MS, IDLE_INSTALL_MINUTES, IDLE_POLL_MS, createUpdater, feedChannel, flushSyncBeforeRelaunch, idleInstallEnabled, makeWhenIdle, updaterDisabledReason } from "../src/lib/updater.mjs";
 import { buildAppMenuTemplate, buildTrayTemplate, flatten } from "../src/lib/menu.mjs";
 
 function rig(over = {}) {
@@ -70,8 +70,9 @@ test("start: background download + install on quit, feed set per arch, check at 
   timers.fires[0][0]();
   await tick();
   assert.deepEqual(au.calls.filter((c) => c[0] === "check").length, 1);
+  assert.equal(timers.intervals[1][1], IDLE_POLL_MS, "the install-when-idle pass runs on its own timer");
   u.stop();
-  assert.equal(timers.cleared.length, 2);
+  assert.equal(timers.cleared.length, 3);
 });
 
 test("scheduled checks are silent when up to date; the menu check says so", async () => {
@@ -203,4 +204,136 @@ test("menu builders: the update item is placed in the tray and the Mac app menu,
   assert.ok(flatten(buildAppMenuTemplate({ handlers: h, isMac: true, update: item })).some((i) => i.path === "Daebot > Check for updates..."));
   assert.equal(flatten(buildTrayTemplate({ windowVisible: true, kernelMode: "shadow", shortcut: null, handlers: h, update: null })).some((i) => /update/i.test(i.path)), false);
   assert.equal(flatten(buildAppMenuTemplate({ handlers: h, isMac: true })).some((i) => /update/i.test(i.path)), false);
+});
+
+// ---- Always-on machines (Atlas Legion, Nov 2026: 0.3.61 staged on Nov 27, never checked again, still on 0.3.60 with the feed at 0.3.69) ----
+
+test("a staged update does not stop the hourly check: a newer feed version is downloaded in its place", async () => {
+  const { au, u, dialogs } = rig();
+  await u.start();
+  downloaded(au, "0.3.61");
+  await tick();
+  assert.equal(u.getState().status, "downloaded");
+  // the hourly timer fires: it must reach the feed (before the fix it returned early on "downloaded")
+  au.onCheck = async () => { au.emit("checking-for-update"); au.emit("update-available", { version: "0.3.69" }); au.emit("download-progress", { percent: 50 }); };
+  await u.check("timer");
+  assert.equal(au.calls.filter((c) => c[0] === "check").length, 1);
+  assert.equal(u.getState().status, "downloading");
+  assert.equal(u.getState().nextVersion, "0.3.69");
+  au.emit("update-downloaded", { version: "0.3.69" });
+  await tick();
+  assert.equal(u.getState().status, "downloaded");
+  assert.equal(u.getState().nextVersion, "0.3.69");
+  assert.equal(u.menuItem().label, "Restart to Update to 0.3.69...");
+  assert.equal(dialogs.length, 2, "the newer version is offered too");
+});
+
+test("a re-check that finds nothing newer (or fails) keeps the staged update ready to install", async () => {
+  const { au, u } = rig();
+  await u.start();
+  downloaded(au, "0.3.61");
+  await tick();
+  au.onCheck = async () => { au.emit("checking-for-update"); assert.equal(u.getState().status, "downloaded", "no flicker to checking"); au.emit("update-not-available", { version: "0.3.61" }); };
+  await u.check("timer");
+  assert.deepEqual([u.getState().status, u.getState().nextVersion], ["downloaded", "0.3.61"]);
+  // the same version again (electron-updater re-announces what is cached): stays downloaded
+  au.onCheck = async () => { au.emit("update-available", { version: "0.3.61" }); au.emit("update-downloaded", { version: "0.3.61" }); };
+  await u.check("timer");
+  assert.equal(u.getState().status, "downloaded");
+  // network down, or a newer download failing: the staged one is still there
+  au.checkForUpdates = async () => { throw new Error("net down"); };
+  await u.check("timer");
+  assert.deepEqual([u.getState().status, u.getState().nextVersion], ["downloaded", "0.3.61"]);
+  au.checkForUpdates = async () => { au.emit("update-available", { version: "0.3.69" }); au.emit("error", new Error("sha512 mismatch")); return {}; };
+  await u.check("timer");
+  assert.deepEqual([u.getState().status, u.getState().nextVersion], ["downloaded", "0.3.61"]);
+  assert.equal(await u.install(), true);
+});
+
+test("install when idle: on with Keep working or DAEBOT_IDLE_INSTALL=1, off with DAEBOT_IDLE_INSTALL=0", () => {
+  assert.equal(idleInstallEnabled({ keepWorking: true, env: {} }), true);
+  assert.equal(idleInstallEnabled({ keepWorking: false, env: {} }), false);
+  assert.equal(idleInstallEnabled({ keepWorking: false, env: { DAEBOT_IDLE_INSTALL: "1" } }), true);
+  assert.equal(idleInstallEnabled({ keepWorking: true, env: { DAEBOT_IDLE_INSTALL: "0" } }), false);
+});
+
+test("install when idle: a staged update relaunches once idle (prepared first, silent + run-after), and is logged", async () => {
+  const lines = [];
+  let idle = { idle: false, reason: "1 turn(s) running" };
+  const { au, u, timers, events } = rig({ platform: "win32", idleInstall: () => true, whenIdle: async () => idle, log: (l) => lines.push(l) });
+  await u.start();
+  const idleTimer = timers.intervals[1][0];
+  assert.equal(await u.idleTick(), false, "nothing staged: nothing to do");
+  downloaded(au, "0.3.69");
+  await tick();
+  assert.equal(await u.idleTick(), false);
+  assert.ok(lines.some((l) => /idle install of 0\.3\.69 waits: 1 turn\(s\) running/.test(l)));
+  assert.equal(events.prepared, 0);
+  idle = { idle: true, reason: "nothing running" };
+  idleTimer();
+  await tick(); await tick(); await tick();
+  assert.equal(events.prepared, 1);
+  assert.deepEqual(au.calls.at(-1), ["quitAndInstall", true, true]);
+  assert.ok(lines.some((l) => /idle install 0\.3\.69 \(from 0\.2\.0\)/.test(l)));
+});
+
+test("install when idle: off means the staged update waits for Restart or quit, as before", async () => {
+  let asked = 0;
+  const { au, u, events } = rig({ idleInstall: () => false, whenIdle: async () => { asked++; return { idle: true }; } });
+  await u.start();
+  downloaded(au);
+  await tick();
+  assert.equal(await u.idleTick(), false);
+  assert.equal(asked, 0);
+  assert.equal(events.prepared, 0);
+});
+
+test("install when idle: never while a newer version is still downloading, and a failing idle check is only a wait", async () => {
+  const { au, u, events } = rig({ idleInstall: () => true, whenIdle: async () => { throw new Error("gateway gone"); } });
+  await u.start();
+  downloaded(au, "0.3.61");
+  await tick();
+  assert.equal(await u.idleTick(), false);
+  au.emit("update-available", { version: "0.3.69" });
+  au.emit("download-progress", { percent: 10 });
+  assert.equal(await u.idleTick(), false);
+  assert.equal(events.prepared, 0);
+});
+
+test("makeWhenIdle: needs the person away N minutes and the gateway to report nothing running", async () => {
+  const calls = [];
+  let gw = { idle: false, reason: "1 remote job(s)" };
+  const f = async (url, init) => { calls.push([String(url), init.headers.authorization]); return new Response(JSON.stringify(gw), { status: 200 }); };
+  let away = 60;
+  const when = makeWhenIdle({ idleSeconds: () => away, gateway: () => ({ url: "http://127.0.0.1:5555", token: "tok" }), fetchImpl: f });
+  assert.deepEqual(await when(), { idle: false, reason: `user active 1 min ago (needs ${IDLE_INSTALL_MINUTES})` });
+  assert.equal(calls.length, 0, "the gateway is not asked while the person is at the machine");
+  away = IDLE_INSTALL_MINUTES * 60;
+  assert.deepEqual(await when(), { idle: false, reason: "1 remote job(s)" });
+  assert.deepEqual(calls[0], ["http://127.0.0.1:5555/desktop/idle", "Bearer tok"]);
+  gw = { idle: true, reason: "nothing running" };
+  assert.equal((await when()).idle, true);
+  assert.deepEqual(await makeWhenIdle({ idleSeconds: () => 99999, gateway: () => null, fetchImpl: f })(), { idle: false, reason: "gateway not running" });
+});
+
+test("flushSyncBeforeRelaunch: pushes queued sync through the gateway; a failure is logged, never thrown", async () => {
+  const lines = [];
+  const seen = [];
+  const ok = await flushSyncBeforeRelaunch({ gateway: () => ({ url: "http://127.0.0.1:1", token: "t" }), log: (l) => lines.push(l), fetchImpl: async (url, init) => { seen.push([String(url), init.method]); return new Response(JSON.stringify({ dirty: 0, lastError: "" }), { status: 200 }); } });
+  assert.deepEqual(seen, [["http://127.0.0.1:1/sync/now", "POST"]]);
+  assert.equal(ok.ok, true);
+  assert.match(lines[0], /0 session\(s\) still to send/);
+  const bad = await flushSyncBeforeRelaunch({ gateway: () => ({ url: "http://127.0.0.1:1", token: "t" }), log: (l) => lines.push(l), fetchImpl: async () => { throw new Error("ECONNREFUSED"); } });
+  assert.equal(bad.ok, false);
+  assert.match(lines.at(-1), /next launch resends them/);
+  assert.equal((await flushSyncBeforeRelaunch({ gateway: () => null })).ok, false);
+});
+
+test("the relaunch pushes sync before the app stops: prepareForInstall awaits the flush (main.mjs wiring)", async () => {
+  const { readFileSync } = await import("node:fs");
+  const src = readFileSync(new URL("../src/main.mjs", import.meta.url), "utf8");
+  const prep = src.slice(src.indexOf("prepareForInstall: async () => {"), src.indexOf("onInstallAborted:"));
+  assert.ok(prep.indexOf("await flushSyncBeforeRelaunch") > -1 && prep.indexOf("await flushSyncBeforeRelaunch") < prep.indexOf("gateway.stop()"));
+  assert.match(src, /idleInstall: \(\) => !SMOKE && idleInstallEnabled\(\{ keepWorking: config\.keepWorking/);
+  assert.match(src, /whenIdle: makeWhenIdle\(\{ idleSeconds: \(\) => powerMonitor\.getSystemIdleTime\(\)/);
 });
