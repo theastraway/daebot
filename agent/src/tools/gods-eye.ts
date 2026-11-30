@@ -13,6 +13,9 @@ export const GODSEYE_LAYERS = ["flights", "ships", "satellites", "quakes", "fire
 export const GODSEYE_OSINT = ["whois", "dns", "ip", "sanctions", "cve"] as const;
 const ACTIONS = ["layer", "osint", "health", "view"] as const;
 const OUT_CAP = 30_000;
+const TIMEOUT_MS = 30_000; // the first uncached satellites read takes 4-10 s upstream
+const FLIGHTS_MAX_KM = 460;
+export const GODSEYE_SAT_GROUPS = ["visual", "stations", "starlink"] as const;
 const MAX_BYTES = 3_000_000;
 const UA = "Daebot/0.3 (+https://daebot.live)";
 const NOMINATIM = "https://nominatim.openstreetmap.org/search";
@@ -50,11 +53,11 @@ const num = (v: unknown): number | undefined => {
 };
 
 /** Deep link into the EarthMind viewer with God's Eye on. */
-export function godsEyeViewUrl(base: string, layers: readonly string[], place?: Place): string {
-  const q = new URLSearchParams({ godseye: "1" });
+export function godsEyeViewUrl(base: string, layers: readonly string[], place?: Place, globe = false): string {
+  const q = new URLSearchParams({ godseye: globe ? "globe" : "1" });
   if (layers.length) q.set("layers", layers.join(","));
   const hash = place ? `#${place.lat.toFixed(5)},${place.lng.toFixed(5)}` : "";
-  return `${base}/index.html?${q.toString()}${hash}`;
+  return `${base}/world.html?${q.toString()}${hash}`;
 }
 
 export function createGodsEyeTool(o: GodsEyeOptions = {}): Tool {
@@ -67,7 +70,8 @@ export function createGodsEyeTool(o: GodsEyeOptions = {}): Tool {
   });
 
   async function getJson(url: string, signal?: AbortSignal): Promise<{ status: number; data: unknown; text: string }> {
-    const res = await net(url, { method: "GET", headers: { "User-Agent": UA, Accept: "application/json" }, redirects: "public", signal });
+    const t = AbortSignal.timeout(TIMEOUT_MS);
+    const res = await net(url, { method: "GET", headers: { "User-Agent": UA, Accept: "application/json" }, redirects: "public", signal: signal ? AbortSignal.any([signal, t]) : t });
     const text = await res.text();
     let data: unknown;
     try { data = JSON.parse(text); } catch { data = undefined; }
@@ -75,7 +79,7 @@ export function createGodsEyeTool(o: GodsEyeOptions = {}): Tool {
   }
 
   async function geocode(place: string, signal?: AbortSignal): Promise<Place | undefined> {
-    const q = new URLSearchParams({ q: place, format: "jsonv2", limit: "1" });
+    const q = new URLSearchParams({ q: place, format: "jsonv2", limit: "1", "accept-language": "en" });
     const r = await getJson(`${NOMINATIM}?${q.toString()}`, signal);
     const hit = Array.isArray(r.data) ? (r.data[0] as Record<string, unknown> | undefined) : undefined;
     const lat = num(hit?.lat), lng = num(hit?.lon);
@@ -109,9 +113,11 @@ export function createGodsEyeTool(o: GodsEyeOptions = {}): Tool {
       name: "gods_eye",
       description:
         "God's Eye: live world intel from EarthMind (our 3D world; feeds from Osiris and God's Eye View). " +
-        "action layer: what is near a place right now. layer is one of flights, ships, satellites, quakes, fires, cameras, news, space-weather; give lat+lng or a place name (geocoded), optional radius_km (default 100) and limit (default 50). Omit the place for a worldwide read. " +
+        "action layer: what is near a place right now. layer is one of flights, ships, satellites, quakes, fires, cameras, news, space-weather; give lat+lng or a place name (geocoded), optional radius_km (default 100) and limit (default 50). Omit the place for a worldwide read, except flights, which always need a place (radius up to 460 km). " +
+        "With a place, items come nearest first with props.distance_km. alt_m is metres (negative = depth below the surface), speed is m/s. satellites take group visual|stations|starlink. " +
+        "ships is a STATIC list of major ports and chokepoints, not live vessel positions: never present it as live traffic. space-weather has a summary (kp, storm_level) and its alert items have no location. " +
         "action osint: kind whois|dns|ip|sanctions|cve with q (a domain, IP, name or CVE id). " +
-        "action view: a link that opens EarthMind's globe at the place with the given layers on; hand it to the user or open it with the browser tool when they ask to see it. " +
+        "action view: a link that opens EarthMind's world at the place with the given layers on (globe:true for the whole-Earth globe); hand it to the user or open it with the browser tool when they ask to see it. " +
         "action health: which feeds are up. Report only what the tool returned, with its source and fetched_at time.",
       parameters: {
         type: "object",
@@ -125,6 +131,8 @@ export function createGodsEyeTool(o: GodsEyeOptions = {}): Tool {
           radius_km: { type: "number" },
           limit: { type: "number" },
           kind: { type: "string", enum: [...GODSEYE_OSINT] },
+          group: { type: "string", enum: [...GODSEYE_SAT_GROUPS], description: "satellites: which set (default visual)" },
+          globe: { type: "boolean", description: "view: open the whole-Earth globe" },
           q: { type: "string", description: "osint: the domain, IP, name or CVE id" },
         },
         required: ["action"],
@@ -140,7 +148,7 @@ export function createGodsEyeTool(o: GodsEyeOptions = {}): Tool {
             .map(String).filter((l) => (GODSEYE_LAYERS as readonly string[]).includes(l));
           const place = await placeFrom(args, ctx.signal);
           if (typeof place === "string") return fail(place);
-          const url = godsEyeViewUrl(base, layers.length ? layers : ["flights", "quakes"], place);
+          const url = godsEyeViewUrl(base, layers.length ? layers : ["flights", "quakes"], place, args.globe === true);
           return ok(`God's Eye view${place?.label ? ` of ${place.label}` : ""}: ${url}`, { url, place });
         }
         if (action === "health") {
@@ -164,15 +172,20 @@ export function createGodsEyeTool(o: GodsEyeOptions = {}): Tool {
         if (!(GODSEYE_LAYERS as readonly string[]).includes(layer)) return fail(`gods_eye: layer must be one of ${GODSEYE_LAYERS.join(", ")}`);
         const place = await placeFrom(args, ctx.signal);
         if (typeof place === "string") return fail(place);
+        if (layer === "flights" && !place) return fail("gods_eye: flights need a place (lat+lng or a place name); radius up to 460 km");
         const qs = new URLSearchParams();
         if (place) { qs.set("lat", String(place.lat)); qs.set("lng", String(place.lng)); }
         const radius = num(args.radius_km), limit = num(args.limit);
-        qs.set("radius_km", String(Math.min(Math.max(radius ?? 100, 1), 20_000)));
+        qs.set("radius_km", String(Math.min(Math.max(radius ?? 100, 1), layer === "flights" ? FLIGHTS_MAX_KM : 20_000)));
+        if (layer === "satellites" && typeof args.group === "string" && (GODSEYE_SAT_GROUPS as readonly string[]).includes(args.group)) qs.set("group", args.group);
         qs.set("limit", String(Math.min(Math.max(Math.round(limit ?? 50), 1), 500)));
         const r = await getJson(`${base}/api/godseye/${layer}?${qs.toString()}`, ctx.signal);
-        const d = (r.data ?? {}) as { count?: unknown; items?: unknown; source?: unknown; fetched_at?: unknown; error?: unknown };
+        const d = (r.data ?? {}) as { count?: unknown; items?: unknown; source?: unknown; fetched_at?: unknown; error?: unknown; summary?: { kp?: unknown; storm_level?: unknown } };
         const where = place ? ` near ${place.label ?? `${place.lat.toFixed(3)},${place.lng.toFixed(3)}`}` : " worldwide";
-        const head = `layer ${layer}${where}: ${typeof d.count === "number" ? d.count : Array.isArray(d.items) ? d.items.length : "?"} items, source ${String(d.source ?? "unknown")}, fetched_at ${String(d.fetched_at ?? "unknown")}${d.error ? `, feed error: ${String(d.error).slice(0, 200)}` : ""}`;
+        const head = `layer ${layer}${where}: ${typeof d.count === "number" ? d.count : Array.isArray(d.items) ? d.items.length : "?"} items, source ${String(d.source ?? "unknown")}, fetched_at ${String(d.fetched_at ?? "unknown")}${d.error ? `, feed error: ${String(d.error).slice(0, 200)}` : ""}` +
+          (layer === "ships" ? "\nNOTE: ships is a static reference list of ports and chokepoints, NOT live vessel positions. Do not call it live traffic." : "") +
+          (layer === "space-weather" && d.summary ? `\nsummary: kp ${String(d.summary.kp ?? "?")}, storm level ${String(d.summary.storm_level ?? "?")}` : "") +
+          "\nunits: alt_m metres (negative = depth), speed m/s, props.distance_km from the place.";
         const { shown, withheld } = quote(`God's Eye ${layer}${where}`, r.text);
         const meta = { status: r.status, layer, place, count: d.count, withheld, view: godsEyeViewUrl(base, [layer], place) };
         if (r.status >= 400) return { ok: false, output: `gods_eye: ${layer} HTTP ${r.status}\n${shown}`, meta };
