@@ -1,0 +1,95 @@
+// Dev/test only: a seeded office for the fake runtime (dev-fake.ts), so the Studio can be opened, screenshotted and judged on a laptop
+// and a phone without a MIND account. Real assembler (studio/index.ts), fake facts: a small agency with five departments, a dozen
+// tasks in every state, two things waiting on the user, bot talk between islands, a pipeline, counters and a few teammates.
+// Nothing here is imported by the gateway itself.
+import { assembleStudio, PROTOCOL_RULES } from "../studio/index.ts";
+import type { StudioInput, StudioRowIn, StudioView, TeamView } from "../studio/index.ts";
+import type { BoardStatus } from "../board/board.ts";
+import type { StudioStore } from "../studio/store.ts";
+
+const MIN = 60_000;
+const BOTS = [
+  { id: "b-scout", slug: "scout", name: "Scout", color: "#5ee0ff", face: "researcher", department: "Research", purpose: "Finds leads, competitors and sources; files briefs in MIND." },
+  { id: "b-quill", slug: "quill", name: "Quill", color: "#ff9a3d", face: "creator", department: "Content", purpose: "Writes posts, emails and landing copy in your voice." },
+  { id: "b-pixel", slug: "pixel", name: "Pixel", color: "#a98bff", face: "concierge", department: "Content", purpose: "Designs images, decks and thumbnails." },
+  { id: "b-forge", slug: "forge", name: "Forge", color: "#7dff9a", face: "builder", department: "Engineering", purpose: "Builds and ships code, opens PRs, runs tests." },
+  { id: "b-lens", slug: "lens", name: "Lens", color: "#ff7ad9", face: "skeptic", department: "Engineering", purpose: "Reviews every PR before it ships." },
+  { id: "b-ledger", slug: "ledger", name: "Ledger", color: "#ffd25a", face: "analyst", department: "Operations", purpose: "Invoices, bills and the weekly numbers." },
+];
+
+const PROJECTS = { launch: { id: "p-launch", name: "Spring launch" }, site: { id: "p-site", name: "New website" }, ops: { id: "p-ops", name: "Back office" } };
+
+function row(id: string, bot: string | undefined, session: string, sessionTitle: string, title: string, status: BoardStatus, ago: number, now: number, extra: Partial<StudioRowIn> = {}): StudioRowIn {
+  return { id, sessionId: session, sessionTitle, title, status, updatedAt: now - ago * MIN, ...(bot ? { bot } : {}), ...extra } as StudioRowIn;
+}
+
+export function studioFixtureInput(now = Date.now()): StudioInput {
+  const proof = { at: now - 4 * MIN, calls: 9, failed: 0, blocked: 0, unverified: false, verified: true, model: "qwen/qwen3.8-flash", tier: "coder" } as StudioRowIn["proof"];
+  const rows: StudioRowIn[] = [
+    row("t1", undefined, "s-main", "Plan the spring launch", "Split the launch into tasks for the team", "ready_to_test", 50, now, { project: PROJECTS.launch, lifeId: "l1", proof }),
+    row("t2", undefined, "s-main", "Plan the spring launch", "Approve the launch budget of $1,200", "stopped", 6, now, { project: PROJECTS.launch, question: "Spend $1,200 on launch ads across Meta and Google this month?" }),
+    row("t3", "b-scout", "s-scout", "Competitor sweep", "Research the top three competitors", "ready_to_test", 120, now, { project: PROJECTS.launch, lifeId: "l2" }),
+    row("t4", "b-scout", "s-scout", "Competitor sweep", "Find 40 qualified leads in Westchester", "in_progress", 3, now, { project: PROJECTS.launch }),
+    row("t5", "b-quill", "s-quill", "Launch emails", "Draft the three-email launch sequence", "in_progress", 2, now, { project: PROJECTS.launch }),
+    row("t6", "b-quill", "s-quill", "Launch emails", "Write the announcement post", "not_started", 30, now, { project: PROJECTS.launch }),
+    row("t7", "b-pixel", "s-pixel", "Launch visuals", "Design the hero image and three ad sizes", "in_progress", 8, now, { project: PROJECTS.site }),
+    row("t8", "b-forge", "s-forge", "New website", "Build the pricing page", "in_progress", 1, now, { project: PROJECTS.site, proof }),
+    row("t9", "b-forge", "s-forge", "New website", "Wire the waitlist form to MIND", "not_started", 40, now, { project: PROJECTS.site }),
+    row("t10", "b-lens", "s-lens", "Review queue", "Review PR #212 pricing page", "stopped", 4, now, { project: PROJECTS.site, question: "The PR changes the public pricing copy. Merge it as is?" }),
+    row("t11", "b-ledger", "s-ledger", "November close", "Send the five open invoices", "ready_to_test", 200, now, { project: PROJECTS.ops, lifeId: "l3" }),
+    row("t12", "b-ledger", "s-ledger", "November close", "Reconcile the card statement", "not_started", 300, now, { project: PROJECTS.ops }),
+  ];
+  return {
+    main: { name: "Dae", color: "#ffd25a" },
+    bots: BOTS,
+    sessions: [
+      { id: "s-main", title: "Plan the spring launch", updatedAt: now - 6 * MIN },
+      { id: "s-scout", title: "Competitor sweep", updatedAt: now - 3 * MIN, bot: "b-scout", running: true },
+      { id: "s-quill", title: "Launch emails", updatedAt: now - 2 * MIN, bot: "b-quill", running: true },
+      { id: "s-pixel", title: "Launch visuals", updatedAt: now - 8 * MIN, bot: "b-pixel" },
+      { id: "s-forge", title: "New website", updatedAt: now - MIN, bot: "b-forge", running: true },
+      { id: "s-lens", title: "Review queue", updatedAt: now - 4 * MIN, bot: "b-lens" },
+      { id: "s-ledger", title: "November close", updatedAt: now - 200 * MIN, bot: "b-ledger" },
+    ],
+    rows,
+    pending: [{ id: "perm-1", sessionId: "s-forge", tool: "bash: npm publish" }],
+    exchanges: [
+      { id: "x1", a: "b-quill", b: "b-scout", updatedAt: now - 2 * MIN, count: 6, last: { from: "b-scout", text: "Top objection in the reviews is setup time; lead with the 5-minute start.", at: now - 2 * MIN, kind: "reply" } },
+      { id: "x2", a: "b-forge", b: "b-lens", updatedAt: now - 4 * MIN, count: 4, last: { from: "b-lens", text: "Two nits on the pricing table; the public copy change needs your OK.", at: now - 4 * MIN, kind: "reply" } },
+      { id: "x3", a: "main", b: "b-pixel", updatedAt: now - 9 * MIN, count: 3, last: { from: "main", text: "Use the warm yellow from the brand kit for the hero.", at: now - 9 * MIN, kind: "message" } },
+    ],
+    chip: { mode: "auto", model: "qwen/qwen3.8-flash", tier: "coder" },
+    now,
+    counters: { "b-scout": [{ name: "leads", value: 27, at: now - 3 * MIN }], "b-ledger": [{ name: "invoices sent", value: 5, at: now - 200 * MIN }] },
+    pipelines: {
+      content: { department: "content", createdAt: now - 600 * MIN, updatedAt: now - 2 * MIN, stages: [
+        { name: "Research", bot: "scout", status: "done", at: now - 300 * MIN },
+        { name: "Draft", bot: "quill", status: "running", at: now - 2 * MIN },
+        { name: "Design", bot: "pixel", status: "todo", at: now },
+        { name: "Review", status: "todo", at: now },
+      ], log: [{ at: now - 300 * MIN, stage: "Research", status: "done", by: "Scout" }, { at: now - 2 * MIN, stage: "Draft", status: "running", by: "Quill" }] },
+    },
+    scheduled: [{ id: "r1", name: "Monday numbers", bot: "b-ledger", nextDueAt: now + 18 * 60 * MIN, enabled: true }],
+  };
+}
+
+export function studioFixture(now = Date.now()): StudioView {
+  return assembleStudio(studioFixtureInput(now));
+}
+
+export function teamFixture(now = Date.now()): TeamView {
+  const sum = (usd: number, cf: number, k = 1) => ({ turns: 42 * k, costUsd: usd, frontierUsd: cf, known: 40 * k, byTier: {
+    frontier: { turns: 3 * k, costUsd: usd * 0.4, tokensIn: 90_000 * k, tokensOut: 12_000 * k, verified: 3 * k },
+    coder: { turns: 27 * k, costUsd: usd * 0.55, tokensIn: 610_000 * k, tokensOut: 70_000 * k, verified: 22 * k },
+    reflex: { turns: 12 * k, costUsd: usd * 0.05, tokensIn: 112_000 * k, tokensOut: 14_000 * k, verified: 10 * k },
+  } });
+  return { at: now, mode: "auto", consultBeforeDone: false, tiers: [{ tier: "frontier", model: "anthropic/claude-opus-5.5", use: "advisor" }, { tier: "coder", model: "qwen/qwen3.8-flash", use: "worker" }, { tier: "reflex", model: "qwen/qwen3.8-flash:free", use: "scout" }], frontierSpentUsd: 0.42, frontierCapUsd: 5, today: sum(1.86, 14.9), all: sum(38.2, 301, 20), protocol: PROTOCOL_RULES, guards: [] };
+}
+
+/** Three teammates for the dev office (MIND usernames are made up). */
+export function seedPeople(store: StudioStore): void {
+  if (store.people().length) return;
+  store.addPerson({ username: "maya.ortiz", label: "Maya Ortiz", role: "Design lead", department: "Content" });
+  store.addPerson({ username: "sam.lee", label: "Sam Lee", role: "Sales", department: "Research" });
+  store.addPerson({ username: "jordan.k", label: "Jordan Kim", role: "Ops manager", department: "Operations" });
+}

@@ -1944,7 +1944,8 @@ let studio = null; // Daebot Studio (the third sidebar view); assigned after the
 const bots = initBots({
   json, api, store, h, icon, ago, notify,
   app: {
-    setStudio: (on) => { if (studio) studio.show(on); },
+    // Phones: picking the Studio puts the drawer away, so the office (not the bot list) is what shows.
+    setStudio: (on) => { if (studio) studio.show(on); if (on && matchMedia("(max-width: 760px)").matches) closeSidebar(); },
     mountBotCap: (host, id) => caps.mountBot(host, id), // keyed by the bot's slug: ids are per device, the slug is the same on every device
     exchangesGroup: () => (xchg ? xchg.group() : null),
     exchangeUnread: (id) => (xchg ? xchg.unreadFor(id) : 0),
@@ -2023,6 +2024,20 @@ studio = initStudio({
       else { bots.setView("bots", { silent: true }); newBotThread(to); }
       await sendMessage(text);
     },
+    // Studio 7: start a thread with a bot (or the main Daebot) and send the first message WITHOUT leaving the Studio. Returns the session id,
+    // so the Studio can share it with a teammate. The run continues on the server; the thread shows in the sidebar like any other.
+    startThread: async (to, text, title) => {
+      const body = { surface: "web", title: String(title || text).replace(/\s+/g, " ").trim().slice(0, 80) || "New session" };
+      if (to && to !== "main") body.bot = to;
+      const { sessionId } = await json("/sessions", { method: "POST", body: JSON.stringify(body) });
+      const res = await api(`/sessions/${encodeURIComponent(sessionId)}/send`, { method: "POST", body: JSON.stringify({ text }) });
+      if (!res.ok) throw new Error(res.status === 409 ? "That thread is busy right now. Try again in a moment." : (await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
+      try { await res.body?.cancel(); } catch { /* the run continues on the server */ }
+      refreshSessions();
+      return sessionId;
+    },
+    // A reply typed in the Studio goes into that session through the normal durable path (the same as the task board's reply box).
+    reply: (id, text) => replyInto(id, text),
     notify,
   },
 });

@@ -18,7 +18,11 @@ export interface Counter { name: string; value: number; note?: string; at: numbe
 export interface Stage { name: string; skill?: string; bot?: string; status: StageStatus; at: number; note?: string }
 export interface LogEntry { at: number; stage: string; status: StageStatus; by: string; skill?: string; note?: string }
 export interface Pipeline { department: string; stages: Stage[]; log: LogEntry[]; createdAt: number; updatedAt: number }
-interface File { v: 1; counters: Record<string, Counter[]>; pipelines: Record<string, Pipeline>; layout?: unknown }
+/** A teammate in the office: a MIND account the owner added (Studio 7, People). The username is the key; MIND owns the account itself. */
+export interface StudioPerson { username: string; label: string; avatar?: string; role?: string; department?: string; addedAt: number; lastAt?: number }
+interface File { v: 1; counters: Record<string, Counter[]>; pipelines: Record<string, Pipeline>; layout?: unknown; people?: StudioPerson[] }
+export const MAX_PEOPLE = 50;
+const USERNAME_OK = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
 // eslint-disable-next-line no-control-regex
 const oneLine = (v: unknown, max: number): string => String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
@@ -39,7 +43,7 @@ export class StudioStore {
   private read(): File {
     try {
       const j = JSON.parse(readFileSync(this.file, "utf8"));
-      if (j && j.v === 1 && typeof j === "object") return { v: 1, counters: j.counters && typeof j.counters === "object" ? j.counters : {}, pipelines: j.pipelines && typeof j.pipelines === "object" ? j.pipelines : {}, ...(j.layout ? { layout: j.layout } : {}) };
+      if (j && j.v === 1 && typeof j === "object") return { v: 1, counters: j.counters && typeof j.counters === "object" ? j.counters : {}, pipelines: j.pipelines && typeof j.pipelines === "object" ? j.pipelines : {}, ...(j.layout ? { layout: j.layout } : {}), ...(Array.isArray(j.people) ? { people: j.people } : {}) };
     } catch { /* fresh */ }
     return { v: 1, counters: {}, pipelines: {} };
   }
@@ -54,6 +58,46 @@ export class StudioStore {
   // ---- the office layout (layout.ts): raw here, validated and migrated by the caller ----
   rawLayout(): unknown { return this.data.layout ? structuredClone(this.data.layout) : undefined; }
   setLayout(l: StudioLayout | undefined): void { if (l) this.data.layout = structuredClone(l); else delete this.data.layout; this.save(); }
+
+  // ---- people (Studio 7): the owner's teammates, MIND accounts shown in the office ----
+  people(): StudioPerson[] { return (this.data.people ?? []).map((x) => ({ ...x })); }
+  /** Adds or updates a teammate by MIND username. Only one line of text per field; the avatar must be an https URL. */
+  addPerson(raw: { username?: unknown; label?: unknown; avatar?: unknown; role?: unknown; department?: unknown }): StudioPerson[] {
+    const username = oneLine(raw.username, 64).replace(/^@/, "");
+    if (!USERNAME_OK.test(username)) throw new StudioError("bad_username", "a teammate needs their MIND username");
+    const list = this.data.people ?? [];
+    const i = list.findIndex((x) => x.username.toLowerCase() === username.toLowerCase());
+    if (i < 0 && list.length >= MAX_PEOPLE) throw new StudioError("too_many", `an office holds at most ${MAX_PEOPLE} people`);
+    const avatar = oneLine(raw.avatar, 400);
+    const prev = i >= 0 ? list[i] : undefined;
+    const p: StudioPerson = {
+      username, label: oneLine(raw.label, 80) || prev?.label || username, addedAt: prev?.addedAt ?? this.now(),
+      ...(/^https:\/\//.test(avatar) ? { avatar } : prev?.avatar ? { avatar: prev.avatar } : {}),
+      ...(raw.role !== undefined ? (oneLine(raw.role, 40) ? { role: oneLine(raw.role, 40) } : {}) : prev?.role ? { role: prev.role } : {}),
+      ...(raw.department !== undefined ? (oneLine(raw.department, 40) ? { department: oneLine(raw.department, 40) } : {}) : prev?.department ? { department: prev.department } : {}),
+      ...(prev?.lastAt ? { lastAt: prev.lastAt } : {}),
+    };
+    if (i >= 0) list[i] = p; else list.push(p);
+    this.data.people = list;
+    this.save();
+    return this.people();
+  }
+  removePerson(username: unknown): StudioPerson[] {
+    const u = oneLine(username, 64).replace(/^@/, "").toLowerCase();
+    const list = (this.data.people ?? []).filter((x) => x.username.toLowerCase() !== u);
+    if (list.length === (this.data.people ?? []).length) throw new StudioError("no_person", "that person is not in your office");
+    this.data.people = list;
+    this.save();
+    return this.people();
+  }
+  /** Marks the last time the owner handed something to this person (sorts the team list). */
+  touchPerson(username: unknown): void {
+    const u = oneLine(username, 64).replace(/^@/, "").toLowerCase();
+    const p = (this.data.people ?? []).find((x) => x.username.toLowerCase() === u);
+    if (!p) return;
+    p.lastAt = this.now();
+    this.save();
+  }
 
   // ---- counters ----
   counters(botId: string): Counter[] { return [...(this.data.counters[botId] ?? [])]; }
