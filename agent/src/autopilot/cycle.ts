@@ -12,7 +12,7 @@
 //   8. log the cycle as an entry in the company MIND
 // Report mode writes the end-of-day report instead of steps 4-7.
 import {
-  APPROVAL_PREFIX, AUTO_TAG, GOALS_TITLE, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
+  APPROVAL_PREFIX, AUTO_TAG, BOARD_LIMIT, GOALS_TITLE, classifyApproval, normTitle, sameWork, setupTopic, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
   FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
   isApproval, isOpenWork, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
 } from "./core.ts";
@@ -37,6 +37,10 @@ export interface CycleDeps {
 }
 
 const THREAD_MAX = 60;
+/** Approval items read for an owner decision per cycle. */
+const DECIDE_MAX = 40;
+/** Queue items the tidy pass may close per cycle (bounded work; the rest goes next cycle). */
+const TIDY_MAX = 80;
 const threadFor = (title: string): string => `Autopilot: ${title}`.replace(/\s+/g, " ").slice(0, THREAD_MAX);
 /** MIND titles: no slash, parentheses or em dash. */
 export const cleanTitle = (s: string): string => s.replace(/[\\/()—–[\]]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
@@ -91,6 +95,7 @@ export class Cycle {
       }
       await this.loadGoals(ceo, signal);
       let board = await this.board(signal);
+      if (await this.tidyApprovals(board, bots, signal)) board = await this.board(signal);
       await this.decideApprovals(board, bots, signal);
       if (board.filter(isOpenWork).length < MIN_OPEN) {
         await this.plan(ceo, board, bots, signal);
@@ -146,12 +151,12 @@ export class Cycle {
   }
 
   private async board(signal: AbortSignal): Promise<BoardItem[]> {
-    const j = await this.d.mind("todos", { action: "list", project_id: this.projectId }, signal);
+    const j = await this.d.mind("todos", { action: "list", project_id: this.projectId, limit: BOARD_LIMIT }, signal);
     const main = listOf(j, "todos", "items").map(toBoardItem).filter((x): x is BoardItem => !!x);
     if (!this.launchId || this.launchId === this.projectId) return main;
     // The launch checklist: a failed read leaves the board as it was (the checklist is extra work, never a reason to stop a cycle).
     let launch: BoardItem[] = [];
-    try { launch = listOf(await this.d.mind("todos", { action: "list", project_id: this.launchId }, signal), "todos", "items").map(toBoardItem).filter((x): x is BoardItem => !!x); } catch { /* skip it this cycle */ }
+    try { launch = listOf(await this.d.mind("todos", { action: "list", project_id: this.launchId, limit: BOARD_LIMIT }, signal), "todos", "items").map(toBoardItem).filter((x): x is BoardItem => !!x); } catch { /* skip it this cycle */ }
     const seen = new Set(main.map((i) => i.id));
     return [...main, ...launch.filter((i) => !seen.has(i.id))];
   }
@@ -204,7 +209,11 @@ export class Cycle {
 
   // ---------------------------------------------------------------- approvals
   private async decideApprovals(board: BoardItem[], bots: BotLite[], signal: AbortSignal): Promise<void> {
-    for (const a of board.filter((i) => isApproval(i) && !i.auto.handled).slice(0, 10)) {
+    // Items the owner already marked done go first; then the rest (a "reject" or "approve" comment), oldest first. A busy queue used
+    // to hide every decision past the first 10 items.
+    const open = board.filter((i) => isApproval(i) && !i.auto.handled)
+      .sort((x, y) => Number(y.status === "done") - Number(x.status === "done") || (x.createdAt ?? 0) - (y.createdAt ?? 0));
+    for (const a of open.slice(0, DECIDE_MAX)) {
       let comments: string[] = [];
       try { comments = listOf(await this.d.mind("todos", { action: "thread", todo_id: a.id }, signal), "comments", "items").map((c) => String((c as Record<string, unknown>)?.body ?? "")); } catch { /* decide on status alone */ }
       const decision = approvalDecision(a, comments);
@@ -225,6 +234,46 @@ export class Cycle {
       await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: spec } }, signal).catch(() => undefined);
       if (a.status !== "done") await this.d.mind("todos", { action: "complete", todo_id: a.id, notes: `${AUTO_TAG} ${decision} by the owner` }, signal).catch(() => undefined);
     }
+  }
+
+  /**
+   * Clears the approval queue of what never needed the owner (items queued before the classifier, or by an older build):
+   * "none"/"skip" replies, internal work (it goes back on the board as ordinary work for the bot that asked), and repeats of the
+   * same setup ask or the same owner step. Only pending items are touched; anything the owner already decided is left alone.
+   * Returns true when it changed the board.
+   */
+  private async tidyApprovals(board: BoardItem[], bots: BotLite[], signal: AbortSignal): Promise<boolean> {
+    const pending = board.filter((i) => isApproval(i) && i.status !== "done" && !i.auto.decided && !i.auto.handled && !i.auto.dismissed)
+      .sort((x, y) => (x.createdAt ?? 0) - (y.createdAt ?? 0));
+    const kept = new Map<string, BoardItem>();
+    const titles = board.filter((i) => !isApproval(i)).map((i) => i.title);
+    let changed = 0;
+    for (const a of pending) {
+      if (changed >= TIDY_MAX) break;
+      const action = a.auto.action ?? a.title.replace(APPROVAL_PREFIX, "");
+      const cls = classifyApproval({ action, to: a.auto.to, why: a.auto.why });
+      let why: AutoSpec["dismissed"] | undefined;
+      let note = "";
+      if (cls === "noop") { why = "noop"; note = "not a decision (the bot had nothing to ask)"; }
+      else if (cls === "internal") {
+        why = "internal"; note = "internal work, no owner needed: moved to the board as ordinary work";
+        if (!titles.some((t) => sameWork(t, action))) {
+          const bot = bots.find((b) => b.slug === a.auto.bot);
+          await this.createItem({ title: action, description: [a.auto.why ? `Why: ${a.auto.why}` : "", a.auto.draft ? `Draft from the bot:\n${a.auto.draft}` : ""].filter(Boolean).join("\n\n") || `Asked by ${a.auto.bot ?? "a bot"}.`, done: "Done by the team itself; no owner approval needed (internal work).", role: bot?.slug ?? a.auto.bot ?? "ceo", value: 3, effort: 2, priority: "medium", outward: false }, signal).catch(() => undefined);
+          titles.push(action);
+        }
+      } else {
+        const k = cls === "setup" ? `setup:${setupTopic(action)}` : `owner:${normTitle(action)}|${(a.auto.to ?? "").toLowerCase().trim()}`;
+        const first = kept.get(k);
+        if (!first) { kept.set(k, a); continue; }
+        why = "duplicate"; note = `same ask as "${first.title}" (to-do ${first.id}), which stays in the queue`;
+      }
+      await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: { ...a.auto, dismissed: why, handled: true } } }, signal).catch(() => undefined);
+      await this.d.mind("todos", { action: "complete", todo_id: a.id, notes: `${AUTO_TAG} closed: ${note}. Not approved and nothing was executed.` }, signal).catch(() => undefined);
+      this.report.tidied = (this.report.tidied ?? 0) + 1;
+      changed++;
+    }
+    return changed > 0;
   }
 
   private async queueApproval(source: BoardItem, bot: BotLite, a: Approval, signal: AbortSignal): Promise<boolean> {
@@ -334,7 +383,20 @@ export async function queueApprovalTodo(
   d: { mind: CycleDeps["mind"]; store: AutopilotStore; projectId: string },
   source: { id: string; title: string }, bot: BotLite, a: Approval, cycle: string, signal?: AbortSignal,
 ): Promise<string | undefined> {
-  const key = approvalKey(a, source.id);
+  const cls = classifyApproval(a);
+  if (cls === "noop") return undefined;
+  if (cls === "internal") {
+    // Internal work never waits on the owner: it goes on the board as ordinary work for the bot that asked (once).
+    const wkey = approvalKey({ action: `work:${a.action}`, to: "", draft: "", why: "" }, bot.slug);
+    if (d.store.hasApproval(wkey)) return undefined;
+    const spec: AutoSpec = { kind: "work", role: bot.slug, done: "Done by the team itself; no owner approval needed (internal work).", value: 3, effort: 2, outward: false, attempts: 0, cycle };
+    const made = await d.mind("todos", { action: "create", project_id: d.projectId, title: cleanTitle(a.action).slice(0, 140), description: [`Asked by ${bot.name} (${bot.slug}) while working on: ${source.title}`, a.why ? `Why: ${a.why}` : "", a.draft ? `Draft:\n${a.draft}` : ""].filter(Boolean).join("\n").slice(0, 5000), priority: "medium", spec: { autopilot: spec } }, signal);
+    const wid = idOf(made);
+    if (wid) d.store.noteApproval(wkey, wid);
+    return undefined;
+  }
+  // A setup ask (connect a mailbox, GitHub, a community channel) is one queue item per topic, whoever asks and however it is worded.
+  const key = cls === "setup" ? approvalKey({ action: `setup:${setupTopic(a.action)}`, to: "", draft: "", why: "" }, "setup") : approvalKey(a, source.id);
   if (d.store.hasApproval(key)) return undefined;
   const title = cleanTitle(`${APPROVAL_PREFIX}${a.action}`).slice(0, 140);
   const description = [`Requested by ${bot.name} (${bot.slug}) while working on: ${source.title}`, a.to ? `To: ${a.to}` : "", a.why ? `Why: ${a.why}` : "", a.draft ? `Draft:\n${a.draft}` : "", "", "Approve: mark this to-do done. Reject: comment \"reject\". The autopilot never performs it without your approval."].filter((x) => x !== undefined).join("\n");

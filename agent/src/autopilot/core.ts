@@ -30,6 +30,7 @@ export interface AutoSpec {
   key?: string;             // dedupe key of the approval
   decided?: "approved" | "rejected";
   handled?: boolean;        // an approved item was handed back to its bot
+  dismissed?: "noop" | "internal" | "duplicate";   // closed by the autopilot: it never needed the owner
   // launch checklist items (project "Launch", written by launch-a-business)
   human?: boolean;          // the owner does this one himself: never delegated, never counted as open work
   phase?: number;           // checklist phase 1-9: an earlier phase goes first when scores tie
@@ -64,6 +65,8 @@ export const PROJECT_TITLE = "Company Autopilot";
 export const LAUNCH_PROJECT_TITLE = "Launch";
 export const GOALS_TITLE = "Company goals";
 export const APPROVAL_PREFIX = "Approval needed: ";
+/** One page of a board read (MIND's default page is 100 to-dos; a busy board passes that in days). */
+export const BOARD_LIMIT = 500;
 
 // ------------------------------------------------------------------------------------------------ helpers
 const clampInt = (v: unknown, lo: number, hi: number, dflt: number): number => {
@@ -267,6 +270,57 @@ export function internalOnly(action: string): boolean {
   return /\b(file|save|store|log|record|add|attach|put)\b[^.]*\b(MIND|document|doc|board|to-?do|folder|knowledge)\b/i.test(action) && !looksOutward(action);
 }
 
+// ------------------------------------------------------------------------------------------------ approval classifier
+/**
+ * What an APPROVAL NEEDED block really is. Only "owner" and "setup" wait on a human:
+ * - noop: "none", "skip", "no action this cycle". Never queued.
+ * - setup: the owner has to connect or grant something (a mailbox, a community channel, GitHub, Stripe). Queued once per topic per
+ *   company, however many bots and runs ask for it.
+ * - internal: work the team can do itself (edit a routine or a bot's instructions, draft, produce a baseline, file or log something).
+ *   It becomes ordinary board work for the bot that asked, never an approval.
+ * - owner: an outward send or post, spend, a production change, a legal act, contact with an outside person, or a real decision.
+ *   Anything not clearly one of the others is "owner" (over-asking is the safe side).
+ */
+export type ApprovalClass = "noop" | "setup" | "internal" | "owner";
+
+const NOOP_START = /^\W*(none|n\/?a|nil|skip|skipping|nothing|no|not applicable|note only|re-?route:\s*no action)\b/i;
+const NOOP_ANY = /\b(nothing to approve|no action (is )?(required|needed|pending)|no new (support |community )?(items|messages|activity)|nothing new to|no replies to draft|no reply to (draft|send))\b/i;
+const SPEND = /\$\s?\d|\b(purchase|buy|paid|fees?|subscription|upgrade|budget|spend|costs?|acquisition price|invoice|metered|per-minute)\b/i;
+const PRODUCTION = /\b(merge|merging|deploy|redeploy|go-?live|launch|env(ironment)? (var|flag)|set [A-Z][A-Z0-9_]{2,}\s*=|NOINDEX|site public|production|publish|release)\b/i;
+const LEGAL = /\b(sign|countersign|sign-off|articles of organi[sz]ation|incorporat\w*|counsel|attorney|lawyer|legal entity|EIN|bank account|USPTO)\b/i;
+const OUTSIDE = /\b(clients?|customers?|donors?|prospects?|press|editors?|sellers?|investors?|candidates?|influencers?|partners?|registrar|client portal|client-visible)\b/i;
+const HANDLE = /(^|[\s(])@[a-z0-9_.]{2,}/i;   // a public account handle in "to": the step ends up on a public profile
+const PLATFORM = /\b(instagram|pinterest|linkedin|tiktok|youtube|threads|facebook|bluesky|twitter|x\.com|hacker news|show hn|reddit|patch\.com|app store|google play|mcp directory|directory listing)\b/i;
+const MEETING = /\b(book|schedule)\b[^.]{0,30}\b(call|meeting|screen-?share)\b|\bscreen-?share\b|\bmeeting with\b/i;
+const ACCOUNTS = /\b(create|open|register|claim|reserve)\b[^.]{0,30}\b(accounts?|handles?|domains?)\b/i;
+const SETUP_START = /^\W*(connect|configure|set ?up|link|authori[sz]e|grant|provide|restore|wire|unblock|unlock|enable|resolve the inbox|create\/confirm|confirm \(or stand up\)|stand up|name and connect|pick\b[^.]{0,40}\bread path)\b|\b(connect|authori[sz]e)\b/i;
+const SETUP_WHAT = /\b(mailbox|inbox|gmail|microsoft 365|outlook|support|community|discord|channels?|github|stripe|analytics|data source|social|scheduler|connector|read path|reader|crm|access)\b/i;
+const INTERNAL = /\b(routines?|prompts?|instructions|DAEBOT\.md|guard|acknowledg\w*|triage (report|run|acknowledg\w*)|log the|file the|record the|route (this|it|to)|supersede|weekly review|kpi baseline|produce|draft|stage|seed|re-?time|narrow|request [a-z0-9-]+ to|faq)\b/i;
+
+export function classifyApproval(a: { action: string; to?: string; why?: string }): ApprovalClass {
+  const action = a.action.replace(/^[\s*#>-]+/, "").trim();
+  const all = `${action} ${a.to ?? ""}`;
+  if (!action || NOOP_START.test(action) || NOOP_ANY.test(action)) return "noop";
+  // Connecting a mailbox mentions email; only money or a production change makes a connect ask more than setup.
+  if (!SPEND.test(all) && !PRODUCTION.test(action) && SETUP_START.test(action) && SETUP_WHAT.test(action)) return "setup";
+  const hard = SPEND.test(all) || PRODUCTION.test(action) || looksOutward(action);
+  if (hard || LEGAL.test(action) || OUTSIDE.test(all) || PLATFORM.test(all) || HANDLE.test(a.to ?? "") || MEETING.test(action) || ACCOUNTS.test(action)) return "owner";
+  if (internalOnly(action) || INTERNAL.test(action)) return "internal";
+  return "owner";
+}
+
+/** The one thing a "setup" approval asks the owner to connect: every ask about the same thing is one queue item. */
+export function setupTopic(action: string): string {
+  const t = action.toLowerCase();
+  if (/\b(mailbox|inbox|gmail|microsoft 365|outlook|support)\b/.test(t)) return "support-mailbox";
+  if (/\b(community|discord|read path|reader)\b/.test(t)) return "community-channel";
+  if (/\bgithub\b/.test(t)) return "github";
+  if (/\b(stripe|analytics|data source|posthog)\b/.test(t)) return "analytics";
+  if (/\b(social|scheduler|blotato|buffer)\b/.test(t)) return "social-accounts";
+  if (/\bcrm\b/.test(t)) return "crm";
+  return `other:${normTitle(action).split(" ").slice(0, 6).join(" ")}`;
+}
+
 /** Every "APPROVAL NEEDED" block of a worker reply: action, to, draft (multi-line), why. A block without an action is dropped. */
 export function parseApprovals(text: string): Approval[] {
   const out: Approval[] = [];
@@ -283,9 +337,10 @@ export function parseApprovals(text: string): Approval[] {
       if ((m = FIELD("draft").exec(l))) { draft = m[1] ? [m[1]] : []; inDraft = true; continue; }
       if (inDraft) draft.push(l);
     }
-    const a = line(action, 200);
-    if (!a || internalOnly(a)) continue;
-    out.push({ action: a, to: line(to, 200), draft: block(draft.join("\n"), 3000), why: line(why, 400) });
+    const a = line(action.replace(/^[\s*#>-]+/, ""), 200);
+    const dest = line(to.replace(/^[\s*#>-]+/, ""), 200);
+    if (!a || internalOnly(a) || classifyApproval({ action: a, to: dest }) === "noop") continue;
+    out.push({ action: a, to: dest, draft: block(draft.join("\n"), 3000), why: line(why, 400) });
     if (out.length >= 5) break;
   }
   return out;
@@ -504,6 +559,8 @@ export interface CycleReport {
   queuedForApproval: string[];
   items: CycleItemReport[];
   handedBack: string[];
+  /** Approval-queue items closed because they never needed the owner. */
+  tidied?: number;
   summary: string;
   logId?: string;
   reportDocId?: string;
@@ -517,6 +574,7 @@ export function summarize(r: CycleReport): string {
   const done = r.items.filter((i) => i.status === "done").length;
   if (r.items.length) parts.push(`delegated ${r.items.length} (${done} done, ${r.items.filter((i) => i.status === "partial").length} partial, ${r.items.filter((i) => i.status === "blocked" || i.status === "error").length} blocked)`);
   if (r.queuedForApproval.length) parts.push(`${r.queuedForApproval.length} waiting on owner approval`);
+  if (r.tidied) parts.push(`${r.tidied} approval item${r.tidied === 1 ? "" : "s"} closed as not needing the owner`);
   if (r.handedBack.length) parts.push(`${r.handedBack.length} approved item${r.handedBack.length === 1 ? "" : "s"} handed back`);
   return parts.join("; ") || "nothing to do";
 }

@@ -253,7 +253,7 @@ function todosRoute(args: Record<string, unknown>, action: string): Route {
   const tool = "todos";
   const todo = () => `/todos/${need(args, "todo_id", tool, action)}`;
   switch (action) {
-    case "list": return { method: "GET", path: "/todos", query: toQuery(pick(args, ["workspace_id", "project_id", "status", "q", "assignee", "due_before", "waiting"])) };
+    case "list": return { method: "GET", path: "/todos", query: toQuery(pick(args, ["workspace_id", "project_id", "status", "q", "assignee", "due_before", "waiting", "limit", "offset"])) };
     case "waiting": return { method: "GET", path: "/todos", query: { ...toQuery(pick(args, ["workspace_id", "project_id"])), waiting: "true" } };
     case "search": return { method: "GET", path: "/todos/search", query: (need(args, "q", tool, action), { q: String(args.q), ...toQuery(pick(args, ["workspace_id", "project_id"])) }) };
     case "get": return { method: "GET", path: todo() };
