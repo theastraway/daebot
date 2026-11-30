@@ -11,12 +11,15 @@ export interface AutopilotData {
   projectId?: string;
   goalsDocId?: string;
   perCycle?: number;
+  /** the local date of the last owner decisions digest, and its MIND document */
+  digestDate?: string;
+  digestDocId?: string;
   cycles: CycleRecord[];
   approvals: Record<string, string>;   // approval key -> to-do id
 }
 
 /** A cycle that has been "running" longer than this died with its process; the same key may run again. */
-export const STALE_CYCLE_MS = 50 * 60_000;
+export const STALE_CYCLE_MS = 65 * 60_000;
 const KEEP = 60;
 /** An interrupted cycle resumes on its own when it was started at most this long ago. */
 export const RESUME_WINDOW_MS = 3 * 60 * 60_000;
@@ -39,7 +42,7 @@ export class AutopilotStore {
     this.data = { v: 1, cycles: [], approvals: {} };
     try {
       const j = JSON.parse(readFileSync(this.file, "utf8"));
-      if (j && j.v === 1) this.data = { v: 1, projectId: typeof j.projectId === "string" ? j.projectId : undefined, goalsDocId: typeof j.goalsDocId === "string" ? j.goalsDocId : undefined, perCycle: Number(j.perCycle) > 0 ? Number(j.perCycle) : undefined, cycles: Array.isArray(j.cycles) ? j.cycles : [], approvals: j.approvals && typeof j.approvals === "object" ? j.approvals : {} };
+      if (j && j.v === 1) this.data = { v: 1, projectId: typeof j.projectId === "string" ? j.projectId : undefined, goalsDocId: typeof j.goalsDocId === "string" ? j.goalsDocId : undefined, perCycle: Number(j.perCycle) > 0 ? Number(j.perCycle) : undefined, digestDate: typeof j.digestDate === "string" ? j.digestDate : undefined, digestDocId: typeof j.digestDocId === "string" ? j.digestDocId : undefined, cycles: Array.isArray(j.cycles) ? j.cycles : [], approvals: j.approvals && typeof j.approvals === "object" ? j.approvals : {} };
     } catch { /* absent or torn: start empty */ }
   }
 
@@ -120,10 +123,12 @@ export class AutopilotStore {
   }
   hasApproval(key: string): boolean { return !!this.data.approvals[key]; }
 
-  set(p: { projectId?: string; goalsDocId?: string; perCycle?: number }): void {
+  set(p: { projectId?: string; goalsDocId?: string; perCycle?: number; digestDate?: string; digestDocId?: string }): void {
     if (p.projectId !== undefined) this.data.projectId = p.projectId || undefined;
     if (p.goalsDocId !== undefined) this.data.goalsDocId = p.goalsDocId || undefined;
     if (p.perCycle !== undefined) this.data.perCycle = p.perCycle > 0 ? Math.min(6, Math.round(p.perCycle)) : undefined;
+    if (p.digestDate !== undefined) this.data.digestDate = p.digestDate || undefined;
+    if (p.digestDocId !== undefined) this.data.digestDocId = p.digestDocId || undefined;
     this.save();
   }
 }

@@ -18,6 +18,10 @@ import {
 } from "./core.ts";
 import type { Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
 import type { AutopilotStore } from "./store.ts";
+import { THEME_LABEL, digestDoc, digestEntries, packetText, partialApproval, recommend, sameDecision, triage } from "./decisions.ts";
+import type { PacketChild, Theme } from "./decisions.ts";
+import { gradeNote, gradePrompt, parseGrade, passes, revisePrompt } from "./quality.ts";
+import type { Grade } from "./quality.ts";
 
 export interface TurnOut { ok: boolean; finalText: string; threadId: string; error?: string }
 
@@ -34,6 +38,10 @@ export interface CycleDeps {
   now(): number;
   turnTimeoutMs?: number;
   perCycle?: number;
+  /** v3 quality gate: grade every deliverable before it may ship (8/10, no factual errors, no unverified claims). Off in old tests. */
+  gate?: boolean;
+  /** Grader turn limit (default 6 minutes). */
+  gradeTimeoutMs?: number;
 }
 
 const THREAD_MAX = 60;
@@ -41,6 +49,10 @@ const THREAD_MAX = 60;
 const DECIDE_MAX = 40;
 /** Queue items the tidy pass may close per cycle (bounded work; the rest goes next cycle). */
 const TIDY_MAX = 80;
+/** Packet children handed back per cycle after the owner approves a merged decision (the rest go next cycle). */
+const HANDBACK_MAX = 8;
+/** A hand-back turn only prepares the approved step: 5 minutes. */
+const HANDBACK_MS = 5 * 60_000;
 const threadFor = (title: string): string => `Autopilot: ${title}`.replace(/\s+/g, " ").slice(0, THREAD_MAX);
 /** MIND titles: no slash, parentheses or em dash. */
 export const cleanTitle = (s: string): string => s.replace(/[\\/()—–[\]]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
@@ -97,6 +109,7 @@ export class Cycle {
       let board = await this.board(signal);
       if (await this.tidyApprovals(board, bots, signal)) board = await this.board(signal);
       await this.decideApprovals(board, bots, signal);
+      board = await this.board(signal);
       if (board.filter(isOpenWork).length < MIN_OPEN) {
         await this.plan(ceo, board, bots, signal);
         board = await this.board(signal);
@@ -107,12 +120,22 @@ export class Cycle {
       const chosen = selectNext(board, k, (i) => pick(i)?.id);
       const results = await Promise.allSettled(chosen.map((i) => this.work(i, pick(i)!, signal)));
       results.forEach((x, n) => { if (x.status === "rejected") r.items.push({ todoId: chosen[n].id, title: chosen[n].title, bot: pick(chosen[n])?.slug ?? "?", status: "error", summary: String((x.reason as Error)?.message ?? x.reason).slice(0, 200), approvals: 0 }); });
+      // The steps this cycle's work queued join the theme decisions too, so the owner never sees a raw queue; then the daily digest.
+      try {
+        board = await this.board(signal);
+        if (await this.tidyApprovals(board, bots, signal)) board = await this.board(signal);
+        await this.digest(board, signal);
+      } catch { /* the digest is extra; the cycle's work is already filed */ }
       r.summary = summarize(r);
       r.logId = await this.remember(`Company autopilot cycle ${cleanTitle(this.d.company)} ${r.key.slice(6).replace("T", " ")}:00`, cycleLog(this.d.company, r), ["autopilot", "cycle"], signal).catch(() => undefined);
       this.d.store.finish(r.key, this.d.now(), "done", r.summary);
       return r;
     } catch (e) {
-      r.summary = `error: ${String((e as Error)?.message ?? e).slice(0, 300)}`;
+      // A failed step (the CEO could not plan, a turn died) never costs the owner the decision load and the digest.
+      if (this.projectId && r.mode === "cycle" && r.ownerOpen === undefined) {
+        try { const board = await this.board(signal); const bots = this.d.bots(); if (await this.tidyApprovals(board, bots, signal)) await this.digest(await this.board(signal), signal); else await this.digest(board, signal); } catch { /* best effort */ }
+      }
+      r.summary = `error: ${String((e as Error)?.message ?? e).slice(0, 300)}${typeof r.ownerOpen === "number" ? `; ${r.ownerOpen} owner decisions open` : ""}`;
       this.d.store.finish(r.key, this.d.now(), "error", r.summary);
       return r;
     }
@@ -210,70 +233,171 @@ export class Cycle {
   // ---------------------------------------------------------------- approvals
   private async decideApprovals(board: BoardItem[], bots: BotLite[], signal: AbortSignal): Promise<void> {
     // Items the owner already marked done go first; then the rest (a "reject" or "approve" comment), oldest first. A busy queue used
-    // to hide every decision past the first 10 items.
+    // to hide every decision past the first 10 items. Items the CEO decided itself (in policy) carry decided + decidedBy "ceo".
     const open = board.filter((i) => isApproval(i) && !i.auto.handled)
-      .sort((x, y) => Number(y.status === "done") - Number(x.status === "done") || (x.createdAt ?? 0) - (y.createdAt ?? 0));
+      .sort((x, y) => Number(y.status === "done" || !!y.auto.decided) - Number(x.status === "done" || !!x.auto.decided) || (x.createdAt ?? 0) - (y.createdAt ?? 0));
+    const handbacks: Promise<unknown>[] = [];
     for (const a of open.slice(0, DECIDE_MAX)) {
       let comments: string[] = [];
       try { comments = listOf(await this.d.mind("todos", { action: "thread", todo_id: a.id }, signal), "comments", "items").map((c) => String((c as Record<string, unknown>)?.body ?? "")); } catch { /* decide on status alone */ }
       const decision = approvalDecision(a, comments);
       if (decision === "pending") continue;
-      const spec: AutoSpec = { ...a.auto, decided: decision, handled: true };
+      const by = a.auto.decidedBy ?? "owner";
+      let spec: AutoSpec = { ...a.auto, decided: decision, decidedBy: by, handled: true };
+      if (decision === "approved" && a.auto.packet && Array.isArray(a.auto.children)) {
+        // A merged decision: hand back every approved step (all, or the numbers in an "approve 1,3" comment), a few per cycle.
+        const pickN = partialApproval(comments.filter((c) => !c.trim().startsWith(AUTO_TAG)));
+        const kids = a.auto.children.filter((_, n) => !pickN || pickN.includes(n + 1));
+        const done = new Set(a.auto.handedIds ?? []);
+        const todo = kids.filter((k) => !done.has(k.id)).slice(0, HANDBACK_MAX);
+        await Promise.allSettled(todo.map(async (k) => {
+          const bot = bots.find((b) => b.slug === k.bot) ?? findCeo(bots);
+          if (bot) await this.timedTurn(bot.id, threadFor(k.action), this.handBackText(k.action, k.to, k.draft, by), signal, HANDBACK_MS).catch(() => undefined);
+          done.add(k.id);
+          this.report.handedBack.push(k.action);
+        }));
+        const finished = kids.every((k) => done.has(k.id));
+        spec = { ...spec, handedIds: [...done], handled: finished };
+        await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: spec } }, signal).catch(() => undefined);
+        if (finished && a.status !== "done") await this.d.mind("todos", { action: "complete", todo_id: a.id, notes: `${AUTO_TAG} approved by the ${by}${pickN ? ` (steps ${pickN.join(", ")} only)` : ""}` }, signal).catch(() => undefined);
+        continue;
+      }
       if (decision === "approved") {
         const bot = bots.find((b) => b.slug === a.auto.bot) ?? findCeo(bots);
-        if (bot) {
-          const text = [
-            `[Company autopilot] The owner APPROVED this step from your earlier work on the ${this.d.company} board:`,
-            `action: ${a.auto.action ?? a.title.replace(APPROVAL_PREFIX, "")}`, a.auto.to ? `to: ${a.auto.to}` : "", a.auto.draft ? `draft:\n${a.auto.draft}` : "",
-            "Prepare it for execution now: the final text and the exact recipient or place. If you have a tool that performs it, call it; the kernel holds every outward call for the owner's final \"send it\" in this thread. If you have no such tool, write the exact steps the owner takes. Do nothing else.",
-          ].filter(Boolean).join("\n");
-          await this.timedTurn(bot.id, threadFor(a.title.replace(APPROVAL_PREFIX, "")), text, signal).catch(() => undefined);
-        }
+        // Hand-backs run side by side (bounded), never one after another: a busy queue must not eat the cycle's time limit.
+        if (bot) handbacks.push(this.timedTurn(bot.id, threadFor(a.title.replace(APPROVAL_PREFIX, "")), this.handBackText(a.auto.action ?? a.title.replace(APPROVAL_PREFIX, ""), a.auto.to, a.auto.draft, by), signal, HANDBACK_MS).catch(() => undefined));
         this.report.handedBack.push(a.title);
       }
       await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: spec } }, signal).catch(() => undefined);
-      if (a.status !== "done") await this.d.mind("todos", { action: "complete", todo_id: a.id, notes: `${AUTO_TAG} ${decision} by the owner` }, signal).catch(() => undefined);
+      if (a.status !== "done") await this.d.mind("todos", { action: "complete", todo_id: a.id, notes: `${AUTO_TAG} ${decision} by the ${by === "ceo" ? "CEO (in policy)" : "owner"}` }, signal).catch(() => undefined);
     }
+    await Promise.allSettled(handbacks);
+  }
+
+  private handBackText(action: string, to: string | undefined, draft: string | undefined, by: "owner" | "ceo"): string {
+    if (by === "ceo") {
+      return [
+        `[Company autopilot] The CEO approved this as the working direction for ${this.d.company} (internal, reversible, $0; nothing is sent or posted):`,
+        `action: ${action}`,
+        "Carry on with it as internal work. Anything in it that would send, post, spend or commit the company legally still goes to the owner as an APPROVAL NEEDED block. Do nothing outward.",
+      ].join("\n");
+    }
+    return [
+      `[Company autopilot] The owner APPROVED this step from your earlier work on the ${this.d.company} board:`,
+      `action: ${action}`, to ? `to: ${to}` : "", draft ? `draft:\n${draft}` : "",
+      "Prepare it for execution now: the final text and the exact recipient or place. If you have a tool that performs it, call it; the kernel holds every outward call for the owner's final \"send it\" in this thread. If you have no such tool, write the exact steps the owner takes. Do nothing else.",
+    ].filter(Boolean).join("\n");
   }
 
   /**
-   * Clears the approval queue of what never needed the owner (items queued before the classifier, or by an older build):
-   * "none"/"skip" replies, internal work (it goes back on the board as ordinary work for the bot that asked), and repeats of the
-   * same setup ask or the same owner step. Only pending items are touched; anything the owner already decided is left alone.
-   * Returns true when it changed the board.
+   * The decision load (v3). Every pending approval is triaged once:
+   * - never needed the owner: "none"/"skip" replies, internal work (back on the board for the bot that asked), asks about the queue
+   *   itself, posts whose date has passed, repeats of the same setup ask: closed, never approved, nothing executed
+   * - in policy (an internal working document: a calendar, roadmap, plan, snapshot): the CEO approves it itself and says why
+   * - the rest waits on the owner, merged into ONE decision per theme (all staged posts and outreach, all entity and legal steps, ...)
+   * Only pending items are touched; anything the owner already decided is left alone. Returns true when it changed the board.
    */
   private async tidyApprovals(board: BoardItem[], bots: BotLite[], signal: AbortSignal): Promise<boolean> {
     const pending = board.filter((i) => isApproval(i) && i.status !== "done" && !i.auto.decided && !i.auto.handled && !i.auto.dismissed)
       .sort((x, y) => (x.createdAt ?? 0) - (y.createdAt ?? 0));
     const kept = new Map<string, BoardItem>();
     const titles = board.filter((i) => !isApproval(i)).map((i) => i.title);
+    const today = zoned(this.d.now(), this.d.tz).date;
+    const groups = new Map<Theme, BoardItem[]>();
+    const packets = new Map<string, BoardItem>();
+    for (const p of pending) if (p.auto.packet && p.auto.theme) packets.set(p.auto.theme, p);
     let changed = 0;
+    const close = async (a: BoardItem, why: NonNullable<AutoSpec["dismissed"]>, note: string, extra: Partial<AutoSpec> = {}) => {
+      await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: { ...a.auto, ...extra, dismissed: why, handled: true } } }, signal).catch(() => undefined);
+      await this.d.mind("todos", { action: "complete", todo_id: a.id, notes: `${AUTO_TAG} closed: ${note}. Not approved and nothing was executed.` }, signal).catch(() => undefined);
+      this.report.tidied = (this.report.tidied ?? 0) + 1;
+      changed++;
+    };
     for (const a of pending) {
       if (changed >= TIDY_MAX) break;
+      if (a.auto.packet) continue;
       const action = a.auto.action ?? a.title.replace(APPROVAL_PREFIX, "");
       const cls = classifyApproval({ action, to: a.auto.to, why: a.auto.why });
-      let why: AutoSpec["dismissed"] | undefined;
-      let note = "";
-      if (cls === "noop") { why = "noop"; note = "not a decision (the bot had nothing to ask)"; }
-      else if (cls === "internal") {
-        why = "internal"; note = "internal work, no owner needed: moved to the board as ordinary work";
-        if (!titles.some((t) => sameWork(t, action))) {
+      if (cls === "noop") { await close(a, "noop", "not a decision (the bot had nothing to ask)"); continue; }
+      const t = cls === "internal" ? { kind: "internal" as const, why: "" } : triage({ action, to: a.auto.to, why: a.auto.why, draft: a.auto.draft }, { setupTopic: cls === "setup" ? setupTopic(action) : undefined, today });
+      if (t.kind === "internal") {
+        if (!titles.some((x) => sameWork(x, action))) {
           const bot = bots.find((b) => b.slug === a.auto.bot);
           await this.createItem({ title: action, description: [a.auto.why ? `Why: ${a.auto.why}` : "", a.auto.draft ? `Draft from the bot:\n${a.auto.draft}` : ""].filter(Boolean).join("\n\n") || `Asked by ${a.auto.bot ?? "a bot"}.`, done: "Done by the team itself; no owner approval needed (internal work).", role: bot?.slug ?? a.auto.bot ?? "ceo", value: 3, effort: 2, priority: "medium", outward: false }, signal).catch(() => undefined);
           titles.push(action);
         }
-      } else {
-        const k = cls === "setup" ? `setup:${setupTopic(action)}` : `owner:${normTitle(action)}|${(a.auto.to ?? "").toLowerCase().trim()}`;
-        const first = kept.get(k);
-        if (!first) { kept.set(k, a); continue; }
-        why = "duplicate"; note = `same ask as "${first.title}" (to-do ${first.id}), which stays in the queue`;
+        await close(a, "internal", "internal work, no owner needed: moved to the board as ordinary work");
+        continue;
       }
-      await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: { ...a.auto, dismissed: why, handled: true } } }, signal).catch(() => undefined);
-      await this.d.mind("todos", { action: "complete", todo_id: a.id, notes: `${AUTO_TAG} closed: ${note}. Not approved and nothing was executed.` }, signal).catch(() => undefined);
-      this.report.tidied = (this.report.tidied ?? 0) + 1;
-      changed++;
+      if (t.kind === "meta") { await close(a, "meta", t.why); continue; }
+      if (t.kind === "expired") { await close(a, "expired", t.why); continue; }
+      if (t.kind === "ceo") {
+        // In policy: the CEO decides it. decideApprovals (same cycle) hands it back to the bot as the working direction.
+        await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: { ...a.auto, decided: "approved", decidedBy: "ceo", decisionWhy: t.why } } }, signal).catch(() => undefined);
+        await this.d.mind("todos", { action: "comment", todo_id: a.id, body: `${AUTO_TAG} Decided by the CEO: APPROVED. Why: ${t.why}` }, signal).catch(() => undefined);
+        this.report.ceoDecided = (this.report.ceoDecided ?? 0) + 1;
+        changed++;
+        continue;
+      }
+      if (t.kind === "setup") {
+        const k = `setup:${t.topic}`;
+        const first = kept.get(k);
+        if (first) { await close(a, "duplicate", `same ask as "${first.title}" (to-do ${first.id}), which stays in the queue`); continue; }
+        kept.set(k, a);
+        if (a.auto.theme !== "setup") {
+          await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: { ...a.auto, theme: "setup", recommend: { pick: "decide", why: "only the account owner can connect this (a sign-in); until then the team works without it" } } } }, signal).catch(() => undefined);
+        }
+        continue;
+      }
+      const g = groups.get(t.theme) ?? [];
+      const same = [...g.map((x) => this.child(x)), ...(packets.get(t.theme)?.auto.children ?? [])].find((c) => sameDecision({ action: c.action, to: c.to }, { action, to: a.auto.to }));
+      if (same) { await close(a, "duplicate", `same ask as "${same.action}" (to-do ${same.id}), which stays with the owner`); continue; }
+      g.push(a);
+      groups.set(t.theme, g);
+    }
+    // One decision per theme: a theme that already has a packet takes the new steps; two or more loose steps become a packet.
+    for (const [theme, items] of groups) {
+      const packet = packets.get(theme);
+      if (!packet && items.length < 2) {
+        const a = items[0];
+        if (a.auto.theme !== theme) await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: { ...a.auto, theme, recommend: recommend(theme, [this.child(a)]) } } }, signal).catch(() => undefined);
+        continue;
+      }
+      const kids: PacketChild[] = [...(packet?.auto.children ?? []), ...items.map((a) => this.child(a))];
+      const txt = packetText(this.d.company, theme, kids);
+      let pid = packet?.id;
+      if (packet) {
+        await this.d.mind("todos", { action: "update", todo_id: packet.id, title: cleanTitle(txt.title), description: txt.description, spec: { ...packet.spec, autopilot: { ...packet.auto, children: kids, recommend: txt.recommend } } }, signal).catch(() => undefined);
+      } else {
+        const spec: AutoSpec = { kind: "approval", packet: true, theme, children: kids, recommend: txt.recommend, action: THEME_LABEL[theme], key: `packet:${theme}`, cycle: this.report.key };
+        const made = await this.d.mind("todos", { action: "create", project_id: this.projectId, title: cleanTitle(txt.title), description: txt.description, priority: "high", spec: { autopilot: spec } }, signal).catch(() => undefined);
+        pid = idOf(made);
+        if (!pid) continue;
+        await this.d.mind("todos", { action: "update", todo_id: pid, status: "blocked" }, signal).catch(() => undefined);
+      }
+      for (const a of items) {
+        await close(a, "merged", `merged into the decision "${THEME_LABEL[theme]}" (to-do ${pid}), which carries this step and its draft`, { mergedInto: pid });
+        this.report.merged = (this.report.merged ?? 0) + 1;
+      }
     }
     return changed > 0;
+  }
+
+  private child(a: BoardItem): PacketChild {
+    return { id: a.id, action: a.auto.action ?? a.title.replace(APPROVAL_PREFIX, ""), to: a.auto.to || undefined, draft: a.auto.draft ? a.auto.draft.slice(0, 1500) : undefined, why: a.auto.why || undefined, bot: a.auto.bot };
+  }
+
+  /** Counts what still waits on the owner, and writes the day's digest (once a day, the first cycle that runs). */
+  private async digest(board: BoardItem[], signal: AbortSignal): Promise<void> {
+    const entries = digestEntries(board, this.d.now());
+    this.report.ownerOpen = entries.filter((e) => e.theme !== "setup").length;
+    this.report.setupOpen = entries.filter((e) => e.theme === "setup").length;
+    const date = zoned(this.d.now(), this.d.tz).date;
+    const st = this.d.store;
+    if (st.data.digestDate === date) return;
+    const text = digestDoc(this.d.company, date, entries, { decidedByCeo: this.report.ceoDecided ?? 0, merged: this.report.merged ?? 0, closed: this.report.tidied ?? 0 });
+    const id = await this.saveDoc(`Owner decisions digest ${cleanTitle(this.d.company)} ${date}`, text, ["autopilot", "owner-digest"], signal).catch(() => undefined);
+    if (id) { st.set({ digestDate: date, digestDocId: id }); this.report.digestDocId = id; }
   }
 
   private async queueApproval(source: BoardItem, bot: BotLite, a: Approval, signal: AbortSignal): Promise<boolean> {
@@ -307,48 +431,92 @@ export class Cycle {
     if (i.status === "open") await this.d.mind("todos", { action: "start", todo_id: i.id }, signal).catch(() => undefined);
     await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Delegated to ${bot.name} (${bot.slug}) in cycle ${r.key}.` }, signal).catch(() => undefined);
     const text = workPrompt(this.company, i, { cycle: r.key, previous: i.auto.last }) + (i.auto.outward ? "\n\nThis item ends in an outward step: prepare everything (the full draft, the recipient) and put that step in an APPROVAL NEEDED block. Do not perform it." : "");
-    const out = await this.timedTurn(bot.id, threadFor(i.title), text, signal);
-    const res: WorkResult = out.ok ? parseResult(out.finalText) : { status: "blocked", summary: `the turn failed: ${(out.error ?? "no reply").slice(0, 200)}`, body: "", approvals: [], kernelStopped: false };
+    let out = await this.timedTurn(bot.id, threadFor(i.title), text, signal);
+    let res: WorkResult = out.ok ? parseResult(out.finalText) : { status: "blocked", summary: `the turn failed: ${(out.error ?? "no reply").slice(0, 200)}`, body: "", approvals: [], kernelStopped: false };
     const row: CycleItemReport = { todoId: i.id, title: i.title, bot: bot.slug, status: res.status, summary: res.summary, approvals: 0 };
-    // Deliverable review, fact-check: figures with legal or tax meaning need a primary source beside them. A yellow flag, never a block.
-    const flags = res.status !== "blocked" ? factCheckFlags(res.body) : [];
+    // Deliverable review, fact-check: figures with legal or tax meaning need a primary source beside them.
+    let flags = res.status !== "blocked" ? factCheckFlags(res.body) : [];
+    // v3 quality gate: a grader checks the draft (sources for every number, date, price, name; the rubric) before it may ship.
+    // Below 8/10, any factual error or any unverified claim: sent back ONCE with the reasons; still failing: held, never shipped.
+    let grade: Grade | undefined;
+    let held = "";
+    if (this.d.gate && res.status !== "blocked" && res.body.length >= 300) {
+      grade = await this.grade(i, res.body, flags, signal);
+      if (grade && !passes(grade)) {
+        await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Quality gate, attempt 1: ${gradeNote(grade)}\nSent back to ${bot.name} once with these reasons.`.slice(0, 4000) }, signal).catch(() => undefined);
+        row.revised = true;
+        const again = await this.timedTurn(bot.id, threadFor(i.title), revisePrompt(grade), signal);
+        const r2 = again.ok ? parseResult(again.finalText) : undefined;
+        if (r2 && r2.status !== "blocked" && r2.body.length >= 300) {
+          out = again;
+          res = { ...r2, approvals: r2.approvals.length ? r2.approvals : res.approvals, kernelStopped: r2.kernelStopped || res.kernelStopped };
+          flags = factCheckFlags(res.body);
+          grade = await this.grade(i, res.body, flags, signal, 2);
+        }
+        if (!grade || !passes(grade)) held = grade ? `below the quality bar after one revision: ${grade.score}/10${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ""}${grade.unverified.length ? `, ${grade.unverified.length} unverified claim(s)` : ""}` : "the revision could not be graded";
+      } else if (!grade) held = "the grader gave no verdict (held until it can be graded)";
+      if (grade) { row.grade = grade.score; row.gradeErrors = grade.errors.length; row.gradeUnverified = grade.unverified.length; }
+      if (held) { row.held = held; res = { ...res, status: "blocked", summary: `held by the quality gate: ${held}` }; row.status = "blocked"; row.summary = res.summary; }
+    }
     if (flags.length) row.factCheck = flags.length;
     const flagNote = flags.length ? `> FACT-CHECK FLAG: ${flags.length} figure${flags.length === 1 ? "" : "s"} with legal or tax meaning ${flags.length === 1 ? "has" : "have"} no primary source next to ${flags.length === 1 ? "it" : "them"}. Do not rely on ${flags.length === 1 ? "it" : "them"} until the fact-check item on the board is done:\n${flags.map((f) => `> - ${f}`).join("\n")}\n\n` : "";
+    const gradeLine = grade ? `Quality gate: ${grade.score}/10${row.revised ? " after one revision" : ""}${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ", 0 factual errors"}${grade.unverified.length ? `, ${grade.unverified.length} unverified` : ""}.\n\n` : "";
     // The deliverable goes into the company MIND (the bot's own writes land in its bot MIND; the company needs it in main).
-    if (res.status !== "blocked" && res.body.length >= 300) {
-      row.docId = await this.saveDoc(cleanTitle(i.title), `# ${cleanTitle(i.title)}\n\n${this.d.company} - produced by ${bot.name} for the company autopilot, cycle ${r.key}. Board to-do ${i.id}.\n\n${flagNote}${res.body}`, ["autopilot", "deliverable", bot.slug, ...(flags.length ? ["fact-check-needed"] : [])], signal).catch(() => undefined);
+    // A held draft is kept as a held draft (tagged, titled so), never as a deliverable.
+    if (held && res.body.length >= 300) {
+      await this.saveDoc(`Held draft ${cleanTitle(i.title)}`, `# Held draft: ${cleanTitle(i.title)}\n\nNOT SHIPPED. ${this.d.company} - written by ${bot.name}, cycle ${r.key}, board to-do ${i.id}. The quality gate held it: ${held}.\n\n${grade ? `${gradeNote(grade)}\n\n` : ""}---\n\n${res.body}`, ["autopilot", "held-draft", bot.slug], signal).catch(() => undefined);
+    } else if (res.status !== "blocked" && res.body.length >= 300) {
+      row.docId = await this.saveDoc(cleanTitle(i.title), `# ${cleanTitle(i.title)}\n\n${this.d.company} - produced by ${bot.name} for the company autopilot, cycle ${r.key}. Board to-do ${i.id}.\n\n${gradeLine}${flagNote}${res.body}`, ["autopilot", "deliverable", bot.slug, ...(grade ? ["graded"] : []), ...(flags.length ? ["fact-check-needed"] : [])], signal).catch(() => undefined);
     }
-    if (flags.length && !i.title.startsWith(FACT_CHECK_PREFIX.trim())) {
+    if (!held && flags.length && !i.title.startsWith(FACT_CHECK_PREFIX.trim())) {
       const fc = factCheckItem(cleanTitle(i.title), row.docId, flags);
       if (!this.titles.has(cleanTitle(fc.title).toLowerCase())) {
         this.titles.add(cleanTitle(fc.title).toLowerCase());
         await this.createItem({ title: fc.title, description: fc.description, done: fc.done, role: bot.slug, value: 4, effort: 1, priority: "high", outward: false }, signal).catch(() => undefined);
       }
     }
-    for (const a of res.approvals) if (await this.queueApproval(i, bot, a, signal).catch(() => false)) row.approvals++;
-    if (res.kernelStopped && !res.approvals.length) {
+    // A held draft queues nothing: its outward steps would carry the unverified content to the owner.
+    if (!held) for (const a of res.approvals) if (await this.queueApproval(i, bot, a, signal).catch(() => false)) row.approvals++;
+    if (!held && res.kernelStopped && !res.approvals.length) {
       if (await this.queueApproval(i, bot, { action: `Outward step held by the kernel in ${bot.name}'s thread`, to: "", draft: "", why: `${res.summary}. Open the thread "${threadFor(i.title)}" to see it and answer there.` }, signal).catch(() => false)) row.approvals++;
     }
     const attempts = (i.auto.attempts ?? 0) + 1;
-    const spec: AutoSpec = { ...i.auto, kind: "work", attempts, bot: bot.slug, last: `${res.status}: ${res.summary}`.slice(0, 300) };
+    const spec: AutoSpec = { ...i.auto, kind: "work", attempts, bot: bot.slug, last: `${res.status}: ${res.summary}`.slice(0, 300),
+      ...(grade ? { grade: { score: grade.score, errors: grade.errors.length, unverified: grade.unverified.length, reasons: [...grade.errors.map((e) => `error: ${e.claim}${e.correct ? ` -> ${e.correct}` : ""}`), ...grade.unverified.map((u) => `unverified: ${u.claim}`), ...grade.reasons].slice(0, 12).map((x) => x.slice(0, 300)), attempt: row.revised ? 2 : 1, passed: passes(grade) } } : {}) };
     await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: spec } }, signal).catch(() => undefined);
-    const note = `${AUTO_TAG} ${bot.name}: ${res.status.toUpperCase()}. ${res.summary}${row.docId ? ` Deliverable: MIND document ${row.docId}.` : ""}${row.approvals ? ` ${row.approvals} step${row.approvals === 1 ? "" : "s"} queued for the owner's approval.` : ""}${flags.length ? ` Fact-check flag: ${flags.length} legal or tax figure${flags.length === 1 ? "" : "s"} without a primary source; a fact-check item is on the board.` : ""}`;
+    const note = `${AUTO_TAG} ${bot.name}: ${res.status.toUpperCase()}. ${res.summary}${grade ? `\n${gradeNote(grade)}${row.revised ? "\n(after one revision)" : ""}\n` : ""}${row.docId ? ` Deliverable: MIND document ${row.docId}.` : ""}${row.approvals ? ` ${row.approvals} step${row.approvals === 1 ? "" : "s"} queued for the owner's approval.` : ""}${flags.length ? ` Fact-check flag: ${flags.length} legal or tax figure${flags.length === 1 ? "" : "s"} without a primary source; a fact-check item is on the board.` : ""}`;
     await this.d.mind("todos", { action: "comment", todo_id: i.id, body: note.slice(0, 4000) }, signal).catch(() => undefined);
     if (res.status === "done" && !(i.auto.outward && !row.approvals)) {
       if (i.auto.outward) await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: "Prepared; waiting on the owner's approval (see the Approval needed to-do)." }, signal).catch(() => undefined);
       else await this.d.mind("todos", { action: "complete", todo_id: i.id, notes: res.summary }, signal).catch(() => undefined);
+    } else if (held) {
+      await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: `Held by the quality gate, not shipped: ${held}. The grade and reasons are in the comments.` }, signal).catch(() => undefined);
     } else if (res.status === "blocked" && attempts >= 2) {
       await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked" }, signal).catch(() => undefined);
     }
     r.items.push(row);
   }
 
+  /** One grader turn (the CEO bot, its own thread per item). A reply without a verdict is retried once. */
+  private async grade(i: BoardItem, body: string, flags: string[], signal: AbortSignal, attempt = 1): Promise<Grade | undefined> {
+    const ceo = findCeo(this.d.bots());
+    if (!ceo) return undefined;
+    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: i.auto.done, body, flags });
+    const thread = threadFor(`grade ${attempt} ${i.title}`);
+    const out = await this.timedTurn(ceo.id, thread, prompt, signal, this.d.gradeTimeoutMs ?? 5 * 60_000);
+    const g = out.ok ? parseGrade(out.finalText) : undefined;
+    if (g || !out.ok) return g;
+    // It answered without a verdict: ask once more for just the block (short; it already did the checking).
+    const again = await this.timedTurn(ceo.id, thread, "Reply with ONLY the ```grade block for the deliverable above, in the exact JSON shape asked.", signal, 2 * 60_000);
+    return again.ok ? parseGrade(again.finalText) : undefined;
+  }
+
   // ---------------------------------------------------------------- plumbing
-  private async timedTurn(botId: string, thread: string, text: string, outer: AbortSignal): Promise<TurnOut> {
+  private async timedTurn(botId: string, thread: string, text: string, outer: AbortSignal, limitMs?: number): Promise<TurnOut> {
     const ac = new AbortController();
     const stop = () => ac.abort();
     outer.addEventListener("abort", stop, { once: true });
-    const limit = this.d.turnTimeoutMs ?? 10 * 60_000;
+    const limit = limitMs ?? this.d.turnTimeoutMs ?? 10 * 60_000;
     let timer: NodeJS.Timeout | undefined;
     // The abort asks the turn to stop; the race makes sure the cycle moves on even if a turn ignores it (a hung turn never hangs the cycle).
     const late = new Promise<TurnOut>((resolve) => { timer = setTimeout(() => { stop(); setTimeout(() => resolve({ ok: false, finalText: "", threadId: "", error: `no answer within ${Math.max(1, Math.round(limit / 60_000))} minutes` }), Math.min(15_000, limit)); }, limit); });

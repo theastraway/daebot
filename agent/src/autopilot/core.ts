@@ -30,7 +30,18 @@ export interface AutoSpec {
   key?: string;             // dedupe key of the approval
   decided?: "approved" | "rejected";
   handled?: boolean;        // an approved item was handed back to its bot
-  dismissed?: "noop" | "internal" | "duplicate";   // closed by the autopilot: it never needed the owner
+  dismissed?: "noop" | "internal" | "duplicate" | "meta" | "expired" | "merged";   // closed by the autopilot: it never needed the owner
+  // decision load (v3)
+  decidedBy?: "owner" | "ceo";  // who decided it: the CEO decides only in-policy items (internal, reversible, $0)
+  decisionWhy?: string;
+  theme?: string;           // owner decision theme (decisions.ts) or "setup"
+  packet?: boolean;         // a merged decision: one approval that carries several queued steps
+  children?: { id: string; action: string; to?: string; draft?: string; why?: string; bot?: string }[];
+  handedIds?: string[];     // packet children already handed back after the owner approved
+  mergedInto?: string;      // the packet a merged step now lives in
+  recommend?: { pick: "approve" | "reject" | "decide"; why: string };
+  // quality gate (v3)
+  grade?: { score: number; errors: number; unverified: number; reasons: string[]; attempt: number; passed: boolean };
   // launch checklist items (project "Launch", written by launch-a-business)
   human?: boolean;          // the owner does this one himself: never delegated, never counted as open work
   phase?: number;           // checklist phase 1-9: an earlier phase goes first when scores tie
@@ -503,7 +514,9 @@ export function documentFrom(reply: string): string {
 }
 
 // ------------------------------------------------------------------------------------------------ reports
-export interface CycleItemReport { todoId: string; title: string; bot: string; status: WorkResult["status"] | "error"; summary: string; docId?: string; approvals: number; /** figures with legal or tax meaning that had no primary source next to them */ factCheck?: number }
+export interface CycleItemReport { todoId: string; title: string; bot: string; status: WorkResult["status"] | "error"; summary: string; docId?: string; approvals: number; /** figures with legal or tax meaning that had no primary source next to them */ factCheck?: number;
+  /** quality gate: the final grade, the factual errors and unverified claims it found, whether the draft was sent back, held (never shipped) */
+  grade?: number; gradeErrors?: number; gradeUnverified?: number; revised?: boolean; held?: string }
 
 // ------------------------------------------------------------------------------------------------ fact-check
 export const FACT_CHECK_PREFIX = "Fact-check: ";
@@ -561,6 +574,12 @@ export interface CycleReport {
   handedBack: string[];
   /** Approval-queue items closed because they never needed the owner. */
   tidied?: number;
+  /** v3 decision load: decided by the CEO itself, merged into a theme decision, owner decisions and setup asks left after the cycle */
+  ceoDecided?: number;
+  merged?: number;
+  ownerOpen?: number;
+  setupOpen?: number;
+  digestDocId?: string;
   summary: string;
   logId?: string;
   reportDocId?: string;
@@ -576,11 +595,16 @@ export function summarize(r: CycleReport): string {
   if (r.queuedForApproval.length) parts.push(`${r.queuedForApproval.length} waiting on owner approval`);
   if (r.tidied) parts.push(`${r.tidied} approval item${r.tidied === 1 ? "" : "s"} closed as not needing the owner`);
   if (r.handedBack.length) parts.push(`${r.handedBack.length} approved item${r.handedBack.length === 1 ? "" : "s"} handed back`);
+  if (r.ceoDecided) parts.push(`${r.ceoDecided} decided by the CEO in policy`);
+  if (r.merged) parts.push(`${r.merged} merged into theme decisions`);
+  const graded = r.items.filter((i) => typeof i.grade === "number");
+  if (graded.length) parts.push(`graded ${graded.length} (avg ${(graded.reduce((s, i) => s + (i.grade ?? 0), 0) / graded.length).toFixed(1)}, ${graded.filter((i) => i.held).length} held)`);
+  if (typeof r.ownerOpen === "number") parts.push(`${r.ownerOpen} owner decision${r.ownerOpen === 1 ? "" : "s"} open${r.setupOpen ? ` + ${r.setupOpen} setup` : ""}`);
   return parts.join("; ") || "nothing to do";
 }
 
 export function cycleLog(company: string, r: CycleReport): string {
-  const rows = r.items.map((i) => `- ${i.title} -> ${i.bot}: ${i.status.toUpperCase()}. ${i.summary}${i.docId ? ` (deliverable doc ${i.docId})` : ""}`);
+  const rows = r.items.map((i) => `- ${i.title} -> ${i.bot}: ${i.status.toUpperCase()}${typeof i.grade === "number" ? ` (grade ${i.grade}/10${i.gradeErrors ? `, ${i.gradeErrors} factual error${i.gradeErrors === 1 ? "" : "s"}` : ""}${i.gradeUnverified ? `, ${i.gradeUnverified} unverified` : ""}${i.revised ? ", revised once" : ""}${i.held ? ", HELD: not shipped" : ""})` : ""}. ${i.summary}${i.docId ? ` (deliverable doc ${i.docId})` : ""}`);
   return [
     `${company} company autopilot ran cycle ${r.key}. ${summarize(r)}.`,
     r.created.length ? `New board items: ${r.created.join("; ")}.` : "",

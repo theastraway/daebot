@@ -1,0 +1,210 @@
+// Autopilot v3: the quality gate (grade before ship, one send-back, held never shipped) and the decision load (CEO decides in policy,
+// one decision per theme, the daily top-5 digest). The examples are real queue items from the Nov 30 2026 boards.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { runCycle } from "../../src/autopilot/cycle.ts";
+import type { CycleDeps, TurnOut } from "../../src/autopilot/cycle.ts";
+import { AutopilotStore } from "../../src/autopilot/store.ts";
+import type { BotLite } from "../../src/autopilot/core.ts";
+import { classifyApproval, setupTopic } from "../../src/autopilot/core.ts";
+import { parseGrade, passes, gradeNote } from "../../src/autopilot/quality.ts";
+import { triage, namedDate, partialApproval, digestDoc } from "../../src/autopilot/decisions.ts";
+
+const BOTS: BotLite[] = [
+  { id: "b_1", slug: "co-ceo", name: "CEO", purpose: "Runs the company" },
+  { id: "b_2", slug: "co-cfo", name: "CFO", purpose: "Finance and pricing" },
+  { id: "b_3", slug: "co-social", name: "Social", purpose: "Social posts" },
+];
+const NOW = Date.parse("2026-11-30T21:00:30Z"); // 16:00 New York
+
+function fake() {
+  const todos = new Map<string, Record<string, any>>();
+  const comments = new Map<string, string[]>();
+  const docs = new Map<string, { title: string; content: string; tags: string[] }>();
+  let n = 0;
+  const id = () => `00000000-0000-4000-8000-${String(++n).padStart(12, "0")}`;
+  async function mind(tool: string, args: Record<string, any>): Promise<unknown> {
+    const a = String(args.action ?? "");
+    if (tool === "workspaces") return { workspaces: [{ workspace_id: "ws_personal_Co" }] };
+    if (tool === "projects") return a === "list" ? { projects: [{ project_id: "board", title: "Company Autopilot" }] } : { item_id: "board" };
+    if (tool === "documents" && a === "list") return { documents: [...docs].map(([k, v]) => ({ id: k, title: v.title })) };
+    if (tool === "documents" && a === "get") { const d = docs.get(String(args.doc_id)); if (!d) throw new Error("404"); return { content: d.content }; }
+    if (tool === "remember") { const k = id(); if (args.type === "document") docs.set(k, { title: String(args.title), content: String(args.content), tags: args.tags ?? [] }); return { id: k }; }
+    if (tool === "todos") {
+      const t = args.todo_id ? todos.get(String(args.todo_id)) : undefined;
+      switch (a) {
+        case "list": return { todos: [...todos.values()].filter((x) => x.project_id === args.project_id) };
+        case "create": { const k = id(); todos.set(k, { todo_id: k, project_id: args.project_id, title: args.title, description: args.description, priority: args.priority, status: "open", spec: args.spec ?? {}, created_at: new Date(NOW - 3_600_000 + n).toISOString(), updated_at: new Date(NOW).toISOString() }); return { todo_id: k }; }
+        case "update": for (const f of ["status", "spec", "notes", "title", "description"]) if (args[f] !== undefined) t![f] = args[f]; return t;
+        case "start": t!.status = "in_progress"; return t;
+        case "complete": t!.status = "done"; return t;
+        case "comment": comments.set(String(args.todo_id), [...(comments.get(String(args.todo_id)) ?? []), String(args.body)]); return { ok: true };
+        case "thread": return { comments: (comments.get(String(args.todo_id)) ?? []).map((body) => ({ body })) };
+      }
+    }
+    throw new Error(`no route ${tool} ${a}`);
+  }
+  return { mind, todos, comments, docs };
+}
+
+const GOALS = "# Company goals\nStatus: PROPOSED by the CEO bot.\n## Mission\nSell.\n" + "detail ".repeat(60);
+const DELIV = (tag: string) => "```markdown\n# Price sheet\n" + `Line ${tag}. `.repeat(40) + "\n```\n```autopilot\nRESULT: done\nSUMMARY: price sheet\n```";
+
+function rig(store: AutopilotStore, f: ReturnType<typeof fake>, turn: (botId: string, thread: string, text: string) => TurnOut) {
+  const turns: { botId: string; thread: string; text: string }[] = [];
+  const deps: CycleDeps = {
+    company: "Co", tz: "America/New_York", store, mind: f.mind, bots: () => BOTS, now: () => NOW, gate: true, perCycle: 1,
+    async turn(botId, thread, text) { turns.push({ botId, thread, text }); return turn(botId, thread, text); },
+  };
+  return { deps, turns };
+}
+
+function seedGoals(f: ReturnType<typeof fake>, store: AutopilotStore) {
+  f.docs.set("goals", { title: "Company goals", content: GOALS, tags: [] });
+  store.set({ projectId: "board", goalsDocId: "goals" });
+}
+
+// ------------------------------------------------------------------------------------------------ pure parts
+test("parseGrade reads the fenced verdict, and a factual error caps the score at 6 whatever the grader wrote", () => {
+  const g = parseGrade('ok\n```grade\n{"score": 9, "errors": [{"claim": "Postgres basic-256mb is $7", "correct": "$6", "source": "https://render.com/pricing"}], "unverified": [], "reasons": ["one wrong price"]}\n```')!;
+  assert.equal(g.score, 6);
+  assert.equal(passes(g), false);
+  assert.match(gradeNote(g), /Factual error: "Postgres basic-256mb is \$7" -> \$6 \(https:\/\/render.com\/pricing\)/);
+  const ok = parseGrade('```grade\n{"score": 8.4, "errors": [], "unverified": [], "reasons": []}\n```')!;
+  assert.equal(passes(ok), true);
+  assert.equal(passes({ ...ok, unverified: [{ claim: "Delaware tax is $400" }] }), false, "an unverified claim never ships");
+  assert.equal(parseGrade("I think it is fine"), undefined);
+});
+
+test("triage: the CEO decides internal working documents; meta asks, passed post slots and routine splits close; the rest goes by theme", () => {
+  const t = (action: string, to = "", today = "2026-11-30") => {
+    const cls = classifyApproval({ action, to });
+    return triage({ action, to }, { setupTopic: cls === "setup" ? setupTopic(action) : undefined, today });
+  };
+  assert.equal(t("Approve or amend the Dec 1-6 calendar above", "Andrew Castaldi (owner)").kind, "ceo");
+  assert.equal(t("Review and approve this roadmap as the current product direction").kind, "ceo");
+  assert.equal(t("Confirm this snapshot is accurate and close the daily revenue cycle", "Andrew").kind, "ceo");
+  assert.equal(t("Approve or batch-reject the 6 stalled approval items in the Company Autopilot board").kind, "meta");
+  assert.equal(t("Split routine \"Partner refresh and intro drafts\" into two smaller ones", "EarthMind owner").kind, "internal");
+  assert.equal(t("Post Instagram carousel (Week 4 item 27)", "Instagram @hookandhalf — 2026-11-29 10:01 ET").kind, "expired");
+  assert.equal(t("Connect a support mailbox", "Owner").kind, "setup");
+  const owner = (action: string, to = "") => { const x = t(action, to); return x.kind === "owner" ? x.theme : x.kind; };
+  assert.equal(owner("Approve the AC2 holding-LLC formation budget — $250 in New York Department of State fees"), "legal");
+  assert.equal(owner("Buy the domain wickandedge.ai", "Andrew"), "spend");
+  assert.equal(owner("Send outreach email (partnership ask)", "Option Alpha (via optionalpha.com contact)"), "outward");
+  assert.equal(owner("Post to Pinterest", "@hookandhalf (Pinterest)"), "outward");
+  assert.equal(owner("Merge Ilyven PR 127 after CI is green"), "production");
+  assert.equal(owner("Send the 8 funnel questions in section 6 to Andrew Castaldi"), "questions");
+  // a calendar that spends or posts is never the CEO's call
+  assert.notEqual(t("Approve the campaign brief and email sequence", "Registered non-paying MIND users").kind, "ceo");
+  assert.notEqual(t("Decide the storage tier — Professional (1 GB, $199/mo)").kind, "ceo");
+});
+
+test("namedDate and partialApproval", () => {
+  assert.equal(namedDate("Approve Week 4 remaining posts (Nov 29-30 drafts)", 2026), "2026-11-30");
+  assert.equal(namedDate("slot 2026-11-29 10:01", 2026), "2026-11-29");
+  assert.equal(namedDate("no date here", 2026), undefined);
+  assert.deepEqual(partialApproval(["approve 1,3"]), [1, 3]);
+  assert.deepEqual(partialApproval(["Approve 2 and 4"]), [2, 4]);
+  assert.equal(partialApproval(["looks good"]), undefined);
+  assert.match(digestDoc("Co", "2026-11-30", [], { decidedByCeo: 2, merged: 3, closed: 4 }), /Nothing waits on you/);
+});
+
+// ------------------------------------------------------------------------------------------------ the gate in a cycle
+test("quality gate: a failing draft goes back once with the reasons, the fixed draft ships with its grade on the card", async () => {
+  const f = fake(); const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "ap-v3-")), "u_co"); seedGoals(f, store);
+  await f.mind("todos", { action: "create", project_id: "board", title: "Draft the price sheet", spec: { autopilot: { kind: "work", role: "cfo", done: "A price sheet", value: 5, effort: 1 } } });
+  let grades = 0;
+  const { deps, turns } = rig(store, f, (_b, thread, text) => {
+    if (thread.startsWith("Autopilot: grade")) {
+      grades++;
+      return { ok: true, threadId: "g", finalText: grades === 1 ? '```grade\n{"score": 6, "errors": [{"claim": "Render Postgres $7", "correct": "$6", "source": "https://render.com/pricing"}], "unverified": [], "reasons": ["wrong price"]}\n```' : '```grade\n{"score": 9, "errors": [], "unverified": [], "reasons": []}\n```' };
+    }
+    if (/did not pass the grader/.test(text)) return { ok: true, threadId: "w", finalText: DELIV("fixed") };
+    return { ok: true, threadId: "w", finalText: DELIV("first") };
+  });
+  const rep = await runCycle(deps, "cycle", new AbortController().signal);
+  const row = rep.items[0];
+  assert.equal(row.status, "done");
+  assert.equal(row.grade, 9);
+  assert.equal(row.revised, true);
+  assert.ok(row.docId, "shipped");
+  assert.match(f.docs.get(row.docId!)!.content, /Line fixed/);
+  assert.match(f.docs.get(row.docId!)!.content, /Quality gate: 9\/10 after one revision, 0 factual errors/);
+  assert.ok(turns.some((t) => /Factual error: "Render Postgres \$7" -> \$6/.test(t.text)), "the reasons went back to the author");
+  const card = [...f.todos.values()].find((t) => t.title === "Draft the price sheet")!;
+  assert.equal(card.status, "done");
+  assert.equal(card.spec.autopilot.grade.score, 9);
+  assert.ok((f.comments.get(card.todo_id) ?? []).some((c) => /Quality gate, attempt 1: Grade 6\/10/.test(c)));
+  assert.match(rep.summary, /graded 1 \(avg 9.0, 0 held\)/);
+});
+
+test("quality gate: still failing after the one revision means blocked with the reason and a held draft, never a deliverable", async () => {
+  const f = fake(); const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "ap-v3-")), "u_co"); seedGoals(f, store);
+  await f.mind("todos", { action: "create", project_id: "board", title: "Draft the entity plan", spec: { autopilot: { kind: "work", role: "cfo", done: "A plan", value: 5, effort: 1 } } });
+  const { deps } = rig(store, f, (_b, thread) => thread.startsWith("Autopilot: grade")
+    ? { ok: true, threadId: "g", finalText: '```grade\n{"score": 7, "errors": [], "unverified": [{"claim": "NY publication costs $50"}], "reasons": ["unsourced fee"]}\n```' }
+    : { ok: true, threadId: "w", finalText: DELIV("x") });
+  const rep = await runCycle(deps, "cycle", new AbortController().signal);
+  const row = rep.items[0];
+  assert.equal(row.status, "blocked");
+  assert.match(row.held ?? "", /below the quality bar after one revision: 7\/10, 1 unverified/);
+  assert.equal(row.docId, undefined, "never shipped");
+  assert.ok(![...f.docs.values()].some((d) => d.tags.includes("deliverable")));
+  assert.ok([...f.docs.values()].some((d) => d.tags.includes("held-draft") && /NOT SHIPPED/.test(d.content)));
+  const card = [...f.todos.values()].find((t) => t.title === "Draft the entity plan")!;
+  assert.equal(card.status, "blocked");
+  assert.equal(card.spec.autopilot.grade.passed, false);
+});
+
+// ------------------------------------------------------------------------------------------------ decisions in a cycle
+test("decision load: the CEO decides the calendar, the posts become one decision, the digest lists the top items with a pick", async () => {
+  const f = fake(); const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "ap-v3-")), "u_co"); seedGoals(f, store);
+  const add = async (action: string, to: string, bot = "co-social") => {
+    const r = await f.mind("todos", { action: "create", project_id: "board", title: `Approval needed: ${action}`, spec: { autopilot: { kind: "approval", action, to, bot, draft: `draft for ${action}` } } }) as { todo_id: string };
+    f.todos.get(r.todo_id)!.status = "blocked";
+    return r.todo_id;
+  };
+  const cal = await add("Approve or amend the Dec 1-6 calendar above", "Owner", "co-ceo");
+  const p1 = await add("Post to Instagram", "@co (Instagram)");
+  const p2 = await add("Post to Pinterest", "@co (Pinterest)");
+  const p3 = await add("Send outreach email (introduction)", "Some Agency (via contact form)");
+  const llc = await add("File Articles of Organization with NY Department of State for Co LLC $200 fee", "NY DOS", "co-cfo");
+  const { deps, turns } = rig(store, f, () => ({ ok: true, threadId: "t", finalText: "nothing to do" }));
+  deps.perCycle = 1;
+  const rep = await runCycle(deps, "cycle", new AbortController().signal);
+  // the CEO decided the calendar and handed it back as the working direction
+  assert.equal(f.todos.get(cal)!.spec.autopilot.decidedBy, "ceo");
+  assert.equal(f.todos.get(cal)!.status, "done");
+  assert.ok(turns.some((t) => /The CEO approved this as the working direction/.test(t.text)));
+  assert.equal(rep.ceoDecided, 1);
+  // the three outward steps are one decision; the LLC filing stays a single decision
+  for (const k of [p1, p2, p3]) { assert.equal(f.todos.get(k)!.spec.autopilot.dismissed, "merged"); assert.equal(f.todos.get(k)!.spec.autopilot.decided, undefined); }
+  const packet = [...f.todos.values()].find((t) => t.spec.autopilot?.packet)!;
+  assert.equal(packet.status, "blocked");
+  assert.equal(packet.spec.autopilot.children.length, 3);
+  assert.match(packet.title, /Posts and outreach drafts - 3 items/);
+  assert.match(packet.description, /approve 1,3/);
+  assert.equal(f.todos.get(llc)!.status, "blocked");
+  assert.equal(f.todos.get(llc)!.spec.autopilot.theme, "legal");
+  assert.equal(rep.ownerOpen, 2);
+  // the digest: legal first (money and legal before posts), each with a recommended pick and the one-tap approve
+  const dg = [...f.docs.values()].find((d) => d.tags.includes("owner-digest"))!;
+  assert.match(dg.title, /Owner decisions digest Co 2026-11-30/);
+  assert.ok(dg.content.indexOf("File Articles") < dg.content.indexOf("Posts and outreach"));
+  assert.match(dg.content, /Recommended: \*\*DECIDE\*\*/);
+  assert.match(dg.content, /daebot.live\/autopilot\/digest/);
+  assert.equal(store.data.digestDate, "2026-11-30");
+  // the owner approves only step 2 of the packet: only that step goes back to its bot
+  f.todos.get(packet.todo_id)!.status = "done";
+  await f.mind("todos", { action: "comment", todo_id: packet.todo_id, body: "approve 2" });
+  turns.length = 0;
+  await runCycle({ ...deps, now: () => NOW + 3_600_000 }, "cycle", new AbortController().signal);
+  const handed = turns.filter((t) => /The owner APPROVED/.test(t.text));
+  assert.equal(handed.length, 1);
+  assert.match(handed[0].text, /Post to Pinterest/);
+  assert.equal(f.todos.get(packet.todo_id)!.spec.autopilot.handled, true);
+});
