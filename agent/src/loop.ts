@@ -141,6 +141,33 @@ export function emptyReplyFallback(blocked: { tool: string; gate: string }[]): s
 
 const isAbort = (e: unknown, signal?: AbortSignal) => signal?.aborted === true || (e as Error)?.name === "AbortError";
 
+/** Settles with `p`, or rejects with an AbortError the moment `signal` fires: a stop never waits on a slow tool or a stalled stream.
+ *  The abandoned work is told through the same signal and its result is dropped. */
+export function raceAbort<T>(p: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return p;
+  const err = () => Object.assign(new Error("aborted"), { name: "AbortError" });
+  if (signal.aborted) { p.catch(() => {}); return Promise.reject(err()); }
+  return new Promise<T>((resolve, reject) => {
+    const on = () => { p.catch(() => {}); reject(err()); };
+    signal.addEventListener("abort", on, { once: true });
+    p.then((v) => { signal.removeEventListener("abort", on); resolve(v); }, (e) => { signal.removeEventListener("abort", on); reject(e); });
+  });
+}
+
+/** The same for an async stream: each next() races the signal; on a stop the source is closed in the background. */
+export async function* abortableStream<T>(src: AsyncIterable<T>, signal?: AbortSignal): AsyncGenerator<T> {
+  const it = src[Symbol.asyncIterator]();
+  try {
+    for (;;) {
+      const r = await raceAbort(it.next(), signal);
+      if (r.done) return;
+      yield r.value;
+    }
+  } finally {
+    if (signal?.aborted) void Promise.resolve(it.return?.()).catch(() => {});
+  }
+}
+
 export function createAgentSession(deps: SessionDeps): AgentSession {
   const { id, surface, provider, kernel, tools, sync, cfg, cwd } = deps;
   const byName = new Map(tools.map((t) => [t.spec.name, t]));
@@ -368,7 +395,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         const useModel = turnRoute?.applied ? turnRoute.model : modelNow();
         const useEffort = turnRoute?.applied ? turnRoute.effort : undefined;
         let servedBy = useModel;
-        for await (const ev of provider.stream({ model: useModel, messages: [...sendMessages], tools: specs, signal, ...(useEffort ? { effort: useEffort } : {}) }) as AsyncIterable<StreamEvent>) {
+        for await (const ev of abortableStream(provider.stream({ model: useModel, messages: [...sendMessages], tools: specs, signal, ...(useEffort ? { effort: useEffort } : {}) }) as AsyncIterable<StreamEvent>, signal)) {
           if (ev.type === "text") { text += ev.delta; if (ev.delta) yield { type: "text", delta: ev.delta }; }
           else if (ev.type === "thinking") { if (ev.delta) yield { type: "thinking", delta: ev.delta }; } // inner voice: shown, never part of `text`
           else if (ev.type === "toolCall") toolCalls.push(ev.call);
@@ -757,9 +784,10 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
   let currentSignal: AbortSignal | undefined;
   async function execute(tool: Tool, args: Record<string, unknown>, progress?: (ev: ToolProgressEvent) => void): Promise<ToolResult> {
     try {
-      const r = await tool.run(args, { cwd, signal: currentSignal, sessionId: id, origin: turnOrigin, capabilities: turnCaps, device: turnDevice, decisions: turnDecisions, calls: state.calls, ...(turnPeerReceipt ? { peerReceipt: turnPeerReceipt } : {}), ...(progress ? { progress } : {}) });
+      const r = await raceAbort(tool.run(args, { cwd, signal: currentSignal, sessionId: id, origin: turnOrigin, capabilities: turnCaps, device: turnDevice, decisions: turnDecisions, calls: state.calls, ...(turnPeerReceipt ? { peerReceipt: turnPeerReceipt } : {}), ...(progress ? { progress } : {}) }), currentSignal);
       return r && typeof r.output === "string" ? r : { ok: false, output: "tool returned an invalid result" };
     } catch (e) {
+      if (currentSignal?.aborted) return { ok: false, output: "aborted by user" };
       return { ok: false, output: `${tool.spec.name}: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 300)}` };
     }
   }

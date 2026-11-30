@@ -853,8 +853,15 @@ function saveQueue() {
 }
 function queueFor(key) { if (!queue) queue = {}; return queue[key]; }
 function enqueue(key, text, attached = [], quote) { (queue[key] ||= []).push({ text: text.trim(), photos: attached, lost: 0, ...(quote ? { quote } : {}) }); saveQueue(); renderQueue(); }
-// Send one queued message now. If Dae is still working, stop that turn first, then send it the moment the turn ends.
+// Send one queued message now. If Dae is still working, the server stops that turn and runs this message in its place
+// (send with interrupt: true): one request, no polling, no "did not stop in time".
 var queueSendWanted = null;
+var turnEnded = new Map(); // chat key -> resolve functions waiting for this tab's stream of that chat to finish
+function whenStreamEnds(key, ms) {
+  if (!state.busy.has(key)) return Promise.resolve();
+  return new Promise((resolve) => { const t = setTimeout(resolve, ms); (turnEnded.get(key) || turnEnded.set(key, new Set()).get(key)).add(() => { clearTimeout(t); resolve(); }); });
+}
+function streamEnded(key) { const s = turnEnded.get(key); if (!s) return; turnEnded.delete(key); for (const f of s) f(); }
 async function sendQueued(i) {
   const key = tkey(), q = queueFor(key);
   if (!q || !q[i]) return;
@@ -862,16 +869,12 @@ async function sendQueued(i) {
   if (!q.length) delete queue[key];
   saveQueue(); renderQueue();
   if (!state.busy.has(key)) return sendMessage(item.text, item.photos, item.quote);
-  queueSendWanted = { key, item };
-  await abortTurn();
-  const t0 = Date.now();
-  const wait = () => {
-    if (!queueSendWanted || queueSendWanted.key !== key) return;
-    if (!state.busy.has(key)) { const w = queueSendWanted; queueSendWanted = null; sendMessage(w.item.text, w.item.photos, w.item.quote); return; }
-    if (Date.now() - t0 > 15000) { enqueue(key, queueSendWanted.item.text, queueSendWanted.item.photos, queueSendWanted.item.quote); queueSendWanted = null; notify("Dae did not stop in time; the message is back in the queue."); return; }
-    setTimeout(wait, 150);
-  };
-  wait();
+  queueSendWanted = { key, item }; // holds the queue (drainQueue) while the running turn is being replaced
+  try {
+    await abortTurn(); // returns once the server has let go of the turn
+    await whenStreamEnds(key, 3000); // this tab's stream of the stopped turn has closed, so its cleanup cannot clear the new turn
+  } finally { queueSendWanted = null; }
+  return sendMessage(item.text, item.photos, item.quote, { interrupt: true });
 }
 // The turn in this chat ended: send the next queued message. Runs after the turn's own cleanup, never while a Send now is pending.
 function drainQueue(key) {
@@ -1312,7 +1315,7 @@ async function attachRun(id, baseEvents) {
   finally {
     if (ctx.asst) { ctx.asst.streaming = false; if (ctx.asst.node) updateAssistant(ctx.asst.node, ctx.asst); }
     if (ctx.lost || !ctx.sawDone) await resyncFromServer(id);
-    state.busy.delete(id); attached.delete(id); void resolveIds(id); setBusyUi(); markInflight(id, false);
+    state.busy.delete(id); attached.delete(id); void resolveIds(id); setBusyUi(); markInflight(id, false); streamEnded(id);
     renderQueue();
     drainQueue(id);
     transcript(id).syncDones = undefined;
@@ -1325,7 +1328,7 @@ async function attachRun(id, baseEvents) {
 // No-op until voiceChat exists (boot runs after that). Never called with the agent's own posts.
 let tellCall = (_sessionId, _ev) => {};
 
-async function sendMessage(text, attached = [], quote) {
+async function sendMessage(text, attached = [], quote, opts = {}) {
   text = text.trim();
   if (!text && !attached.length) return;
   suggest.onSend(text); // tells Dae whether the suggested replies were taken, edited or ignored, and clears them
@@ -1373,7 +1376,7 @@ async function sendMessage(text, attached = [], quote) {
     const capabilities = [...calendarCapabilities()]; // ["apple_calendar"] inside the iPhone and Mac apps, [] anywhere else
     if (voice.spokenTurn && voice.spokenTurn()) capabilities.push("spoken"); // the answer will be heard: short, fast, one lookup
     if (craft) capabilities.push(CRAFT_CAP); // Craft: the server runs this message as a loop (bar 9) and streams the scorecard
-    const body = { text, ...(quote ? { quote: { id: quote.mid, text: (quote.full || quote.text).slice(0, 600) } } : {}), ...(attached.length ? { photos: attached.map(({ name, dataUrl }) => ({ name, dataUrl })) } : {}), ...(capabilities.length ? { capabilities } : {}) };
+    const body = { text, ...(opts.interrupt ? { interrupt: true } : {}), ...(quote ? { quote: { id: quote.mid, text: (quote.full || quote.text).slice(0, 600) } } : {}), ...(attached.length ? { photos: attached.map(({ name, dataUrl }) => ({ name, dataUrl })) } : {}), ...(capabilities.length ? { capabilities } : {}) };
     let res = await api(`/sessions/${encodeURIComponent(id)}/send`, { method: "POST", body: JSON.stringify(body) });
     if (res.status === 404 && (await res.clone().json().catch(() => ({}))).error === "no such session") {
       // The server dropped this empty chat (idle timeout or a restart) before anything was saved: nothing is lost, so start a fresh one and send there.
@@ -1405,7 +1408,7 @@ async function sendMessage(text, attached = [], quote) {
     dropWaiting();
     const asst = ctx.asst;
     if (asst) { asst.streaming = false; if (asst.node) updateAssistant(asst.node, asst); }
-    state.busy.delete(id); setBusyUi(); markInflight(id, false);
+    state.busy.delete(id); setBusyUi(); markInflight(id, false); streamEnded(id);
     renderQueue();
     if (ctx.lost) await resyncFromServer(id); // the run is gone from the server (restart): show what it saved, including the interrupted note
     transcript(id).syncDones = undefined; // this tab just ran the turn itself: re-baseline instead of re-rendering it
