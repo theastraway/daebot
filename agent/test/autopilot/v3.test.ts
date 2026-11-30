@@ -53,11 +53,11 @@ function fake() {
 const GOALS = "# Company goals\nStatus: PROPOSED by the CEO bot.\n## Mission\nSell.\n" + "detail ".repeat(60);
 const DELIV = (tag: string) => "```markdown\n# Price sheet\n" + `Line ${tag}. `.repeat(40) + "\n```\n```autopilot\nRESULT: done\nSUMMARY: price sheet\n```";
 
-function rig(store: AutopilotStore, f: ReturnType<typeof fake>, turn: (botId: string, thread: string, text: string) => TurnOut) {
+function rig(store: AutopilotStore, f: ReturnType<typeof fake>, turn: (botId: string, thread: string, text: string, signal: AbortSignal) => TurnOut | Promise<TurnOut>) {
   const turns: { botId: string; thread: string; text: string }[] = [];
   const deps: CycleDeps = {
     company: "Co", tz: "America/New_York", store, mind: f.mind, bots: () => BOTS, now: () => NOW, gate: true, perCycle: 1,
-    async turn(botId, thread, text) { turns.push({ botId, thread, text }); return turn(botId, thread, text); },
+    async turn(botId, thread, text, signal) { turns.push({ botId, thread, text }); return turn(botId, thread, text, signal); },
   };
   return { deps, turns };
 }
@@ -236,4 +236,21 @@ test("a turn that comes back [aborted] although nobody stopped it is retried onc
   assert.equal(work, 2, "the aborted work turn was retried once");
   assert.match(rep.items[0].held ?? "", /the grader gave no verdict \(model request timed out\)/);
   assert.equal(rep.items[0].docId, undefined);
+});
+
+test("a turn our own limit stops is reported as over the turn limit, not as a model failure, and is not retried", async () => {
+  const f = fake(); const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "ap-v3-")), "u_co"); seedGoals(f, store);
+  await f.mind("todos", { action: "create", project_id: "board", title: "Draft the price sheet", spec: { autopilot: { kind: "work", role: "cfo", done: "A price sheet", value: 5, effort: 1 } } });
+  let work = 0;
+  const { deps } = rig(store, f, (_b, thread, _text, signal) => {
+    if (!/price sheet/i.test(thread)) return { ok: true, threadId: "p", finalText: "[]" };
+    work++;
+    // still working when the limit hits: it honours the abort and comes back "[aborted]", like a real turn does
+    return new Promise<TurnOut>((resolve) => signal.addEventListener("abort", () => resolve({ ok: true, threadId: "w", finalText: "[aborted]" }), { once: true }));
+  });
+  deps.turnTimeoutMs = 50;
+  const rep = await runCycle(deps, "cycle", new AbortController().signal);
+  assert.equal(work, 1, "a turn our limit stopped is not retried");
+  assert.match(rep.items[0].summary, /turn limit while still working \(stopped by the cycle, not a model failure\)/);
+  assert.doesNotMatch(rep.items[0].summary, /model request failed/);
 });
