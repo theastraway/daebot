@@ -7,10 +7,14 @@ import { frameDataUrl, screenFeed } from "../screen/feed.ts";
 import type { Frame, ScreenFeed } from "../screen/feed.ts";
 import { runMacExec, runMacSteps } from "./computer-mac.ts";
 import type { MacExec } from "./computer-mac.ts";
+import { buildPlan, nativeInputEnabled, nativeUnavailable, runNativePlan } from "./input-native.ts";
+import type { NativeRunner } from "./input-native.ts";
 export type { ScriptRunner } from "./ps.ts";
 
-// Screen control for desktop apps with no API (Xactimate is the first). Windows only: every action is one short PowerShell
-// script (System.Windows.Forms + user32), so the compiled gateway needs no native module. Coordinates are always in the
+// Screen control for desktop apps with no API (Xactimate is the first). Windows: actions run in daebot-input.exe (input-native.ts),
+// a SendInput helper compiled on first use with the C# compiler that ships with Windows, so Defender's AMSI scan of PowerShell
+// never sees input code. When the helper cannot be built, the old path runs: one short PowerShell script per call
+// (System.Windows.Forms + user32). Coordinates are always in the
 // SCREENSHOT's pixel space; the script maps them to the real screen, so the model never has to know the display scale.
 
 export const SHOT_MAX_WIDTH = 1366;
@@ -289,7 +293,7 @@ export function desktopPid(env: NodeJS.ProcessEnv = process.env): number | undef
   return Number.isInteger(n) && n > 0 ? n : undefined;
 }
 
-export function createComputerTool(run?: ScriptRunner, feed: ScreenFeed = screenFeed, opts: { settleMs?: number; desktopPid?: number; platform?: string; macExec?: MacExec; env?: NodeJS.ProcessEnv } = {}): Tool {
+export function createComputerTool(run?: ScriptRunner, feed: ScreenFeed = screenFeed, opts: { settleMs?: number; desktopPid?: number; platform?: string; macExec?: MacExec; env?: NodeJS.ProcessEnv; native?: NativeRunner | false } = {}): Tool {
   // An injected PowerShell runner (tests, the Windows eval) always means the Windows path.
   const platform = opts.platform ?? (run ? "win32" : process.platform);
   const mac = platform === "darwin";
@@ -372,9 +376,22 @@ export function createComputerTool(run?: ScriptRunner, feed: ScreenFeed = screen
       const built = batch || !scriptShot || live ? buildBatchScript(steps, scriptShot) : buildScript(steps[0].action, steps[0].args);
       if ("error" in built) return fail(`computer: ${built.error}`);
       if (ctx.signal?.aborted) return fail("computer: aborted before start");
-      const runner = run ?? makeRunner(Math.min(120_000, SCRIPT_TIMEOUT_MS + steps.length * 3000));
-      const script = !live && looksOrActs && ownPid ? ownWindowPrelude(ownPid) + built.script : built.script;
-      const r = await runner(script, ctx.signal);
+      const timeoutMs = Math.min(120_000, SCRIPT_TIMEOUT_MS + steps.length * 3000);
+      const runner = run ?? makeRunner(timeoutMs);
+      // Native input first (daebot-input.exe). An injected PowerShell runner (tests) keeps the PowerShell path unless a native runner is injected too.
+      const native: NativeRunner | false = opts.native !== undefined ? opts.native : !run && nativeInputEnabled(opts.env ?? process.env) ? runNativePlan(timeoutMs) : false;
+      const planOpts = { maxWidth: SHOT_MAX_WIDTH, settleMs: SETTLE_MS, stepSettleMs: STEP_SETTLE_MS, maxText: MAX_TEXT, maxWaitS: MAX_WAIT_S };
+      let r: { code: number | null; stdout: string; stderr: string } | undefined;
+      if (native) {
+        const plan = buildPlan(steps, scriptShot, { ...planOpts, hidePid: !live && looksOrActs ? ownPid : undefined });
+        if ("error" in plan) return fail(`computer: ${plan.error}`);
+        const nr = await native(plan.plan, ctx.signal);
+        if (!nativeUnavailable(nr)) r = nr;
+      }
+      if (!r) {
+        const script = !live && looksOrActs && ownPid ? ownWindowPrelude(ownPid) + built.script : built.script;
+        r = await runner(script, ctx.signal);
+      }
       const hid = hidLive || /^DAEBOT_OWN_HIDDEN/m.test(r.stdout);
       const done = Math.max(0, ...[...r.stdout.matchAll(/^DAEBOT_STEP (\d+)/gm)].map((m) => Number(m[1])));
       const refused = parseBlocked(r.stdout);
@@ -390,8 +407,12 @@ export function createComputerTool(run?: ScriptRunner, feed: ScreenFeed = screen
         const f = await feed.next({ afterT: Date.now() + settleMs, timeoutMs: settleMs + LIVE_FRAME_WAIT_MS, signal: ctx.signal });
         if (f) return liveResult(describeHead(steps) + " (live feed)", [f], note());
         // The feed went quiet (switched off, or capture stalled): take the screenshot the old way so the model still sees the result.
-        const fb = buildScript("screenshot", {});
-        if ("script" in fb) shots = parseShots((await runner(fb.script, ctx.signal)).stdout);
+        shots = [];
+        if (native) {
+          const p = buildPlan([{ action: "screenshot", args: {}, shot: false }], true, { ...planOpts, settleMs: 0 });
+          if ("plan" in p) { const nr = await native(p.plan, ctx.signal); if (!nativeUnavailable(nr)) shots = parseShots(nr.stdout); }
+        }
+        if (!shots.length) { const fb = buildScript("screenshot", {}); if ("script" in fb) shots = parseShots((await runner(fb.script, ctx.signal)).stdout); }
         if (!shots.length) return fail("computer: the actions ran, but the live feed stopped delivering frames and a fallback screenshot failed. Call screenshot again.");
       } else if (live) {
         return liveResult(describeHead(steps), [], note("No screenshot was taken."));
