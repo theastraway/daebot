@@ -41,7 +41,7 @@ test("layer with lat/lng hits /api/godseye/<layer> with the place, radius and li
   assert.match(r.output, /2 items, source adsb\.lol, fetched_at 2026-11-30T21:00:00Z/);
   assert.match(r.output, /DAL123/);
   assert.match(r.output, /^> /m, "the feed body is quoted as untrusted");
-  assert.match(String(r.meta?.view), /index\.html\?godseye=1&layers=flights#41\.03300,-73\.76300$/);
+  assert.match(String(r.meta?.view), /world\.html\?godseye=1&layers=flights#41\.03300,-73\.76300$/);
 });
 
 test("a place name is geocoded through Nominatim first", async () => {
@@ -115,7 +115,7 @@ test("view returns a deep link without any request; health reads /api/godseye/he
   const v = await tool.run({ action: "view", layers: ["ships", "quakes"], lat: 26.5, lng: 56.25 }, ctx);
   assert.equal(v.ok, true);
   assert.equal(seen.length, 0);
-  assert.match(v.output, /https:\/\/earth\.example\/index\.html\?godseye=1&layers=ships%2Cquakes#26\.50000,56\.25000/);
+  assert.match(v.output, /https:\/\/earth\.example\/world\.html\?godseye=1&layers=ships%2Cquakes#26\.50000,56\.25000/);
   const h = await tool.run({ action: "health" }, ctx);
   assert.equal(h.ok, true);
   assert.equal(new URL(seen[0].url).pathname, "/api/godseye/health");
@@ -140,5 +140,27 @@ test("wiring: builtin, hosted allowlist, untrusted for learning, outward osint i
   assert.equal(bot.classFor?.({ action: "osint", kind: "whois", q: "x" }), "outward");
   assert.equal(bot.classFor?.({ action: "layer", layer: "flights" }), "read");
   assert.equal(GODSEYE_DEFAULT_URL, "https://earthmind-demo.vercel.app");
-  assert.equal(godsEyeViewUrl("https://x.y", []), "https://x.y/index.html?godseye=1");
+  assert.equal(godsEyeViewUrl("https://x.y", []), "https://x.y/world.html?godseye=1");
+  assert.equal(godsEyeViewUrl("https://x.y", [], undefined, true), "https://x.y/world.html?godseye=globe");
+});
+
+test("live contract: flights need a place and cap at 460 km; ships say static; satellites pass group; space-weather shows its summary", async () => {
+  const { tool, seen } = toolWith((u) => {
+    const layer = u.pathname.split("/").pop();
+    if (layer === "ships") return { body: { layer, source: "Static reference: major ports and maritime chokepoints (Osiris)", fetched_at: "t", count: 1, items: [{ id: "port-x", name: "Port X", lat: 1, lng: 2 }] } };
+    if (layer === "space-weather") return { body: { layer, source: "NOAA SWPC", fetched_at: "t", count: 0, summary: { kp: 1.33, storm_level: "quiet" }, items: [] } };
+    return { body: { layer, source: "s", fetched_at: "t", count: 0, items: [] } };
+  });
+  const noPlace = await tool.run({ action: "layer", layer: "flights" }, ctx);
+  assert.equal(noPlace.ok, false);
+  assert.match(noPlace.output, /flights need a place/);
+  assert.equal(seen.length, 0);
+  await tool.run({ action: "layer", layer: "flights", lat: 41, lng: -73.7, radius_km: 5000 }, ctx);
+  assert.equal(new URL(seen[0].url).searchParams.get("radius_km"), "460");
+  const ships = await tool.run({ action: "layer", layer: "ships", lat: 26.5, lng: 56.2 }, ctx);
+  assert.match(ships.output, /static reference list.*NOT live vessel positions/);
+  await tool.run({ action: "layer", layer: "satellites", lat: 41, lng: -73.7, radius_km: 1500, group: "stations" }, ctx);
+  assert.equal(new URL(seen[2].url).searchParams.get("group"), "stations");
+  const sw = await tool.run({ action: "layer", layer: "space-weather" }, ctx);
+  assert.match(sw.output, /summary: kp 1\.33, storm level quiet/);
 });
