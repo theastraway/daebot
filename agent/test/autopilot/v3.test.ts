@@ -77,6 +77,7 @@ test("parseGrade reads the fenced verdict, and a factual error caps the score at
   assert.equal(passes(ok), true);
   assert.equal(passes({ ...ok, unverified: [{ claim: "Delaware tax is $400" }] }), false, "an unverified claim never ships");
   assert.equal(parseGrade("I think it is fine"), undefined);
+  assert.match(parseGrade('```grade\n{"score": 0}\n```')!.reasons[0], /without giving reasons/);
 });
 
 test("triage: the CEO decides internal working documents; meta asks, passed post slots and routine splits close; the rest goes by theme", () => {

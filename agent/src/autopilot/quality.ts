@@ -21,12 +21,14 @@ export const passes = (g: Grade): boolean => g.score >= GRADE_MIN && g.errors.le
 
 export const RUBRIC = [
   "Rubric (score 0-10, one decimal; 8 is the bar to ship):",
-  "- Accurate (hard gate): every claim with a number, date, price, fee, statute, product tier or proper name is right. Check each one: the company MIND first (mind_query mind:\"main\"), then the web (web_search / web_fetch, primary sources: the vendor's own pricing page, the government's own page). A claim you find wrong is a factual error; a claim you could not confirm either way is unverified. A claim the author already marked UNKNOWN or UNVERIFIED is not an error.",
+  "- Accurate (hard gate): every claim with a number, date, price, fee, statute, product tier or proper name is right. Check each one: the company MIND first (mind_query mind:\"main\"), then the web (web_search / web_fetch, primary sources: the vendor's own pricing page, the government's own page).",
+  "  - errors: a claim you found WRONG against a source (say what the source says).",
+  "  - unverified: a claim the deliverable states AS FACT, that the owner would rely on, which you tried to check and could neither confirm nor refute. NOT unverified: a claim the author marked UNKNOWN or UNVERIFIED (an honest gap; judge it under Complete), a claim whose value you confirmed yourself even if its citation is weak, the author's description of its own process or of internal records you cannot open, and wording or citation-style quibbles. Put those in reasons if they cost points.",
   "- Complete: it is the whole deliverable the definition of done asks for, not a description of it, not cut off, no placeholder sections.",
   "- Specific: it uses this company's own facts (its products, prices, customers, records), not generic advice.",
   "- Useful: the owner can act on it today; clear next steps; no padding.",
   "- Consistent: it does not contradict the company's own records or other brands' own sheets.",
-  "Any factual error caps the score at 6. Anything cut off or missing a required section caps it at 6.",
+  "Any factual error caps the score at 6. Anything cut off or missing a required section caps it at 6. A deliverable that only describes the work, or says it could not be done, scores at most 4. Below 8, reasons must say exactly what to fix.",
 ].join("\n");
 
 export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[] }): string {
@@ -70,6 +72,8 @@ export function parseGrade(text: string): Grade | undefined {
       const g: Grade = { score: Math.round(Math.min(10, Math.max(0, score)) * 10) / 10, errors: issues(j.errors ?? j.factual_errors), unverified: issues(j.unverified), reasons: (Array.isArray(j.reasons) ? j.reasons : []).map((r) => String(r).trim().slice(0, 300)).filter(Boolean).slice(0, 10) };
       // The gate is enforced here too, whatever the grader wrote: a factual error caps the score.
       if (g.errors.length && g.score > 6) g.score = 6;
+      // The author must get something to fix: a failing grade with no reasons says so.
+      if (!passes(g) && !g.reasons.length && !g.errors.length && !g.unverified.length) g.reasons.push("the grader scored it below the bar without giving reasons (likely: the deliverable is missing or only describes the work)");
       return g;
     } catch { /* next */ }
   }
