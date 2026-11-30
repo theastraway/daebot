@@ -475,8 +475,9 @@ export class Cycle {
         await this.createItem({ title: fc.title, description: fc.description, done: fc.done, role: bot.slug, value: 4, effort: 1, priority: "high", outward: false }, signal).catch(() => undefined);
       }
     }
-    for (const a of res.approvals) if (await this.queueApproval(i, bot, a, signal).catch(() => false)) row.approvals++;
-    if (res.kernelStopped && !res.approvals.length) {
+    // A held draft queues nothing: its outward steps would carry the unverified content to the owner.
+    if (!held) for (const a of res.approvals) if (await this.queueApproval(i, bot, a, signal).catch(() => false)) row.approvals++;
+    if (!held && res.kernelStopped && !res.approvals.length) {
       if (await this.queueApproval(i, bot, { action: `Outward step held by the kernel in ${bot.name}'s thread`, to: "", draft: "", why: `${res.summary}. Open the thread "${threadFor(i.title)}" to see it and answer there.` }, signal).catch(() => false)) row.approvals++;
     }
     const attempts = (i.auto.attempts ?? 0) + 1;
