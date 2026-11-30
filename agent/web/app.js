@@ -2038,6 +2038,26 @@ studio = initStudio({
     },
     // A reply typed in the Studio goes into that session through the normal durable path (the same as the task board's reply box).
     reply: (id, text) => replyInto(id, text),
+    // The Studio's live feed: GET /studio/events as server-sent events (one JSON object per data line). Resolves when the stream ends.
+    stream: async (path, onData, signal) => {
+      const res = await api(path, { signal, headers: { accept: "text/event-stream" } });
+      if (!res.ok || !res.body) throw new Error(`HTTP ${res.status}`);
+      const reader = res.body.getReader();
+      const dec = new TextDecoder();
+      let buf = "";
+      const flush = (block) => {
+        const data = block.split("\n").filter((l) => l.startsWith("data:")).map((l) => l.slice(5).replace(/^ /, "")).join("\n");
+        if (!data) return;
+        try { onData(JSON.parse(data)); } catch { /* a malformed frame is skipped */ }
+      };
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (value) buf += dec.decode(value, { stream: true });
+        let i;
+        while ((i = buf.indexOf("\n\n")) !== -1) { flush(buf.slice(0, i)); buf = buf.slice(i + 2); }
+        if (done) break;
+      }
+    },
     notify,
   },
 });
@@ -2067,6 +2087,23 @@ $("btn-apps").addEventListener("click", () => mcp.load());
 
 // ---------- boot ----------
 const mainBot = initMainBot({ json, onChange: () => bots.sync() });
+// Presence: while a Daebot page is open it tells the gateway about once a minute; `active` = visible and touched in the last 3 minutes.
+// Teammates see online, away or "last seen" in their Studio (hosted keeps two timestamps per account; a desktop forwards to daebot.live).
+const PRESENCE_BEAT_MS = 60_000;
+const PRESENCE_IDLE_MS = 3 * 60_000;
+let lastInputAt = Date.now();
+for (const ev of ["pointerdown", "keydown", "wheel", "touchstart"]) addEventListener(ev, () => { lastInputAt = Date.now(); }, { passive: true, capture: true });
+function presenceBeat() {
+  if (!token && !state.hosted) return;
+  const active = document.visibilityState === "visible" && Date.now() - lastInputAt < PRESENCE_IDLE_MS;
+  void api("/presence/beat", { method: "POST", body: JSON.stringify({ active }) }).catch(() => { /* next beat */ });
+}
+function startPresence() {
+  presenceBeat();
+  setInterval(presenceBeat, PRESENCE_BEAT_MS);
+  document.addEventListener("visibilitychange", presenceBeat);
+}
+
 async function boot() {
   renderThread();
   await ping();
@@ -2096,7 +2133,7 @@ async function boot() {
   browserPane.sync();
   syncCurrent(); // a reply still running on the server is picked up and keeps streaming
 }
-boot();
+boot().then(startPresence);
 setInterval(ping, 10000);
 setInterval(() => { if ((token || state.hosted) && state.online) { refreshSessions(); mainBot.refresh(); board.refresh(); } }, 30000);
 initUpdates();

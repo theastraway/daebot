@@ -136,17 +136,41 @@ export function joinBrief(m, to, text) {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------------- DOM
+/** Presence words: "Online", "Away", "Last seen 3h ago", or "Not seen on Daebot yet". `ago` formats a past time. */
+export const PRESENCE_WORD = { online: "Online", away: "Away", offline: "Offline" };
+export function presenceText(pr, ago) {
+  if (!pr) return "";
+  if (pr.state === "online") return "Online";
+  if (pr.state === "away") return "Away";
+  return pr.lastSeen ? `Last seen ${ago(pr.lastSeen)}` : "Not seen on Daebot yet";
+}
+/** Sorts people for the team row: online, then away, then most recently seen, then by name. */
+export function byPresence(a, b) {
+  const rank = { online: 0, away: 1, offline: 2 };
+  const ra = rank[a.presence?.state] ?? 3, rb = rank[b.presence?.state] ?? 3;
+  if (ra !== rb) return ra - rb;
+  const la = a.presence?.lastSeen || 0, lb = b.presence?.lastSeen || 0;
+  if (la !== lb) return lb - la;
+  return String(a.label).localeCompare(String(b.label));
+}
+
 export function avatarFor(h, who, size = 36) {
   const box = h("span", `sp-av${who.kind === "person" || who.username ? " person" : ""}`);
   box.style.setProperty("--av", `${size}px`);
+
   if (who.username || who.kind === "person") {
     const uname = who.username || who.id;
     box.style.setProperty("--pc", personColor(uname));
-    if (who.avatar && /^https:\/\//.test(who.avatar)) { const img = h("img", ""); img.src = who.avatar; img.alt = ""; img.referrerPolicy = "no-referrer"; img.addEventListener("error", () => { img.remove(); box.textContent = initials(who.label); }); box.append(img); }
+    if (who.avatar && /^https:\/\//.test(who.avatar)) { const img = h("img", ""); img.src = who.avatar; img.alt = ""; img.referrerPolicy = "no-referrer"; img.addEventListener("error", () => { img.replaceWith(document.createTextNode(initials(who.label))); }); box.append(img); }
     else box.textContent = initials(who.label);
   } else {
     box.classList.add("bot");
     box.append(mascotFor({ face: who.face, color: who.color }));
+  }
+  if (who.presence && who.presence.state) {
+    // The presence dot sits on the avatar's corner (after the photo or initials are set); the words are in the card or sheet text.
+    const dot = h("i", `sp-pres ${who.presence.state}`); dot.setAttribute("aria-hidden", "true");
+    box.append(dot);
   }
   return box;
 }
@@ -363,6 +387,7 @@ export function personSheet(ctx, p) {
   const hero = h("div", "sp-hero person");
   const id = h("div", "sp-hero-id");
   id.append(h("strong", "sp-hero-name", p.label), h("span", "sp-hero-sub", [`@${p.username}`, p.role, p.department].filter(Boolean).join(" · ")));
+  if (p.presence) { const pr = h("span", `sp-pres-line ${p.presence.state}`); pr.append(h("i", `sp-pres-dot ${p.presence.state}`), document.createTextNode(presenceText(p.presence, ctx.ago))); id.append(pr); }
   hero.append(avatarFor(h, { ...p, kind: "person" }, 64), id);
   out.push(hero);
   const facts = h("div", "sp-facts");

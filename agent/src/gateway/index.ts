@@ -50,6 +50,9 @@ import { STATIC_CSP, resolveStatic, serveEmbedded, serveFile } from "./static.ts
 import { EMBEDDED_FILES } from "../embedded.generated.ts";
 import { hasEmbeddedSite } from "../embedded.ts";
 import { acceptWebSocket } from "./ws.ts";
+import { StudioBus, studioReasonFor } from "./studio-bus.ts";
+import { PresenceBook } from "./presence.ts";
+import { exchangePeople } from "../sync/people.ts";
 import { createVoiceHandler } from "./voice.ts";
 import { spokenOpener } from "../home/brief.ts";
 import { createVoiceAgent, TOOL_PATH as VOICE_TOOL_PATH } from "./voiceagent.ts";
@@ -379,7 +382,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   // ---- Bots: the bus runs a recipient bot's turn in-process through this same SessionManager.
   const routinesLate: { fire?: (m: { owner: string; to: string; from: string; text: string }) => void } = {};
   const exchangeHub = opts.bots ? (opts.bots.exchanges ??= new ExchangeHub(opts.bots.dir)) : undefined;
-  if (opts.bots) opts.bots.bus.current = createBotBus({ manager, exchanges: exchangeHub, botsFor: (owner) => manager.runtimeOf(owner).bots, tierOf: (owner) => (owner === OWNER.id ? OWNER.tier : auth?.store.principal(owner)?.tier), onBotMessage: (m) => routinesLate.fire?.(m) });
+  if (opts.bots) opts.bots.bus.current = createBotBus({ manager, exchanges: exchangeHub, botsFor: (owner) => manager.runtimeOf(owner).bots, tierOf: (owner) => (owner === OWNER.id ? OWNER.tier : auth?.store.principal(owner)?.tier), onBotMessage: (m) => { studioBus.notify(m.owner, "exchange"); routinesLate.fire?.(m); } });
   const catalog = createModelCatalog({ cfg: opts.cfg ?? ({ mindBaseUrl: "", models: { default: "", cheap: "", fallback: [] } } as unknown as Config), fetchImpl: opts.fetchImpl ?? opts.auth?.fetchImpl, ...(!hosted && !opts.fetchImpl && !/^(0|off|false|no)$/i.test((process.env.DAEBOT_LOCAL_LLM ?? "").trim()) ? { local: async () => (localEnabled() ? (await detectOllama())?.models ?? [] : []) } : {}) });
 
   // ---- bot_manage (Daebot makes its own bots): lend the runtimes the user's plan models and the cleanup after a delete.
@@ -559,6 +562,17 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   const wsWho = new WeakMap<WsConnection, Principal>();
   const subscribers = new Map<string, Set<WsConnection>>(); // sessionId -> ws conns
   const runs = new RunRegistry(); // server-owned turns: they outlive the request that started them
+  // ---- The Studio's live feed (GET /studio/events) and presence (POST /presence/beat): see studio-bus.ts and presence.ts.
+  const studioBus = new StudioBus();
+  const presence = new PresenceBook({ file: hosted ? join(opts.remoteDir ?? dataDir(), "presence.json") : undefined });
+  runs.onEvent = (sid, ev) => {
+    const r = studioReasonFor(ev.type, (ev as { tool?: string }).tool);
+    if (r) studioBus.notify(manager.ownerOf(sid), r);
+  };
+  // A teammate came online, went away or left: every open Studio refetches presence (cheap: one small read per open page).
+  /** Presence by MIND username: an account's principal id is derived from its username (auth/users.ts userIdFor). */
+  const presenceFor = (users: string[]): Record<string, ReturnType<PresenceBook["get"]>> => Object.fromEntries(users.map((u) => [u, presence.get(userIdFor(u))]));
+  presence.onChange = () => { for (const o of studioBus.owners()) studioBus.notify(o, "presence"); };
 
   // ---------- Shared threads: other MIND users in one thread of yours (see shared-threads.ts). Hosted only; the grant is MIND's own Agent Session share.
   const sharedOn = !!(hosted && auth && opts.cfg);
@@ -635,6 +649,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         photos: () => manager.runtimeOf(OWNER.id).photos,
         settings: () => manager.runtimeOf(OWNER.id).settings,
         botEveryMs: opts.sync?.botEveryMs,
+        people: () => { const rt = manager.runtimeOf(OWNER.id); return rt.studioPeopleWire && rt.studioPeopleMerge ? { wire: () => rt.studioPeopleWire!(), merge: (rows: unknown) => rt.studioPeopleMerge!(rows) } : undefined; },
+        onPeopleChanged: () => studioBus.notify(OWNER.id, "people"),
         tombstones: new TombstoneBook({ file: opts.sync?.stateFile ?? join(dataDir(), "sync-state.json") }),
         routines: () => opts.bots?.routines,
         routineTombstones: new TombstoneBook({ file: opts.sync?.stateFile ? `${opts.sync.stateFile}.routines` : join(dataDir(), "sync-routines-state.json") }),
@@ -1679,6 +1695,24 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
     const rdel = /^\/api\/sync\/routines\/(r_[0-9a-f]{12})$/.exec(path);
     if (rdel && method === "DELETE") return routineSync ? sendJson(res, 200, { ok: routineSync.remove(me.id, rdel[1]) === "ok" }) : sendJson(res, 404, { error: "routine sync is not available on this deployment" });
+    // /api/sync/people: the Studio's teammates, one list per account (sync/people.ts). POST {people} merges the device's rows (later change wins,
+    // removals are tombstones) and answers with every row this account has; the owner's open Studios repaint.
+    if (path === "/api/sync/people" && method === "POST") {
+      const rt = manager.runtimeOf(me.id);
+      const side = rt.studioPeopleWire && rt.studioPeopleMerge ? { wire: () => rt.studioPeopleWire!(), merge: (rows: unknown) => rt.studioPeopleMerge!(rows) } : undefined;
+      const out = exchangePeople(side, parseJsonObject(await readBody(req, 512 * 1024)));
+      if (out.changed) studioBus.notify(me.id, "people");
+      return sendJson(res, 200, { people: out.people });
+    }
+    // /api/sync/presence?u=a,b (a desktop asks for its teammates) and POST /api/sync/presence/beat {active} (a desktop's own user is here).
+    if (path === "/api/sync/presence" && method === "GET") {
+      const users = (query.get("u") ?? "").split(",").map((x: string) => x.trim().replace(/^@/, "")).filter((x: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(x)).slice(0, 60);
+      return sendJson(res, 200, { presence: presenceFor(users) });
+    }
+    if (path === "/api/sync/presence/beat" && method === "POST") {
+      const b = parseJsonObject(await readBody(req, 4096));
+      return sendJson(res, 200, presence.beat(me.id, b.active === true));
+    }
     // /api/sync/bots: the bots' look, pin, instructions and order (and the main Daebot's look) across devices. POST {bots, main, have, haveMain} merges what the device
     // sends (per group the later change wins) and answers with every bot the device does not have as it is now; GET is the same with nothing sent.
     if (path === "/api/sync/bots") {
@@ -2075,7 +2109,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     // ---- API surface: everything below needs the token (except opted-out webhooks)
-    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/envs/rename" || path.startsWith("/work/");
+    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/envs/rename" || path.startsWith("/work/");
     if (isApi) {
       if (!openHook && !authorized(req, query, false)) {
         res.setHeader("www-authenticate", "Bearer");
@@ -2960,23 +2994,51 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (!rt.studioRebuild) return sendJson(res, 404, { error: "the studio is not available on this deployment" });
       try { return sendJson(res, 200, await rt.studioRebuild()); } catch (e) { return sendJson(res, 500, { error: String((e as Error)?.message ?? e).slice(0, 200) }); }
     }
+    if (path === "/studio/events") {
+      // The Studio's live feed: one SSE stream per open Studio page, a frame whenever what it shows changed (studio-bus.ts).
+      if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
+      res.writeHead(200, sseHeaders());
+      studioBus.attach(me.id, res);
+      return;
+    }
+    if (path === "/presence/beat") {
+      // A Daebot page is open (web, phone, desktop window): `active` = visible and touched in the last few minutes. Hosted: this account's presence.
+      // A desktop forwards its user's beat to daebot.live (their teammates look there).
+      if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+      const b = await readJson(req).catch(() => ({} as Record<string, unknown>));
+      const active = b.active === true;
+      if (hosted) return sendJson(res, 200, presence.beat(me.id, active));
+      if (syncAgent) void syncAgent.http.json("POST", "/api/sync/presence/beat", { active }).catch(() => {});
+      return sendJson(res, 200, { state: active ? "online" : "away", forwarded: !!syncAgent });
+    }
+    if (path === "/studio/presence") {
+      // Online / away / offline and last seen for teammates by MIND username (?u=a,b). Hosted answers from its own beats; a desktop asks daebot.live.
+      if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
+      const users = (_query.get("u") ?? "").split(",").map((x: string) => x.trim().replace(/^@/, "")).filter((x: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(x)).slice(0, 60);
+      if (hosted) return sendJson(res, 200, { presence: presenceFor(users), source: "daebot.live" });
+      if (!syncAgent || !users.length) return sendJson(res, 200, { presence: {}, source: "none" });
+      try { return sendJson(res, 200, { ...(await syncAgent.http.json<{ presence: unknown }>("GET", `/api/sync/presence?u=${encodeURIComponent(users.join(","))}`, undefined, 8000)), source: "daebot.live" }); }
+      catch { return sendJson(res, 200, { presence: {}, source: "unreachable" }); }
+    }
     if (path === "/studio/people" || path.startsWith("/studio/people/")) {
       // Studio 7, People: the teammates shown in this owner's office (studio/store.ts). Adding one stores their MIND username and label;
       // giving them work goes through the thread share (/sessions/:id/members), which MIND notifies them about.
       const rt = manager.runtimeOf(me.id);
       if (!rt.studioPeople) return sendJson(res, 404, { error: "the studio is not available on this deployment" });
       try {
+        // Any change trades the list with the account at once (desktop) and repaints this owner's other open Studios.
+        const changed = (people: unknown) => { studioBus.notify(me.id, "people"); syncAgent?.notePeopleChanged(); return sendJson(res, 200, { people }); };
         if (path === "/studio/people" && method === "GET") return sendJson(res, 200, { people: rt.studioPeople() });
         if (path === "/studio/people" && method === "POST") {
           const b = await readJson(req);
-          return sendJson(res, 200, { people: rt.studioPeople({ add: { username: String(b.username ?? ""), ...(b.label !== undefined ? { label: String(b.label) } : {}), ...(b.avatar !== undefined ? { avatar: String(b.avatar) } : {}), ...(b.role !== undefined ? { role: String(b.role) } : {}), ...(b.department !== undefined ? { department: String(b.department) } : {}) } }) });
+          return changed(rt.studioPeople({ add: { username: String(b.username ?? ""), ...(b.label !== undefined ? { label: String(b.label) } : {}), ...(b.avatar !== undefined ? { avatar: String(b.avatar) } : {}), ...(b.role !== undefined ? { role: String(b.role) } : {}), ...(b.department !== undefined ? { department: String(b.department) } : {}) } }));
         }
         const pm = /^\/studio\/people\/([^/]+)(\/touch)?$/.exec(path);
         if (pm) {
           let u: string;
           try { u = decodeURIComponent(pm[1]); } catch { return sendJson(res, 400, { error: "bad username" }); }
-          if (pm[2] && method === "POST") return sendJson(res, 200, { people: rt.studioPeople({ touch: u }) });
-          if (!pm[2] && method === "DELETE") return sendJson(res, 200, { people: rt.studioPeople({ remove: u }) });
+          if (pm[2] && method === "POST") return changed(rt.studioPeople({ touch: u }));
+          if (!pm[2] && method === "DELETE") return changed(rt.studioPeople({ remove: u }));
         }
         return sendJson(res, 405, { error: "method not allowed" });
       } catch (e) {
@@ -3804,6 +3866,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     },
     async close() {
       clearInterval(pinger);
+      studioBus.stop();
+      presence.stop();
       if (resumeFirst) clearTimeout(resumeFirst);
       if (resumeEvery) clearInterval(resumeEvery);
       routines?.runner.stop();

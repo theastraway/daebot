@@ -17,6 +17,8 @@ import { photoIdsIn, reconcilePhotos } from "./photos.ts";
 import type { PushResult, SyncRow } from "./service.ts";
 import { RoutineSyncAgent } from "./routines.ts";
 import { BotSyncAgent } from "./bots.ts";
+import { PeopleSyncAgent } from "./people.ts";
+import type { PeopleSide } from "./people.ts";
 import type { SettingsStore } from "../settings.ts";
 import type { RoutineHub } from "../routines/store.ts";
 
@@ -42,6 +44,10 @@ export interface SyncAgentDeps {
   tombstones?: TombstoneBook;
   /** How often bots trade with the server when nothing changed here (ms). Default 15 s. */
   botEveryMs?: number;
+  /** The Studio teammates of this device (synced with the account on daebot.live, every ~15 s and at once after a change). */
+  people?: () => PeopleSide | undefined;
+  /** The local teammate list changed from another device. */
+  onPeopleChanged?: () => void;
   /** This device's per-user settings (the main Daebot's look and instructions sync with the bots). */
   settings?(): SettingsStore | undefined;
   /** This device's routines (late-bound: the hub is built after the sync agent). Present = routine definitions and run records sync too. */
@@ -57,7 +63,7 @@ export interface SyncAgentDeps {
 export interface SyncStatus { enabled: true; url: string; lastOkAt: number; lastError: string; pulled: number; pushed: number; dirty: number; rounds: number }
 
 export class SyncAgent {
-  private http: SyncHttp;
+  readonly http: SyncHttp;
   private deps: SyncAgentDeps;
   private cursor = 0;
   private synced = new Map<string, string>(); // id -> sig last agreed with the server
@@ -85,6 +91,9 @@ export class SyncAgent {
   private botAgent?: BotSyncAgent;
   private botErr = "";
   private botDue = 0;
+  private peopleAgent?: PeopleSyncAgent;
+  private peopleErr = "";
+  private peopleDue = 0;
 
   constructor(deps: SyncAgentDeps) {
     this.deps = deps;
@@ -92,6 +101,7 @@ export class SyncAgent {
     this.tombs = deps.tombstones ?? new TombstoneBook();
     if (deps.routines) this.routineAgent = new RoutineSyncAgent({ http: this.http, hub: deps.routines, owner: SYNC_OWNER, bots: () => deps.bots(), tombstones: deps.routineTombstones ?? new TombstoneBook(), log: deps.log });
     this.botAgent = new BotSyncAgent({ http: this.http, bots: () => deps.bots(), settings: () => deps.settings?.(), log: deps.log });
+    if (deps.people) this.peopleAgent = new PeopleSyncAgent({ http: this.http, people: deps.people, onChange: deps.onPeopleChanged, log: deps.log });
     this.status = { enabled: true, url: this.http.url, lastOkAt: 0, lastError: "", pulled: 0, pushed: 0, dirty: 0, rounds: 0 };
   }
 
@@ -178,6 +188,7 @@ export class SyncAgent {
       if (this.retryPull.size) await this.pull(false);
       await this.routineRound(full);
       await this.botRound(full);
+      await this.peopleRound(full);
       this.fails = 0;
       this.status.lastOkAt = Date.now();
       this.status.lastError = "";
@@ -216,6 +227,22 @@ export class SyncAgent {
       this.botDue = now + (this.deps.botEveryMs ?? 15_000);
     }
   }
+
+  /** Studio teammates trade like bots: every ~15 s, at once after a local change, and on a full round. A problem is logged and retried. */
+  private async peopleRound(full: boolean): Promise<void> {
+    if (!this.peopleAgent) return;
+    const now = Date.now();
+    if (!full && now < this.peopleDue) return;
+    this.peopleDue = now + (this.deps.botEveryMs ?? 15_000);
+    try { await this.peopleAgent.round(); this.peopleErr = ""; } catch (e) {
+      const msg = String((e as Error)?.message ?? e).slice(0, 160);
+      if (msg !== this.peopleErr) this.deps.log?.(`sync people: ${msg}`);
+      this.peopleErr = msg;
+    }
+  }
+
+  /** A teammate was added, edited or removed here: trade the list with the server at once. */
+  notePeopleChanged(): void { this.peopleDue = 0; this.kick(); }
 
   /** A bot (or the main Daebot's look) was edited here: trade it with the server at once. */
   noteBotsChanged(): void { this.botDue = 0; this.kick(); }

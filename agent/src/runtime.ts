@@ -1377,6 +1377,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       if (change && "touch" in change) studioStore.touchPerson(change.touch);
       return studioStore.people();
     },
+    studioPeopleWire() { return studioStore ? studioStore.wirePeople() : []; },
+    studioPeopleMerge(rows) { return studioStore ? studioStore.mergePeople(rows) : false; },
     async studioRebuild() {
       if (!studioBuilder) throw new Error("the studio is not available on this deployment");
       const l = await studioBuilder.rebuild();

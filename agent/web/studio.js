@@ -12,7 +12,7 @@ import { faceSvg } from "./faces.js";
 import { proofChips } from "./board.js";
 import { markFor } from "./apps-icons.js";
 import { initProjects } from "./projects.js";
-import { createSheet, handoffPicker, botSheet, personSheet, needCard, addPersonForm, phoneOffice, avatarFor, mergePeople, mentionAt, mentionMatches, parseMentions, paletteItems, timeline, partOfDay, briefFor, STATUS_WORD, reactions, joinForm, QUICK_REPLIES, dropBrief } from "./studio-plus.js";
+import { createSheet, handoffPicker, botSheet, personSheet, needCard, addPersonForm, phoneOffice, avatarFor, mergePeople, mentionAt, mentionMatches, parseMentions, paletteItems, timeline, partOfDay, briefFor, STATUS_WORD, reactions, joinForm, QUICK_REPLIES, dropBrief, presenceText, byPresence } from "./studio-plus.js";
 
 const NS = "http://www.w3.org/2000/svg";
 export const REFRESH_MS = 10000;
@@ -26,8 +26,12 @@ export const ROOMS = [["overview", "Overview"], ["projects", "Projects"], ["peop
 export const LIVE_MS = 2000;
 /** Rooms every office has, whatever its saved layout lists. */
 export const ALWAYS_ROOMS = ["overview", "projects", "people", "today", "live"];
-/** Studio 7: the floor refreshes this often while a bot works or something waits on you (otherwise every REFRESH_MS). */
-export const BUSY_MS = 4000;
+/** Studio 7: changes arrive over the live feed (GET /studio/events); this slow poll only covers a dropped feed or a change made elsewhere (a MIND board edit). */
+export const FALLBACK_MS = 30000;
+/** One line under each room in the phone's More sheet. */
+export const MORE_ROOM_HINT = { office: "Dae's desk, its last turn and its tasks", meeting: "What the bots said to each other; join in", lounge: "Bots with nothing to do right now", workspaces: "Every department and its bots", team: "Which models did the work and what it cost", pipelines: "Staged pipelines and the skills they use" };
+/** Presence (online, away, last seen) is re-read this often even when no presence frame arrives. */
+export const PRESENCE_MS = 60000;
 /** Under this width the Studio is the phone office (cards, not the isometric floor). */
 export const PHONE_MAX = 760;
 export const KIND_LABEL = { explore: "Explore", research: "Research", review: "Review", plan: "Plan", build: "Build", grade: "Grade", draft: "Draft" };
@@ -310,7 +314,7 @@ export function brainNodes(n = 16, seed = 7) {
 
 export function initStudio({ json, h, ago, app, els }) {
   if (!els || !els.section) return null;
-  const st = { open: false, view: null, prev: null, filter: "all", room: "overview", dept: "", right: "tasks", timer: 0, clockTimer: 0, loading: false, error: "", meeting: null, log: [], logAt: 0, sendTo: "main", team: null, teamAt: 0, skills: null, skillsAt: 0, skillsError: "", apps: null, appsAt: 0, zoom: { k: 1, x: 0, y: 0 }, sig: "", building: false, liveTimer: 0, liveLoading: false, people: [], teammates: [], threads: [], peopleAt: 0, loadedAt: 0, seenNeeds: null, notify: false, needsOpen: false };
+  const st = { open: false, view: null, prev: null, filter: "all", room: "overview", dept: "", right: "tasks", timer: 0, clockTimer: 0, loading: false, error: "", meeting: null, log: [], logAt: 0, sendTo: "main", team: null, teamAt: 0, skills: null, skillsAt: 0, skillsError: "", apps: null, appsAt: 0, zoom: { k: 1, x: 0, y: 0 }, sig: "", building: false, liveTimer: 0, liveLoading: false, people: [], teammates: [], threads: [], peopleAt: 0, loadedAt: 0, seenNeeds: null, notify: false, needsOpen: false, presence: {}, presenceAt: 0, feed: null, live: false, feedFails: 0, feedRetry: 0, again: false };
   const S = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs || {}) n.setAttribute(k, String(attrs[k])); return n; };
   const T = (x, y, cls, text, attrs) => { const t = S("text", { x, y, class: cls, ...(attrs || {}) }); t.textContent = text; return t; };
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -344,7 +348,12 @@ export function initStudio({ json, h, ago, app, els }) {
   chipLive.addEventListener("click", () => { st.room = "live"; paintRooms(); paintStage(); });
   runs.append(chipModel, chipHost, chipLive, chipNeeds);
   const clock = h("span", "oc-clock", ""); clock.setAttribute("aria-label", "Time");
-  top.append(brand, conn, runs, clock);
+  // The live dot: green while the feed is open (changes show the moment they happen), amber while it reconnects (the slow poll covers it).
+  const liveDot = h("span", "sp-feed", ""); liveDot.setAttribute("role", "status");
+  const paintFeed = () => { liveDot.className = `sp-feed ${st.live ? "on" : "off"}`; liveDot.textContent = st.live ? "Live" : "Reconnecting"; liveDot.title = st.live ? "Changes show here as they happen" : "The live feed dropped; refreshing every 30 seconds until it is back"; };
+  const timeBox = h("span", "sp-timebox"); timeBox.append(liveDot, clock);
+  top.append(brand, conn, runs, timeBox);
+  paintFeed();
   const bar = h("div", "oc-bar");
   const rooms = h("div", "oc-rooms"); rooms.setAttribute("role", "tablist"); rooms.setAttribute("aria-label", "Rooms");
   for (const [key, label] of ROOMS) {
@@ -493,7 +502,33 @@ export function initStudio({ json, h, ago, app, els }) {
   const needsBox = h("section", "sp-needs"); needsBox.setAttribute("aria-label", "Waiting on you"); needsBox.hidden = true;
   aside.append(taskBox, needsBox, colHead, filters, list, logList);
   body.append(stage, aside);
-  els.section.replaceChildren(top, bar, note, body);
+  // ---- the phone's bottom tab bar: the five rooms every office has, then More (the rest in a sheet). Hidden above PHONE_MAX by CSS. ----
+  const TAB_ICONS = {
+    overview: "M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z",
+    projects: "M4 5h4v14H4zM10 5h4v9h-4zM16 5h4v11h-4z",
+    people: "M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM2.5 20c.6-3.6 3.3-6 6.5-6s5.9 2.4 6.5 6M16.5 11a3 3 0 1 0 0-6M17.5 14.2c2.1.7 3.6 2.9 4 5.8",
+    today: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM12 7v5l3.5 2",
+    live: "M3 12h4l2.5-6 5 12 2.5-6h4",
+    more: "M5 12h.01M12 12h.01M19 12h.01",
+  };
+  const tabIcon = (key) => { const svg = S("svg", { viewBox: "0 0 24 24", width: 22, height: 22, fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }); svg.append(S("path", { d: TAB_ICONS[key] })); return svg; };
+  const tabbar = h("nav", "sp-tabbar"); tabbar.setAttribute("aria-label", "Rooms");
+  const tabFor = (key, label, onClick) => { const b = h("button", "sp-tab"); b.type = "button"; b.dataset.key = key; b.append(tabIcon(key), h("span", "", label)); b.addEventListener("click", onClick); return b; };
+  for (const key of ALWAYS_ROOMS) { const label = (ROOMS.find((r) => r[0] === key) || [key, key])[1]; tabbar.append(tabFor(key, label, () => { st.room = key; paintRooms(); paintStage(); body.scrollTo?.({ top: 0 }); })); }
+  tabbar.append(tabFor("more", "More", () => openMoreRooms()));
+  function openMoreRooms() {
+    const allowed = st.view && st.view.layout && st.view.layout.rooms && st.view.layout.rooms.length ? st.view.layout.rooms : ROOMS.map((r) => r[0]);
+    const list = h("div", "sp-more-rooms");
+    for (const [key, label] of ROOMS) {
+      if (ALWAYS_ROOMS.includes(key) || !allowed.includes(key)) continue;
+      const b = h("button", "sp-card"); b.type = "button"; b.setAttribute("aria-current", String(st.room === key));
+      const t = h("div", "sp-card-id"); t.append(h("strong", "", label), h("span", "", MORE_ROOM_HINT[key] || ""));
+      b.append(t); b.addEventListener("click", () => { sheet.close(); st.room = key; paintRooms(); paintStage(); });
+      list.append(b);
+    }
+    sheet.open("More rooms", [list], { kind: "more-rooms" });
+  }
+  els.section.replaceChildren(top, bar, note, body, tabbar);
   pickRight("tasks");
   for (const [key, label] of PILLS) {
     const b = h("button", "oc-pill"); b.type = "button"; b.dataset.key = key; b.setAttribute("aria-pressed", String(key === st.filter));
@@ -507,6 +542,7 @@ export function initStudio({ json, h, ago, app, els }) {
   }
   function paintRooms() {
     const allowed = st.view && st.view.layout && st.view.layout.rooms && st.view.layout.rooms.length ? st.view.layout.rooms : ROOMS.map((r) => r[0]);
+    for (const t of tabbar.children) t.setAttribute("aria-current", String(t.dataset.key === st.room || (t.dataset.key === "more" && !ALWAYS_ROOMS.includes(st.room))));
     for (const b of rooms.children) { b.hidden = !allowed.includes(b.dataset.key) && !ALWAYS_ROOMS.includes(b.dataset.key); b.setAttribute("aria-selected", String(b.dataset.key === st.room)); }
     const n = liveSummary(st.view && st.view.live);
     const liveTab = [...rooms.children].find((b) => b.dataset.key === "live");
@@ -518,7 +554,7 @@ export function initStudio({ json, h, ago, app, els }) {
   const sheet = createSheet(h, els.section);
   const share = (sessionId, username) => json(`/sessions/${encodeURIComponent(sessionId)}/members`, { method: "POST", body: JSON.stringify({ username, role: "editor" }) });
   const touch = (username) => { void json(`/studio/people/${encodeURIComponent(username)}/touch`, { method: "POST", body: "{}" }).then((r) => { st.teammates = r.people || st.teammates; mergeNow(); }).catch(() => {}); };
-  const mergeNow = () => { st.people = mergePeople(st.teammates, st.threads); paintTeamStrip(); if (st.room === "people" || (st.room === "overview" && narrow())) paintStage(true); fillRecipients(); };
+  const mergeNow = () => { const before = st.people.map((p) => p.username).join(","); st.people = mergePeople(st.teammates, st.threads).map((p) => ({ ...p, presence: st.presence[p.username] })).sort((a, b) => (a.teammate === b.teammate ? byPresence(a, b) : a.teammate ? -1 : 1)); if (st.people.map((p) => p.username).join(",") !== before) void loadPresence(true); paintTeamStrip(); if (st.room === "people" || (st.room === "overview" && narrow())) paintStage(true); fillRecipients(); };
   async function loadPeople(force) {
     if (!force && Date.now() - st.peopleAt < 30_000) return;
     st.peopleAt = Date.now();
@@ -607,7 +643,7 @@ export function initStudio({ json, h, ago, app, els }) {
     teamStrip.replaceChildren();
     const label = h("span", "sp-team-label", team.length ? "Team" : "Add your team");
     teamStrip.append(label);
-    for (const p of team) { const b = h("button", "sp-team-av"); b.type = "button"; b.title = `${p.label}${p.role ? ` · ${p.role}` : ""}`; b.setAttribute("aria-label", b.title); b.append(avatarFor(h, { ...p, kind: "person" }, 30)); b.addEventListener("click", () => openPerson(p)); dropZone(b, { person: p }); teamStrip.append(b); }
+    for (const p of team) { const b = h("button", "sp-team-av"); b.type = "button"; b.title = [p.label, p.role, presenceText(p.presence, ago)].filter(Boolean).join(" · "); b.setAttribute("aria-label", b.title); b.append(avatarFor(h, { ...p, kind: "person" }, 30)); b.addEventListener("click", () => openPerson(p)); dropZone(b, { person: p }); teamStrip.append(b); }
     const more = st.people.filter((p) => p.teammate).length - team.length;
     if (more > 0) { const m = h("button", "sp-team-more", `+${more}`); m.type = "button"; m.addEventListener("click", () => { st.room = "people"; paintRooms(); paintStage(); }); teamStrip.append(m); }
     const add = h("button", "sp-team-add", "+"); add.type = "button"; add.title = "Add a teammate"; add.setAttribute("aria-label", "Add a teammate"); add.addEventListener("click", openAddPerson);
@@ -1280,7 +1316,7 @@ export function initStudio({ json, h, ago, app, els }) {
     const team = st.people.filter((p) => p.teammate);
     if (!team.length) { box.append(h("p", "sp-hint", "Add the people you work with. Hand them a task or a whole thread from here; MIND tells them.")); return box; }
     const row = h("div", "sp-people-row");
-    for (const p of team) { const b = h("button", "sp-person-chip"); b.type = "button"; b.append(avatarFor(h, { ...p, kind: "person" }, 32), h("span", "", p.label.split(" ")[0])); b.addEventListener("click", () => openPerson(p)); row.append(b); }
+    for (const p of team) { const b = h("button", "sp-person-chip"); b.type = "button"; b.setAttribute("aria-label", [p.label, presenceText(p.presence, ago)].filter(Boolean).join(", ")); b.append(avatarFor(h, { ...p, kind: "person" }, 32), h("span", "", p.label.split(" ")[0])); b.addEventListener("click", () => openPerson(p)); row.append(b); }
     box.append(row);
     return box;
   }
@@ -1316,7 +1352,7 @@ export function initStudio({ json, h, ago, app, els }) {
   function personCard(p, v) {
     const c = h("button", "sp-card person"); c.type = "button";
     const t = h("div", "sp-card-id");
-    t.append(h("strong", "", p.label), h("span", "", [p.role, p.department, p.teammate ? (p.lastAt ? `last handoff ${ago(p.lastAt)}` : "") : `${p.sharedWithMe} shared with you`].filter(Boolean).join(" · ") || `@${p.username}`));
+    t.append(h("strong", "", p.label), h("span", "", [presenceText(p.presence, ago), p.role, p.department, p.teammate ? (p.lastAt ? `last handoff ${ago(p.lastAt)}` : "") : `${p.sharedWithMe} shared with you`].filter(Boolean).join(" · ") || `@${p.username}`));
     c.append(avatarFor(h, { ...p, kind: "person" }, 44), t, h("span", "sp-handle", `@${p.username}`));
     c.addEventListener("click", () => openPerson(p));
     return c;
@@ -1591,8 +1627,9 @@ export function initStudio({ json, h, ago, app, els }) {
   }
 
   async function load() {
-    if (st.loading) return;
+    if (st.loading) { st.again = true; return; }
     st.loading = true;
+    st.again = false;
     try {
       const v = await json("/studio");
       st.prev = st.view; st.view = v;
@@ -1606,15 +1643,43 @@ export function initStudio({ json, h, ago, app, els }) {
     } catch (e) {
       st.error = (e && e.message) || "Could not load the studio.";
       note.textContent = `Could not load the studio: ${st.error}`; note.hidden = false;
-    } finally { st.loading = false; }
+    } finally { st.loading = false; if (st.again && st.open) void load(); }
   }
 
-  // Studio 7: while a bot works or something waits on you the floor refreshes every BUSY_MS; when the office is quiet, every REFRESH_MS.
+  // ---- the live feed: a frame names what changed; the page reloads only that. A dropped feed reconnects with backoff; tick() is the slow fallback. ----
+  function openFeed() {
+    if (st.feed || !app.stream || !st.open) return;
+    const ctl = new AbortController();
+    st.feed = ctl;
+    app.stream("/studio/events", (msg) => {
+      if (!msg || typeof msg !== "object") return;
+      if (msg.type === "hello") { st.live = true; st.feedFails = 0; paintFeed(); return; }
+      if (msg.type !== "studio") return;
+      const why = Array.isArray(msg.reasons) ? msg.reasons : [];
+      if (why.includes("people")) void loadPeople(true);
+      if (why.includes("presence")) void loadPresence(true);
+      if (why.some((r) => r !== "people" && r !== "presence")) void load();
+    }, ctl.signal).catch(() => { /* reconnect below */ }).finally(() => {
+      if (st.feed !== ctl) return;
+      st.feed = null; st.live = false; paintFeed();
+      if (st.open && !ctl.signal.aborted) { clearTimeout(st.feedRetry); st.feedRetry = setTimeout(openFeed, Math.min(30000, 1000 * 2 ** Math.min(st.feedFails++, 5))); }
+    });
+  }
+  function closeFeed() { clearTimeout(st.feedRetry); if (st.feed) { const f = st.feed; st.feed = null; f.abort(); } st.live = false; paintFeed(); }
+  async function loadPresence(force) {
+    const names = st.people.map((p) => p.username).filter(Boolean);
+    if (!names.length) return;
+    if (!force && Date.now() - st.presenceAt < PRESENCE_MS - 500) return;
+    st.presenceAt = Date.now();
+    try { const r = await json(`/studio/presence?u=${encodeURIComponent(names.join(","))}`); st.presence = (r && r.presence) || {}; } catch { return; }
+    mergeNow();
+  }
+  // The fallback: the feed carries changes as they happen; this catches a dropped feed and changes made outside Daebot (a MIND board edit).
   function tick() {
     if (!st.open || document.visibilityState === "hidden") return;
-    const v = st.view;
-    const busy = !!v && (v.bots.some((b) => b.status !== "idle") || v.needsYou.length > 0);
-    if (busy || Date.now() - st.loadedAt >= REFRESH_MS - 200) void load();
+    if (!st.live || Date.now() - st.loadedAt >= FALLBACK_MS - 500) void load();
+    void loadPresence(false);
+    if (!st.feed) openFeed();
   }
   function show(on) {
     st.open = !!on;
@@ -1622,8 +1687,8 @@ export function initStudio({ json, h, ago, app, els }) {
     document.body.classList.toggle("studio-on", st.open);
     clearInterval(st.timer); st.timer = 0; clearInterval(st.clockTimer); st.clockTimer = 0; clearInterval(st.liveTimer); st.liveTimer = 0;
     if (!st.open && projects) projects.show(false);
-    if (!st.open) sheet.close();
-    if (st.open) { void load(); void loadPeople(true); st.timer = setInterval(tick, BUSY_MS); st.clockTimer = setInterval(tickClock, 1000); st.liveTimer = setInterval(liveTick, LIVE_MS); requestAnimationFrame(fit); }
+    if (!st.open) { sheet.close(); closeFeed(); }
+    if (st.open) { void load(); void loadPeople(true); openFeed(); st.timer = setInterval(tick, FALLBACK_MS); st.clockTimer = setInterval(tickClock, 1000); st.liveTimer = setInterval(liveTick, LIVE_MS); requestAnimationFrame(fit); }
   }
   document.addEventListener("visibilitychange", () => { if (st.open && document.visibilityState === "visible") void load(); });
   // Crossing the phone width swaps the floor for the phone office (and back).
