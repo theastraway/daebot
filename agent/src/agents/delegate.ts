@@ -16,7 +16,7 @@ import type { WorktreeOps } from "./worktree.ts";
 
 /** Tools a reading helper may have (when the caller has them). Everything else is withheld. */
 export const HELPER_TOOLS: ReadonlySet<string> = new Set([
-  "read_file", "glob", "grep", "code_map", "web_fetch", "web_search", "read_document", "view_photo",
+  "read_file", "glob", "grep", "code_map", "web_fetch", "web_search", "gods_eye", "read_document", "view_photo",
   "mind_query", "mind_context", "mind_profile", "mind_folders_read", "mind_sessions",
 ]);
 /** A build helper adds these, inside its own worktree. */
