@@ -463,7 +463,8 @@ export class Cycle {
     let grade: Grade | undefined;
     let held = "";
     if (this.d.gate && res.status !== "blocked" && res.body.length >= 300) {
-      grade = await this.grade(i, res.body, flags, signal);
+      const gw: { error?: string } = {};
+      grade = await this.grade(i, res.body, flags, signal, 1, gw);
       if (grade && !passes(grade)) {
         await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Quality gate, attempt 1: ${gradeNote(grade)}\nSent back to ${bot.name} once with these reasons.`.slice(0, 4000) }, signal).catch(() => undefined);
         row.revised = true;
@@ -473,10 +474,10 @@ export class Cycle {
           out = again;
           res = { ...r2, approvals: r2.approvals.length ? r2.approvals : res.approvals, kernelStopped: r2.kernelStopped || res.kernelStopped };
           flags = factCheckFlags(res.body);
-          grade = await this.grade(i, res.body, flags, signal, 2);
+          grade = await this.grade(i, res.body, flags, signal, 2, gw);
         }
-        if (!grade || !passes(grade)) held = grade ? `below the quality bar after one revision: ${grade.score}/10${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ""}${grade.unverified.length ? `, ${grade.unverified.length} unverified claim(s)` : ""}` : "the revision could not be graded";
-      } else if (!grade) held = "the grader gave no verdict (held until it can be graded)";
+        if (!grade || !passes(grade)) held = grade ? `below the quality bar after one revision: ${grade.score}/10${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ""}${grade.unverified.length ? `, ${grade.unverified.length} unverified claim(s)` : ""}` : `the revision could not be graded (${gw.error || "no reason"})`;
+      } else if (!grade) held = `the grader gave no verdict (${gw.error || "no reason"}); held until it can be graded`;
       if (grade) { row.grade = grade.score; row.gradeErrors = grade.errors.length; row.gradeUnverified = grade.unverified.length; }
       if (held) { row.held = held; res = { ...res, status: "blocked", summary: `held by the quality gate: ${held}` }; row.status = "blocked"; row.summary = res.summary; }
     }
@@ -520,17 +521,20 @@ export class Cycle {
   }
 
   /** One grader turn (the CEO bot, its own thread per item). A reply without a verdict is retried once. */
-  private async grade(i: BoardItem, body: string, flags: string[], signal: AbortSignal, attempt = 1): Promise<Grade | undefined> {
+  private async grade(i: BoardItem, body: string, flags: string[], signal: AbortSignal, attempt = 1, why: { error?: string } = {}): Promise<Grade | undefined> {
     const ceo = findCeo(this.d.bots());
     if (!ceo) return undefined;
     const prompt = gradePrompt({ company: this.d.company, title: i.title, done: i.auto.done, body, flags });
     const thread = threadFor(`grade ${attempt} ${i.title}`);
-    const out = await this.timedTurn(ceo.id, thread, prompt, signal, this.d.gradeTimeoutMs ?? 5 * 60_000);
+    const out = await this.timedTurn(ceo.id, thread, prompt, signal, this.d.gradeTimeoutMs ?? 6 * 60_000);
     const g = out.ok ? parseGrade(out.finalText) : undefined;
+    if (!out.ok) why.error = out.error ?? "the grader turn failed";
     if (g || !out.ok) return g;
     // It answered without a verdict: ask once more for just the block (short; it already did the checking).
     const again = await this.timedTurn(ceo.id, thread, "Reply with ONLY the ```grade block for the deliverable above, in the exact JSON shape asked.", signal, 2 * 60_000);
-    return again.ok ? parseGrade(again.finalText) : undefined;
+    const g2 = again.ok ? parseGrade(again.finalText) : undefined;
+    if (!g2) why.error = again.ok ? "the grader answered without a grade block" : again.error ?? "the grader turn failed";
+    return g2;
   }
 
   // ---------------------------------------------------------------- plumbing
@@ -543,10 +547,17 @@ export class Cycle {
     // The abort asks the turn to stop; the race makes sure the cycle moves on even if a turn ignores it (a hung turn never hangs the cycle).
     const late = new Promise<TurnOut>((resolve) => { timer = setTimeout(() => { stop(); setTimeout(() => resolve({ ok: false, finalText: "", threadId: "", error: `no answer within ${Math.max(1, Math.round(limit / 60_000))} minutes` }), Math.min(15_000, limit)); }, limit); });
     try {
-      const out = await Promise.race([this.d.turn(botId, thread, text, ac.signal), late]);
+      let out = await Promise.race([this.d.turn(botId, thread, text, ac.signal), late]);
+      // A turn that came back "[aborted]" or empty although nobody stopped it (a model request timed out under load) gets one retry
+      // in the same thread while there is time left; a turn our own limit stopped never does.
+      const broken = (o: TurnOut) => { const t = o.finalText.trim(); return !o.ok ? /aborted|stopped|timed? ?out|ECONNRESET|socket|fetch failed|50[234]/i.test(o.error ?? "") : (!t || t === "[aborted]"); };
+      if (broken(out) && !ac.signal.aborted && !outer.aborted) {
+        const again = await Promise.race([this.d.turn(botId, thread, text, ac.signal), late]);
+        out = again;
+      }
       // An aborted or empty turn is a failure, never an empty success.
       const t = out.finalText.trim();
-      if (out.ok && (!t || t === "[aborted]")) return { ...out, ok: false, error: t ? "the turn was stopped before it answered" : "the turn ended without an answer" };
+      if (out.ok && (!t || t === "[aborted]")) return { ...out, ok: false, error: t ? "the turn was stopped before it answered (a model request failed; retried once)" : "the turn ended without an answer" };
       return out;
     }
     catch (e) { return { ok: false, finalText: "", threadId: "", error: String((e as Error)?.message ?? e) }; }
