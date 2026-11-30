@@ -77,6 +77,7 @@ test("parseGrade reads the fenced verdict, and a factual error caps the score at
   assert.equal(passes(ok), true);
   assert.equal(passes({ ...ok, unverified: [{ claim: "Delaware tax is $400" }] }), false, "an unverified claim never ships");
   assert.equal(parseGrade("I think it is fine"), undefined);
+  assert.equal(parseGrade('```grade\n{"error": "no deliverable", "score": null}\n```'), undefined, "a null score is no verdict, never 0/10");
   assert.match(parseGrade('```grade\n{"score": 0}\n```')!.reasons[0], /without giving reasons/);
 });
 
@@ -135,7 +136,10 @@ test("quality gate: a failing draft goes back once with the reasons, the fixed d
   assert.ok(row.docId, "shipped");
   assert.match(f.docs.get(row.docId!)!.content, /Line fixed/);
   assert.match(f.docs.get(row.docId!)!.content, /Quality gate: 9\/10 after one revision, 0 factual errors/);
-  assert.ok(turns.some((t) => /Factual error: "Render Postgres \$7" -> \$6/.test(t.text)), "the reasons went back to the author");
+  const back = turns.find((t) => /did not pass the grader/.test(t.text))!;
+  assert.match(back.text, /Factual error: "Render Postgres \$7" -> \$6/, "the reasons went back to the author");
+  assert.match(back.text, /<<<DRAFT[\s\S]*Line first/, "with the draft being fixed (turns start fresh)");
+  assert.match(back.text, /Item: Draft the price sheet/, "and the item's own prompt");
   const card = [...f.todos.values()].find((t) => t.title === "Draft the price sheet")!;
   assert.equal(card.status, "done");
   assert.equal(card.spec.autopilot.grade.score, 9);

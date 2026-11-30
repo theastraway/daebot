@@ -39,7 +39,7 @@ export function gradePrompt(o: { company: string; title: string; done?: string; 
     o.done ? `Definition of done: ${o.done}` : "",
     o.flags?.length ? `Lines already flagged (a legal or tax figure without a primary source):\n${o.flags.map((f) => `- ${f}`).join("\n")}` : "",
     RUBRIC,
-    "Check at most the 8 most important claims; use at most about 10 tool calls; finish within 5 minutes.",
+    "Check at most the 6 most important claims; use at most 6 tool calls; finish within 4 minutes. Keep your notes short. As soon as you have checked them, write the grade block: a reply without it counts as no grade.",
     "Reply with ONLY one fenced block in exactly this shape:",
     "```grade",
     '{"score": 7.5, "errors": [{"claim": "<as written>", "correct": "<what the source says>", "source": "<url or MIND doc>"}], "unverified": [{"claim": "<as written>"}], "reasons": ["<one line each: what costs points>"]}',
@@ -67,6 +67,8 @@ export function parseGrade(text: string): Grade | undefined {
   for (const t of tries) {
     try {
       const j = JSON.parse(t.trim()) as Record<string, unknown>;
+      // A null, empty or missing score is no verdict (Number(null) is 0: that once read as a 0/10).
+      if (j.score === null || j.score === undefined || (typeof j.score === "string" && !j.score.trim()) || typeof j.score === "boolean") continue;
       const score = Number(j.score);
       if (!Number.isFinite(score)) continue;
       const g: Grade = { score: Math.round(Math.min(10, Math.max(0, score)) * 10) / 10, errors: issues(j.errors ?? j.factual_errors), unverified: issues(j.unverified), reasons: (Array.isArray(j.reasons) ? j.reasons : []).map((r) => String(r).trim().slice(0, 300)).filter(Boolean).slice(0, 10) };
@@ -90,11 +92,13 @@ export function gradeNote(g: Grade): string {
 }
 
 /** The one send-back to the author: fix exactly what the grader found, return the whole corrected deliverable. */
-export function revisePrompt(g: Grade): string {
+export function revisePrompt(g: Grade, o: { task?: string; draft?: string } = {}): string {
   return [
-    "[Company autopilot, quality gate] Your deliverable did not pass the grader. Fix it now, in this turn, and send the WHOLE corrected deliverable again (not a list of changes).",
+    o.task ? `${o.task}\n\n---` : "",
+    "[Company autopilot, quality gate] Your deliverable for this item did not pass the grader. Fix it now, in this turn, and send the WHOLE corrected deliverable again (not a list of changes).",
+    o.draft ? `Your previous draft (between the markers; keep what was right, fix what the grader found):\n<<<DRAFT\n${o.draft.slice(0, 14_000).replace(/```/g, "'''")}\nDRAFT>>>` : "",
     gradeNote(g),
     "For every factual error, use the corrected value and put its source next to it. For every unverified claim, verify it against a primary source and cite it, or remove it, or mark it UNKNOWN. Do not add new unsourced numbers, dates, prices or names.",
     "Same reply format as before: the deliverable inside ONE ```markdown fenced block, then the ```autopilot block with RESULT and SUMMARY.",
-  ].join("\n\n");
+  ].filter(Boolean).join("\n\n");
 }

@@ -468,7 +468,8 @@ export class Cycle {
       if (grade && !passes(grade)) {
         await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Quality gate, attempt 1: ${gradeNote(grade)}\nSent back to ${bot.name} once with these reasons.`.slice(0, 4000) }, signal).catch(() => undefined);
         row.revised = true;
-        const again = await this.timedTurn(bot.id, threadFor(i.title), revisePrompt(grade), signal);
+        // Every turn starts fresh: the send-back carries the item's own prompt and the draft being fixed.
+        const again = await this.timedTurn(bot.id, threadFor(i.title), revisePrompt(grade, { task: text, draft: res.body }), signal);
         const r2 = again.ok ? parseResult(again.finalText) : undefined;
         if (r2 && r2.status !== "blocked" && r2.body.length >= 300) {
           out = again;
@@ -530,8 +531,8 @@ export class Cycle {
     const g = out.ok ? parseGrade(out.finalText) : undefined;
     if (!out.ok) why.error = out.error ?? "the grader turn failed";
     if (g || !out.ok) return g;
-    // It answered without a verdict: ask once more for just the block (short; it already did the checking).
-    const again = await this.timedTurn(ceo.id, thread, "Reply with ONLY the ```grade block for the deliverable above, in the exact JSON shape asked.", signal, 2 * 60_000);
+    // It answered without a verdict (or ran out before its final text). Every turn starts fresh, so the retry carries the whole prompt.
+    const again = await this.timedTurn(ceo.id, `${thread} retry`.slice(0, 60), `${prompt}\n\nIMPORTANT: your previous attempt ended without the grade block. Check at most 3 claims, then reply with the grade block.`, signal, 4 * 60_000);
     const g2 = again.ok ? parseGrade(again.finalText) : undefined;
     if (!g2) why.error = again.ok ? "the grader answered without a grade block" : again.error ?? "the grader turn failed";
     return g2;
