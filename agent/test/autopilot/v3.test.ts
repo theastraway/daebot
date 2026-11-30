@@ -217,3 +217,19 @@ test("the CEO's digest picks: a concrete pick per decision; 'decide' and unknown
   assert.equal(m.get("a")!.by, "ceo");
   assert.equal(parsePicks("no json", ["a"]).size, 0);
 });
+
+test("a turn that comes back [aborted] although nobody stopped it is retried once; a grader that never answers is named on the held card", async () => {
+  const f = fake(); const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "ap-v3-")), "u_co"); seedGoals(f, store);
+  await f.mind("todos", { action: "create", project_id: "board", title: "Draft the price sheet", spec: { autopilot: { kind: "work", role: "cfo", done: "A price sheet", value: 5, effort: 1 } } });
+  let work = 0;
+  const { deps } = rig(store, f, (_b, thread) => {
+    if (thread.startsWith("Autopilot: grade")) return { ok: false, threadId: "g", finalText: "", error: "model request timed out" };
+    if (!/price sheet/i.test(thread)) return { ok: true, threadId: "p", finalText: "[]" };
+    work++;
+    return work === 1 ? { ok: true, threadId: "w", finalText: "[aborted]" } : { ok: true, threadId: "w", finalText: DELIV("ok") };
+  });
+  const rep = await runCycle(deps, "cycle", new AbortController().signal);
+  assert.equal(work, 2, "the aborted work turn was retried once");
+  assert.match(rep.items[0].held ?? "", /the grader gave no verdict \(model request timed out\)/);
+  assert.equal(rep.items[0].docId, undefined);
+});
