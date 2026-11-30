@@ -109,6 +109,8 @@ export class SessionManager {
   }
 
   /** Ownership-checked lookup: the session, "forbidden" when it belongs to someone else, or undefined when unknown. */
+  /** Who owns a session: the live copy's owner, else the stored one (undefined = unknown here). */
+  ownerOf(id: string): string | undefined { return this.get(id)?.owner ?? this.storedOwner?.(id); }
   access(id: string, owner: string): LiveSession | "forbidden" | undefined {
     const ls = this.live.get(id);
     if (!ls) {

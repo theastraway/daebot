@@ -20,16 +20,20 @@ export class Run {
   readonly userPhotos: PhotoRef[] | undefined;
   /** The turn runs on another device (a remote bot): its user message reaches the saved transcript only when that device syncs. */
   external = false;
-  constructor(id: string, sessionId: string, startedAt: number, userText: string, userPhotos?: PhotoRef[]) {
-    this.id = id; this.sessionId = sessionId; this.startedAt = startedAt; this.userText = userText; this.userPhotos = userPhotos;
+  /** Every published event and the end of the run, for watchers outside this feed (the Studio's live bus). */
+  private tap?: (sessionId: string, ev: HistoryEvent) => void;
+  constructor(id: string, sessionId: string, startedAt: number, userText: string, userPhotos?: PhotoRef[], tap?: (sessionId: string, ev: HistoryEvent) => void) {
+    this.id = id; this.sessionId = sessionId; this.startedAt = startedAt; this.userText = userText; this.userPhotos = userPhotos; this.tap = tap;
   }
   publish(ev: HistoryEvent): void {
     const e: RunEvent = { seq: this.events.length + 1, ev };
     this.events.push(e);
     for (const l of [...this.listeners]) l(e);
+    try { this.tap?.(this.sessionId, ev); } catch { /* a watcher never breaks the run */ }
   }
   finish(): void {
     if (this.status === "done") return;
+    try { this.tap?.(this.sessionId, { type: "done", finalText: "" } as AgentEvent); } catch { /* as above */ }
     this.status = "done";
     this.endedAt = Date.now();
     for (const l of [...this.listeners]) l({ seq: -1, ev: { type: "done", finalText: "" } as AgentEvent });
@@ -42,9 +46,11 @@ export const RUN_KEEP_MS = 10 * 60 * 1000;
 
 export class RunRegistry {
   private runs = new Map<string, Run>();
+  /** Sees every event of every run (set by the gateway: the Studio's live bus). */
+  onEvent?: (sessionId: string, ev: HistoryEvent) => void;
   start(sessionId: string, userText: string, userPhotos?: PhotoRef[]): Run {
     this.sweep();
-    const run = new Run(`run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, sessionId, Date.now(), userText, userPhotos);
+    const run = new Run(`run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, sessionId, Date.now(), userText, userPhotos, (sid, ev) => this.onEvent?.(sid, ev));
     this.runs.set(sessionId, run);
     return run;
   }

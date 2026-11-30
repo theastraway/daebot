@@ -8,7 +8,7 @@ import { PhotoStore } from "../photos.ts";
 import { createServer, request as httpRequest } from "node:http";
 import { startGateway } from "./index.ts";
 import { createBotsFake } from "./dev-fake-bots.ts";
-import { studioFixture, teamFixture, seedPeople } from "./dev-fake-studio.ts";
+import { studioFixture, teamFixture, seedPeople, exchangeFixture } from "./dev-fake-studio.ts";
 import { StudioStore } from "../studio/store.ts";
 import { PermissionService } from "../permissions/index.ts";
 import type { SessionPermMode } from "../permissions/index.ts";
@@ -159,6 +159,8 @@ export function createFakeRuntime(opts: { speed?: number } = {}): Runtime {
       if (change && "touch" in change) studioStore.touchPerson(change.touch);
       return studioStore.people();
     },
+    studioPeopleWire() { return studioStore.wirePeople(); },
+    studioPeopleMerge(rows) { return studioStore.mergePeople(rows); },
     studioLive() { return { helpers: [], loops: [], running: 0 } as unknown as ReturnType<NonNullable<Runtime["studioLive"]>>; },
     history(id): HistoryEvent[] | undefined {
       if (id === "seed-claims") return SEED_HISTORY;
@@ -185,6 +187,16 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const port = Number(process.env.PORT ?? 7788);
   const host = process.env.HOST ?? "127.0.0.1";
   const front = createServer(async (req, res) => {
+    // Dev only: teammates' presence as daebot.live would answer it (this local gateway has no account to ask).
+    if ((req.url ?? "").startsWith("/studio/presence") && req.method === "GET") {
+      const now = Date.now();
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ presence: { "maya.ortiz": { state: "online", lastSeen: now - 20_000 }, "sam.lee": { state: "away", lastSeen: now - 6 * 60_000 }, "jordan.k": { state: "offline", lastSeen: now - 3 * 3_600_000 } }, source: "dev" }));
+      return;
+    }
+    // Dev only: the Meeting room's transcripts (the fake runtime has no bot bus, so the real /exchanges route has nothing to read).
+    const xm = /^\/exchanges\/(x[0-9])(?:\?|$)/.exec(req.url ?? "");
+    if (xm && req.method === "GET") { const ex = exchangeFixture(xm[1]); res.writeHead(ex ? 200 : 404, { "content-type": "application/json" }); res.end(JSON.stringify(ex ? { exchange: ex } : { error: "not_found" })); return; }
     try {
       if (await fake.handle(req, res)) return;
     } catch { if (!res.headersSent) { res.writeHead(500); res.end(); } return; }

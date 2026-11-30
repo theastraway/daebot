@@ -20,7 +20,10 @@ export interface LogEntry { at: number; stage: string; status: StageStatus; by: 
 export interface Pipeline { department: string; stages: Stage[]; log: LogEntry[]; createdAt: number; updatedAt: number }
 /** A teammate in the office: a MIND account the owner added (Studio 7, People). The username is the key; MIND owns the account itself. */
 export interface StudioPerson { username: string; label: string; avatar?: string; role?: string; department?: string; addedAt: number; lastAt?: number }
-interface File { v: 1; counters: Record<string, Counter[]>; pipelines: Record<string, Pipeline>; layout?: unknown; people?: StudioPerson[] }
+/** A person row as stored and synced: `updatedAt` = the last content change anywhere, `deletedAt` = removed (a tombstone, so the removal reaches every device). */
+export interface WirePerson extends StudioPerson { updatedAt: number; deletedAt?: number }
+type StoredPerson = StudioPerson & { updatedAt?: number; deletedAt?: number };
+interface File { v: 1; counters: Record<string, Counter[]>; pipelines: Record<string, Pipeline>; layout?: unknown; people?: StoredPerson[] }
 export const MAX_PEOPLE = 50;
 const USERNAME_OK = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
@@ -28,6 +31,25 @@ const USERNAME_OK = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 const oneLine = (v: unknown, max: number): string => String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 const seg = (s: string): string => s.replace(/[^A-Za-z0-9._-]/g, "_").slice(0, 80) || "_";
 const slug = (s: string): string => oneLine(s, 48).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+
+const publicPerson = (x: StoredPerson): StudioPerson => {
+  const { updatedAt: _u, deletedAt: _d, ...rest } = x;
+  return { ...rest };
+};
+const stamp = (v: unknown): number => (typeof v === "number" && Number.isFinite(v) && v > 0 ? Math.floor(v) : 0);
+/** A row from another device, checked like a local add (one-line text, https avatar, a valid username). */
+function cleanWire(raw: unknown): StoredPerson | undefined {
+  const r = raw as Record<string, unknown> | null;
+  if (!r || typeof r !== "object") return undefined;
+  const username = oneLine(r.username, 64).replace(/^@/, "");
+  if (!USERNAME_OK.test(username)) return undefined;
+  const updatedAt = stamp(r.updatedAt), addedAt = stamp(r.addedAt) || updatedAt;
+  if (!updatedAt) return undefined;
+  const label = oneLine(r.label, 80) || username;
+  if (stamp(r.deletedAt)) return { username, label, addedAt, updatedAt, deletedAt: stamp(r.deletedAt) };
+  const avatar = oneLine(r.avatar, 400), role = oneLine(r.role, 40), department = oneLine(r.department, 40);
+  return { username, label, addedAt, ...(/^https:\/\//.test(avatar) ? { avatar } : {}), ...(role ? { role } : {}), ...(department ? { department } : {}), ...(stamp(r.lastAt) ? { lastAt: stamp(r.lastAt) } : {}), updatedAt };
+}
 
 export class StudioError extends Error { code: string; constructor(code: string, message: string) { super(message); this.code = code; } }
 
@@ -59,23 +81,51 @@ export class StudioStore {
   rawLayout(): unknown { return this.data.layout ? structuredClone(this.data.layout) : undefined; }
   setLayout(l: StudioLayout | undefined): void { if (l) this.data.layout = structuredClone(l); else delete this.data.layout; this.save(); }
 
-  // ---- people (Studio 7): the owner's teammates, MIND accounts shown in the office ----
-  people(): StudioPerson[] { return (this.data.people ?? []).map((x) => ({ ...x })); }
+  // ---- people (Studio 7): the owner's teammates, MIND accounts shown in the office. One list per account: every change stamps
+  // `updatedAt` and a removal leaves a tombstone (`deletedAt`), so /api/sync/people can merge the desktop, the web and the phone (later change wins). ----
+  /** The live teammates (tombstones left out), without the sync stamps. */
+  people(): StudioPerson[] { return (this.data.people ?? []).filter((x) => !x.deletedAt).map(publicPerson); }
+  /** Every row with its stamps, tombstones included: what travels on /api/sync/people. */
+  wirePeople(): WirePerson[] { return (this.data.people ?? []).map((x) => ({ ...x, updatedAt: x.updatedAt ?? x.addedAt })); }
+  /** Merges rows from another device: per username the later `updatedAt` wins (a tie keeps the tombstone, then the larger row), `lastAt` is the latest seen. Returns true when anything here changed. */
+  mergePeople(rows: unknown): boolean {
+    if (!Array.isArray(rows)) return false;
+    const list = this.data.people ?? [];
+    let changed = false;
+    for (const raw of rows.slice(0, MAX_PEOPLE * 4)) {
+      const w = cleanWire(raw);
+      if (!w) continue;
+      const i = list.findIndex((x) => x.username.toLowerCase() === w.username.toLowerCase());
+      if (i < 0) { if (w.deletedAt || list.filter((x) => !x.deletedAt).length < MAX_PEOPLE) { list.push(w); changed = true; } continue; }
+      const cur = list[i];
+      const curAt = cur.updatedAt ?? cur.addedAt;
+      const lastAt = Math.max(cur.lastAt ?? 0, w.lastAt ?? 0) || undefined;
+      const wAt = w.updatedAt ?? 0;
+      const wins = wAt > curAt || (wAt === curAt && (!!w.deletedAt && !cur.deletedAt || (!!w.deletedAt === !!cur.deletedAt && JSON.stringify(w) > JSON.stringify(cur))));
+      const next: StoredPerson = wins ? { ...w, addedAt: Math.min(cur.addedAt, w.addedAt) } : { ...cur };
+      if (lastAt) next.lastAt = lastAt; else delete next.lastAt;
+      if (JSON.stringify(next) !== JSON.stringify(cur)) { list[i] = next; changed = true; }
+    }
+    if (changed) { this.data.people = list; this.save(); }
+    return changed;
+  }
   /** Adds or updates a teammate by MIND username. Only one line of text per field; the avatar must be an https URL. */
   addPerson(raw: { username?: unknown; label?: unknown; avatar?: unknown; role?: unknown; department?: unknown }): StudioPerson[] {
     const username = oneLine(raw.username, 64).replace(/^@/, "");
     if (!USERNAME_OK.test(username)) throw new StudioError("bad_username", "a teammate needs their MIND username");
     const list = this.data.people ?? [];
     const i = list.findIndex((x) => x.username.toLowerCase() === username.toLowerCase());
-    if (i < 0 && list.length >= MAX_PEOPLE) throw new StudioError("too_many", `an office holds at most ${MAX_PEOPLE} people`);
+    const prev = i >= 0 && !list[i].deletedAt ? list[i] : undefined;
+    if (!prev && list.filter((x) => !x.deletedAt).length >= MAX_PEOPLE) throw new StudioError("too_many", `an office holds at most ${MAX_PEOPLE} people`);
     const avatar = oneLine(raw.avatar, 400);
-    const prev = i >= 0 ? list[i] : undefined;
-    const p: StudioPerson = {
-      username, label: oneLine(raw.label, 80) || prev?.label || username, addedAt: prev?.addedAt ?? this.now(),
+    const now = this.now();
+    const p: StoredPerson = {
+      username, label: oneLine(raw.label, 80) || prev?.label || username, addedAt: prev?.addedAt ?? now,
       ...(/^https:\/\//.test(avatar) ? { avatar } : prev?.avatar ? { avatar: prev.avatar } : {}),
       ...(raw.role !== undefined ? (oneLine(raw.role, 40) ? { role: oneLine(raw.role, 40) } : {}) : prev?.role ? { role: prev.role } : {}),
       ...(raw.department !== undefined ? (oneLine(raw.department, 40) ? { department: oneLine(raw.department, 40) } : {}) : prev?.department ? { department: prev.department } : {}),
       ...(prev?.lastAt ? { lastAt: prev.lastAt } : {}),
+      updatedAt: Math.max(now, (i >= 0 ? (list[i].updatedAt ?? 0) + 1 : 0)),
     };
     if (i >= 0) list[i] = p; else list.push(p);
     this.data.people = list;
@@ -84,16 +134,19 @@ export class StudioStore {
   }
   removePerson(username: unknown): StudioPerson[] {
     const u = oneLine(username, 64).replace(/^@/, "").toLowerCase();
-    const list = (this.data.people ?? []).filter((x) => x.username.toLowerCase() !== u);
-    if (list.length === (this.data.people ?? []).length) throw new StudioError("no_person", "that person is not in your office");
+    const list = this.data.people ?? [];
+    const i = list.findIndex((x) => x.username.toLowerCase() === u && !x.deletedAt);
+    if (i < 0) throw new StudioError("no_person", "that person is not in your office");
+    const now = this.now();
+    list[i] = { username: list[i].username, label: list[i].label, addedAt: list[i].addedAt, updatedAt: Math.max(now, (list[i].updatedAt ?? 0) + 1), deletedAt: now };
     this.data.people = list;
     this.save();
     return this.people();
   }
-  /** Marks the last time the owner handed something to this person (sorts the team list). */
+  /** Marks the last time the owner handed something to this person (sorts the team list). Not a content change: it merges as the latest seen. */
   touchPerson(username: unknown): void {
     const u = oneLine(username, 64).replace(/^@/, "").toLowerCase();
-    const p = (this.data.people ?? []).find((x) => x.username.toLowerCase() === u);
+    const p = (this.data.people ?? []).find((x) => x.username.toLowerCase() === u && !x.deletedAt);
     if (!p) return;
     p.lastAt = this.now();
     this.save();

@@ -21,7 +21,9 @@ for (const scheme of schemes) for (const [name, w, h, mobile] of sizes) {
   await page.waitForTimeout(1800);
   for (const spec of rooms.length ? rooms : ["overview"]) {
     const [room, click] = spec.split(":");
-    if (room !== "overview" && room !== "same") { await page.click(`.oc-room[data-key="${room}"]`).catch(() => {}); await page.waitForTimeout(800); }
+    // A DOM click works whether the room is a top tab (desktop) or behind the phone's bottom tab bar / More sheet (the top tabs are hidden there).
+    if (room !== "overview" && room !== "same") { await page.evaluate((k) => document.querySelector(`.oc-room[data-key="${k}"]`)?.click(), room); await page.waitForTimeout(800); }
+    if (room === "overview" && mobile) { await page.evaluate(() => document.querySelector('.oc-room[data-key="overview"]')?.click()); await page.waitForTimeout(400); }
     if (click) { await page.click(click).catch((e) => errors.push(`${name}/${scheme} click ${click}: ${e.message.split("\n")[0]}`)); await page.waitForTimeout(700); }
     const tag = spec.replace(/[^a-z0-9]+/gi, "-").replace(/-+$/, "");
     await page.screenshot({ path: `${out}/${tag}-${name}-${scheme}.png` });

@@ -1,9 +1,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error plain browser module
-import { initials, personColor, mentionAt, mentionMatches, parseMentions, mergePeople, paletteItems, timeline, partOfDay, briefFor, PERSON_COLORS, QUICK_REPLIES, dropBrief, joinBrief, PHONE_DESKS } from "../../web/studio-plus.js";
+import { initials, personColor, mentionAt, mentionMatches, parseMentions, mergePeople, paletteItems, timeline, partOfDay, briefFor, PERSON_COLORS, QUICK_REPLIES, dropBrief, joinBrief, PHONE_DESKS, presenceText, byPresence } from "../../web/studio-plus.js";
 // @ts-expect-error plain browser module
-import { ROOMS, ALWAYS_ROOMS, BUSY_MS, REFRESH_MS, PAL } from "../../web/studio.js";
+import { ROOMS, ALWAYS_ROOMS, FALLBACK_MS, PRESENCE_MS, REFRESH_MS, PAL, MORE_ROOM_HINT } from "../../web/studio.js";
 
 const bots = [
   { id: "main", slug: "main", name: "Dae", purpose: "Your main Daebot", status: "idle" },
@@ -87,7 +87,10 @@ test("a teammate's brief names them, so Dae and the person read the same thing",
 
 test("Studio 7 rooms: People and Today are always there; busy offices refresh faster; the palette keeps its keys", () => {
   for (const r of ["people", "today"]) { assert.ok(ROOMS.some((x: string[]) => x[0] === r)); assert.ok(ALWAYS_ROOMS.includes(r)); }
-  assert.ok(BUSY_MS < REFRESH_MS);
+  assert.ok(FALLBACK_MS >= 30000, "the live feed carries changes; the poll is only a slow fallback");
+  assert.ok(PRESENCE_MS >= FALLBACK_MS);
+  for (const [k] of ROOMS) if (!ALWAYS_ROOMS.includes(k)) assert.ok(MORE_ROOM_HINT[k], `the More sheet explains ${k}`);
+  assert.ok(REFRESH_MS > 0);
   assert.deepEqual(Object.keys(PAL).sort(), ["cyan", "green", "indigo", "orange", "pink", "purple", "teal", "yellow"]);
 });
 
@@ -104,4 +107,21 @@ test("joining two bots' talk: the bot you address hears the other's name and the
   assert.match(joinBrief({ ...m, last: undefined }, "main", "hi"), /^I'm joining your conversation with Scout\. hi$/);
   for (const k of ["question", "decision", "review"]) assert.ok(QUICK_REPLIES[k].length >= 2);
   assert.equal(PHONE_DESKS, 3);
+});
+
+test("presence words and order: online first, then away, then the most recently seen", () => {
+  const ago = (t: number) => `${Math.round((1000 - t) / 60)}m ago`;
+  assert.equal(presenceText({ state: "online" }, ago), "Online");
+  assert.equal(presenceText({ state: "away", lastSeen: 900 }, ago), "Away");
+  assert.equal(presenceText({ state: "offline", lastSeen: 880 }, ago), "Last seen 2m ago");
+  assert.equal(presenceText({ state: "offline" }, ago), "Not seen on Daebot yet");
+  assert.equal(presenceText(undefined, ago), "");
+  const rows = [
+    { label: "Zed", presence: { state: "offline", lastSeen: 5 } },
+    { label: "Amy", presence: { state: "away" } },
+    { label: "Bo", presence: { state: "online" } },
+    { label: "Cy", presence: { state: "offline", lastSeen: 50 } },
+    { label: "Al" },
+  ];
+  assert.deepEqual([...rows].sort(byPresence).map((r) => r.label), ["Bo", "Amy", "Cy", "Zed", "Al"]);
 });

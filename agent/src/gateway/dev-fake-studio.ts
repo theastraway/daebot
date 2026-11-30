@@ -93,3 +93,38 @@ export function seedPeople(store: StudioStore): void {
   store.addPerson({ username: "sam.lee", label: "Sam Lee", role: "Sales", department: "Research" });
   store.addPerson({ username: "jordan.k", label: "Jordan Kim", role: "Ops manager", department: "Operations" });
 }
+
+/** The Meeting-room transcripts behind the three fixture exchanges, in the GET /exchanges/:id shape (dev only, so the room can be opened and screenshotted). */
+export function exchangeFixture(id: string, now = Date.now()): Record<string, unknown> | undefined {
+  const MIN = 60_000;
+  const party = (bid: string) => {
+    if (bid === "main") return { id: "main", kind: "main", name: "Dae" };
+    const b = BOTS.find((x) => x.id === bid);
+    return b ? { id: b.id, kind: "bot", name: b.name, slug: b.slug, face: b.face, color: b.color } : undefined;
+  };
+  const scripts: Record<string, { a: string; b: string; lines: [string, string, number][] }> = {
+    x1: { a: "b-quill", b: "b-scout", lines: [
+      ["b-quill", "Drafting the launch email. What do the reviews say people worry about most?", 14],
+      ["b-scout", "Pulled 212 reviews from G2 and Capterra. Setup time comes up in 41 of them, price in 18.", 12],
+      ["b-quill", "Any quotes I can use word for word?", 9],
+      ["b-scout", "\"We were live before lunch\" (4 stars, ops lead at a 30-person agency). Filed the list to MIND under Spring launch.", 7],
+      ["b-quill", "Good. I'll open with the five-minute start and answer price in the PS.", 4],
+      ["b-scout", "Top objection in the reviews is setup time; lead with the 5-minute start.", 2],
+    ] },
+    x2: { a: "b-forge", b: "b-lens", lines: [
+      ["b-forge", "PR #212 is up: pricing page, new table, annual toggle.", 11],
+      ["b-lens", "Tests pass. The toggle keeps its state on reload, good.", 8],
+      ["b-forge", "Anything blocking?", 6],
+      ["b-lens", "Two nits on the pricing table; the public copy change needs your OK.", 4],
+    ] },
+    x3: { a: "main", b: "b-pixel", lines: [
+      ["main", "Hero image for the launch page: warm, real desk, no stock look.", 20],
+      ["b-pixel", "Three options in the thread. I'd go with the second one.", 15],
+      ["main", "Use the warm yellow from the brand kit for the hero.", 9],
+    ] },
+  };
+  const sc = scripts[id];
+  if (!sc) return undefined;
+  const messages = sc.lines.map(([from, text, ago], i) => ({ id: `m${i}`, from, text, at: now - ago * MIN, kind: i === 0 || from === sc.lines[i - 1][0] ? "message" : "reply" }));
+  return { id, a: party(sc.a), b: party(sc.b), createdAt: messages[0].at, updatedAt: messages[messages.length - 1].at, seenAt: now, messages, readOnly: true };
+}

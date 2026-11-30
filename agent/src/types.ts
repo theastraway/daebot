@@ -451,6 +451,9 @@ export interface Runtime {
   studioLive?(): ReturnType<import("./agents/hub.ts").HelperHub["list"]>;
   /** Studio 7, People: the owner's teammates (MIND accounts shown in the office). change: add/update one, remove one, or mark one as just handed work. */
   studioPeople?(change?: { add?: { username: string; label?: string; avatar?: string; role?: string; department?: string } } | { remove: string } | { touch: string }): import("./studio/store.ts").StudioPerson[];
+  /** Studio teammates as they travel between devices (stamps and tombstones included), and the merge of another device's rows (true = changed here). */
+  studioPeopleWire?(): import("./studio/store.ts").WirePerson[];
+  studioPeopleMerge?(rows: unknown): boolean;
   /** "Rebuild office": a fresh layout plan from the account's bots (the model's when one is offered), keeping the user's edits. */
   studioRebuild?(): Promise<{ builtBy: string; islands: number; note?: string }>;
   /** The token team (Studio): the route log's bill per tier today, all time and for one session, with the all-frontier counterfactual, plus the rules in play. */
