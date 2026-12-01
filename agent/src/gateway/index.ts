@@ -54,6 +54,7 @@ import { StudioBus, studioReasonFor } from "./studio-bus.ts";
 import { ActivityBook, withActivity } from "../studio/activity.ts";
 import { PresenceBook } from "./presence.ts";
 import { exchangePeople } from "../sync/people.ts";
+import type { PeopleSide } from "../sync/people.ts";
 import { createVoiceHandler } from "./voice.ts";
 import { spokenOpener } from "../home/brief.ts";
 import { createVoiceAgent, TOOL_PATH as VOICE_TOOL_PATH } from "./voiceagent.ts";
@@ -324,6 +325,12 @@ function sendJsonTagged(req: IncomingMessage, res: ServerResponse, body: unknown
     ...BASE_HEADERS,
   });
   res.end(data);
+}
+
+/** A runtime's teammates and goals as one sync side (sync/people.ts), or undefined when it has no studio. */
+function peopleSide(rt: Runtime): PeopleSide | undefined {
+  if (!rt.studioPeopleWire || !rt.studioPeopleMerge) return undefined;
+  return { wire: () => rt.studioPeopleWire!(), merge: (rows) => rt.studioPeopleMerge!(rows), ...(rt.studioGoalsWire && rt.studioGoalsMerge ? { wireGoals: () => rt.studioGoalsWire!(), mergeGoals: (rows: unknown) => rt.studioGoalsMerge!(rows) } : {}) };
 }
 
 function optStr(v: unknown, max: number): string | undefined {
@@ -655,7 +662,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         photos: () => manager.runtimeOf(OWNER.id).photos,
         settings: () => manager.runtimeOf(OWNER.id).settings,
         botEveryMs: opts.sync?.botEveryMs,
-        people: () => { const rt = manager.runtimeOf(OWNER.id); return rt.studioPeopleWire && rt.studioPeopleMerge ? { wire: () => rt.studioPeopleWire!(), merge: (rows: unknown) => rt.studioPeopleMerge!(rows) } : undefined; },
+        people: () => peopleSide(manager.runtimeOf(OWNER.id)),
         onPeopleChanged: () => studioBus.notify(OWNER.id, "people"),
         tombstones: new TombstoneBook({ file: opts.sync?.stateFile ?? join(dataDir(), "sync-state.json") }),
         routines: () => opts.bots?.routines,
@@ -1716,10 +1723,9 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     // removals are tombstones) and answers with every row this account has; the owner's open Studios repaint.
     if (path === "/api/sync/people" && method === "POST") {
       const rt = manager.runtimeOf(me.id);
-      const side = rt.studioPeopleWire && rt.studioPeopleMerge ? { wire: () => rt.studioPeopleWire!(), merge: (rows: unknown) => rt.studioPeopleMerge!(rows) } : undefined;
-      const out = exchangePeople(side, parseJsonObject(await readBody(req, 512 * 1024)));
+      const out = exchangePeople(peopleSide(rt), parseJsonObject(await readBody(req, 512 * 1024)));
       if (out.changed) studioBus.notify(me.id, "people");
-      return sendJson(res, 200, { people: out.people });
+      return sendJson(res, 200, { people: out.people, ...(out.goals ? { goals: out.goals } : {}) });
     }
     // /api/sync/presence?u=a,b (a desktop asks for its teammates) and POST /api/sync/presence/beat {active} (a desktop's own user is here).
     if (path === "/api/sync/presence" && method === "GET") {
@@ -2126,7 +2132,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     // ---- API surface: everything below needs the token (except opted-out webhooks)
-    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/envs/rename" || path.startsWith("/work/");
+    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/envs/rename" || path.startsWith("/work/");
     if (isApi) {
       if (!openHook && !authorized(req, query, false)) {
         res.setHeader("www-authenticate", "Bearer");
@@ -3064,6 +3070,32 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         return sendJson(res, code === "no_person" ? 404 : code ? 400 : 500, { error: String((e as Error)?.message ?? e).slice(0, 200) });
       }
     }
+    if (path === "/studio/goals" || path.startsWith("/studio/goals/")) {
+      // The Goals room (studio/goals.ts): the owner's company goals in the studio store, synced with the teammates. GET lists them; POST saves one
+      // ({id?, title, target?, measure?}); POST /studio/goals/link {goal|null, project:{id,name}} links a Projects-room project; DELETE /studio/goals/:id.
+      const rt = manager.runtimeOf(me.id);
+      if (!rt.studioGoals) return sendJson(res, 404, { error: "the studio is not available on this deployment" });
+      try {
+        const changed = (goals: unknown) => { studioBus.notify(me.id, "board"); syncAgent?.notePeopleChanged(); return sendJson(res, 200, { goals }); };
+        if (path === "/studio/goals" && method === "GET") return sendJson(res, 200, { goals: rt.studioGoals() });
+        if (path === "/studio/goals" && method === "POST") {
+          const b = await readJson(req);
+          const str = (v: unknown) => (v === undefined || v === null ? undefined : String(v));
+          return changed(rt.studioGoals({ save: { ...(str(b.id) ? { id: str(b.id) } : {}), ...(b.title !== undefined ? { title: str(b.title) } : {}), ...(b.target !== undefined ? { target: str(b.target) ?? "" } : {}), ...(b.measure !== undefined ? { measure: str(b.measure) ?? "" } : {}) } }));
+        }
+        if (path === "/studio/goals/link" && method === "POST") {
+          const b = await readJson(req);
+          const p = (b.project && typeof b.project === "object" ? b.project : {}) as Record<string, unknown>;
+          return changed(rt.studioGoals({ link: { goal: b.goal ? String(b.goal) : null, project: { id: String(p.id ?? ""), name: String(p.name ?? "") } } }));
+        }
+        const gm = /^\/studio\/goals\/(g_[a-z0-9]{6,24})$/.exec(path);
+        if (gm && method === "DELETE") return changed(rt.studioGoals({ remove: gm[1] }));
+        return sendJson(res, 405, { error: "method not allowed" });
+      } catch (e) {
+        const code = (e as { code?: string }).code;
+        return sendJson(res, code === "no_goal" ? 404 : code ? 400 : 500, { error: String((e as Error)?.message ?? e).slice(0, 200) });
+      }
+    }
     if (path === "/studio/team") {
       // The token team: the route log's bill per tier (today, all time, one session) with the all-frontier counterfactual, and the rules in play.
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
@@ -3123,10 +3155,21 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         res.writeHead(doc ? 200 : 404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'", ...BASE_HEADERS });
         return void res.end(page);
       }
-      // POST /board/tasks/:sessionId/:taskId/cancel | DELETE /board/tasks/:sessionId/:taskId
-      const tm = /^\/board\/tasks\/([^/]+)\/([^/]+?)(?:\/(cancel))?$/.exec(path);
+      // POST /board/tasks/:sessionId/:taskId/cancel | approve | send-back  ·  DELETE /board/tasks/:sessionId/:taskId
+      const tm = /^\/board\/tasks\/([^/]+)\/([^/]+?)(?:\/(cancel|approve|send-back))?$/.exec(path);
       if (tm) {
         const sid = decodeURIComponent(tm[1]), tid = decodeURIComponent(tm[2]);
+        if (tm[3] === "approve" || tm[3] === "send-back") {
+          // The Deliverables shelf: the owner's verdict on a finished task (main or bot thread). A send-back's note goes to the thread as a
+          // normal message from the page (POST /sessions/:id/send), so the bot picks the work up again in its own context.
+          if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+          const r = await rt.boardReview?.(sid, tid, tm[3] === "approve" ? "approve" : "send_back") ?? "nosession";
+          if (r === "nosession") return sendJson(res, 404, { error: "no such session" });
+          if (r === "notask") return sendJson(res, 404, { error: "no such task" });
+          if (r !== "ok") return sendJson(res, 409, { error: r.error });
+          studioBus.notify(me.id, "board");
+          return sendJson(res, 200, { ok: true });
+        }
         if (tm[3] === "cancel") {
           if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
           const r = await rt.boardCancel?.(sid, tid) ?? "nosession";

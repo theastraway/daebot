@@ -8,6 +8,8 @@ import type { BotActivity } from "../studio/activity.ts";
 import type { StudioInput, StudioRowIn, StudioView, TeamView } from "../studio/index.ts";
 import type { BoardStatus } from "../board/board.ts";
 import type { StudioStore } from "../studio/store.ts";
+import { goalViews } from "../studio/goals.ts";
+import type { GoalRollup } from "../studio/goals.ts";
 
 const MIN = 60_000;
 const BOTS = [
@@ -25,7 +27,10 @@ function row(id: string, bot: string | undefined, session: string, sessionTitle:
   return { id, sessionId: session, sessionTitle, title, status, updatedAt: now - ago * MIN, ...(bot ? { bot } : {}), ...extra } as StudioRowIn;
 }
 
-export function studioFixtureInput(now = Date.now()): StudioInput {
+/** Dev review state: tasks approved or sent back on the Deliverables shelf (key "sessionId/taskId"). */
+export interface FixtureReview { accepted: Set<string>; reopened: Set<string> }
+
+export function studioFixtureInput(now = Date.now(), review?: FixtureReview): StudioInput {
   const proof = { at: now - 4 * MIN, calls: 9, failed: 0, blocked: 0, unverified: false, verified: true, model: "qwen/qwen3.8-flash", tier: "coder" } as StudioRowIn["proof"];
   const rows: StudioRowIn[] = [
     row("t1", undefined, "s-main", "Plan the spring launch", "Split the launch into tasks for the team", "ready_to_test", 50, now, { project: PROJECTS.launch, lifeId: "l1", proof }),
@@ -40,7 +45,13 @@ export function studioFixtureInput(now = Date.now()): StudioInput {
     row("t10", "b-lens", "s-lens", "Review queue", "Review PR #212 pricing page", "stopped", 4, now, { project: PROJECTS.site, question: "The PR changes the public pricing copy. Merge it as is?" }),
     row("t11", "b-ledger", "s-ledger", "November close", "Send the five open invoices", "ready_to_test", 200, now, { project: PROJECTS.ops, lifeId: "l3" }),
     row("t12", "b-ledger", "s-ledger", "November close", "Reconcile the card statement", "not_started", 300, now, { project: PROJECTS.ops }),
+    row("t13", "b-quill", "s-quill", "Launch emails", "Landing page copy, v2 (filed to MIND)", "ready_to_test", 25, now, { project: PROJECTS.site, lifeId: "l4" }),
   ];
+  for (const r of rows) {
+    const key = `${r.sessionId}/${r.id}`;
+    if (review?.reopened.has(key)) r.status = "in_progress";
+    else if (review?.accepted.has(key) && r.status === "ready_to_test") r.acceptedAt = now;
+  }
   return {
     main: { name: "Dae", color: "#ffd25a" },
     bots: BOTS,
@@ -75,6 +86,52 @@ export function studioFixtureInput(now = Date.now()): StudioInput {
   };
 }
 
+export function studioFixture(now = Date.now(), o: { review?: FixtureReview; store?: StudioStore } = {}): StudioView {
+  const input = studioFixtureInput(now, o.review);
+  const view = withActivity(assembleStudio(input), activityFixture(now));
+  if (!o.store) return view;
+  return { ...view, goals: goalViews(o.store.goals(), input.rows, WORK_ROLLUPS, new Date(now).toISOString().slice(0, 10)) };
+}
+
+/** The fake MIND to-do rollups of the three fixture projects (what GET /projects/:id/progress answers in dev). */
+export const WORK_ROLLUPS: Record<string, GoalRollup> = {
+  "p-launch": { total: 9, done: 4, in_progress: 2, blocked: 1, waiting_on_reply: 1 },
+  "p-site": { total: 6, done: 2, in_progress: 2, blocked: 0, waiting_on_reply: 0 },
+  "p-ops": { total: 4, done: 3, in_progress: 0, blocked: 1, waiting_on_reply: 0 },
+};
+
+/** Two company goals for the dev office, linked to the fixture projects (the third project is left unlinked, to show the Projects-room picker). */
+export function seedGoals(store: StudioStore, now = Date.now()): void {
+  if (store.goals().length) return;
+  const day = (d: number) => new Date(now + d * 86_400_000).toISOString().slice(0, 10);
+  const [a] = store.saveGoal({ title: "Launch Spring and reach 50 paying customers", measure: "50 customers", target: day(45) });
+  store.linkProject(a.id, { id: PROJECTS.launch.id, name: PROJECTS.launch.name });
+  store.linkProject(a.id, { id: PROJECTS.site.id, name: PROJECTS.site.name });
+  store.saveGoal({ title: "Close every month in 3 days", measure: "Books closed by day 3", target: day(-2) });
+}
+
+/** A fake MIND REST for the Projects room in dev (/workspaces, /profile, /workspaces/:ws/projects, /todos, /projects/:id/progress). */
+export function fakeMindRest(now = Date.now()): (r: { method: string; path: string; query?: Record<string, string> }) => Promise<unknown> {
+  const iso = (minAgo: number) => new Date(now - minAgo * MIN).toISOString();
+  const ws = { workspace_id: "ws_studio_dev", name: "Studio dev company", kind: "team", role: "owner" };
+  const projects = Object.values(PROJECTS).map((p, i) => ({ item_id: p.id, workspace_id: ws.workspace_id, title: p.name, stage: "active", portal_status: i === 2 ? "scoped" : "in_progress", updated_at: iso(30 * (i + 1)) }));
+  const todo = (id: string, pid: string, title: string, status: string, extra: Record<string, unknown> = {}) => ({ todo_id: id, project_id: pid, project_title: Object.values(PROJECTS).find((p) => p.id === pid)?.name, workspace_id: ws.workspace_id, title, status, priority: "medium", updated_at: iso(20), ...extra });
+  const todos = [
+    todo("td1", "p-launch", "Book the launch webinar", "done"), todo("td2", "p-launch", "Pick the launch date", "done"), todo("td3", "p-launch", "Approve ad budget", "open", { waiting_on_reply: true }),
+    todo("td4", "p-launch", "Press list", "in_progress"), todo("td5", "p-site", "Pricing page copy", "in_progress"), todo("td6", "p-site", "Hero image", "done"),
+    todo("td7", "p-ops", "Card statement", "blocked"), todo("td8", "p-ops", "Send invoices", "done"),
+  ];
+  return async (r) => {
+    if (r.path === "/workspaces") return { workspaces: [ws] };
+    if (r.path === "/profile") return { profile: { username: "dev.owner" } };
+    if (/^\/workspaces\/[^/]+\/projects$/.test(r.path)) return { projects };
+    if (r.path === "/todos") return { todos: todos.filter((t) => !r.query?.project_id || t.project_id === r.query.project_id) };
+    const pm = /^\/projects\/([^/]+)\/progress$/.exec(r.path);
+    if (pm) return { progress: WORK_ROLLUPS[decodeURIComponent(pm[1])] ?? { total: 0 } };
+    throw Object.assign(new Error("not in the dev fixture"), { status: 404 });
+  };
+}
+
 /** The desk bubbles of the fixture office (what GET /studio/live adds as `activity`). */
 export function activityFixture(now = Date.now()): Record<string, BotActivity> {
   const W = 128_000;
@@ -95,9 +152,6 @@ export function spendCapsFixture(): Record<string, unknown> {
   return { source: "mind", caps: { account: v(50, "monthly", 21.4), bots: { scout: v(5, "monthly", 3.1), quill: v(null, "monthly", 0.84), pixel: v(5, "monthly", 1.2), forge: v(20, "weekly", 17.6), lens: v(2, "weekly", 2.05) }, alert: true, reached: false } };
 }
 
-export function studioFixture(now = Date.now()): StudioView {
-  return withActivity(assembleStudio(studioFixtureInput(now)), activityFixture(now));
-}
 
 export function teamFixture(now = Date.now()): TeamView {
   const sum = (usd: number, cf: number, k = 1) => ({ turns: 42 * k, costUsd: usd, frontierUsd: cf, known: 40 * k, byTier: {

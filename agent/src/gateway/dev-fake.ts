@@ -8,7 +8,8 @@ import { PhotoStore } from "../photos.ts";
 import { createServer, request as httpRequest } from "node:http";
 import { startGateway } from "./index.ts";
 import { createBotsFake } from "./dev-fake-bots.ts";
-import { studioFixture, teamFixture, seedPeople, exchangeFixture, activityFixture, spendCapsFixture } from "./dev-fake-studio.ts";
+import { studioFixture, teamFixture, seedPeople, seedGoals, exchangeFixture, fakeMindRest, activityFixture, spendCapsFixture } from "./dev-fake-studio.ts";
+import type { FixtureReview } from "./dev-fake-studio.ts";
 import { StudioStore } from "../studio/store.ts";
 import { PermissionService } from "../permissions/index.ts";
 import type { SessionPermMode } from "../permissions/index.ts";
@@ -55,6 +56,8 @@ export function createFakeRuntime(opts: { speed?: number } = {}): Runtime {
   // Studio 7 people: a real store in a temp dir, seeded with three teammates.
   const studioStore = new StudioStore({ dir: mkdtempSync(join(tmpdir(), "dev-fake-studio-")), owner: "owner" });
   seedPeople(studioStore);
+  seedGoals(studioStore);
+  const review: FixtureReview = { accepted: new Set(), reopened: new Set() };
   const recorders = new Map<string, HistoryRecorder>();
   const recorderFor = (id: string) => { let r = recorders.get(id); if (!r) recorders.set(id, (r = new HistoryRecorder())); return r; };
   let n = 0;
@@ -151,7 +154,24 @@ export function createFakeRuntime(opts: { speed?: number } = {}): Runtime {
     permissions,
     photos,
     // The seeded office (dev-fake-studio.ts): the Studio opens with a real floor on a laptop or a phone, no MIND account needed.
-    async studio() { return studioFixture(); },
+    async studio() { return studioFixture(Date.now(), { review, store: studioStore }); },
+    // The Deliverables shelf in dev: approve / send back change the fixture (the thread message goes through the normal send path).
+    async boardReview(sid, tid, verdict) {
+      const key = `${sid}/${tid}`;
+      if (!studioFixture(Date.now(), { review }).tasks.some((t) => t.sessionId === sid && t.id === tid)) return "notask";
+      if (verdict === "approve") review.accepted.add(key); else { review.reopened.add(key); review.accepted.delete(key); }
+      return "ok";
+    },
+    studioGoals(change) {
+      if (change && "save" in change) return studioStore.saveGoal(change.save);
+      if (change && "remove" in change) return studioStore.removeGoal(change.remove);
+      if (change && "link" in change) return studioStore.linkProject(change.link.goal, change.link.project);
+      return studioStore.goals();
+    },
+    studioGoalsWire() { return studioStore.wireGoals(); },
+    studioGoalsMerge(rows) { return studioStore.mergeGoals(rows); },
+    // The Projects room in dev: a fake MIND with the fixture's three projects and a few to-dos (no account needed).
+    mindRest: fakeMindRest() as unknown as Runtime["mindRest"],
     team() { return teamFixture(); },
     studioPeople(change) {
       if (change && "add" in change && change.add) return studioStore.addPerson(change.add);
