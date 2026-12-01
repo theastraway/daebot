@@ -12,7 +12,7 @@ import { MindCredits } from "../../src/provider/mind.ts";
 // @ts-expect-error plain browser module
 import { storageLine, isFreeUsageUp } from "../../web/mindfree.js";
 // @ts-expect-error plain browser module
-import { freeUsageLine, normalizeModels } from "../../web/models.js";
+import { freeUsageLine, normalizeModels, pickFreeModel } from "../../web/models.js";
 import { FREE_USAGE_UP_NOTICE } from "../../src/provider/mind.ts";
 
 const read = (p: string) => readFileSync(fileURLToPath(new URL(`../../web/${p}`, import.meta.url)), "utf8");
@@ -92,4 +92,11 @@ test("free usage: the server's notice opens the screen; the picker shows what is
   const mf = read("mindfree.js");
   assert.match(mf, /"Your free usage is up\."/);
   assert.match(mf, /"Continue with MIND Free"/);
+});
+
+test("Continue with MIND Free picks a free model the list really offers, even when the configured one dropped out", () => {
+  const rows = [{ id: "a/paid", allowed: true, free: false }, { id: "q/one:free", allowed: true, free: true }, { id: "z/locked", allowed: false, free: false }];
+  assert.equal(pickFreeModel(rows, "q/one:free"), "q/one:free");
+  assert.equal(pickFreeModel(rows, "nvidia/gone:free"), "q/one:free");
+  assert.equal(pickFreeModel([{ id: "a/paid", allowed: true, free: false }], "nvidia/gone:free"), "");
 });

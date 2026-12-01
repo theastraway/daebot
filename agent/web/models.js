@@ -113,6 +113,14 @@ export function normalizeModels(payload) {
   return { rows: [...open, ...locked], def: payload && typeof payload.default === "string" ? payload.default : "", ...extra };
 }
 
+/** The model "Continue with MIND Free" switches to: the deployment's free model when the list offers it, else the first free
+ *  model the list does offer (the configured one can drop out of MIND's catalog). "" when the list has no free model. */
+export function pickFreeModel(rows, preferred) {
+  const open = (rows || []).filter((r) => r.allowed && (r.free || /:free$/.test(r.id)));
+  if (preferred && open.some((r) => r.id === preferred)) return preferred;
+  return open.length ? open[0].id : "";
+}
+
 /** The small label next to the model: whose key / credits the answers run on. "" when unknown (a local key, or an older MIND). */
 /** The MIND Free line in the picker: how much of the one-time free usage is left. "" when not on MIND Free. */
 export function freeUsageLine(fu) {
@@ -344,7 +352,7 @@ export function initModels({ json, store, notify, icon, getSessionId, onPicked, 
     /** A bot thread is on screen and its bot has its own model ("" = none): the badge shows that model, locked, with a "set by bot" note. */
     setPinned(id) { st.pinned = id || ""; if (st.pinned && st.open) setOpen(false); paint(); },
     /** The model MIND Free runs on (the free default), from /models. */
-    freeModel: () => st.freeModel,
+    freeModel: () => pickFreeModel(st.rows, st.freeModel),
     /** The plan changed (an upgrade finished): read the model list again so paid models unlock without a reload. */
     async reload() { st.loaded = false; await load(); if (st.open) render(); },
     /** The model list as loaded for the badge (shared with Bot settings). */
