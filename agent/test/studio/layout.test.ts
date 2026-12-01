@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { StudioStore, migrateAllLayouts } from "../../src/studio/store.ts";
 import { StudioBuilder } from "../../src/studio/builder.ts";
-import { SLOTS, LAYOUT_SCHEMA, RENDERER_VERSION, applyEdit, applyModelPlan, migrateLayout, rulesLayout, validLayout, findIsland, INNER_SLOTS } from "../../src/studio/layout.ts";
+import { SLOTS, LAYOUT_SCHEMA, RENDERER_VERSION, applyEdit, applyModelPlan, migrateLayout, rulesLayout, validLayout, findIsland, INNER_SLOTS, islandFor as islandForTest } from "../../src/studio/layout.ts";
 import type { LayoutBot } from "../../src/studio/layout.ts";
 import { assembleStudio } from "../../src/studio/index.ts";
 
@@ -109,4 +109,38 @@ test("a model plan is only a proposal: unknown bots, bots with a department, bad
   assert.equal(findIsland(layout, "the Support team")!.slug, "support");
   assert.throws(() => applyEdit(layout, { op: "remove", island: "sales" }, bots, 3), /department/);
   assert.throws(() => applyEdit(layout, { op: "remove", island: "manager office" }, bots, 3), /stays/);
+});
+
+test("a bot with no department sits with the team its name or purpose points at, not on General", () => {
+  const bots: LayoutBot[] = [
+    B("c1", "Acme CEO"), B("c2", "Acme CFO"), B("c3", "Acme Web Engineer"), B("c4", "Acme QA Tester"),
+    B("c5", "Acme Social Media Manager"), B("c6", "Acme Brand Director"), B("c7", "Acme Backtest Engine"),
+    B("c8", "Acme Support Lead"), B("c9", "Acme Sales and BD"), B("c10", "Acme Forward Sim Job"),
+    B("c11", "Acme Legal and Compliance"), { id: "c12", name: "Acme Scout", purpose: "Runs the nightly backup and the weekly digest" },
+    B("c13", "Helper"),
+  ];
+  const l = rulesLayout(bots, 1000);
+  const at = (id: string) => l.islands.find((i) => i.slug === islandForTest(l, bots.find((b) => b.id === id)!))?.name;
+  assert.equal(at("c1"), "Leadership");
+  assert.equal(at("c2"), "Leadership");
+  assert.equal(at("c3"), "Engineering");
+  assert.equal(at("c4"), "Engineering");
+  assert.equal(at("c5"), "Marketing & Growth");
+  assert.equal(at("c6"), "Marketing & Growth", "a brand director is marketing, not leadership");
+  assert.equal(at("c7"), "Engines");
+  assert.equal(at("c8"), "Support", "a support lead is support, not sales");
+  assert.equal(at("c9"), "Sales & Partnerships");
+  assert.equal(at("c10"), "Operations");
+  assert.equal(at("c11"), "Legal & Compliance");
+  assert.equal(at("c12"), "Operations", "the purpose is read when the name says nothing");
+  assert.equal(at("c13"), "General", "nothing matches: General");
+});
+
+test("a bot's own department and a hand move still win over the inferred team", () => {
+  const bots: LayoutBot[] = [B("d1", "Acme CEO", "Board"), B("d2", "Acme Web Engineer")];
+  let l = rulesLayout(bots, 1000);
+  assert.equal(islandForTest(l, bots[0]), "board");
+  assert.equal(islandForTest(l, bots[1]), "engineering");
+  l = applyEdit(l, { op: "move_bot", bot: "d2", island: "Board" }, bots, 2000);
+  assert.equal(islandForTest(l, bots[1]), "board");
 });

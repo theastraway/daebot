@@ -78,6 +78,35 @@ export function departmentIsland(b: LayoutBot): { slug: string; name: string } {
   return s ? { slug: s, name: name.slice(0, MAX_NAME) } : { slug: GENERAL, name: "General" };
 }
 
+/**
+ * The team a bot most likely belongs to, read from its name (then its purpose) when it has no department of its own, so a 40-bot
+ * company opens as Leadership, Engineering, Marketing & Growth and so on instead of one "General" island. First match wins, in
+ * this order; the name is read before the purpose because a purpose often mentions other teams ("keeps the CEO's compliance...").
+ */
+const ROLE_TEAMS: readonly { name: string; re: RegExp }[] = [
+  { name: "Leadership", re: /\b(ceo|cfo|coo|cmo|cto|cio|cpo|chief|president|founder|chief of staff|director of automations|dae|daebot)\b/i },
+  { name: "Engines", re: /\bengines?\b/i },
+  { name: "Knowledge", re: /\b(knowledge|keeper|librarian|archivist|records?|run log|memory)\b/i },
+  { name: "Legal & Compliance", re: /\b(legal|compliance|counsel|safety|claims?|policy|privacy|risk|audit(or)?)\b/i },
+  { name: "Engineering", re: /\b(engineer(ing)?|developer|dev|ci|qa|tester|testing|smoke|release|build|deploy|devops|uptime|monitor|infra(structure)?|platform|schema|migration|code|web app|mobile|desktop)\b/i },
+  { name: "Marketing & Growth", re: /\b(marketing|brand|creative|social|content|seo|community|growth|ads?|campaign|copywriter|video|newsletter|funnel)\b/i },
+  { name: "Sales & Partnerships", re: /\b(sales|bd|business development|partners?(hips)?|outreach|crm|prospect(ing)?|lead gen(eration)?|leads|account exec(utive)?)\b/i },
+  { name: "Product", re: /\b(product|roadmap|ux|design(er)?|research(er)?)\b/i },
+  { name: "Support", re: /\b(support|help ?desk|customer success|success|service|inbox|escalations?)\b/i },
+  { name: "Finance", re: /\b(finance|financial|billing|pricing|accounting|bookkeep(ing|er)|payroll|invoices?|budget|treasury)\b/i },
+  { name: "Operations", re: /\b(operations?|ops|orchestrat(ion|or)|jobs?|workers?|cron|sync|reports?|cleanup|prune|imports?|exports?|backup|digest|scheduler|logistics|admin)\b/i },
+];
+
+/** The team a bot's name or purpose points at (undefined when nothing matches: it stays on General). */
+export function inferredTeam(b: Pick<LayoutBot, "name" | "purpose">): { slug: string; name: string } | undefined {
+  for (const text of [oneLine(b.name, 120), oneLine(b.purpose, 300)]) {
+    if (!text) continue;
+    const hit = ROLE_TEAMS.find((t) => t.re.test(text));
+    if (hit) return { slug: slugOf(hit.name), name: hit.name };
+  }
+  return undefined;
+}
+
 function freeSlot(used: Set<number>, inner = false): number {
   for (let i = 1; i < SLOTS.length; i++) if (!used.has(i) && (!inner || i < INNER_SLOTS)) return i;
   for (let i = 1; i < SLOTS.length; i++) if (!used.has(i)) return i;
@@ -93,14 +122,25 @@ export function emptyLayout(now: number): StudioLayout {
   return { v: LAYOUT_SCHEMA, renderer: RENDERER_VERSION, builtAt: now, updatedAt: now, builtBy: "rules", islands: [{ slug: MANAGER, name: "Manager office", color: "green", slot: 0, stats: [...MANAGER_STATS], source: "manager" }], desks: {}, pinned: [], rooms: [...ROOM_KEYS], seen: [] };
 }
 
-/** Where a bot's desk goes: a pinned (hand-placed) desk, then its own department, then a model grouping, then General. */
+/**
+ * Where a bot's desk goes: a pinned (hand-placed) desk, then its own department, then a model grouping, then the team its name or
+ * purpose points at, then General.
+ */
 export function islandFor(l: StudioLayout, b: LayoutBot): string {
   const has = (s: string | undefined) => !!s && l.islands.some((i) => i.slug === s);
   if (l.pinned.includes(b.id) && has(l.desks[b.id])) return l.desks[b.id];
   const dept = departmentIsland(b);
   if (dept.slug !== GENERAL) return dept.slug;
   if (has(l.desks[b.id])) return l.desks[b.id];
-  return GENERAL;
+  return inferredTeam(b)?.slug ?? GENERAL;
+}
+
+/** The display name for the island a bot's desk resolves to when the builder has to create it. */
+function islandNameFor(b: LayoutBot, slug: string): string {
+  const dept = departmentIsland(b);
+  if (dept.slug === slug) return dept.name;
+  const t = inferredTeam(b);
+  return t && t.slug === slug ? t.name : dept.name;
 }
 
 /**
@@ -119,7 +159,7 @@ export function reconcileLayout(prev: StudioLayout, bots: readonly LayoutBot[], 
   for (const b of bots) {
     const s = islandFor(l, b);
     if (s === GENERAL) need.set(GENERAL, "General");
-    else if (!l.islands.some((i) => i.slug === s)) need.set(s, departmentIsland(b).name);
+    else if (!l.islands.some((i) => i.slug === s)) need.set(s, islandNameFor(b, s));
     if (!l.seen.includes(b.id)) l.seen.push(b.id);
   }
   const used = new Set(l.islands.map((i) => i.slot));

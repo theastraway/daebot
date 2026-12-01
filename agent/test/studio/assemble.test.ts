@@ -12,7 +12,7 @@ function base(): StudioInput {
     bots: [
       { id: "b_1", slug: "olivia", name: "Olivia", color: "#1a2b3c", face: "closer", department: "Talent marketing", purpose: "applications" },
       { id: "b_2", slug: "leo", name: "Leo", color: "#2a2b3c", department: " Talent   Marketing ", purpose: "research" },
-      { id: "b_3", slug: "max", name: "Max", color: "bad", purpose: "dev" },
+      { id: "b_3", slug: "max", name: "Max", color: "bad", purpose: "helps out" },
     ],
     sessions: [
       { id: "s1", title: "Alpha", updatedAt: NOW - 5000 },
