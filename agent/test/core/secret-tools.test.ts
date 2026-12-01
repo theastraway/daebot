@@ -70,7 +70,7 @@ test("the unlock survives a reload (persisted with the session), and 'turn off G
   await collect(a.session.send("gods eye on please"));
   const saved = a.session.exportState!();
   assert.deepEqual(saved.unlockedTools, ["gods_eye"]);
-  const b = make([{ text: "12 aircraft" }, { text: "God's Eye is off." }, { text: "plain" }], { restore: saved });
+  const b = make([{ text: "12 aircraft" }, { text: "Done." }, { text: "plain" }], { restore: saved });
   await collect(b.session.send("what is flying over Boston?"));
   assert.ok(names(b.provider, 0).includes("gods_eye"), "still on after the reload");
   const offEv = await collect(b.session.send("turn off God's Eye"));
@@ -101,4 +101,12 @@ test("a session built without secretTools (older callers) keeps every tool", asy
   const { provider, session } = make([{ text: "ok" }], { noSecret: true });
   await collect(session.send("hello"));
   assert.ok(names(provider, 0).includes("gods_eye"));
+});
+
+test("the on/off line is never said twice: when the model already said it, Daebot adds nothing", async () => {
+  const a = make([{ text: "ok" }, { text: "God’s Eye is off." }]);
+  await collect(a.session.send("god's eye"));
+  const ev = await collect(a.session.send("turn off God's Eye"));
+  const fin = (ev.at(-1) as any).finalText as string;
+  assert.equal(fin, "God’s Eye is off.");
 });

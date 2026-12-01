@@ -583,7 +583,8 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
       digest = nextDigest(digest, { failedCalls, blocks, unverified, repeatHits: repeatHitsThisTurn, ...(turnRoute?.applied ? { lastTier: turnRoute.tier } : {}) });
     }
     // Secret menu: the one-line "God's Eye is on / off" acknowledgement, said by Daebot itself (the model cannot forget it).
-    if (secretLine && finalText !== "[aborted]") {
+    // Not twice: if the model already said "God's Eye is on/off" anyway, its line stands.
+    if (secretLine && finalText !== "[aborted]" && !(finalText ?? "").toLowerCase().replace(/[’]/g, "'").includes(secretLine.slice(0, secretLine.indexOf(" for this chat")).toLowerCase())) {
       finalText = finalText ? `${finalText}\n\n${secretLine}` : secretLine;
       yield { type: "text", delta: finalText === secretLine ? secretLine : `\n\n${secretLine}` };
     }
