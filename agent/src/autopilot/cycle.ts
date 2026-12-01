@@ -15,7 +15,7 @@ import {
   APPROVAL_PREFIX, AUTO_TAG, BOARD_LIMIT, GOALS_TITLE, classifyApproval, normTitle, sameWork, setupTopic, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
   FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
   isApproval, isOpenWork, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
-  continuePrompt, cutOff, isRework, reworkBrief, reworkTarget, stitch,
+  continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch,
 } from "./core.ts";
 import type { Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
 import type { AutopilotStore } from "./store.ts";
@@ -403,7 +403,7 @@ export class Cycle {
       if (t.kind === "internal") {
         if (!titles.some((x) => sameWork(x, action))) {
           const bot = bots.find((b) => b.slug === a.auto.bot);
-          await this.createItem({ title: action, description: [a.auto.why ? `Why: ${a.auto.why}` : "", a.auto.draft ? `Draft from the bot:\n${a.auto.draft}` : ""].filter(Boolean).join("\n\n") || `Asked by ${a.auto.bot ?? "a bot"}.`, done: "Done by the team itself; no owner approval needed (internal work).", role: bot?.slug ?? a.auto.bot ?? "ceo", value: 3, effort: 2, priority: "medium", outward: false }, signal).catch(() => undefined);
+          await this.createItem({ title: action, description: [a.auto.why ? `Why: ${a.auto.why}` : "", a.auto.draft ? `Draft from the bot:\n${a.auto.draft}` : ""].filter(Boolean).join("\n\n") || `Asked by ${a.auto.bot ?? "a bot"}.`, done: internalDone(action), role: bot?.slug ?? a.auto.bot ?? "ceo", value: 3, effort: 2, priority: "medium", outward: false }, signal).catch(() => undefined);
           titles.push(action);
         }
         await close(a, "internal", "internal work, no owner needed: moved to the board as ordinary work");
@@ -762,7 +762,7 @@ export class Cycle {
   private async grade(i: BoardItem, body: string, flags: string[], signal: AbortSignal, attempt = 1, why: { error?: string } = {}): Promise<Grade | undefined> {
     const ceo = findCeo(this.d.bots());
     if (!ceo) return undefined;
-    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: i.auto.done, body, flags });
+    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: doneFor(i), body, flags });
     const thread = threadFor(`grade ${attempt} ${i.title}`);
     const out = await this.timedTurn(ceo.id, thread, prompt, signal, this.d.gradeTimeoutMs ?? GRADE_TURN_MS);
     const g = out.ok ? parseGrade(out.finalText) : undefined;
@@ -833,7 +833,7 @@ export async function queueApprovalTodo(
     // Internal work never waits on the owner: it goes on the board as ordinary work for the bot that asked (once).
     const wkey = approvalKey({ action: `work:${a.action}`, to: "", draft: "", why: "" }, bot.slug);
     if (d.store.hasApproval(wkey)) return undefined;
-    const spec: AutoSpec = { kind: "work", role: bot.slug, done: "Done by the team itself; no owner approval needed (internal work).", value: 3, effort: 2, outward: false, attempts: 0, cycle };
+    const spec: AutoSpec = { kind: "work", role: bot.slug, done: internalDone(a.action), value: 3, effort: 2, outward: false, attempts: 0, cycle };
     const made = await d.mind("todos", { action: "create", project_id: d.projectId, title: cleanTitle(a.action).slice(0, 140), description: [`Asked by ${bot.name} (${bot.slug}) while working on: ${source.title}`, a.why ? `Why: ${a.why}` : "", a.draft ? `Draft:\n${a.draft}` : ""].filter(Boolean).join("\n").slice(0, 5000), priority: "medium", spec: { autopilot: spec } }, signal);
     const wid = idOf(made);
     if (wid) d.store.noteApproval(wkey, wid);
