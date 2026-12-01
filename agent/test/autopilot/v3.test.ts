@@ -93,6 +93,12 @@ test("triage: the CEO decides internal working documents; meta asks, passed post
   assert.equal(t("Split routine \"Partner refresh and intro drafts\" into two smaller ones", "EarthMind owner").kind, "internal");
   assert.equal(t("Post Instagram carousel (Week 4 item 27)", "Instagram @hookandhalf — 2026-11-29 10:01 ET").kind, "expired");
   assert.equal(t("Connect a support mailbox", "Owner").kind, "setup");
+  // a question between the company's own bots is the team's call, never the owner's
+  assert.equal(t("Decide the Electron desktop app's starting point and infrastructure", "EarthMind CTO").kind, "internal");
+  assert.notEqual(t("Decide the Electron desktop app's starting point and infrastructure", "EarthMind CTO and the owner").kind, "internal");
+  assert.notEqual(t("Approve MIND plan storage upgrade", "Anthony Conti (owner); Dae for the PostHog access").kind, "internal");
+  assert.notEqual(t("Buy the Apple Developer membership ($99)", "Kobe AI CTO").kind, "internal");
+  assert.notEqual(t("Merge the desktop scaffold PR", "EarthMind CTO").kind, "internal");
   const owner = (action: string, to = "") => { const x = t(action, to); return x.kind === "owner" ? x.theme : x.kind; };
   assert.equal(owner("Approve the AC2 holding-LLC formation budget — $250 in New York Department of State fees"), "legal");
   assert.equal(owner("Buy the domain wickandedge.ai", "Andrew"), "spend");
