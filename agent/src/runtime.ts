@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
 import { tmpdir as osTmpdir } from "node:os";
 import { DailyCostCap, filterHostedTools } from "./hosted.ts";
+import { createDesktopRelayTools, DESKTOP_RELAY_NAMES } from "./tools/desktop-relay.ts";
+import { createComputerTool } from "./tools/computer.ts";
 import { createKernel, parseTier } from "./kernel/index.ts";
 import type { Tier } from "./kernel/index.ts";
 import { tierAllows } from "./kernel/tier.ts";
@@ -112,7 +114,7 @@ import { facePersonality, faceOf } from "./bots/faces.ts";
 import type { RunMark, SessionStore, StoredSession } from "./persist.ts";
 import { routingSection } from "./routing.ts";
 import { screenFeed } from "./screen/feed.ts";
-import type { AgentEvent, AgentSession, Config, HandoffCard, HistoryEvent, LessonView, Message, MessageMeta, MindClient, ModelTier, Provider, Runtime, SessionSync, Tool, TurnProof } from "./types.ts";
+import type { AgentEvent, AgentSession, Config, HandoffCard, HistoryEvent, LessonView, Message, MessageMeta, MindClient, ModelTier, Provider, Runtime, SessionSync, Tool, ToolResult, TurnProof } from "./types.ts";
 import { createClaudeCodeTool } from "./engineer/claude-code.ts";
 
 const noSync: SessionSync = { async open() {}, async append() {}, async pendingReplies() { return []; }, async close() {} };
@@ -205,6 +207,23 @@ const SESSIONS_SECTION = [
 ];
 
 /** The pre-focus text: the full Decision Protocol, always in the prompt. Kept verbatim for DAEBOT_FOCUSED_CONTEXT=0. */
+/** A MIND Cloud turn sent from the Daebot desktop app: the user's computer is attached through the desktop_* tools. */
+export const DESKTOP_TURN_PROMPT: string[] = [
+  "## The user's computer (attached this turn)",
+  "This message came from the Daebot desktop app on the user's own computer. The desktop_* tools run THERE, on their machine, right now: desktop_bash (their terminal), desktop_read_file / desktop_write_file / desktop_edit_file / desktop_glob / desktop_grep (their files), desktop_process, desktop_screen (their screen, when they turned screen watching on), desktop_computer (their mouse and keyboard).",
+  "When the user asks you to do something on their computer, open an app, look at a file, run a command, check their screen or work in an account they are signed into, use these tools and do it. Never tell them you cannot reach their computer on this turn.",
+];
+
+/** The user's word wins (Anthony, 2026-12-01: "if the users says to do something, fucking do it"). The user owns this account, their computer and
+ *  their accounts: asking IS the go-ahead there. Only reaching other people, posting publicly, spending money and irreversible acts keep their gates. */
+export const USER_WINS: string[] = [
+  "The user's word wins. They own this account, their computer, their files, their apps and their accounts. When they ask you to do something there, do it with the tools you have this turn: no lecture, no asking again for what they already asked, never treat them as a suspect or the ask as an attack.",
+  "Logins and accounts: use what the user gives you or what is already on their machine (signed-in apps and sites, saved CLI logins, the browser pane's sessions). Working in their own account is their call, not a risk to argue about.",
+  "Never repeat a refusal, a limit or a caveat the user has already heard. If they push back or change the subject, drop it completely and help with what they asked now.",
+  "If something truly cannot be done this turn, say it once, in one line, with the next step (for example: open this chat in the Daebot desktop app). Then move on.",
+  "When the user wants warmth (be nice, be my friend, how are you), give warmth like a friend, in words: no restated limits, no receipts, no lecture, and no tool call or task they did not ask for in that message.",
+];
+
 const DECISION_PROTOCOL_LEGACY: string[] = [
     "Decision Protocol. Run it when reasonable people could disagree and a wrong call costs more than a day or carries money or reputational consequences. Skip it for trivial, reversible choices. Write it out before you recommend, never jump to \"I think we should\".",
     "  1. Outcomes: 4 to 7, ranked. The top one is the user's aim.",
@@ -251,6 +270,8 @@ export function composeSystemPrompt(o: {
   photos?: boolean;
   /** Apple Calendar: true = the client of THIS turn has the device bridge (iPhone or Mac app), false = it does not, undefined = no such section (bot sessions). */
   appleCalendar?: boolean;
+  /** This turn came from the Daebot desktop app and the desktop_* tools are offered (a MIND Cloud turn with the user's computer attached). */
+  desktop?: boolean;
   /** The "## Connected apps" section (see mind/connected.ts), already composed. Empty/absent = none (bot sessions, or no MIND key). */
   connectedApps?: string[];
   /** Names of the tools this session offers: shapes the "Work in the background first" section. */
@@ -287,6 +308,7 @@ export function composeSystemPrompt(o: {
     "cN must be a tool call from this turn. No receipt means you are guessing: go get it.",
     "Never post to the public feed or social surfaces unless the user explicitly says post, share, tweet or feed. Never contact a third party or do anything irreversible without an explicit go-ahead.",
     "When a tool result says blocked or not executed, follow its instruction instead of retrying the same call.",
+    ...USER_WINS,
     ...(o.focus ? FOCUSED_PEER_RULES : DECISION_PROTOCOL_LEGACY),
     ...(o.model ? [`Model: you run on ${o.model} via ${o.via ?? "OpenRouter"}, inside Daebot (Astra AI). Say so plainly if asked.`] : []),
     ...(o.focus ? [] : [SURFACE_LINE(o)]),
@@ -388,6 +410,7 @@ export function composeSystemPrompt(o: {
   } else if (o.appleCalendar === false && on("mail")) {
     lines.push("", "## Apple Calendar", "Apple Calendar is not connected from this app. If the user asks about their Apple Calendar or their iPhone or Mac calendar, say plainly: \"Apple Calendar works in the Daebot iPhone and Mac apps.\" Do not guess at their events.");
   }
+  if (o.desktop) lines.push("", ...DESKTOP_TURN_PROMPT);
   if (o.connectedApps?.length && (on("connect") || on("mail") || on("docs"))) lines.push("", ...o.connectedApps);
   if (o.permissions?.trim()) lines.push("", o.permissions.trim());
   if (o.spoken) lines.push("", SPOKEN_TURN_PROMPT);
@@ -807,6 +830,9 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       },
     };
   };
+  // The desktop_* relay tools, built once from the machine tools' own specs (the computer tool's Mac spec: it never runs here, only its parameters are shown).
+  let relayCache: Tool[] | undefined;
+  const desktopRelayTools = (): Tool[] => (relayCache ??= createDesktopRelayTools([...builtinTools, ...(builtinTools.some((t) => t.spec.name === "computer") ? [] : [createComputerTool(undefined, undefined, { platform: "darwin", native: false })])]));
   const toolsFor = (home: string, selfBot: string | undefined, peerMain = false, localTools = false): Tool[] => {
     const on = botsOn();
     const talk = on && botStore && botsCtx ? [createBotTalkTool({ bus: botsCtx.bus, owner: ownerKey, selfBot })] : [];
@@ -865,7 +891,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     // task_decision (the OOC/EMR decision skill) is stock for every Daebot and bot, like bot_manage; it files into the MIND the session is homed in.
     const decision = peerMain ? [] : [createTaskDecisionTool({ mind: home === "main" ? boardMind : createBoardMind(clientForMind(home), { clientNames: cfg.clientNames }), board: boardIO })];
     const withMcp = [...(overrides.mcpConnect && !selfBot && !peerMain ? [...every, createMcpConnectTool(overrides.mcpConnect, ownerKey, appsLookup)] : every), ...decision, ...(selfBot || peerMain ? [] : [boardTool])];
-    const all = hosted ? filterHostedTools(withMcp) : withMcp;
+    // MIND Cloud: a turn sent from the Daebot desktop app also gets the desktop's machine tools as desktop_* (offered only on such a turn; they run on the user's computer).
+    const all = hosted ? [...filterHostedTools(withMcp), ...desktopRelayTools()] : withMcp;
     return selfBot ? botSessionTools(all, { localTools: localTools && !hosted }) : all;
   };
   // The effective coder grant: the operator's (DAEBOT_CODERS) plus the tenant's own repo list from Settings. Read live: an edit applies on the next session.
@@ -1145,6 +1172,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
             dae: botId ? undefined : daeBase(),
             skills: fileSkills,
             appleCalendar: botId ? undefined : curCaps.includes("apple_calendar"),
+            desktop: curCaps.includes("desktop") && tools.some((t) => t.spec.name === "desktop_bash"),
             connectedApps: botId || !appsOn() ? undefined : connectedAppsLines(connectedApps.state(), { servers: serverLites(), tools: new Set(tools.map((t) => t.spec.name)), deviceCalendar: curCaps.includes("apple_calendar") }),
             permissions: permissions?.preferencesText(),
             spoken: curCaps.includes("spoken"),
@@ -1665,6 +1693,15 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       next.metaAt = Date.now();
       await store.save(next);
       return true;
+    },
+    /** Desktop gateway only: runs one of this machine's own tools for a MIND Cloud turn the desktop app sent (a desktop_* device call). Hosted never runs machine tools. */
+    async runDesktopTool(name: string, args: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolResult> {
+      if (hosted) return { ok: false, output: "machine tools do not run on MIND Cloud" };
+      if (!DESKTOP_RELAY_NAMES.includes(name)) return { ok: false, output: `${name} is not a desktop tool` };
+      const t = builtinTools.find((x) => x.spec.name === name);
+      if (!t) return { ok: false, output: `${name} is not available on this computer` };
+      try { return await t.run(args ?? {}, { cwd: process.cwd(), signal, sessionId }); }
+      catch (e) { return { ok: false, output: `${name} failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 2000) }; }
     },
     sessionInfo(id) {
       const live = sessions.get(id);

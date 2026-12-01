@@ -363,7 +363,9 @@ function paintThink(it) { if (it.paint) it.paint(); }
 function closeThink(tr) { const th = tr.curThink; if (th && !th.done) { th.done = true; paintThink(th); } tr.curThink = null; }
 // The receipt gate's internal marker; a model sometimes copies it into a later draft. Never shown (agent/src/loop.ts WITHHELD_MARK).
 const WITHHELD_MARK = "[WITHHELD by the receipt gate: the user never saw this draft. Do not refer to it as shown.]";
-const shownText = (t) => String(t || "").split(WITHHELD_MARK).join("").replace(/^\s*\n+/, "");
+// Receipt lines (MIND✓ #c3 ... / SURFACE✓ ...) are the kernel's evidence for the gate, never part of the answer a person reads (agent/src/kernel/receipt.ts stripReceiptLines).
+const RECEIPT_LINES = /^[ \t]*(?:[-*\u2022]|\d+[.)])?[ \t]*(?:\*\*)?(?:MIND\u2713|SURFACE\u2713).*(?:\r?\n|$)/gm;
+const shownText = (t) => String(t || "").split(WITHHELD_MARK).join("").replace(RECEIPT_LINES, "").replace(/\n{3,}/g, "\n\n").replace(/^\s*\n+/, "");
 function updateAssistant(node, it) {
   node.replaceChildren(renderMarkdown(shownText(it.text)));
   node.classList.toggle("streaming", !!it.streaming);

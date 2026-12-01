@@ -255,3 +255,22 @@ test("Craft from the desktop in a MIND Cloud session reaches daebot.live: the co
     assert.equal(lastUser?.content, "and a normal question");
   } finally { await desk.close(); await hosted.close(); }
 });
+
+test("DESKTOP HANDS: a desktop message in a MIND Cloud session lends the computer: the cloud model calls desktop_bash, THIS computer runs it, the answer goes back, the page never sees the device call", async () => {
+  const hosted = await hostedRig({ script: [{ calls: [{ id: "c1", name: "desktop_bash", args: { command: "echo hi-from-the-desk" } }] }, { text: "Your computer said hi." }] });
+  const desk = await deskRig(hosted, hosted.keys.alice, { script: [{ text: "DESKTOP MODEL SHOULD NOT RUN" }] });
+  try {
+    const sid = JSON.parse((await desk.api("POST", "/sessions", { surface: "desktop", title: "desktop hands" })).body).sessionId;
+    const res = await desk.api("POST", `/sessions/${sid}/send`, { text: "run echo on my computer" });
+    assert.equal(res.status, 200, res.body);
+    assert.equal(String(res.headers["x-daebot-cloud"]), "1");
+    const evs = parseSse(res.body) as any[];
+    assert.ok(!evs.some((e) => e.type === "device_call"), "the desktop's own gateway answers it; the page never sees it");
+    assert.ok(evs.some((e) => e.type === "toolEnd" && e.tool === "desktop_bash" && e.ok === true), res.body.slice(0, 2000));
+    assert.ok(evs.some((e) => e.type === "text" && /Your computer said hi/.test(e.delta)));
+    assert.ok((hosted.provider.requests[0] as any).tools.some((t: any) => t.name === "desktop_bash"), "offered because the desktop sent the turn");
+    const toolMsg = ((hosted.provider.requests[1] as any).messages as any[]).filter((m) => m.role === "tool").at(-1)?.content ?? "";
+    assert.match(toolMsg, /hi-from-the-desk/, "the cloud model saw what this computer printed");
+    assert.equal(desk.provider.requests.length, 0, "the computer's own model never ran it");
+  } finally { await desk.close(); await hosted.close(); }
+});

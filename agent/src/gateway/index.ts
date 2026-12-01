@@ -12,7 +12,8 @@ import { COOKIE_NAME, hostnameOf, isLocalHost, isLocalOrigin, loadOrCreateToken,
 import { HostedConfigError, LoginLimiter, MIN_TOKEN_LEN, SESSION_TTL_MS, issueSession, parseSession } from "../hosted.ts";
 import type { HostedOptions } from "../hosted.ts";
 import { RunRegistry } from "./runs.ts";
-import { DEVICE_CAPABILITIES, DeviceRelay, cloudCapabilities, parseCapabilities } from "./device-relay.ts";
+import { DEVICE_CAPABILITIES, DeviceRelay, cloudCapabilities, pageCapabilities } from "./device-relay.ts";
+import { DESKTOP_CAPABILITY, DESKTOP_DEVICE_TOOL, fitForRelay } from "../tools/desktop-relay.ts";
 import type { Run } from "./runs.ts";
 import { BusyError, ForbiddenError, NotFoundError, SessionManager } from "./sessions.ts";
 import type { LiveSession } from "./sessions.ts";
@@ -1400,7 +1401,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
 
   // The user behind an X-MIND-Key request (sync + remote-device channel): same checks as /api/agent/turn (host allowlist, no browser Origin,
   // https, key validated live against MIND, per-IP failure limiter), then a per-user rate limit. undefined = a response was already sent.
-  async function keyPrincipal(req: IncomingMessage, res: ServerResponse): Promise<Principal | undefined> {
+  async function keyPrincipal(req: IncomingMessage, res: ServerResponse, o: { syncLimit?: boolean } = {}): Promise<Principal | undefined> {
     if (!auth?.store.enabled) { sendJson(res, 404, { error: "not enabled on this deployment" }); return undefined; }
     if (!hostOk(req)) { sendJson(res, 403, { error: "forbidden host" }); return undefined; }
     if (req.headers.origin !== undefined) { sendJson(res, 403, { error: "browser origins are not allowed on this API" }); return undefined; }
@@ -1424,7 +1425,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
     if (!mayUse(name)) { sendJson(res, 403, { error: "That MIND account is not enabled for Daebot." }); return undefined; }
     const uid = userIdFor(name);
-    const retry = syncLimiter.take(uid);
+    // A device answer (desktop_* relay) is bounded by the relay itself (a known pending id, at most 8 per session), so it never spends the sync budget.
+    const retry = o.syncLimit === false ? 0 : syncLimiter.take(uid);
     if (retry > 0) { res.setHeader("retry-after", String(retry)); sendJson(res, 429, { error: "too many requests; slow down" }); return undefined; }
     const have = auth.store.creds(uid);
     if (!have || (have.kind === "key" && have.mindKey !== key)) {
@@ -1581,7 +1583,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (ls.bot) { const b = rt.bots?.get(ls.bot); return !!b && (!b.remote || (!!b.remoteDevice && !pinnedHereOf(owner, b))); }
     return rt.sessionInfo?.(ls.id)?.env?.kind === "cloud";
   }
-  async function routeCloud(res: ServerResponse, me: Principal, ls: { id: string; bot?: string; surface: string; title: string }, text: string, quote: MessageQuote | undefined, photos: unknown, capabilities: string[] = []): Promise<void> {
+  async function routeCloud(res: ServerResponse, me: Principal, ls: { id: string; bot?: string; surface: string; title: string }, text: string, quote: MessageQuote | undefined, photos: unknown, capabilities: string[] = [], lendDesktop = false): Promise<void> {
     const agent = syncAgent!;
     const slug = ls.bot ? manager.runtimeOf(me.id).bots?.get(ls.bot)?.slug : undefined;
     const run = runs.start(ls.id, text, undefined);
@@ -1593,7 +1595,20 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     void (async () => {
       try {
         await agent.pushSession(ls.id); // the thread as it is on this computer
-        await agent.cloudTurn({ sessionId: ls.id, text, surface: ls.surface, title: ls.title, ...(slug ? { botSlug: slug } : {}), ...(quote ? { quote } : {}), ...(Array.isArray(photos) && photos.length ? { photos: photos as { name: string; dataUrl: string }[] } : {}), ...(capabilities.length ? { capabilities } : {}) }, (ev) => { run.publish(ev); broadcast(ls.id, ev); }, ctl.signal);
+        // This computer lends its machine tools to the cloud turn: "desktop" makes MIND Cloud offer desktop_* tools, and their device calls are run
+        // here, by this computer's own tools, and answered back. They are never shown to the page (the page answers only apple_calendar).
+        const rt = manager.runtimeOf(me.id);
+        const caps = lendDesktop && rt.runDesktopTool ? [...new Set([...capabilities, DESKTOP_CAPABILITY])] : capabilities;
+        await agent.cloudTurn({ sessionId: ls.id, text, surface: ls.surface, title: ls.title, ...(slug ? { botSlug: slug } : {}), ...(quote ? { quote } : {}), ...(Array.isArray(photos) && photos.length ? { photos: photos as { name: string; dataUrl: string }[] } : {}), ...(caps.length ? { capabilities: caps } : {}) }, (ev) => {
+          if (ev.type === "device_call" && ev.tool === DESKTOP_DEVICE_TOOL) {
+            void (async () => {
+              const r = rt.runDesktopTool ? await rt.runDesktopTool(ev.op, ev.args, ls.id, ctl.signal) : { ok: false, output: "this computer cannot run machine tools" };
+              await agent.deviceResult(ls.id, ev.id, { ok: true, result: fitForRelay(r) }).catch(() => { /* the cloud turn's own timeout tells the model */ });
+            })();
+            return;
+          }
+          run.publish(ev); broadcast(ls.id, ev);
+        }, ctl.signal);
       } catch (e) {
         if (!ctl.signal.aborted) {
           const why = e instanceof SyncHttpError && e.status >= 400 && e.status < 500 ? e.message : "MIND Cloud could not be reached";
@@ -2054,6 +2069,18 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     if (hosted && path === AGENT_TURN_PATH) return agentTurn(req, res);
+    // The desktop app's answer to a desktop_* device call of a MIND Cloud turn it sent (tools/desktop-relay.ts). Same X-MIND-Key as the turn; the
+    // relay accepts only the principal that owns that call, a known unanswered id and a bounded body.
+    if (hosted && path === "/api/agent/device-result") {
+      if (req.method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+      const p = await keyPrincipal(req, res, { syncLimit: false });
+      if (!p) return;
+      const b = await readJson(req);
+      const sid = typeof b.sessionId === "string" ? b.sessionId : "";
+      if (!sid) return sendJson(res, 400, { error: "sessionId required" });
+      const out = deviceRelay.answer({ sessionId: sid, owner: p.id, body: b });
+      return out.ok ? sendJson(res, 200, { ok: true }) : sendJson(res, out.status, { error: out.error });
+    }
     if (hosted && path === AGENT_BOTS_PATH) return agentBots(req, res);
     if (hosted && path.startsWith("/api/sync/")) return syncApi(req, res, path, query);
     // An outside agent's beat on daebot.live: the owner's own MIND key in X-MIND-Key (keyPrincipal), never a cookie.
@@ -3590,7 +3617,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         let q0: MessageQuote | undefined;
         if (qb0 && typeof qb0 === "object" && !Array.isArray(qb0)) { const qt = (optStr((qb0 as any).text, 600) ?? "").trim(); const qi = optStr((qb0 as any).id, 80); if (qt) q0 = { ...(qi ? { id: qi } : {}), text: qt }; }
         // The turn-shaping capabilities ride along ("craft": the Craft switch, "spoken"); a device capability cannot (no relay back to this window).
-        return routeCloud(res, me, ls, text, q0, b.photos, viewer ? [] : cloudCapabilities(b.capabilities));
+        // A guest's turn never borrows the owner's computer: only the owner's own send lends this desktop's machine tools.
+        return routeCloud(res, me, ls, text, q0, b.photos, viewer ? [] : cloudCapabilities(b.capabilities).filter((c) => c !== DESKTOP_CAPABILITY), !viewer);
       }
       let refs: PhotoRef[] | undefined;
       if (check.photos.length) {
@@ -3614,7 +3642,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       }
       if (remoteHub && (await routeRemote(res, me, id, homePlanOf(me.id, id, ls.bot), ls.surface, ls.title, text, quote, refs, { interactive: !viewer }))) return;
       // The web/desktop/mobile UI can answer a permission card. A guest's turn runs on the owner's account: no card goes to the guest's screen and no device of theirs is lent to it.
-      return streamTurn(res, id, text, movedFrom ? { "x-daebot-session": id } : {}, movedFrom ? { type: "session", sessionId: id, movedFrom } : refs ? { type: "photos", photos: refs } : undefined, me, !viewer, refs, viewer ? [] : parseCapabilities(b.capabilities), quote);
+      return streamTurn(res, id, text, movedFrom ? { "x-daebot-session": id } : {}, movedFrom ? { type: "session", sessionId: id, movedFrom } : refs ? { type: "photos", photos: refs } : undefined, me, !viewer, refs, viewer ? [] : pageCapabilities(b.capabilities), quote);
     } finally {
       if (big) photoBodies--;
     }

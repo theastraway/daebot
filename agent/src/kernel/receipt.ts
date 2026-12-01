@@ -34,6 +34,16 @@ const FACT_PATTERNS: RegExp[] = [
 const RECEIPT_PREFIX = String.raw`^[ \t]*(?:[-*•]|\d+[.)])?[ \t]*(?:\*\*)?`;
 const RECEIPT_LINE = new RegExp(RECEIPT_PREFIX + String.raw`(MIND✓|SURFACE✓)(?:\*\*)? #c(\d+)\b.*$`, "gm");
 
+/** The answer as a person reads it: receipt lines (MIND✓ / SURFACE✓) are for the kernel's gate, never shown. Blank lines left behind are collapsed. */
+export function stripReceiptLines(text: string): string {
+  if (!text || !/(MIND|SURFACE)✓/.test(text)) return text;
+  return text
+    .replace(new RegExp(RECEIPT_PREFIX + String.raw`(?:MIND✓|SURFACE✓).*(?:\r?\n|$)`, "gm"), "")
+    .replace(/\n{3,}/g, "\n\n")
+    .replace(/^\s*\n+/, "")
+    .replace(/\s+$/, "");
+}
+
 function normApos(s: string): string {
   return s.replace(/[‘’]/g, "'");
 }

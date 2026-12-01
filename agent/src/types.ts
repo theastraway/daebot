@@ -386,6 +386,8 @@ export interface Runtime {
   /** bot_manage as the owner's own request (origin "user", the main chat's toolkit): the Studio's Approve and "Hire a team" run through it. */
   botManage?(args: Record<string, unknown>): Promise<ToolResult>;
   /** Bot / peer / model of a live or persisted session of this owner. */
+  /** Desktop gateway: run one of this machine's tools for a MIND Cloud turn this desktop sent (tools/desktop-relay.ts). */
+  runDesktopTool?(name: string, args: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolResult>;
   sessionInfo?(id: string): { bot?: string; peer?: string; model?: string; permMode?: string; env?: import("./env.ts").EnvTag } | undefined;
   /** Deletes every saved session of a deleted bot: its own threads and the DM threads where it is the peer or the recipient. */
   purgeBotSessions?(botId: string): Promise<number>;
