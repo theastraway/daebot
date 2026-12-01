@@ -82,8 +82,8 @@ const addrList = (v: unknown): string[] => {
 function mailLine(m: any, i: number): string {
   const from = [line(m.from_name, 60), m.from_email ? `<${line(m.from_email, 80)}>` : ""].filter(Boolean).join(" ");
   const flags = [m.is_read === false ? "UNREAD" : "", m.has_attachments ? "attachment" : "", m.starred ? "starred" : ""].filter(Boolean).join(", ");
-  const thread = m.thread_id && m.thread_id !== m.id ? ` thread=${line(m.thread_id, 60)}` : "";
-  return `${i + 1}. id=${line(m.id, 60)}${thread} | ${line(m.date, 40)} | ${from || "(no sender)"} | ${line(m.subject, 160) || "(no subject)"}${flags ? ` | ${flags}` : ""}${m.preview ? ` | ${line(m.preview, 140)}` : ""}`;
+  const thread = m.thread_id && m.thread_id !== m.id ? ` thread=${line(m.thread_id, 400)}` : "";
+  return `${i + 1}. id=${line(m.id, 400)}${thread} | ${line(m.date, 40)} | ${from || "(no sender)"} | ${line(m.subject, 160) || "(no subject)"}${flags ? ` | ${flags}` : ""}${m.preview ? ` | ${line(m.preview, 140)}` : ""}`;
 }
 
 function mailBody(m: any): string {
@@ -93,7 +93,7 @@ function mailBody(m: any): string {
     addrList(m.cc).length ? `Cc: ${addrList(m.cc).map((a) => line(a, 80)).join(", ")}` : "",
     `Date: ${line(m.date, 40)}`,
     `Subject: ${line(m.subject, 200)}`,
-    `id=${line(m.id, 60)} thread=${line(m.thread_id, 60)}`,
+    `id=${line(m.id, 400)} thread=${line(m.thread_id, 400)}`,
   ].filter(Boolean).join("\n");
   const body = stripHtml(String(m.body ?? m.body_text ?? m.preview ?? ""));
   return `${head}\n\n${cap(body, 6000)}`;

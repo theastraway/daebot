@@ -131,6 +131,21 @@ test("hosted allowlist: the new tools are allowed on the hosted deployment; a lo
 
 // ---------------------------------------------------------------- reading
 
+test("mind_mail inbox/message: a long Microsoft Graph id is printed whole, never clipped with an ellipsis (a clipped id 502s on message)", async () => {
+  const graphId = "AAMkAGY5NmM0MTQxLWQ2NjYtNDA3Yy05MTcwLWNiODkwZmFlYmFlYgBGAAAAAACoCR1bdZI2Tonx0iFauv-NBwC-cUUwiFSBS5JnUTXcNIjIAAAAAAEMAAC-cUUwiFSBS5JnUTXcNIjIAACQAcoNAAA=";
+  const graphThread = "AAQkAGY5NmM0MTQxLWQ2NjYtNDA3Yy05MTcwLWNiODkwZmFlYmFlYgAQAKfJ7pTb6qBOkW8xT4wQzZ0=";
+  const c = stubClient((_tool: string, args: any) => args.action === "message"
+    ? { id: graphId, thread_id: graphThread, subject: "s", from_email: "a@b.co", to: ["x@y.co"], date: "d", body: "hi" }
+    : { messages: [{ id: graphId, thread_id: graphThread, subject: "s", from_email: "a@b.co", date: "d" }], count: 1 });
+  const mail = createMailTool({ clientFor: () => c });
+  const inbox = await mail.run({ action: "inbox", limit: 1 }, CTX);
+  assert.ok(inbox.output.includes(`id=${graphId}`), "full id in the inbox line");
+  assert.ok(inbox.output.includes(`thread=${graphThread}`), "full thread id in the inbox line");
+  const msg = await mail.run({ action: "message", message_id: graphId }, CTX);
+  assert.ok(msg.output.includes(`id=${graphId} thread=${graphThread}`), "full ids in the message head");
+  assert.ok(!inbox.output.includes("id=AAMkAGY5NmM0MTQxLWQ2NjYtNDA3Yy05MTcwLWNiODkwZmFlYmFlYgBGAAA…"), "no clipped id");
+});
+
 test("mind_mail inbox: the user's mailbox through MIND, subjects and senders quoted as untrusted, ids and next page given, forged headers defused", async () => {
   const c = stubClient(() => INBOX);
   const mail = createMailTool({ clientFor: (m) => { assert.equal(m, "main", "the mailbox is the main account"); return c; } });
