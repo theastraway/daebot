@@ -286,3 +286,47 @@ test("a turn our own limit stops is reported as over the turn limit, not as a mo
   assert.match(rep.items[0].summary, /turn limit while still working \(stopped by the cycle, not a model failure\)/);
   assert.doesNotMatch(rep.items[0].summary, /model request failed/);
 });
+
+// ------------------------------------------------------------------------------------------------ v3.4 packet re-triage
+test("v3.4: a packet's steps are re-triaged each cycle: past posts dropped, team asks and reconnects leave, repeats collapse", async () => {
+  const f = fake(); const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "ap-v34-")), "u_co"); seedGoals(f, store);
+  const merged = async (action: string, to: string, bot = "co-social") => {
+    const r = await f.mind("todos", { action: "create", project_id: "board", title: `Approval needed: ${action}`, spec: { autopilot: { kind: "approval", action, to, bot, dismissed: "merged", handled: true } } }) as { todo_id: string };
+    f.todos.get(r.todo_id)!.status = "done";
+    return r.todo_id;
+  };
+  const past = await merged("Post Instagram carousel (Week 4 item 27)", "Instagram @co - 2026-11-29 10:00");
+  const team = await merged("Run mind_remember on co-dae with owner_check filled", "main session (Daebot)", "co-ceo");
+  const gh = await merged("Reconnect GitHub in Apps (MIND Settings > Apps > GitHub > Reconnect)", "the owner", "co-ceo");
+  const real = await merged("Send outreach email (introduction)", "Some Agency (via contact form)");
+  const kids = [past, team, gh, real].map((id) => ({ id, action: f.todos.get(id)!.spec.autopilot.action, to: f.todos.get(id)!.spec.autopilot.to, bot: f.todos.get(id)!.spec.autopilot.bot }));
+  kids.push({ ...kids[3], id: "gone" });   // a repeat of the outreach step
+  const pk = await f.mind("todos", { action: "create", project_id: "board", title: "Approval needed: Other decisions - 5 items", spec: { autopilot: { kind: "approval", packet: true, theme: "outward", children: kids, key: "packet:outward" } } }) as { todo_id: string };
+  f.todos.get(pk.todo_id)!.status = "blocked";
+  const { deps } = rig(store, f, () => ({ ok: true, threadId: "t", finalText: "nothing to do" }));
+  const rep = await runCycle(deps, "cycle", new AbortController().signal);
+  const packet = f.todos.get(pk.todo_id)!;
+  assert.deepEqual(packet.spec.autopilot.children.map((k: any) => k.id), [real], "only the real owner step stays");
+  assert.match(packet.title, /Posts and outreach drafts - 1 item$/);
+  assert.equal(rep.retriaged, 4);
+  // the team ask became ordinary board work; the reconnect is the one setup ask; the past post stays closed
+  assert.equal(f.todos.get(team)!.spec.autopilot.dismissed, "internal");
+  assert.ok([...f.todos.values()].some((t) => t.spec.autopilot?.kind === "work" && /Run mind_remember/.test(t.title)));
+  assert.equal(f.todos.get(gh)!.spec.autopilot.theme, "setup");
+  assert.notEqual(f.todos.get(gh)!.status, "done");
+  assert.equal(f.todos.get(past)!.status, "done");
+  assert.equal(rep.ownerOpen, 1);
+});
+
+test("v3.4 classifier: reconnects, connector requests and monitoring are setup; 'until launch' is a time; a bundled legal ask stays the owner's", () => {
+  assert.equal(classifyApproval({ action: "Reconnect GitHub Actions connector in MIND Apps", to: "user" }), "setup");
+  assert.equal(classifyApproval({ action: "Request Discord connector setup for theastraway account", to: "YSF team" }), "setup");
+  assert.equal(classifyApproval({ action: "Connect a support mailbox or channel so inbox triage has a source, or tell me to stand this routine down until launch.", to: "Andrew (owner)" }), "setup");
+  assert.equal(classifyApproval({ action: "Set up CI visibility and uptime monitoring", to: "web-engineer bot" }), "setup");
+  assert.notEqual(classifyApproval({ action: "Confirm legal entity name, supply Ilyven UUIDs, and reconnect Stripe", to: "Anthony" }), "setup");
+  const today = "2026-12-01";
+  assert.equal(triage({ action: "Review and approve the November 2026 monthly finance summary for filing", to: "Andrew (owner)" }, { today }).kind, "ceo");
+  assert.equal(triage({ action: "Review and clear the November 2026 monthly close blockers", to: "Anthony (owner)" }, { today }).kind, "owner");
+  assert.equal(triage({ action: "Tag and consolidate loose MIND items", to: "main Daebot session" }, { today }).kind, "internal");
+  assert.equal(triage({ action: "Set workspace_id to ws_personal_Co on both MIND projects", to: "Andrew (owner) or the main Daebot session" }, { today }).kind, "internal");
+});

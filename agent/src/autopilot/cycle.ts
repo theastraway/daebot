@@ -20,7 +20,7 @@ import {
 import type { Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
 import type { AutopilotStore } from "./store.ts";
 import { THEME_LABEL, digestDoc, digestEntries, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, triage } from "./decisions.ts";
-import type { PacketChild, Theme } from "./decisions.ts";
+import type { PacketChild, Theme, Triage } from "./decisions.ts";
 import { gradeNote, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt } from "./quality.ts";
 import type { Grade } from "./quality.ts";
 import { compareGoals, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc } from "./kpi.ts";
@@ -85,7 +85,7 @@ export const GRADE_RETRY_MS = 5 * 60_000;
  * with one on both the draft and the revision: the 77 minutes above plus 10, still inside the 90-minute cycle limit.
  */
 export const CONTINUE_TURN_MS = 5 * 60_000;
-const CONTINUE_MAX = 1;
+const CONTINUE_MAX = 2;   // v3.4: a long draft can need two (Dec 1 16:00 ET: three drafts were still cut after one)
 const threadFor = (title: string): string => `Autopilot: ${title}`.replace(/\s+/g, " ").slice(0, THREAD_MAX);
 /** MIND titles: no slash, parentheses or em dash. */
 export const cleanTitle = (s: string): string => s.replace(/[\\/()—–[\]]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
@@ -353,13 +353,53 @@ export class Cycle {
       this.report.tidied = (this.report.tidied ?? 0) + 1;
       changed++;
     };
+    const triageOf = (action: string, to?: string, why?: string, draft?: string): Triage | { kind: "noop" } => {
+      const cls = classifyApproval({ action, to, why });
+      if (cls === "noop") return { kind: "noop" };
+      return cls === "internal" ? { kind: "internal", why: "" } : triage({ action, to, why, draft }, { setupTopic: cls === "setup" ? setupTopic(action) : undefined, today });
+    };
+    // v3.4: a packet's steps are re-triaged every cycle with today's rules. Steps merged before a rule existed (a post whose date has
+    // passed, an ask addressed to the team's own bots, a reconnect that is a setup ask) leave the packet: stale ones are dropped, the
+    // rest are reopened and go through the triage below like any new step. Repeats inside a packet collapse into one step.
+    // (Dec 1 16:00 ET: 14 such steps sat in 8 companies' packets, e.g. Nov 29-30 posts still waiting on the owner.)
+    const byId = new Map(board.map((i) => [i.id, i]));
+    for (const [theme, p] of [...packets]) {
+      const kids = Array.isArray(p.auto.children) ? p.auto.children : [];
+      const keep: PacketChild[] = [];
+      let out = 0;
+      for (const k of kids) {
+        if (keep.some((x) => sameDecision({ action: x.action, to: x.to }, { action: k.action, to: k.to }))) { out++; continue; }
+        const t = triageOf(k.action, k.to, k.why, k.draft);
+        if (t.kind === "owner") { keep.push(k); continue; }
+        if (t.kind === "noop" || t.kind === "meta" || t.kind === "expired") { out++; continue; }
+        const src = byId.get(k.id);
+        if (!src) { keep.push(k); continue; }   // the step's own to-do is not on the board: it stays with the owner (the safe side)
+        const { dismissed: _d, handled: _h, mergedInto: _m, ...auto } = src.auto;
+        const spec = { ...src.spec, autopilot: auto };
+        await this.d.mind("todos", { action: "update", todo_id: src.id, status: "blocked", spec }, signal).catch(() => undefined);
+        pending.push({ ...src, status: "blocked", auto, spec });
+        out++;
+      }
+      if (!out) continue;
+      this.report.retriaged = (this.report.retriaged ?? 0) + out;
+      if (!keep.length) {
+        await close(p, "merged", `every step it carried was re-triaged (no longer needed the owner, or its date passed)`);
+        packets.delete(theme);
+        continue;
+      }
+      const txt = packetText(this.d.company, theme as Theme, keep);
+      const auto = { ...p.auto, children: keep, recommend: txt.recommend };
+      await this.d.mind("todos", { action: "update", todo_id: p.id, title: cleanTitle(txt.title), description: txt.description, spec: { ...p.spec, autopilot: auto } }, signal).catch(() => undefined);
+      p.auto = auto;
+      p.spec = { ...p.spec, autopilot: auto };
+      changed++;
+    }
     for (const a of pending) {
       if (changed >= TIDY_MAX) break;
       if (a.auto.packet) continue;
       const action = a.auto.action ?? a.title.replace(APPROVAL_PREFIX, "");
-      const cls = classifyApproval({ action, to: a.auto.to, why: a.auto.why });
-      if (cls === "noop") { await close(a, "noop", "not a decision (the bot had nothing to ask)"); continue; }
-      const t = cls === "internal" ? { kind: "internal" as const, why: "" } : triage({ action, to: a.auto.to, why: a.auto.why, draft: a.auto.draft }, { setupTopic: cls === "setup" ? setupTopic(action) : undefined, today });
+      const t = triageOf(action, a.auto.to, a.auto.why, a.auto.draft);
+      if (t.kind === "noop") { await close(a, "noop", "not a decision (the bot had nothing to ask)"); continue; }
       if (t.kind === "internal") {
         if (!titles.some((x) => sameWork(x, action))) {
           const bot = bots.find((b) => b.slug === a.auto.bot);

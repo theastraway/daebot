@@ -311,8 +311,8 @@ const HANDLE = /(^|[\s(])@[a-z0-9_.]{2,}/i;   // a public account handle in "to"
 const PLATFORM = /\b(instagram|pinterest|linkedin|tiktok|youtube|threads|facebook|bluesky|twitter|x\.com|hacker news|show hn|reddit|patch\.com|app store|google play|mcp directory|directory listing)\b/i;
 const MEETING = /\b(book|schedule)\b[^.]{0,30}\b(call|meeting|screen-?share)\b|\bscreen-?share\b|\bmeeting with\b/i;
 const ACCOUNTS = /\b(create|open|register|claim|reserve)\b[^.]{0,30}\b(accounts?|handles?|domains?)\b/i;
-const SETUP_START = /^\W*(connect|configure|set ?up|link|authori[sz]e|grant|provide|restore|wire|unblock|unlock|enable|resolve the inbox|create\/confirm|confirm \(or stand up\)|stand up|name and connect|pick\b[^.]{0,40}\bread path)\b|\b(connect|authori[sz]e)\b/i;
-const SETUP_WHAT = /\b(mailbox|inbox|gmail|microsoft 365|outlook|support|community|discord|channels?|github|stripe|analytics|data source|social|scheduler|connector|read path|reader|crm|access)\b/i;
+const SETUP_START = /^\W*(connect|reconnect|configure|request\b[^.]{0,40}\b(?:connector|integration)|set ?up|link|authori[sz]e|grant|provide|restore|wire|unblock|unlock|enable|resolve the inbox|create\/confirm|confirm \(or stand up\)|stand up|name and connect|pick\b[^.]{0,40}\bread path)\b|\b(connect|authori[sz]e)\b/i;
+const SETUP_WHAT = /\b(mailbox|inbox|gmail|microsoft 365|outlook|support|community|discord|channels?|github|stripe|analytics|data source|social|scheduler|connector|read path|reader|crm|access|vercel|error track\w*|uptime|monitoring)\b/i;
 const INTERNAL = /\b(routines?|prompts?|instructions|DAEBOT\.md|guard|acknowledg\w*|triage (report|run|acknowledg\w*)|log the|file the|record the|route (this|it|to)|supersede|weekly review|kpi baseline|produce|draft|stage|seed|re-?time|narrow|request [a-z0-9-]+ to|faq)\b/i;
 
 export function classifyApproval(a: { action: string; to?: string; why?: string }): ApprovalClass {
@@ -320,7 +320,8 @@ export function classifyApproval(a: { action: string; to?: string; why?: string 
   const all = `${action} ${a.to ?? ""}`;
   if (!action || NOOP_START.test(action) || NOOP_ANY.test(action)) return "noop";
   // Connecting a mailbox mentions email; only money or a production change makes a connect ask more than setup.
-  if (!SPEND.test(all) && !PRODUCTION.test(action) && SETUP_START.test(action) && SETUP_WHAT.test(action)) return "setup";
+  // "...or stand this routine down until launch" names the launch as a time, not a production change (v3.4).
+  if (!SPEND.test(all) && !PRODUCTION.test(action.replace(/\b(until|before|after|at) (the )?launch\b/gi, "")) && SETUP_START.test(action) && SETUP_WHAT.test(action)) return "setup";
   const hard = SPEND.test(all) || PRODUCTION.test(action) || looksOutward(action);
   if (hard || LEGAL.test(action) || OUTSIDE.test(all) || PLATFORM.test(all) || HANDLE.test(a.to ?? "") || MEETING.test(action) || ACCOUNTS.test(action)) return "owner";
   if (internalOnly(action) || INTERNAL.test(action)) return "internal";
@@ -686,6 +687,8 @@ export interface CycleReport {
   /** v3 decision load: decided by the CEO itself, merged into a theme decision, owner decisions and setup asks left after the cycle */
   ceoDecided?: number;
   merged?: number;
+  /** v3.4: packet steps re-triaged out of their packet this cycle (stale, internal, setup or a repeat) */
+  retriaged?: number;
   ownerOpen?: number;
   setupOpen?: number;
   digestDocId?: string;
@@ -714,6 +717,7 @@ export function summarize(r: CycleReport): string {
   if (r.handedBack.length) parts.push(`${r.handedBack.length} approved item${r.handedBack.length === 1 ? "" : "s"} handed back`);
   if (r.ceoDecided) parts.push(`${r.ceoDecided} decided by the CEO in policy`);
   if (r.merged) parts.push(`${r.merged} merged into theme decisions`);
+  if (r.retriaged) parts.push(`${r.retriaged} packet step${r.retriaged === 1 ? "" : "s"} re-triaged`);
   const graded = r.items.filter((i) => typeof i.grade === "number");
   if (graded.length) parts.push(`graded ${graded.length} (avg ${(graded.reduce((s, i) => s + (i.grade ?? 0), 0) / graded.length).toFixed(1)}, ${graded.filter((i) => i.held).length} held)`);
   if (typeof r.ownerOpen === "number") parts.push(`${r.ownerOpen} owner decision${r.ownerOpen === 1 ? "" : "s"} open${r.setupOpen ? ` + ${r.setupOpen} setup` : ""}`);

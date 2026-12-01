@@ -42,13 +42,13 @@ const OUTREACH = /\b(outreach|intro|introduction|pitch|partner\w*|apply to|appli
 const QUESTION = /^\W*(answer|reply with|supply|provide|confirm|tell|name|send (the )?(\d+ |nine |eight )?(funnel |pricing |formation |entity[- ]documents )?(questions|request|inputs)|send the .{0,60}\bto andrew|send the .{0,60}\bto anthony|hand the .{0,80}\bto andrew|book (a |the )?\d+-minute)/i;
 
 const REVIEW = /^\W*(\*\*\s*)?(review|approve|confirm|accept|sign[- ]off on|amend|edit|okay|ok)\b/i;
-const ARTIFACT = /\b(calendar|roadmap|plan|goals?|kpis?|spec|checklist|stand-?up|standup note|blocker list|brief|snapshot|direction|priorities|strategy|report|sheet|keyword strategy|content plan|article briefs|config spec)\b/i;
+const ARTIFACT = /\b(monthly close(?! blockers)|(monthly )?finance summary|calendar|roadmap|plan|goals?|kpis?|spec|checklist|stand-?up|standup note|blocker list|brief|snapshot|direction|priorities|strategy|report|sheet|keyword strategy|content plan|article briefs|config spec)\b/i;
 const META = /\b(approve or batch-?reject|review and resolve the \d+ (blocked|stalled) approval|re-?prompt|the \d+ stalled approval|(stalled|blocked) approval items)\b/i;
-const INTERNAL = /\b(split\b[^.]{0,40}\broutines?|narrower prompts|routines? into|triage sweep|post to company autopilot board|company autopilot board|verification step|measurement only|instrumented .{0,30}run|repo discovery|scope assessment|restore or re-?issue|re-?save|full-account json export|archive \d{4}|superseded|drafts? only|no send)\b/i;
+const INTERNAL = /\b(split\b[^.]{0,40}\broutines?|narrower prompts|routines? into|triage sweep|post to company autopilot board|company autopilot board|verification step|measurement only|instrumented .{0,30}run|repo discovery|scope assessment|restore or re-?issue|re-?save|full-account json export|archive \d{4}|superseded|drafts? only|no send|workspace_id|run mind_remember|tag and consolidate)\b/i;
 const OUTSIDE_TO = /@[a-z0-9_.]{2,}|\b(substack|contact form|via .{0,30}contact|linkedin dm|\.org\b|\.com\b)/i;
 // "To:" names only the company's own bots (its CTO, CEO, Dae, an engineer): a question between team members, not an owner decision
 // (Dec 1: EarthMind's desktop engineer asked its CTO which repo and CI to use, and it sat in the owner queue).
-const TEAM_TO = /\b(ceo|cto|cfo|coo|cmo|cpo|dae|chief [a-z]+ officer|director of [a-z]+|engineer|manager|analyst|team)\b/i;
+const TEAM_TO = /\b(daebot|main session|[a-z-]+`? bot|ceo|cto|cfo|coo|cmo|cpo|dae|chief [a-z]+ officer|director of [a-z]+|engineer|manager|analyst|team)\b/i;
 const OWNER_TO = /\b(owner|founder|anthony|andrew|castaldi|conti|you|human|board)\b/i;
 
 const MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
