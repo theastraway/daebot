@@ -1018,22 +1018,47 @@ export function initStudio({ json, h, ago, app, els }) {
     for (const s of d.stats || []) { const row = h("div", "oc-stat"); row.append(h("span", "", s.label), h("b", "", fmtNum(s.value))); stats.append(row); }
     const flow = h("div", "oc-flow");
     for (const [k, n] of [["doing", d.counts.working], ["next", d.counts.next], ["done", d.counts.done]]) { const x = h("span", ""); x.append(h("b", "", String(n)), document.createTextNode(` ${k}`)); flow.append(x); }
+    // The floor stays quiet: an island shows its name chip; the full card pops up on hover, focus or a tap on the chip.
+    head.append(h("span", "oc-card-count", String(d.bots.length)));
+    head.tabIndex = 0; head.setAttribute("role", "button"); head.setAttribute("aria-expanded", "false");
+    head.setAttribute("aria-label", `${d.name}: ${d.bots.length} ${d.bots.length === 1 ? "bot" : "bots"}. Show details.`);
+    const peek = (on) => { c.classList.toggle("peek", on); head.setAttribute("aria-expanded", String(on)); };
+    head.addEventListener("click", (e) => { e.stopPropagation(); peek(!c.classList.contains("peek")); });
+    head.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); peek(!c.classList.contains("peek")); } else if (e.key === "Escape") peek(false); });
+    const more = h("div", "oc-card-more");
+    more.append(agents, stats, flow);
+    if (d.pipeline) more.append(h("div", "oc-pipe", `Stage ${d.pipeline.stage} of ${d.pipeline.of} ${stageMarks(d.pipeline.marks)}`));
+    const spend = ctx().isleSpend(d); if (spend) more.append(spend);
+    c.append(head, more);
     if (d.external) {
-      // Outside agents: no task flow of their own; the card opens the connect snippet.
-      c.classList.add("external"); c.append(head, agents, stats);
+      // Outside agents: no task flow of their own; the pop-up opens the connect snippet.
+      c.classList.add("external"); flow.remove();
       const add = h("button", "oc-wait ox-add", "Connect an agent"); add.type = "button"; add.addEventListener("click", () => void openConnect());
-      c.append(add); c.title = "Agents outside Daebot that post a beat to your Studio";
+      more.append(add); c.title = "Agents outside Daebot that post a beat to your Studio";
       return c;
     }
-    c.append(head, agents, stats, flow);
-    if (d.pipeline) c.append(h("div", "oc-pipe", `Stage ${d.pipeline.stage} of ${d.pipeline.of} ${stageMarks(d.pipeline.marks)}`));
-    const spend = ctx().isleSpend(d); if (spend) c.append(spend);
     if (d.needsYou > 0) {
-      const wb = h("button", "oc-wait"); wb.type = "button";
-      wb.append(h("i", "oc-wait-mark", "!"), document.createTextNode(` ${d.needsYou} waiting on you`));
-      wb.setAttribute("aria-label", `${d.name}: ${badgeText(d.needsYou)}. Answer here.`);
-      wb.addEventListener("click", () => openNeeds());
-      c.append(wb);
+      // Something waits on the owner: the island gets an alert card that stays open, and each item answers right here.
+      c.classList.add("alert");
+      const needs = (v.needsYou || []).filter((n) => n.department === d.slug);
+      const al = h("div", "oc-alert");
+      al.append(h("p", "oc-alert-head", `${d.needsYou} waiting on you`));
+      for (const n of needs.slice(0, 3)) {
+        const row = h("div", "oc-alert-item");
+        const btn = h("button", "oc-alert-row"); btn.type = "button"; btn.setAttribute("aria-expanded", "false");
+        btn.append(h("i", "oc-wait-mark", "!"), h("span", "oc-alert-who", n.botName), h("span", "oc-alert-what", n.question || n.title));
+        const slot = h("div", "oc-alert-answer"); slot.hidden = true;
+        btn.addEventListener("click", () => {
+          const open = slot.hidden;
+          if (open && !slot.childNodes.length) slot.append(needCard(ctx(), n));
+          slot.hidden = !open; btn.setAttribute("aria-expanded", String(open)); row.classList.toggle("open", open);
+          applyZoom();
+          if (open) { const f = slot.querySelector("input, textarea, button.primary"); if (f) f.focus({ preventScroll: true }); }
+        });
+        row.append(btn, slot); al.append(row);
+      }
+      if (needs.length > 3) { const all = h("button", "oc-alert-all", `All ${needs.length}`); all.type = "button"; all.addEventListener("click", () => openNeeds()); al.append(all); }
+      c.append(al);
     }
     c.title = `${d.name}: double-click the island to open its workspace`;
     c.addEventListener("dblclick", () => { st.dept = d.slug; st.room = "workspaces"; paintRooms(); paintStage(); });
@@ -1066,6 +1091,12 @@ export function initStudio({ json, h, ago, app, els }) {
     pill.append(mark, h("span", "", "The Brain"), h("b", "", String(v.brain.inMind)), h("span", "dim", "filed to MIND"), h("b", "", String(v.brain.sessions)), h("span", "dim", "sessions"));
     cards.append(pill);
     cardsLayer.replaceChildren(...cards.childNodes);
+    for (const g of svg.querySelectorAll(".oc-island")) {
+      const c = cardsLayer.querySelector(`.oc-card[data-dept="${CSS.escape(g.dataset.dept)}"]`);
+      if (!c) continue;
+      g.addEventListener("pointerenter", () => c.classList.add("peek-isle"));
+      g.addEventListener("pointerleave", () => c.classList.remove("peek-isle"));
+    }
     fit();
   }
   function islandSolo(d, v) {
@@ -1409,7 +1440,8 @@ export function initStudio({ json, h, ago, app, els }) {
     if (onFloor) {
       // Redraw the floor only when something on it changed, so the walking dots keep walking between refreshes.
       const sig = JSON.stringify([v.departments, v.links, v.bots.map((b) => [b.id, b.status, b.needs, b.name, b.color]), v.brain, st.capsAt, v.outside && v.outside.agents.map((a) => [a.id, a.status, a.stale, a.task])]);
-      if (sig !== st.sig) { st.sig = sig; paintFloor(v); } else paintLive();
+      const answering = document.activeElement && document.activeElement.closest && document.activeElement.closest(".oc-alert-answer");
+      if (sig !== st.sig && !answering) { st.sig = sig; paintFloor(v); } else paintLive();
       paintEditor(v, false);
       return;
     }
