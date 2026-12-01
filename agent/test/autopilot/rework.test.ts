@@ -100,6 +100,16 @@ test("cutOff spots a reply the output limit stopped; stitch merges the continuat
   assert.equal(cutOff(whole), false);
 });
 
+test("v3.3: an unfenced draft that stops with no trailer is cut; a short reply or one with a RESULT line is not", () => {
+  const unfenced = "# Defect tagging convention\n\n" + "A rule with its source. ".repeat(20) + "\n\n**The example to-do, convention applied:**";
+  assert.equal(cutOff(unfenced), true);
+  assert.equal(cutOff(unfenced + "\n\nRESULT: partial\nSUMMARY: example left for the next turn"), false);
+  assert.equal(cutOff("Blocked: no access to the portal."), false);
+  const whole = stitch(unfenced, "convention applied:**\n\n- title: [defect] x\n\n```autopilot\nRESULT: done\nSUMMARY: s\n```");
+  assert.equal(whole.match(/convention applied:\*\*/g)?.length, 1);
+  assert.equal(cutOff(whole), false);
+});
+
 test("the grader reads a 15,000-character deliverable whole, and a cut past the cap is the gate's, not the author's", () => {
   const long = "x".repeat(15_000);
   assert.ok(!/GRADER NOTE/.test(gradePrompt({ company: "Co", title: "t", body: long })));
