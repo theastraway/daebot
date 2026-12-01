@@ -9,6 +9,7 @@
 //  - The phone office: the islands as swipeable cards with the bots' faces, instead of the isometric floor.
 // DOM only (createElement, textContent): no innerHTML anywhere. Pure helpers are exported for tests.
 import { reportsToPicker } from "./studio-org.js";
+import { facePicker } from "./studio-editor.js";
 import { mascotFor } from "./mbadge.js";
 import { hireCard } from "./studio-hire.js";
 import { proofChips } from "./board.js";
@@ -327,6 +328,7 @@ export function botSheet(ctx, bot) {
   acts.append(talk);
   if (bot.task && ctx.people.length) acts.append(handoffPicker(ctx, bot.task.sessionId, `Share ${bot.name}'s current task`));
   if (bot.id !== "main" && ctx.setReportsTo) out.push(reportsToPicker(h, view, bot, (slug) => ctx.setReportsTo(bot, slug)));
+  if (ctx.setFace) out.push(facePicker(h, bot, (face) => ctx.setFace(bot, face)));
   out.push(acts);
   return out;
 }

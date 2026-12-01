@@ -10,6 +10,9 @@
 // textContent: no innerHTML anywhere. Pure helpers are exported for tests; the DOM lives in initStudio.
 import { faceSvg } from "./faces.js";
 import { roomOrg, commonPrefix, shortName } from "./studio-org.js";
+import { createAuditRoom } from "./studio-audit.js";
+import { outsideBots, outsideDept, outsideSheet, connectBox, OUTSIDE_SLUG } from "./studio-outside.js";
+import { createOfficeEditor } from "./studio-editor.js";
 import { teamSheet } from "./studio-hire.js";
 import { roomPortfolio, portfolioBridge } from "./studio-portfolio.js";
 import { proofChips } from "./board.js";
@@ -25,12 +28,12 @@ export const VIEW_W = 1000, VIEW_H = 640;
 export const STATUS = { idle: "Idle", working: "Working", blocked: "Needs you" };
 export const FILTERS = [["all", "All"], ["waiting", "Waiting"], ["in_progress", "In progress"], ["not_started", "Backlog"], ["ready_to_test", "Done"]];
 export const LIGHT = { not_started: "red", in_progress: "yellow", ready_to_test: "green", stopped: "red", cancelled: "grey" };
-export const ROOMS = [["overview", "Overview"], ["projects", "Projects"], ["goals", "Goals"], ["people", "People"], ["org", "Org chart"], ["today", "Today"], ["live", "Live"], ["office", "Manager office"], ["meeting", "Meeting room"], ["lounge", "Lounge"], ["workspaces", "Workspaces"], ["team", "Token team"], ["pipelines", "Pipelines"], ["portfolio", "Portfolio"]];
+export const ROOMS = [["overview", "Overview"], ["projects", "Projects"], ["goals", "Goals"], ["people", "People"], ["org", "Org chart"], ["audit", "Audit"], ["today", "Today"], ["live", "Live"], ["office", "Manager office"], ["meeting", "Meeting room"], ["lounge", "Lounge"], ["workspaces", "Workspaces"], ["team", "Token team"], ["pipelines", "Pipelines"], ["portfolio", "Portfolio"]];
 /** Stage marks for an island: done ✓, running ◐, failed ✗, todo ○. */
 /** The Live room (helpers and loops, agents/hub.ts) refreshes this often while something runs or the room is open. */
 export const LIVE_MS = 2000;
 /** Rooms every office has, whatever its saved layout lists. */
-export const ALWAYS_ROOMS = ["overview", "projects", "goals", "people", "org", "today", "live", "portfolio"];
+export const ALWAYS_ROOMS = ["overview", "projects", "goals", "people", "org", "audit", "today", "live", "portfolio"];
 /** Rooms that need the desktop app (the Portfolio reads the accounts saved on this computer). */
 export const roomHere = (key) => key !== "portfolio" || !!portfolioBridge();
 /** The phone tab bar (five fit at 390px); every other room is under More. */
@@ -38,7 +41,7 @@ export const TAB_ROOMS = ["overview", "projects", "people", "today", "live"];
 /** Studio 7: changes arrive over the live feed (GET /studio/events); this slow poll only covers a dropped feed or a change made elsewhere (a MIND board edit). */
 export const FALLBACK_MS = 30000;
 /** One line under each room in the phone's More sheet. */
-export const MORE_ROOM_HINT = { goals: "Company goals, the projects serving them and how far each has come", org: "Who reports to whom, and what each bot is doing", office: "Dae's desk, its last turn and its tasks", meeting: "What the bots said to each other; join in", lounge: "Bots with nothing to do right now", workspaces: "Every department and its bots", team: "Which models did the work and what it cost", pipelines: "Staged pipelines and the skills they use", portfolio: "Every account on this computer, side by side" };
+export const MORE_ROOM_HINT = { goals: "Company goals, the projects serving them and how far each has come", org: "Who reports to whom, and what each bot is doing", audit: "Every outward action a bot took or tried, and who allowed it", office: "Dae's desk, its last turn and its tasks", meeting: "What the bots said to each other; join in", lounge: "Bots with nothing to do right now", workspaces: "Every department and its bots", team: "Which models did the work and what it cost", pipelines: "Staged pipelines and the skills they use", portfolio: "Every account on this computer, side by side" };
 /** Presence (online, away, last seen) is re-read this often even when no presence frame arrives. */
 export const PRESENCE_MS = 60000;
 /** Under this width the Studio is the phone office (cards, not the isometric floor). */
@@ -283,6 +286,18 @@ export function placeCards(items, fixed = [], islands = [], bounds = null, gap =
   return out;
 }
 
+/** How many cards sit on an island top (its diamond, desks and all, not the empty corners of its box) or on another card. The floor steps
+ *  back while any do. diamonds: [{ cx, cy, hw, hh }] in screen px. */
+export function coverCount(spots, items, diamonds) {
+  const rects = items.map((it) => ({ ...(spots[it.id] || {}), w: it.w, h: it.h })).filter((r) => r.x !== undefined);
+  const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  // The point of the rect nearest the diamond's centre, in the diamond's own measure (|dx|/hw + |dy|/hh < 1 is inside).
+  const onDiamond = (r, d) => { const dx = Math.max(0, r.x - d.cx, d.cx - (r.x + r.w)), dy = Math.max(0, r.y - d.cy, d.cy - (r.y + r.h)); return dx / d.hw + dy / d.hh < 1; };
+  let n = 0;
+  for (const r of rects) if (diamonds.some((d) => onDiamond(r, d)) || rects.some((o) => o !== r && hit(r, o))) n++;
+  return n;
+}
+
 /** A desk's name tag: font size from the desk scale, the name clipped with an ellipsis to fit the room between desks. */
 export function tagText(name, scale, room) {
   const f = Math.max(7.5, Math.min(11, 10.5 * scale));
@@ -325,7 +340,7 @@ export function brainNodes(n = 16, seed = 7) {
 
 export function initStudio({ json, h, ago, app, els }) {
   if (!els || !els.section) return null;
-  const st = { pf: { rows: [], at: 0, loading: false, error: "" }, orgFilter: "", orgCollapsed: new Set(), open: false, view: null, prev: null, filter: "all", room: "overview", dept: "", right: "tasks", timer: 0, clockTimer: 0, loading: false, error: "", meeting: null, log: [], logAt: 0, sendTo: "main", team: null, teamAt: 0, skills: null, skillsAt: 0, skillsError: "", apps: null, appsAt: 0, zoom: { k: 1, x: 0, y: 0 }, sig: "", building: false, liveTimer: 0, liveLoading: false, people: [], teammates: [], threads: [], peopleAt: 0, loadedAt: 0, seenNeeds: null, notify: false, needsOpen: false, presence: {}, presenceAt: 0, feed: null, live: false, feedFails: 0, feedRetry: 0, again: false, caps: null, capsAt: 0 };
+  const st = { pf: { rows: [], at: 0, loading: false, error: "" }, orgFilter: "", orgCollapsed: new Set(), open: false, view: null, prev: null, filter: "all", room: "overview", dept: "", right: "tasks", timer: 0, clockTimer: 0, loading: false, error: "", meeting: null, log: [], logAt: 0, sendTo: "main", team: null, teamAt: 0, skills: null, skillsAt: 0, skillsError: "", apps: null, appsAt: 0, zoom: { k: 1, x: 0, y: 0 }, sig: "", building: false, liveTimer: 0, liveLoading: false, people: [], teammates: [], threads: [], peopleAt: 0, loadedAt: 0, seenNeeds: null, notify: false, needsOpen: false, presence: {}, presenceAt: 0, feed: null, live: false, feedFails: 0, feedRetry: 0, again: false, caps: null, capsAt: 0, editing: false, agentsInfo: null };
   const S = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs || {}) n.setAttribute(k, String(attrs[k])); return n; };
   const T = (x, y, cls, text, attrs) => { const t = S("text", { x, y, class: cls, ...(attrs || {}) }); t.textContent = text; return t; };
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -397,7 +412,12 @@ export function initStudio({ json, h, ago, app, els }) {
     paintBell();
   });
   paintBell();
-  tools.append(findBtn, bellBtn, rebuildBtn, themeBtn);
+  // "Edit office": the layout moves (rename, recolour, reorder, move a bot) made visible as a panel over the floor (studio-editor.js).
+  const editBtn = h("button", "oc-tool edit", "Edit office"); editBtn.type = "button"; editBtn.setAttribute("aria-pressed", "false");
+  editBtn.title = "Rename and recolour islands, move them around the ring, move bots between islands";
+  const setEditing = (on) => { st.editing = !!on; editBtn.setAttribute("aria-pressed", String(st.editing)); editBtn.textContent = st.editing ? "Done editing" : "Edit office"; if (st.editing && st.room !== "overview") { st.room = "overview"; paintRooms(); } paintStage(); fit(); };
+  editBtn.addEventListener("click", () => setEditing(!st.editing));
+  tools.append(findBtn, bellBtn, editBtn, rebuildBtn, themeBtn);
   bar.append(rooms, tools);
   const note = h("p", "oc-note", ""); note.hidden = true; note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
   const body = h("div", "oc-body");
@@ -542,6 +562,11 @@ export function initStudio({ json, h, ago, app, els }) {
       b.append(t); b.addEventListener("click", () => { sheet.close(); st.room = key; paintRooms(); paintStage(); });
       list.append(b);
     }
+    // Phones have no header tools: "Edit office" lives here.
+    const edit = h("button", "sp-card"); edit.type = "button";
+    const et = h("div", "sp-card-id"); et.append(h("strong", "", st.editing ? "Done editing" : "Edit office"), h("span", "", "Rename, recolour and reorder islands; move bots between them"));
+    edit.append(et); edit.addEventListener("click", () => { sheet.close(); setEditing(!st.editing); });
+    list.append(edit);
     sheet.open("More rooms", [list], { kind: "more-rooms" });
   }
   els.section.replaceChildren(top, bar, note, body, tabbar);
@@ -593,8 +618,20 @@ export function initStudio({ json, h, ago, app, els }) {
   const addPerson = async (p) => { const r = await json("/studio/people", { method: "POST", body: JSON.stringify(p) }); st.teammates = r.people || []; mergeNow(); };
   const removePerson = async (u) => { const r = await json(`/studio/people/${encodeURIComponent(u)}`, { method: "DELETE" }); st.teammates = r.people || []; mergeNow(); };
   const setReportsTo = async (bot, slug) => { try { await json(`/bots/${encodeURIComponent(bot.id)}`, { method: "PATCH", body: JSON.stringify({ reportsTo: slug }) }); await load(); sheet.close(); openBot((st.view.bots || []).find((b) => b.id === bot.id) || bot); } catch (e) { throw new Error(String((e && e.message) || e).slice(0, 200)); } };
-  const ctx = () => ({ h, ago, json, app, view: st.view, people: st.people, setReportsTo, share, touch, addPerson, removePerson, refresh: () => void load(), closeSheet: () => sheet.close(), isleColor: (d) => palOf(d.palette)[3], openNeeds: () => openNeeds(), liveBits: (b) => sheetBits(h, b, botSpend(st.caps, b)), isleSpend: (d) => islandSpendRow(h, d.bots.map((id) => botSpend(st.caps, (st.view.bots || []).find((b) => b.id === id)))) });
+  const setFace = async (bot, face) => {
+    if (bot.id === "main") await json("/settings/daebot", { method: "PATCH", body: JSON.stringify({ face }) });
+    else await json(`/bots/${encodeURIComponent(bot.id)}`, { method: "PATCH", body: JSON.stringify({ face }) });
+    st.sig = ""; await load();
+  };
+  const ctx = () => ({ h, ago, json, app, view: st.view, people: st.people, setReportsTo, setFace, share, touch, addPerson, removePerson, refresh: () => void load(), closeSheet: () => sheet.close(), isleColor: (d) => palOf(d.palette)[3], openNeeds: () => openNeeds(), liveBits: (b) => sheetBits(h, b, botSpend(st.caps, b)), isleSpend: (d) => islandSpendRow(h, d.bots.map((id) => botSpend(st.caps, (st.view.bots || []).find((b) => b.id === id)))) });
   function openBot(bot) { if (!st.view) return; sheet.open(bot.id === "main" ? "Your main Daebot" : "Bot", botSheet(ctx(), bot), { kind: `bot:${bot.id}` }); }
+  // The Audit room (studio-audit.js), outside agents' sheets (studio-outside.js) and the office editor (studio-editor.js).
+  const audit = createAuditRoom({ h, ago, json, openSession: (id) => app.openSession(id), avatar: (b, n) => avatarFor(h, b, n), repaint: () => { if (st.room === "audit") paintStage(); } });
+  const loadAgentsInfo = async () => { if (st.agentsInfo) return st.agentsInfo; try { st.agentsInfo = await json("/studio/agents"); } catch { st.agentsInfo = { auth: "token", beat: "/studio/agents/beat" }; } return st.agentsInfo; };
+  async function openOutside(a) { const info = await loadAgentsInfo(); sheet.open("Outside agent", outsideSheet({ ...ctx(), refresh: () => { st.sig = ""; void load(); } }, a, info), { kind: `ext:${a.slug}` }); }
+  async function openConnect() { const info = await loadAgentsInfo(); sheet.open("Outside agents", [connectBox(ctx(), info)], { kind: "connect" }); }
+  const editor = createOfficeEditor({ h, palOf, botsById: (id) => st.view && st.view.bots.find((b) => b.id === id), done: () => setEditing(false),
+    edit: async (body) => { await json("/studio/layout", { method: "POST", body: JSON.stringify(body) }); st.sig = ""; await load(); } });
   function openPerson(p) { if (!st.view) return; sheet.open(p.teammate ? "Teammate" : "Person", personSheet(ctx(), p), { kind: `person:${p.username}` }); }
   // Hiring (web/studio-hire.js): a proposal's card from the Org chart, and the "Hire a team" sheet.
   function openProposal(p) { const n = st.view && st.view.needsYou.find((x) => x.kind === "hire" && x.hire && x.hire.id === p.id); if (n) sheet.open("Hiring proposal", [needCard(ctx(), n)], { kind: `hire:${p.id}` }); }
@@ -780,8 +817,9 @@ export function initStudio({ json, h, ago, app, els }) {
     isles.push({ id: "brain", x: sx(-BW), y: sy(-BH), w: 2 * BW * s, h: (2 * BH + BD) * s });
     const fr = floor.getBoundingClientRect();
     // The HUD and the zoom buttons sit over the floor: no card goes under them.
-    for (const el of [hud, zoomBox]) { if (el.hidden) continue; const r = el.getBoundingClientRect(); if (r.width) fixed.push({ x: r.left - fr.left, y: r.top - fr.top, w: r.width, h: r.height }); }
+    for (const el of [hud, zoomBox, ...(editor.el.isConnected ? [editor.el] : [])]) { if (el.hidden) continue; const r = el.getBoundingClientRect(); if (r.width) fixed.push({ x: r.left - fr.left, y: r.top - fr.top, w: r.width, h: r.height }); }
     const spots = placeCards(items, fixed, isles, { w: fr.width, h: fr.height });
+    const covered = coverCount(spots, items, [...items.map((it) => ({ cx: it.cx, cy: it.cy, hw: IW * s, hh: IH * s })), { cx: sx(0), cy: sy(0), hw: BW * s, hh: BH * s }]);
     // A dotted leader from each card to its island, so a card that had to move still points home.
     leaders.replaceChildren();
     for (const c of cards) {
@@ -796,15 +834,28 @@ export function initStudio({ json, h, ago, app, els }) {
       leaders.append(S("line", { class: "oc-leader", x1: from.x.toFixed(1), y1: from.y.toFixed(1), x2: to.x.toFixed(1), y2: to.y.toFixed(1) }));
       const dot = S("circle", { class: "oc-leader-dot", cx: to.x.toFixed(1), cy: to.y.toFixed(1), r: 3.6 }); dot.style.fill = getComputedStyle(c).getPropertyValue("--isl"); leaders.append(dot);
     }
+    return covered;
   }
   function fit() {
     const r = floor.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const top = box.padTop + 8, bottom = box.padBottom + 8, availH = Math.max(120, r.height - top - bottom);
-    const availW = Math.max(160, r.width - 2 * box.padSide);
-    const s = Math.min(availW / box.w, availH / box.h, 1.3);
-    base = { s, x: (r.width - box.w * s) / 2, y: top + (availH - box.h * s) / 2 };
-    applyZoom();
+    // The office editor's panel covers the left of the floor: the floor fits in what is left.
+    const er = st.editing && st.room === "overview" && !narrow() && editor.el.isConnected ? editor.el.getBoundingClientRect() : null;
+    const lead = er && er.width ? Math.max(0, er.right - r.left + 8) : 0;
+    const availW = Math.max(160, r.width - lead - 2 * box.padSide);
+    let s = Math.min(availW / box.w, availH / box.h, 1.3);
+    // Cards keep a readable size while the floor scales: when one would sit on an island (a small window, the editor open), the floor
+    // steps back until every card finds open floor (at most 8 steps, about half the size).
+    const at = (k) => { base = { s: k, x: lead + (r.width - lead - box.w * k) / 2, y: top + (availH - box.h * k) / 2 }; return applyZoom(); };
+    let best = { s, n: Infinity };
+    for (let i = 0; i < 9; i++, s *= 0.92) {
+      const n = at(s);
+      if (n < best.n) best = { s, n };
+      if (!n) break;
+    }
+    // None cleared: keep the largest floor with the fewest cards in the way, not the smallest.
+    if (best.n) at(best.s);
   }
   function zoomBy(f, cx, cy) {
     const r = floor.getBoundingClientRect();
@@ -854,8 +905,10 @@ export function initStudio({ json, h, ago, app, els }) {
     w.append(body, head);
     g.append(w);
     if (bot.needs > 0 && !bubbleText(bot)) { const b = S("g", { class: "oc-need", transform: "translate(10 -38)" }); b.append(S("circle", { r: 7 })); b.append(T(0, 3.6, "oc-need-mark", "!", { "text-anchor": "middle" })); g.append(b); }
-    const open = () => openBot(bot);
-    dropZone(g, { bot });
+    if (bot.external) g.classList.add("external");
+    if (bot.stale) g.classList.add("stale");
+    const open = () => (bot.external ? void openOutside(bot) : openBot(bot));
+    if (!bot.external) dropZone(g, { bot });
     g.addEventListener("click", open);
     g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
     return g;
@@ -900,7 +953,7 @@ export function initStudio({ json, h, ago, app, els }) {
     liveSpots.set(d.slug, { order, scale, room });
     const live = liveLayer(S, T, order, scale, room, st.caps, safeColor); live.dataset.dept = d.slug; g.append(live);
     if (!bots.length) g.append(T(0, 5, "oc-empty-isl", "no desks yet", { "text-anchor": "middle" }));
-    g.addEventListener("dblclick", () => { st.dept = d.slug; st.room = "workspaces"; paintRooms(); paintStage(); });
+    if (!d.external) g.addEventListener("dblclick", () => { st.dept = d.slug; st.room = "workspaces"; paintRooms(); paintStage(); });
     return g;
   }
   function brainG(v) {
@@ -960,11 +1013,18 @@ export function initStudio({ json, h, ago, app, els }) {
     const head = h("div", "oc-card-head");
     const dot = h("i", `oc-sdot ${d.counts.working ? "on" : d.needsYou ? "warn" : ""}`);
     head.append(dot, h("span", "oc-card-name", d.name));
-    const agents = h("div", "oc-agents"); agents.append(h("b", "", String(d.bots.length)), h("span", "", d.bots.length === 1 ? "bot" : "bots"));
+    const agents = h("div", "oc-agents"); agents.append(h("b", "", String(d.bots.length)), h("span", "", d.external ? (d.bots.length === 1 ? "agent" : "agents") : d.bots.length === 1 ? "bot" : "bots"));
     const stats = h("div", "oc-stats");
     for (const s of d.stats || []) { const row = h("div", "oc-stat"); row.append(h("span", "", s.label), h("b", "", fmtNum(s.value))); stats.append(row); }
     const flow = h("div", "oc-flow");
     for (const [k, n] of [["doing", d.counts.working], ["next", d.counts.next], ["done", d.counts.done]]) { const x = h("span", ""); x.append(h("b", "", String(n)), document.createTextNode(` ${k}`)); flow.append(x); }
+    if (d.external) {
+      // Outside agents: no task flow of their own; the card opens the connect snippet.
+      c.classList.add("external"); c.append(head, agents, stats);
+      const add = h("button", "oc-wait ox-add", "Connect an agent"); add.type = "button"; add.addEventListener("click", () => void openConnect());
+      c.append(add); c.title = "Agents outside Daebot that post a beat to your Studio";
+      return c;
+    }
     c.append(head, agents, stats, flow);
     if (d.pipeline) c.append(h("div", "oc-pipe", `Stage ${d.pipeline.stage} of ${d.pipeline.of} ${stageMarks(d.pipeline.marks)}`));
     const spend = ctx().isleSpend(d); if (spend) c.append(spend);
@@ -979,7 +1039,10 @@ export function initStudio({ json, h, ago, app, els }) {
     c.addEventListener("dblclick", () => { st.dept = d.slug; st.room = "workspaces"; paintRooms(); paintStage(); });
     return c;
   }
-  function paintFloor(v) {
+  function paintFloor(view) {
+    // Outside agents sit on their own island in a free slot (studio-outside.js); the floor draws it like any department.
+    const od = outsideDept(view);
+    const v = od ? { ...view, departments: [...view.departments, od], bots: [...view.bots, ...outsideBots(view)] } : view;
     box = worldBounds(v.departments);
     world.replaceChildren();
     world.style.width = `${box.w}px`; world.style.height = `${box.h}px`;
@@ -1339,19 +1402,23 @@ export function initStudio({ json, h, ago, app, els }) {
     stage.classList.toggle("room", !onFloor);
     if (st.room === "overview" && phone) {
       roomBox.replaceChildren(phoneHud(v), phoneOffice(ctx(), openBot, (d) => { st.dept = d.slug; st.room = "workspaces"; paintRooms(); paintStage(); }), phoneTeam());
+      paintEditor(v, true);
       st.sig = "";
       return;
     }
     if (onFloor) {
       // Redraw the floor only when something on it changed, so the walking dots keep walking between refreshes.
-      const sig = JSON.stringify([v.departments, v.links, v.bots.map((b) => [b.id, b.status, b.needs, b.name, b.color]), v.brain, st.capsAt]);
+      const sig = JSON.stringify([v.departments, v.links, v.bots.map((b) => [b.id, b.status, b.needs, b.name, b.color]), v.brain, st.capsAt, v.outside && v.outside.agents.map((a) => [a.id, a.status, a.stale, a.task])]);
       if (sig !== st.sig) { st.sig = sig; paintFloor(v); } else paintLive();
+      paintEditor(v, false);
       return;
     }
     roomBox.replaceChildren();
-    if (st.room === "org") {
+    paintEditor(v, false);
+    if (st.room === "audit") { roomBox.append(audit.render(v)); audit.ensure(REFRESH_MS); }
+    else if (st.room === "org") {
       const had = document.activeElement && document.activeElement.classList.contains("org-find") ? document.activeElement.selectionEnd : -1;
-      roomBox.append(roomOrg({ h, view: v, faceSvg, safeColor, openBot, collapsed: st.orgCollapsed, filter: st.orgFilter, onProposal: openProposal, onHireTeam: openTeams,
+      roomBox.append(roomOrg({ h, view: v, faceSvg, safeColor, openBot, collapsed: st.orgCollapsed, filter: st.orgFilter, onProposal: openProposal, onHireTeam: openTeams, outside: outsideBots(v), openOutside: (a) => void openOutside(a),
         onFilter: (t) => { st.orgFilter = t; paintStage(); },
         onToggle: (id) => { if (st.orgCollapsed.has(id)) st.orgCollapsed.delete(id); else st.orgCollapsed.add(id); paintStage(); } }));
       if (had >= 0) { const f = roomBox.querySelector(".org-find"); if (f) { f.focus(); try { f.setSelectionRange(had, had); } catch { /* search inputs */ } } }
@@ -1367,6 +1434,19 @@ export function initStudio({ json, h, ago, app, els }) {
     else if (st.room === "team") { roomBox.append(roomTeam(v)); if (!st.team || Date.now() - st.teamAt > REFRESH_MS) void loadTeam(); }
     else if (st.room === "portfolio" && portfolioBridge()) { roomBox.append(roomPortfolio({ h, view: v, bridge: portfolioBridge(), state: st.pf, reload: () => void loadPortfolio(true) })); void loadPortfolio(false); }
     else if (st.room === "pipelines") { roomBox.append(roomPipelines(v)); if (st.skills && Date.now() - st.skillsAt > 60_000) void loadSkills(); }
+  }
+
+  /** The office editor: over the floor on a laptop, at the top of the phone office; gone in every other room or when not editing. */
+  function paintEditor(v, phone) {
+    const on = st.editing && st.room === "overview";
+    // While editing, the island cards shrink to their names: the editor panel takes a third of the floor and the islands stay in view.
+    cardsLayer.classList.toggle("compact", on && !phone);
+    if (!on) { editor.el.remove(); stage.classList.remove("editing"); return; }
+    const typing = document.activeElement && editor.el.contains(document.activeElement) && document.activeElement.classList.contains("oe-name");
+    if (typing && editor.el.isConnected) return; // never repaint under a name being typed
+    editor.paint(v);
+    stage.classList.add("editing");
+    if (phone) roomBox.prepend(editor.el); else if (editor.el.parentNode !== stage) stage.append(editor.el);
   }
 
   // ---- Studio 7 rooms: People and Today; the phone office's header and team row ----

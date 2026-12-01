@@ -55,7 +55,7 @@ export function orgDepth(kids, id = "main", seen = new Set()) {
 
 const STATUS_WORD = { idle: "Idle", working: "Working", blocked: "Needs you" };
 
-/** The Org chart room. ctx: { h, view, openBot, openSession, safeColor, faceSvg, collapsed:Set, filter:string, onFilter(text), onToggle(id), onProposal?(p), onHireTeam?() }. */
+/** The Org chart room. ctx: { h, view, openBot, openSession, safeColor, faceSvg, collapsed:Set, filter:string, onFilter(text), onToggle(id), onProposal?(p), onHireTeam?(), outside?: desks (studio-outside.js outsideBots), openOutside?(desk) }. */
 export function roomOrg(ctx) {
   const { h, view, faceSvg, safeColor } = ctx;
   const bots = view.bots || [];
@@ -80,7 +80,7 @@ export function roomOrg(ctx) {
   const head = h("div", "org-head");
   const title = h("div", "org-title");
   title.append(h("h2", "org-h", "Org chart"), h("p", "org-sub", `${bots.length} ${bots.length === 1 ? "bot" : "bots"} · ${orgDepth(kids) } levels · ${working} working${blocked ? ` · ${blocked} need${blocked === 1 ? "s" : ""} you` : ""}${nProps ? ` · ${nProps} proposed` : ""}`));
-  const find = h("input", "org-find"); find.type = "search"; find.placeholder = "Find a bot, team or task"; find.value = ctx.filter || ""; find.setAttribute("aria-label", "Find a bot");
+  const find = h("input", "org-find"); find.type = "search"; find.placeholder = "Find a bot or task"; find.value = ctx.filter || ""; find.setAttribute("aria-label", "Find a bot");
   find.addEventListener("input", () => ctx.onFilter(find.value));
   const tools = h("div", "org-tools");
   if (ctx.onHireTeam) { const hire = h("button", "sp-btn org-hire", "Hire a team"); hire.type = "button"; hire.addEventListener("click", () => ctx.onHireTeam()); tools.append(hire); }
@@ -91,16 +91,40 @@ export function roomOrg(ctx) {
     wrap.append(h("p", "org-hint", "Everyone reports to your main Daebot until you set a manager. Open a bot and pick who it reports to, or ask Daebot: \"set up reporting lines for my team\"."));
   }
 
+  // Outside agents (a Claude Code or Grok session, a script) hang under the main Daebot, marked external, grey when quiet.
+  const outside = (ctx.outside || []).filter((a) => !q || [a.name, a.kind, a.task && a.task.title].some((s) => String(s || "").toLowerCase().includes(q)));
+  if (outside.length) shows.set("main", true);
+  const extRow = (a) => {
+    const li = h("li", "org-node"); li.setAttribute("role", "treeitem");
+    const card = h("div", `org-card external ${a.stale ? "stale" : a.status || "idle"}`);
+    card.append(h("span", "org-toggle none"), h("span", "org-face org-ext", (a.name || "?").slice(0, 1).toUpperCase()));
+    const main = h("div", "org-main");
+    const nm = h("div", "org-name");
+    nm.append(h("strong", "", a.name), h("span", "org-ext-tag", "External"), h("span", `org-status ${a.stale ? "stale" : a.status || "idle"}`, a.stale ? "Quiet" : STATUS_WORD[a.status] || "Idle"));
+    main.append(nm);
+    const sub = h("div", "org-line"); sub.append(h("span", "org-dept", a.kind || "agent"));
+    if (a.task) sub.append(h("span", "org-task", a.task.title));
+    main.append(sub);
+    card.append(main);
+    card.tabIndex = 0; card.setAttribute("role", "button"); card.setAttribute("aria-label", `${a.name}, outside agent, ${a.stale ? "quiet" : STATUS_WORD[a.status] || "Idle"}`); card.title = a.name;
+    const open = () => ctx.openOutside && ctx.openOutside(a);
+    card.addEventListener("click", open);
+    card.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); open(); } });
+    li.append(card);
+    return li;
+  };
+
   const tree = h("ul", "org-tree"); tree.setAttribute("role", "tree"); tree.setAttribute("aria-label", "Who reports to whom");
   const row = (b, depth, seen) => {
     const li = h("li", "org-node"); li.setAttribute("role", "treeitem");
     const mine = (kids.get(b.id) || []).filter((c) => shows.get(c.id)).sort(byName);
     const proposed = proposedNodes(h, props, b.slug, ctx.onProposal || (() => {}), safeColor);
+    const ext = b.id === "main" ? outside : [];
     const open = !ctx.collapsed.has(b.id) || !!q;
-    if (mine.length || proposed.length) li.setAttribute("aria-expanded", String(open));
+    if (mine.length || proposed.length || ext.length) li.setAttribute("aria-expanded", String(open));
     const card = h("div", `org-card ${b.status || "idle"}${hit(b) && q ? " match" : ""}`);
     card.style.setProperty("--bot", safeColor(b.color));
-    if (mine.length || proposed.length) {
+    if (mine.length || proposed.length || ext.length) {
       const tog = h("button", "org-toggle", open ? "−" : "+"); tog.type = "button";
       tog.setAttribute("aria-label", `${open ? "Collapse" : "Expand"} ${b.name}'s team`);
       tog.addEventListener("click", (e) => { e.stopPropagation(); ctx.onToggle(b.id); });
@@ -127,13 +151,14 @@ export function roomOrg(ctx) {
     card.addEventListener("click", () => ctx.openBot(b));
     card.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); ctx.openBot(b); }
-      else if ((mine.length || proposed.length) && ((e.key === "ArrowLeft" && open) || (e.key === "ArrowRight" && !open))) { e.preventDefault(); ctx.onToggle(b.id); }
+      else if ((mine.length || proposed.length || ext.length) && ((e.key === "ArrowLeft" && open) || (e.key === "ArrowRight" && !open))) { e.preventDefault(); ctx.onToggle(b.id); }
     });
     li.append(card);
-    if ((mine.length || proposed.length) && open) {
+    if ((mine.length || proposed.length || ext.length) && open) {
       const ul = h("ul", "org-kids"); ul.setAttribute("role", "group");
       for (const c of mine) if (!seen.has(c.id)) { seen.add(c.id); ul.append(row(c, depth + 1, seen)); }
       ul.append(...proposed);
+      for (const a of ext) ul.append(extRow(a));
       li.append(ul);
     }
     return li;

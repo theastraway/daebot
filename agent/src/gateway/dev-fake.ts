@@ -8,9 +8,12 @@ import { PhotoStore } from "../photos.ts";
 import { createServer, request as httpRequest } from "node:http";
 import { startGateway } from "./index.ts";
 import { createBotsFake } from "./dev-fake-bots.ts";
-import { studioFixture, teamFixture, seedPeople, seedGoals, exchangeFixture, fakeMindRest, activityFixture, spendCapsFixture } from "./dev-fake-studio.ts";
+import { studioFixture, teamFixture, seedPeople, seedGoals, exchangeFixture, fakeMindRest, activityFixture, spendCapsFixture, auditFixture, seedOutside, layoutBots } from "./dev-fake-studio.ts";
 import type { FixtureReview, StudioExtras } from "./dev-fake-studio.ts";
 import { StudioStore } from "../studio/store.ts";
+import { StudioBuilder } from "../studio/builder.ts";
+import { AuditLog } from "../studio/audit.ts";
+import { OutsideDesks } from "../studio/outside.ts";
 import { PermissionService } from "../permissions/index.ts";
 import type { SessionPermMode } from "../permissions/index.ts";
 import { mkdtempSync } from "node:fs";
@@ -56,6 +59,10 @@ export function createFakeRuntime(opts: { speed?: number; extras?: () => StudioE
   // Studio 7 people: a real store in a temp dir, seeded with three teammates.
   const studioStore = new StudioStore({ dir: mkdtempSync(join(tmpdir(), "dev-fake-studio-")), owner: "owner" });
   seedPeople(studioStore);
+  // The office layout is real too (Edit office writes it through the same builder), and the Audit room reads a real log seeded with a day of rows.
+  const builder = new StudioBuilder({ store: studioStore, bots: async () => layoutBots() });
+  const audit = new AuditLog({ dir: mkdtempSync(join(tmpdir(), "dev-fake-audit-")), owner: "owner" });
+  audit.append(auditFixture());
   seedGoals(studioStore);
   const review: FixtureReview = { accepted: new Set(), reopened: new Set() };
   const recorders = new Map<string, HistoryRecorder>();
@@ -154,7 +161,7 @@ export function createFakeRuntime(opts: { speed?: number; extras?: () => StudioE
     permissions,
     photos,
     // The seeded office (dev-fake-studio.ts): the Studio opens with a real floor on a laptop or a phone, no MIND account needed.
-    async studio() { return studioFixture(Date.now(), { review, store: studioStore, extra: opts.extras?.() }); }, // extras: hires, team installs and proposals (dev-fake-bots.ts)
+    async studio() { return studioFixture(Date.now(), { review, store: studioStore, extra: opts.extras?.(), layout: await builder.current() }); }, // extras: hires, team installs and proposals (dev-fake-bots.ts)
     // The Deliverables shelf in dev: approve / send back change the fixture (the thread message goes through the normal send path).
     async boardReview(sid, tid, verdict) {
       const key = `${sid}/${tid}`;
@@ -172,6 +179,8 @@ export function createFakeRuntime(opts: { speed?: number; extras?: () => StudioE
     studioGoalsMerge(rows) { return studioStore.mergeGoals(rows); },
     // The Projects room in dev: a fake MIND with the fixture's three projects and a few to-dos (no account needed).
     mindRest: fakeMindRest() as unknown as Runtime["mindRest"],
+    studioAudit(q) { return audit.list(q); },
+    async studioEdit(e) { const l = await builder.edit(e); return { islands: l.islands.length, updatedAt: l.updatedAt }; },
     team() { return teamFixture(); },
     studioPeople(change) {
       if (change && "add" in change && change.add) return studioStore.addPerson(change.add);
@@ -201,6 +210,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     port: 0, // the real gateway sits behind the bots/models fake below (a pass-through proxy), on a private port
     host: "127.0.0.1",
     tokenPath: join(daebotHome(), "dev-fake-token"), // dev-only token, separate from the real gateway token
+    outsideDesks: (() => { const b = new OutsideDesks(); seedOutside(b); return b; })(), // a Claude Code desk working now and a quiet Grok desk
   });
   const backendPort = Number(new URL(gw.url).port);
   const fake = createBotsFake({ token: gw.token, backendPort, botLimit: Number(process.env.BOT_LIMIT ?? 3) });

@@ -180,6 +180,9 @@ export function createRuntimeHub(o: HubOptions): { runtimeFor(p: Principal): Run
       // other account read "the studio is not available").
       ...(inner.studio ? { studio: (x: Parameters<NonNullable<Runtime["studio"]>>[0]) => inner.studio!(x) } : {}),
       ...(inner.studioRebuild ? { studioRebuild: () => inner.studioRebuild!() } : {}),
+      // The Audit room and "Edit office": this user's own audit trail and layout.
+      ...(inner.studioAudit ? { studioAudit: (q: Parameters<NonNullable<Runtime["studioAudit"]>>[0]) => inner.studioAudit!(q) } : {}),
+      ...(inner.studioEdit ? { studioEdit: (e: Parameters<NonNullable<Runtime["studioEdit"]>>[0]) => inner.studioEdit!(e) } : {}),
       // Studio 7: this user's teammates (and their sync with the user's desktop), and the Live room's helpers and loops.
       ...(inner.studioPeople ? { studioPeople: (c?: Parameters<NonNullable<Runtime["studioPeople"]>>[0]) => inner.studioPeople!(c) } : {}),
       ...(inner.studioPeopleWire ? { studioPeopleWire: () => inner.studioPeopleWire!() } : {}),

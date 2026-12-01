@@ -123,6 +123,9 @@ import { PortalEngineer, defaultEngineerDir, readDesktopAccounts } from "../engi
 import type { EngineerAccount } from "../engineer/portal-engineer.ts";
 import { claudeJobs as sharedClaudeJobs } from "../engineer/claude-code.ts";
 import type { ClaudeJobs } from "../engineer/claude-code.ts";
+import { OutsideDesks, OutsideError, outsideView } from "../studio/outside.ts";
+import { LayoutEditError, PALETTE } from "../studio/layout.ts";
+import type { LayoutEdit } from "../studio/layout.ts";
 
 // ---------- inbound webhooks (channel adapters register here) ----------
 export interface WebhookRequest {
@@ -208,6 +211,8 @@ export interface GatewayOptions {
   apps?: Partial<AppsOptions>;
   /** POST /api/agent/turn per-user limit (turns per minute). Default DAEBOT_AGENT_API_RPM or 30. */
   agentApiPerMinute?: number;
+  /** Outside agents shown as desks in the Studio (studio/outside.ts). Default: a fresh in-memory book; the dev fixture passes a seeded one. */
+  outsideDesks?: OutsideDesks;
   /** Bots: the late-bound bus holder shared with the runtimes. startGateway sets bus.current to the in-process bot bus. */
   bots?: BotsContext;
   /** Feature flag override (default: env DAEBOT_BOTS_ENABLED, read per request). */
@@ -574,6 +579,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   const runs = new RunRegistry(); // server-owned turns: they outlive the request that started them
   // ---- The Studio's live feed (GET /studio/events) and presence (POST /presence/beat): see studio-bus.ts and presence.ts.
   const studioBus = new StudioBus();
+  const outside = opts.outsideDesks ?? new OutsideDesks();
   const presence = new PresenceBook({ file: hosted ? join(opts.remoteDir ?? dataDir(), "presence.json") : undefined });
   // What each working bot is doing right now (the desk bubbles): one line per running session, its bot resolved from the live session.
   const activity = new ActivityBook(opts.cfg?.contextWindow ?? 128_000);
@@ -1431,6 +1437,20 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     return principal;
   }
 
+  // POST /studio/agents/beat (cookie or gateway token) and, hosted, /api/studio/agents/beat (X-MIND-Key): an outside agent registers or
+  // refreshes its desk in the owner's Studio. The answer never echoes a credential.
+  async function outsideBeat(req: IncomingMessage, res: ServerResponse, me: Principal): Promise<void> {
+    if (req.method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+    try {
+      const desk = outside.beat(me.id, await readJson(req));
+      studioBus.notify(me.id, "agents");
+      return sendJson(res, 200, { ok: true, agent: desk, staleAfterMs: 5 * 60_000 });
+    } catch (e) {
+      if (e instanceof OutsideError) return sendJson(res, 400, { error: e.message });
+      throw e;
+    }
+  }
+
   // POST /api/sync/device/poll {deviceId, name, bots:[{slug,remote,at}], wait}: a desktop checks in, trades Remote flags (last writer wins), and waits for work.
   async function devicePoll(req: IncomingMessage, res: ServerResponse, me: Principal): Promise<void> {
     if (!remoteHub) return sendJson(res, 404, { error: "remote bots are not available on this deployment" });
@@ -2036,6 +2056,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (hosted && path === AGENT_TURN_PATH) return agentTurn(req, res);
     if (hosted && path === AGENT_BOTS_PATH) return agentBots(req, res);
     if (hosted && path.startsWith("/api/sync/")) return syncApi(req, res, path, query);
+    // An outside agent's beat on daebot.live: the owner's own MIND key in X-MIND-Key (keyPrincipal), never a cookie.
+    if (hosted && path === "/api/studio/agents/beat") { const p = await keyPrincipal(req, res); if (p) await outsideBeat(req, res, p); return; }
     if (hosted && path.startsWith("/api/shared/")) return sharedKeyApi(req, res, path, query);
     if (hosted && path === PROVISION_PATH) return provisionApi(req, res);
 
@@ -2142,7 +2164,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     // ---- API surface: everything below needs the token (except opted-out webhooks)
-    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/envs/rename" || path.startsWith("/work/");
+    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/audit" || path === "/studio/layout" || path === "/studio/agents" || path.startsWith("/studio/agents/") || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/envs/rename" || path.startsWith("/work/");
     if (isApi) {
       if (!openHook && !authorized(req, query, false)) {
         res.setHeader("www-authenticate", "Bearer");
@@ -3082,6 +3104,44 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         return sendJson(res, code === "no_person" ? 404 : code ? 400 : 500, { error: String((e as Error)?.message ?? e).slice(0, 200) });
       }
     }
+    if (path === "/studio/audit") {
+      // The Audit room: this account's outward actions, newest first, by bot and outcome, a page at a time (studio/audit.ts).
+      if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
+      const rt = manager.runtimeOf(me.id);
+      if (!rt.studioAudit) return sendJson(res, 404, { error: "the studio is not available on this deployment" });
+      const bot = (_query.get("bot") ?? "").trim(), outcome = (_query.get("outcome") ?? "").trim(), before = (_query.get("before") ?? "").trim();
+      return sendJson(res, 200, rt.studioAudit({
+        ...(/^[A-Za-z0-9_.:-]{1,64}$/.test(bot) ? { bot } : {}), ...(/^[a-z]{1,16}$/.test(outcome) ? { outcome } : {}),
+        ...(/^[A-Za-z0-9_-]{1,40}$/.test(before) ? { before } : {}), limit: Number(_query.get("limit")) || undefined,
+      }));
+    }
+    if (path === "/studio/layout") {
+      // "Edit office": one edit by the user's hand through the same layout ops Dae's studio_edit uses. Only the hand edits are taken here.
+      if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+      const rt = manager.runtimeOf(me.id);
+      if (!rt.studioEdit) return sendJson(res, 404, { error: "the studio is not available on this deployment" });
+      const b = await readJson(req);
+      const str = (v: unknown, n: number) => (typeof v === "string" && v.length <= n ? v : undefined);
+      let e: LayoutEdit | undefined;
+      if (b.op === "rename" && str(b.island, 60) && str(b.name, 60) !== undefined) e = { op: "rename", island: b.island as string, name: b.name as string };
+      else if (b.op === "color" && str(b.island, 60) && (PALETTE as readonly string[]).includes(String(b.color))) e = { op: "color", island: b.island as string, color: String(b.color) };
+      else if (b.op === "move" && str(b.island, 60) && (b.to === "brain" || b.to === "outer" || (typeof b.to === "number" && Number.isInteger(b.to)))) e = { op: "move", island: b.island as string, to: b.to as "brain" | "outer" | number };
+      else if (b.op === "move_bot" && str(b.bot, 64) && str(b.island, 60)) e = { op: "move_bot", bot: b.bot as string, island: b.island as string };
+      if (!e) return sendJson(res, 400, { error: "send {op: rename|color|move|move_bot, ...}" });
+      try { const r = await rt.studioEdit(e); studioBus.notify(me.id, "board"); return sendJson(res, 200, { ok: true, ...r }); }
+      catch (x) { return sendJson(res, x instanceof LayoutEditError ? 400 : 500, { error: String((x as Error)?.message ?? x).slice(0, 200) }); }
+    }
+    if (path === "/studio/agents" || path.startsWith("/studio/agents/")) {
+      // Outside agents as desks (studio/outside.ts): GET lists this owner's, POST /beat registers or refreshes one, DELETE /:id removes one.
+      if (path === "/studio/agents") return method === "GET" ? sendJson(res, 200, { agents: outside.list(me.id), auth: hosted ? "mind-key" : "token", beat: hosted ? "/api/studio/agents/beat" : "/studio/agents/beat" }) : sendJson(res, 405, { error: "method not allowed" });
+      if (path === "/studio/agents/beat") return method === "POST" ? outsideBeat(req, res, me) : sendJson(res, 405, { error: "method not allowed" });
+      const id = /^\/studio\/agents\/([a-z0-9-]{1,40})$/.exec(path)?.[1];
+      if (!id) return sendJson(res, 404, { error: "not found" });
+      if (method !== "DELETE") return sendJson(res, 405, { error: "method not allowed" });
+      const gone = outside.remove(me.id, id);
+      if (gone) studioBus.notify(me.id, "agents");
+      return sendJson(res, gone ? 200 : 404, gone ? { ok: true } : { error: "no such agent" });
+    }
     if (path === "/studio/goals" || path.startsWith("/studio/goals/")) {
       // The Goals room (studio/goals.ts): the owner's company goals in the studio store, synced with the teammates. GET lists them; POST saves one
       // ({id?, title, target?, measure?}); POST /studio/goals/link {goal|null, project:{id,name}} links a Projects-room project; DELETE /studio/goals/:id.
@@ -3130,7 +3190,9 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         const v = view as { projects: { id: string }[] };
         for (const p of extra) if (!v.projects.some((x) => x.id === p.id)) v.projects.push(p);
       }
-      return sendJson(res, 200, view);
+      // Outside agents (a Claude Code or Grok session, a script) sit on their own island, in a slot the layout leaves free.
+      const ov = outsideView(outside.list(me.id), ((view as { departments?: { slot: number }[] }).departments ?? []).map((d) => d.slot));
+      return sendJson(res, 200, ov ? { ...view, outside: ov } : view);
     }
     if (path.startsWith("/work/")) {
       // The Studio Projects board: Workspace > Project > To-do on this user's own MIND (gateway/work.ts), the rows the Astra AI portal shows.
