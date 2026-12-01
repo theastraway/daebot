@@ -2666,6 +2666,69 @@ button.sp-tile { cursor: pointer; }
   .org-purpose { display: none; }
 }
 @media (prefers-reduced-motion: reduce) { .org-card { transition: none; } .org-card:hover { transform: none; } }
+/* Hiring (web/studio-hire.js): proposed bots on the Org chart, the proposal card, the "Hire a team" sheet. Theme variables only. */
+.org-tools { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; min-width: 0; }
+.org-tools .org-find { flex: 0 1 260px; }
+.org-hire { flex: none; min-height: 34px; }
+.org-card.proposed { border-style: dashed; border-left-style: dashed; border-color: var(--line-strong); background: transparent; }
+.oc-roombox .org-card.proposed { background: transparent; }
+.org-card.proposed .org-face { background: transparent; border: 1.5px dashed currentColor; }
+.org-status.proposed { background: var(--warn-soft); color: var(--warn); }
+.sp-need.hire { gap: 10px; }
+.hire-hero { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hire-id { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hire-id strong { font: 700 15px var(--sans); color: var(--o-ink); }
+.hire-id span { font: 500 12.5px/1.4 var(--sans); color: var(--o-ink-2); }
+.hire-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 12px; margin: 0; font: 500 12.5px/1.4 var(--sans); }
+.hire-facts dt { color: var(--o-ink-3); }
+.hire-facts dd { margin: 0; color: var(--o-ink); min-width: 0; overflow-wrap: anywhere; }
+.hire-md summary { cursor: pointer; font: 600 12.5px var(--sans); color: var(--o-ink-2); }
+.hire-md summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.hire-md pre { margin: 8px 0 0; max-height: 220px; overflow: auto; padding: 10px 12px; border-radius: 10px; background: var(--o-panel); box-shadow: inset 0 0 0 1px var(--o-line); font: 12px/1.5 var(--mono); white-space: pre-wrap; color: var(--o-ink); }
+.hire-note { width: 100%; flex: none; }
+.team-sheet { display: flex; flex-direction: column; gap: 14px; }
+.team-picks { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 8px; }
+.team-pick { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 12px; border: 0; border-radius: 12px; background: var(--o-panel); box-shadow: inset 0 0 0 1px var(--o-line-2); color: var(--o-ink); text-align: left; cursor: pointer; }
+.team-pick strong { font: 700 13.5px var(--sans); }
+.team-pick span { font: 500 11.5px var(--sans); color: var(--o-ink-3); }
+.team-pick:hover { box-shadow: inset 0 0 0 1px var(--o-ink-3); }
+.team-pick.on { box-shadow: inset 0 0 0 2px var(--o-brand); }
+.team-pick:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.team-blurb { margin: 0; font: 500 13px/1.5 var(--sans); color: var(--o-ink-2); }
+.team-tree .org-card { cursor: default; background: var(--o-panel); }
+.team-tree .org-card:hover { transform: none; }
+.team-tree .org-card.team-root { border-left-color: var(--o-brand); }
+.team-tree .org-card.team-root .org-line { white-space: normal; }
+.team-purpose { white-space: normal; }
+.team-purpose::before { content: none; }
+.team-tree .org-card.team-root .org-toggle.none { width: 4px; }
+.team-routine { font: 500 11px var(--mono); color: var(--o-ink-3); }
+.team-routine::before { content: "↻ "; }
+.team-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; position: sticky; bottom: 0; padding-top: 8px; background: linear-gradient(transparent, var(--o-panel-2) 30%); }
+.team-fails { margin: 0; padding-left: 18px; font: 500 12px/1.5 var(--sans); color: var(--o-ink-2); width: 100%; }
+/* Portfolio room (web/studio-portfolio.js, desktop app only). */
+.pf-room { display: flex; flex-direction: column; gap: 12px; width: 100%; max-width: 980px; margin: 0 auto; }
+.pf-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.pf-row { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 2fr) auto; align-items: center; gap: 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.oc-roombox .pf-row { background: var(--o-panel, var(--surface)); }
+.pf-row.active { border-left: 4px solid var(--ok); }
+.pf-id { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.pf-where { font: 500 11.5px var(--sans); color: var(--ink-3); }
+.pf-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 0; }
+.pf-stat { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.pf-stat dd { margin: 0; font: 700 18px var(--display, var(--sans)); color: var(--ink); }
+.pf-stat dt { font: 500 10.5px var(--mono); color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.pf-stat.warn dd { color: var(--warn); }
+.pf-act { display: flex; justify-content: flex-end; min-width: 72px; }
+@media (max-width: 640px) {
+  .pf-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .pf-stats { grid-column: 1 / -1; grid-row: 2; }
+  .org-tools { flex: 1 1 100%; }
+  .org-tools .org-find { flex: 1 1 auto; }
+  .team-picks { grid-template-columns: 1fr 1fr; }
+  .team-tree .org-purpose.team-purpose { display: block; }
+  .team-tree .org-kids { margin-left: 4px; }
+}
 
 /* ---- Studio: Goals room and the Deliverables shelf (web/studio-goals.js); office tokens only, light and dark ---- */
 .gl-room { display: flex; flex-direction: column; gap: 14px; width: 100%; max-width: 980px; margin: 0 auto; padding-bottom: 20px; }

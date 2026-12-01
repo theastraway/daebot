@@ -380,6 +380,10 @@ export interface Runtime {
   listSessions(): { id: string; surface: string; title: string; updatedAt: number; bot?: string; peer?: string; model?: string; permMode?: string; unread?: boolean; archived?: boolean; env?: import("./env.ts").EnvTag; envBy?: import("./env.ts").EnvBy; pinnedAt?: number }[];
   /** Bots of this runtime's owner (absent on runtimes built without a bots context). */
   bots?: BotsApi;
+  /** Hiring proposals of this owner (bots/hiring.ts): new bots a bot asked for, waiting for the owner's Approve or Decline. */
+  hiring?: import("./bots/hiring.ts").HiringStore;
+  /** bot_manage as the owner's own request (origin "user", the main chat's toolkit): the Studio's Approve and "Hire a team" run through it. */
+  botManage?(args: Record<string, unknown>): Promise<ToolResult>;
   /** Bot / peer / model of a live or persisted session of this owner. */
   sessionInfo?(id: string): { bot?: string; peer?: string; model?: string; permMode?: string; env?: import("./env.ts").EnvTag } | undefined;
   /** Deletes every saved session of a deleted bot: its own threads and the DM threads where it is the peer or the recipient. */

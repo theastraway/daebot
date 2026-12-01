@@ -25,6 +25,8 @@ import { BotStore, botMindApi } from "./bots/store.ts";
 import { createBotTalkTool } from "./bots/talk-tool.ts";
 import { createStartVoiceAgentTool } from "./bots/voicechat-tool.ts";
 import { createBotManageTool } from "./bots/manage-tool.ts";
+import type { BotManageDeps } from "./bots/manage-tool.ts";
+import { HiringStore } from "./bots/hiring.ts";
 import { createBotSelfTool } from "./bots/self-tool.ts";
 import type { ThreadView } from "./bots/self-tool.ts";
 import { botRecall, recordBotLesson } from "./bots/lessons.ts";
@@ -540,6 +542,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   const ownerKey = overrides.owner ?? "owner";
   const botStore = botsCtx ? new BotStore({ dir: botsCtx.dir, owner: ownerKey, mind: botMindApi(client), env: defaultHome(ownEnv) }) : undefined;
   if (botsCtx) botsCtx.routines ??= new RoutineHub(botsCtx.dir); // routines of every bot, shared by all runtimes and the gateway
+  const hiring = botsCtx ? new HiringStore({ dir: botsCtx.dir, owner: ownerKey }) : undefined; // hiring proposals (bots/hiring.ts)
   const settings = botsCtx ? createSettings(botsCtx.dir, ownerKey) : undefined;
   // Granular permissions + suggested-reply feedback: per owner, under the data dir (hosted: the Render disk).
   const stateDir = overrides.stateDir ?? botsCtx?.dir;
@@ -784,25 +787,28 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     }
     return changed;
   }
+  /** bot_manage's wiring for one session (selfBot = a bot's own thread). Also behind Runtime.botManage (the Studio's hiring and team installs). */
+  const manageDeps = (selfBot: string | undefined): BotManageDeps | undefined => {
+    if (!botStore || !botsCtx) return undefined;
+    const botRows = (botId: string, all: boolean) => (self.rt?.listSessions() ?? []).filter((s) => (botId === MAIN_BOT_ID ? !s.bot : s.bot === botId) && !s.peer && (all || !s.archived));
+    return {
+      bots: botStore, owner: ownerKey, hooks: () => botsCtx.manage?.current, routines: botsCtx.routines, selfBot, main: !selfBot && settings ? settings : undefined, hiring,
+      threads: (id) => botRows(id, false).length,
+      purge: (id) => self.rt?.purgeBotSessions?.(id) ?? Promise.resolve(),
+      threadOps: {
+        list: (botId, all) => botRows(botId, all).slice(0, 100).map((s) => ({ id: s.id, title: s.title || "Untitled", updatedAt: s.updatedAt, surface: s.surface, ...(s.archived ? { archived: true } : {}) })),
+        rename: async (botId, tid, title) => botRows(botId, true).some((s) => s.id === tid) && !!(await self.rt?.renameSession?.(tid, title)),
+        archive: async (botId, tid, on) => botRows(botId, true).some((s) => s.id === tid) && !!(await self.rt?.archiveSession?.(tid, on)),
+      },
+    };
+  };
   const toolsFor = (home: string, selfBot: string | undefined, peerMain = false, localTools = false): Tool[] => {
     const on = botsOn();
     const talk = on && botStore && botsCtx ? [createBotTalkTool({ bus: botsCtx.bus, owner: ownerKey, selfBot })] : [];
     // bot_manage: the user's own session creates and configures bots internally (never through the screen). Every bot gets the same full
     // skill (create, change, delete any bot; selfBot makes slug "self" mean that bot). A peer-driven main turn gets none, and the tool
     // refuses every change on a peer-originated turn.
-    const botRows = (botId: string, all: boolean) => (self.rt?.listSessions() ?? []).filter((s) => (botId === MAIN_BOT_ID ? !s.bot : s.bot === botId) && !s.peer && (all || !s.archived));
-    const manage = on && botStore && botsCtx && !peerMain
-      ? [createBotManageTool({
-          bots: botStore, owner: ownerKey, hooks: () => botsCtx.manage?.current, routines: botsCtx.routines, selfBot, main: !selfBot && settings ? settings : undefined,
-          threads: (id) => botRows(id, false).length,
-          purge: (id) => self.rt?.purgeBotSessions?.(id) ?? Promise.resolve(),
-          threadOps: {
-            list: (botId, all) => botRows(botId, all).slice(0, 100).map((s) => ({ id: s.id, title: s.title || "Untitled", updatedAt: s.updatedAt, surface: s.surface, ...(s.archived ? { archived: true } : {}) })),
-            rename: async (botId, tid, title) => botRows(botId, true).some((s) => s.id === tid) && !!(await self.rt?.renameSession?.(tid, title)),
-            archive: async (botId, tid, on) => botRows(botId, true).some((s) => s.id === tid) && !!(await self.rt?.archiveSession?.(tid, on)),
-          },
-        })]
-      : [];
+    const manage = on && botStore && botsCtx && !peerMain ? [createBotManageTool(manageDeps(selfBot)!)] : [];
     // bot_self: a bot's own tool for the Heartbeat (see its threads, push work along, record lessons). Bots only.
     const self2 = on && botStore && botsCtx && selfBot ? [createBotSelfTool({
       threads: async () => botThreadViews(selfBot),
@@ -1403,6 +1409,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         ...(layout ? { layout } : {}), scheduled,
         main: { name: main.name || "Daebot", ...(main.color ? { color: main.color } : {}), ...(main.face ? { face: main.face } : {}) },
         bots: bots.map((b) => ({ id: b.id, slug: b.slug, name: b.name, color: b.color, ...(b.face ? { face: b.face } : {}), ...(b.department ? { department: b.department } : {}), ...(b.reportsTo ? { reportsTo: b.reportsTo } : {}), purpose: b.purpose })),
+        proposals: hiring?.list({ status: "pending" }) ?? [],
         sessions: [...sess.values()], rows, pending, exchanges: extra.exchanges,
         chip: { mode: ROUTER_MODE, model: settings?.get().defaultModel ?? cfg.models.default, ...(ROUTER_MODE !== "off" ? { tier: "coder" } : {}) },
         now: Date.now(),
@@ -1459,6 +1466,12 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       return { mode: ROUTER_MODE, tiers: TIER_ORDER.map((t) => ({ tier: t, model: t === "local" && localModel ? localModel : ROUTER_POLICY[t].model, use: ROUTER_POLICY[t].use, ...(ROUTER_POLICY[t].effort ? { effort: ROUTER_POLICY[t].effort } : {}) })), ...(localModel ? { local: localModel } : {}), frontierSpentUsd: Number(frontierBudget.total().toFixed(4)), frontierCapUsd: frontierBudget.capUsd, learned: describeTable(learnedTable()), factGate: FACT_MODE };
     },
     bots: botStore,
+    hiring,
+    async botManage(args) {
+      const deps = manageDeps(undefined);
+      if (!deps || !botsOn()) return { ok: false, output: "bot_manage: bots are not enabled here" };
+      return createBotManageTool(deps).run(args, { cwd: process.cwd(), sessionId: "studio", origin: "user" });
+    },
     settings,
     permissions,
     photos: photoStore,

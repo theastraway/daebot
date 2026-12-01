@@ -9,7 +9,7 @@ import { createServer, request as httpRequest } from "node:http";
 import { startGateway } from "./index.ts";
 import { createBotsFake } from "./dev-fake-bots.ts";
 import { studioFixture, teamFixture, seedPeople, seedGoals, exchangeFixture, fakeMindRest, activityFixture, spendCapsFixture } from "./dev-fake-studio.ts";
-import type { FixtureReview } from "./dev-fake-studio.ts";
+import type { FixtureReview, StudioExtras } from "./dev-fake-studio.ts";
 import { StudioStore } from "../studio/store.ts";
 import { PermissionService } from "../permissions/index.ts";
 import type { SessionPermMode } from "../permissions/index.ts";
@@ -46,7 +46,7 @@ const SEED_HISTORY: HistoryEvent[] = [
   { type: "done", finalText: "" },
 ];
 
-export function createFakeRuntime(opts: { speed?: number } = {}): Runtime {
+export function createFakeRuntime(opts: { speed?: number; extras?: () => StudioExtras } = {}): Runtime {
   const speed = opts.speed ?? 1;
   const sessions = new Map<string, { id: string; surface: string; title: string; updatedAt: number; permMode?: string }>();
   // Permissions (modes, waiver, per-chat mode) are real; only the model is fake.
@@ -154,7 +154,7 @@ export function createFakeRuntime(opts: { speed?: number } = {}): Runtime {
     permissions,
     photos,
     // The seeded office (dev-fake-studio.ts): the Studio opens with a real floor on a laptop or a phone, no MIND account needed.
-    async studio() { return studioFixture(Date.now(), { review, store: studioStore }); },
+    async studio() { return studioFixture(Date.now(), { review, store: studioStore, extra: opts.extras?.() }); }, // extras: hires, team installs and proposals (dev-fake-bots.ts)
     // The Deliverables shelf in dev: approve / send back change the fixture (the thread message goes through the normal send path).
     async boardReview(sid, tid, verdict) {
       const key = `${sid}/${tid}`;
@@ -191,7 +191,8 @@ export function createFakeRuntime(opts: { speed?: number } = {}): Runtime {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const runtime = createFakeRuntime();
+  let extras: () => StudioExtras = () => ({});
+  const runtime = createFakeRuntime({ extras: () => extras() });
   // seed one older, non-live session so resume can be tried
   void runtime.openSession({ surface: "web", title: "Earlier: claims triage", resumeId: "seed-claims" }).then((s) => s.close());
   void runtime.openSession({ surface: "web", title: "Earlier: 15 actions", resumeId: "seed-many" }).then((s) => s.close());
@@ -203,6 +204,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   });
   const backendPort = Number(new URL(gw.url).port);
   const fake = createBotsFake({ token: gw.token, backendPort, botLimit: Number(process.env.BOT_LIMIT ?? 3) });
+  extras = fake.studioExtras;
   for (const t of fake.seedThreads) void runtime.openSession({ surface: "web", title: t.title, resumeId: t.id }).then((s) => s.close());
   const port = Number(process.env.PORT ?? 7788);
   const host = process.env.HOST ?? "127.0.0.1";

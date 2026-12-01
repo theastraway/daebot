@@ -30,7 +30,10 @@ function row(id: string, bot: string | undefined, session: string, sessionTitle:
 /** Dev review state: tasks approved or sent back on the Deliverables shelf (key "sessionId/taskId"). */
 export interface FixtureReview { accepted: Set<string>; reopened: Set<string> }
 
-export function studioFixtureInput(now = Date.now(), review?: FixtureReview): StudioInput {
+/** Bots hired and proposals filed in the dev server (dev-fake-bots.ts), laid over the seeded office. */
+export interface StudioExtras { bots?: StudioInput["bots"]; proposals?: StudioInput["proposals"] }
+
+export function studioFixtureInput(now = Date.now(), review?: FixtureReview, extra: StudioExtras = {}): StudioInput {
   const proof = { at: now - 4 * MIN, calls: 9, failed: 0, blocked: 0, unverified: false, verified: true, model: "qwen/qwen3.8-flash", tier: "coder" } as StudioRowIn["proof"];
   const rows: StudioRowIn[] = [
     row("t1", undefined, "s-main", "Plan the spring launch", "Split the launch into tasks for the team", "ready_to_test", 50, now, { project: PROJECTS.launch, lifeId: "l1", proof }),
@@ -54,7 +57,8 @@ export function studioFixtureInput(now = Date.now(), review?: FixtureReview): St
   }
   return {
     main: { name: "Dae", color: "#ffd25a" },
-    bots: BOTS,
+    bots: [...BOTS, ...(extra.bots ?? []).filter((b) => !BOTS.some((x) => x.slug === b.slug))],
+    ...(extra.proposals ? { proposals: extra.proposals } : {}),
     sessions: [
       { id: "s-main", title: "Plan the spring launch", updatedAt: now - 6 * MIN },
       { id: "s-scout", title: "Competitor sweep", updatedAt: now - 3 * MIN, bot: "b-scout", running: true },
@@ -86,8 +90,8 @@ export function studioFixtureInput(now = Date.now(), review?: FixtureReview): St
   };
 }
 
-export function studioFixture(now = Date.now(), o: { review?: FixtureReview; store?: StudioStore } = {}): StudioView {
-  const input = studioFixtureInput(now, o.review);
+export function studioFixture(now = Date.now(), o: { review?: FixtureReview; store?: StudioStore; extra?: StudioExtras } = {}): StudioView {
+  const input = studioFixtureInput(now, o.review, o.extra);
   const view = withActivity(assembleStudio(input), activityFixture(now));
   if (!o.store) return view;
   return { ...view, goals: goalViews(o.store.goals(), input.rows, WORK_ROLLUPS, new Date(now).toISOString().slice(0, 10)) };
