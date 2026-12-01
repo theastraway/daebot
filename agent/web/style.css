@@ -1931,7 +1931,7 @@ button.oc-chip { cursor: pointer; border: 0; }
 .conn-served:empty { display: none; }
 .conn-served-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; font-size: 14px; min-height: 30px; }
 .conn-served-row[data-current="1"] .conn-served-name { font-weight: 650; }
-.conn-in-use { flex: none; font-size: 12px; font-weight: 600; color: var(--ok, #2f7d4f); }
+.conn-in-use { flex: none; font-size: 12px; font-weight: 600; color: var(--ok); }
 .conn-served-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: var(--mono, ui-monospace, monospace); font-size: 13px; }
 @media (max-width: 520px) { .conn-rows.two { grid-template-columns: 1fr; } }
 
