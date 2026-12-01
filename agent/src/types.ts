@@ -381,6 +381,10 @@ export interface Runtime {
   listSessions(): { id: string; surface: string; title: string; updatedAt: number; bot?: string; peer?: string; model?: string; permMode?: string; unread?: boolean; archived?: boolean; env?: import("./env.ts").EnvTag; envBy?: import("./env.ts").EnvBy; pinnedAt?: number }[];
   /** Bots of this runtime's owner (absent on runtimes built without a bots context). */
   bots?: BotsApi;
+  /** Hiring proposals of this owner (bots/hiring.ts): new bots a bot asked for, waiting for the owner's Approve or Decline. */
+  hiring?: import("./bots/hiring.ts").HiringStore;
+  /** bot_manage as the owner's own request (origin "user", the main chat's toolkit): the Studio's Approve and "Hire a team" run through it. */
+  botManage?(args: Record<string, unknown>): Promise<ToolResult>;
   /** Bot / peer / model of a live or persisted session of this owner. */
   sessionInfo?(id: string): { bot?: string; peer?: string; model?: string; permMode?: string; env?: import("./env.ts").EnvTag } | undefined;
   /** Deletes every saved session of a deleted bot: its own threads and the DM threads where it is the peer or the recipient. */
@@ -434,6 +438,8 @@ export interface Runtime {
   /** Runtime-owned card write (the portal engineer): creates or updates one card with the portal link and progress the model cannot set. false = no such session. */
   boardPut?(sessionId: string, task: { id: string; title?: string; status?: import("./board/board.ts").BoardStatus; question?: string; portal?: import("./board/board.ts").BoardPortal; progress?: string | null }): Promise<boolean>;
   boardCancel?(sessionId: string, taskId: string): Promise<"ok" | "notask" | "nosession">;
+  /** The owner's verdict on a finished task (Deliverables shelf): approve marks it accepted (LIFE completed); send_back reopens it (in progress). Main and bot threads. */
+  boardReview?(sessionId: string, taskId: string, verdict: "approve" | "send_back"): Promise<"ok" | "notask" | "nosession" | { error: string }>;
   /** Delete a task from the board and from MIND LIFE. "mind" = the LIFE item could not be deleted, so the card is still there. */
   boardDelete?(sessionId: string, taskId: string): Promise<"ok" | "nosession" | { error: "notask" | "mind"; message?: string }>;
   /** Pulls LIFE status changes made in MIND back onto the cards. Returns how many cards changed. */
@@ -459,6 +465,11 @@ export interface Runtime {
   studioAudit?(q: import("./studio/audit.ts").AuditQuery): import("./studio/audit.ts").AuditPage;
   /** "Edit office": one layout edit by the user's hand (rename, recolour, move an island, move a bot). Throws LayoutEditError on a bad edit. */
   studioEdit?(e: import("./studio/layout.ts").LayoutEdit): Promise<{ islands: number; updatedAt: number }>;
+  /** The Goals room: the owner's company goals. change: save (add or edit), remove, or link a project to a goal (goal null unlinks). Returns the live goals. */
+  studioGoals?(change?: { save: { id?: string; title?: string; target?: string; measure?: string } } | { remove: string } | { link: { goal: string | null; project: { id: string; name: string } } }): import("./studio/goals.ts").WireGoal[];
+  /** Goals as they travel between devices with the teammates (/api/sync/people), and the merge of another device's rows (true = changed here). */
+  studioGoalsWire?(): import("./studio/goals.ts").WireGoal[];
+  studioGoalsMerge?(rows: unknown): boolean;
   /** "Rebuild office": a fresh layout plan from the account's bots (the model's when one is offered), keeping the user's edits. */
   studioRebuild?(): Promise<{ builtBy: string; islands: number; note?: string }>;
   /** The token team (Studio): the route log's bill per tier today, all time and for one session, with the all-frontier counterfactual, plus the rules in play. */

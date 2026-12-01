@@ -10,9 +10,10 @@ import type { Counter, Pipeline, StageStatus } from "./store.ts";
 import { pipelineSummary } from "./store.ts";
 import { islandFor, rulesLayout, SLOTS, STAT_LABEL } from "./layout.ts";
 import type { StudioLayout } from "./layout.ts";
+import type { HireProposal } from "../bots/hiring.ts";
 
 export type BotStatus = "idle" | "working" | "blocked";
-export type NeedKind = "question" | "decision" | "permission";
+export type NeedKind = "question" | "decision" | "permission" | "hire";
 
 export interface StudioBotIn { id: string; slug: string; name: string; color?: string; face?: string; department?: string; purpose?: string; reportsTo?: string }
 export interface StudioSessionIn { id: string; title: string; updatedAt: number; bot?: string; peer?: string; running?: boolean }
@@ -38,13 +39,17 @@ export interface StudioInput {
   layout?: StudioLayout;
   /** Timed routines of the main Daebot and the bots (the "Scheduled" filter). */
   scheduled?: readonly { id: string; name: string; bot: string; nextDueAt?: number; enabled: boolean }[];
+  /** Pending hiring proposals (bots/hiring.ts): a needs-you item each, and a dashed node on the Org chart. */
+  proposals?: readonly HireProposal[];
 }
+/** A hiring proposal as the Studio shows it: the whole spec, so the owner approves exactly what will be made. */
+export interface StudioHire { id: string; slug: string; name: string; purpose: string; reason: string; face?: string; color: string; department: string; reportsTo: string; by: string; byName: string; at: number; model?: string; instructions?: string; routines: string[] }
 export interface StudioScheduled { id: string; name: string; bot: string; botName: string; department: string; nextDueAt: number }
 export interface StudioPipelineView { department: string; stage: number; of: number; done: number; current?: string; status: StageStatus; marks: StageStatus[]; stages: Pipeline["stages"]; log: Pipeline["log"]; updatedAt: number }
 
-export interface StudioTask { id: string; sessionId: string; sessionTitle: string; title: string; status: BoardStatus; question?: string; updatedAt: number; bot: string; botName: string; department: string; project?: string; peer?: boolean; inMind: boolean; /** Share of its session's plan that is done (ready to test), 0-100. */ progress: number }
-export interface StudioNeed { kind: NeedKind; sessionId: string; title: string; question?: string; bot: string; botName: string; department: string; at: number; taskId?: string; pendingId?: string }
-export interface StudioBot { id: string; slug: string; name: string; color: string; face?: string; department: string; purpose: string; status: BotStatus; needs: number; task?: { id: string; sessionId: string; title: string; status: BoardStatus }; lastSeen: number; sessions: number; /** The last human turn of this bot's newest session (what ran, verified or not, the model). */ proof?: TurnProof; counters?: Counter[]; /** Org chart: the id of the bot this one reports to (the main Daebot when unset; absent on the main Daebot). */ reportsTo?: string }
+export interface StudioTask { id: string; sessionId: string; sessionTitle: string; title: string; status: BoardStatus; question?: string; updatedAt: number; bot: string; botName: string; department: string; project?: string; peer?: boolean; inMind: boolean; /** The owner approved it on the Deliverables shelf. */ accepted?: boolean; /** Share of its session's plan that is done (ready to test), 0-100. */ progress: number }
+export interface StudioNeed { kind: NeedKind; sessionId: string; title: string; question?: string; bot: string; botName: string; department: string; at: number; taskId?: string; pendingId?: string; /** kind "hire": the proposal. */ hire?: StudioHire }
+export interface StudioBot { id: string; slug: string; name: string; color: string; face?: string; department: string; purpose: string; status: BotStatus; needs: number; task?: { id: string; sessionId: string; title: string; status: BoardStatus }; lastSeen: number; sessions: number; /** The last human turn of this bot's newest session (what ran, verified or not, the model). */ proof?: TurnProof; counters?: Counter[]; /** Org chart: the id of the bot this one reports to (the main Daebot when unset; absent on the main Daebot). */ reportsTo?: string; /** What it is doing right now (activity.ts), added by the gateway from the live run events. */ activity?: import("./activity.ts").BotActivity }
 /** A Life project seen on the board, with how its tasks stand (the left panel's progress bars). */
 export interface StudioProject { id: string; name: string; total: number; done: number; working: number; waiting: number; next: number }
 /** A bot_talk exchange for the Meeting room: who, how many messages, the last line. */
@@ -58,12 +63,18 @@ export interface StudioView {
   departments: StudioDepartment[];
   bots: StudioBot[];
   tasks: StudioTask[];
+  /** The Deliverables shelf: finished tasks (ready to test) the owner has not approved yet, newest first. */
+  deliverables: StudioTask[];
+  /** The owner's company goals with their progress (studio/goals.ts); filled by the runtime. */
+  goals?: import("./goals.ts").StudioGoal[];
   needsYou: StudioNeed[];
   links: StudioLink[];
   projects: StudioProject[];
   meetings: StudioMeeting[];
   pipelines: StudioPipelineView[];
   scheduled: StudioScheduled[];
+  /** Pending hiring proposals, newest first. */
+  proposals: StudioHire[];
   layout: { v: number; renderer: string; builtBy: string; builtAt: number; updatedAt: number; rooms: string[] };
   /** The last day: tasks that became ready to test, and sessions that moved. */
   today: { completed: number; moved: number };
@@ -102,6 +113,7 @@ export const MAX_DEPARTMENT = 40;
 export const MAX_TASKS = 80;
 export const MAX_NEEDS = 40;
 export const MAX_MEETINGS = 20;
+export const MAX_DELIVERABLES = 30;
 export const MAX_LOG_SHOWN = 30;
 export const DAY_MS = 24 * 60 * 60 * 1000;
 /** A bot with an in-progress row touched this recently counts as working even when no turn is in flight right now. */
@@ -152,6 +164,11 @@ export function needsOfRows(rows: readonly StudioRowIn[], who: (bot: string | un
   return out;
 }
 
+/** One account's line in the desktop Portfolio (GET /api/sync/portfolio): counts only, no names of bots or tasks. */
+export function portfolioSummary(v: Pick<StudioView, "bots" | "needsYou" | "today" | "proposals">): { bots: number; working: number; needsYou: number; doneToday: number; proposed: number } {
+  return { bots: v.bots.filter((b) => b.id !== MAIN_ID).length, working: v.bots.filter((b) => b.status === "working").length, needsYou: v.needsYou.length, doneToday: v.today.completed, proposed: (v.proposals ?? []).length };
+}
+
 /** The whole floor from the runtime's facts. Pure; the same input always gives the same view. */
 export function assembleStudio(input: StudioInput): StudioView {
   const now = input.now;
@@ -193,7 +210,7 @@ export function assembleStudio(input: StudioInput): StudioView {
     if (seen.has(key)) continue;
     seen.add(key);
     const w = who(r.bot);
-    tasks.push({ id: r.id, sessionId: r.sessionId, sessionTitle: oneLine(r.sessionTitle, 120), title: oneLine(r.title, 140), status: r.status, ...(r.question ? { question: oneLine(r.question, 300) } : {}), updatedAt: r.updatedAt || 0, bot: w.bot, botName: w.botName, department: w.department, ...(r.project?.name ? { project: oneLine(r.project.name, 120) } : {}), ...(r.peer ? { peer: true } : {}), inMind: !!r.lifeId, progress: 0 });
+    tasks.push({ id: r.id, sessionId: r.sessionId, sessionTitle: oneLine(r.sessionTitle, 120), title: oneLine(r.title, 140), status: r.status, ...(r.question ? { question: oneLine(r.question, 300) } : {}), updatedAt: r.updatedAt || 0, bot: w.bot, botName: w.botName, department: w.department, ...(r.project?.name ? { project: oneLine(r.project.name, 120) } : {}), ...(r.peer ? { peer: true } : {}), ...(r.acceptedAt && r.status === "ready_to_test" ? { accepted: true } : {}), inMind: !!r.lifeId, progress: 0 });
   }
   // Progress of a task: how much of its session's plan is ready to test.
   const plan = new Map<string, { n: number; done: number }>();
@@ -211,6 +228,13 @@ export function assembleStudio(input: StudioInput): StudioView {
   needs.sort((a, b) => b.at - a.at);
   const needsBy = new Map<string, number>();
   for (const n of needs) needsBy.set(n.bot, (needsBy.get(n.bot) ?? 0) + 1);
+  // Hiring proposals wait on the user too, but the proposer is not blocked by one (its status stays what its work says).
+  const proposals: StudioHire[] = (input.proposals ?? []).filter((p) => p && p.status === "pending" && p.spec && typeof p.spec.slug === "string").map((p) => {
+    const s = p.spec;
+    return { id: oneLine(p.id, 20), slug: oneLine(s.slug, 32), name: oneLine(s.name, 80), purpose: oneLine(s.purpose, 300), reason: oneLine(p.reason, 300), ...(s.face ? { face: oneLine(s.face, 20) } : {}), color: safeColor(s.color), department: oneLine(s.department, MAX_DEPARTMENT) || GENERAL_DEPT.name, reportsTo: cleanReportsTo(s.reports_to) || MAIN_ID, by: p.by === MAIN_ID || byBot.has(p.by) ? p.by : MAIN_ID, byName: oneLine(p.byName, 80), at: p.at || 0, ...(s.model ? { model: oneLine(s.model, 130) } : {}), ...(typeof s.instructions === "string" && s.instructions.trim() ? { instructions: s.instructions.slice(0, 8192) } : {}), routines: (s.routines ?? []).map((r) => oneLine((r as { name?: unknown }).name, 80)).filter(Boolean) };
+  }).sort((a, b) => b.at - a.at);
+  for (const p of proposals) { const w = who(p.by === MAIN_ID ? undefined : p.by); needs.push({ kind: "hire", sessionId: "", title: `Hire ${p.name}`, question: p.reason, bot: w.bot, botName: w.botName, department: w.department, at: p.at, hire: p }); }
+  needs.sort((a, b) => b.at - a.at);
   // Bots, the main Daebot first (it is the manager).
   // Org chart: a bot's manager by id. Unset, unknown, itself or part of a loop: the main Daebot.
   const bySlug = new Map(input.bots.map((b) => [b.slug, b]));
@@ -341,7 +365,8 @@ export function assembleStudio(input: StudioInput): StudioView {
     departments, bots,
     tasks: tasks.slice(0, MAX_TASKS),
     needsYou: needs.slice(0, MAX_NEEDS),
-    links, projects, meetings, pipelines, today, scheduled,
+    deliverables: tasks.filter((t) => t.status === "ready_to_test" && !t.accepted && !t.peer).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_DELIVERABLES),
+    links, projects, meetings, pipelines, today, scheduled, proposals,
     layout: { v: layout.v, renderer: layout.renderer, builtBy: layout.builtBy, builtAt: layout.builtAt, updatedAt: layout.updatedAt, rooms: [...layout.rooms] },
     brain: {
       bots: input.bots.length, sessions: sessionBot.size, tasks: tasks.filter((t) => t.status !== "cancelled").length,

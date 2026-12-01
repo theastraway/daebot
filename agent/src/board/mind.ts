@@ -15,6 +15,8 @@ const TO_LIFE: Record<BoardStatus, string> = {
   cancelled: "thought", // parked, and tagged "cancelled"
 };
 export const lifeStatusOf = (s: BoardStatus): string => TO_LIFE[s];
+/** A task's LIFE column: its status's, except a finished task the owner approved, which is completed. */
+export const lifeStatusOfTask = (t: Pick<BoardTask, "status" | "acceptedAt">): string => (t.status === "ready_to_test" && t.acceptedAt ? "completed" : TO_LIFE[t.status]);
 
 /** LIFE column -> board status, for a change made in MIND. "action" and "thought" say nothing certain, so they change nothing. */
 export function boardStatusOf(life: string): BoardStatus | undefined {
@@ -72,13 +74,13 @@ export function createBoardMind(c: MindClient, o: { clientNames?: string[] } = {
     },
     async create(t) {
       if (!t.project) throw new Error("the task has no project");
-      const lifeStatus = lifeStatusOf(t.status);
+      const lifeStatus = lifeStatusOfTask(t);
       const made = await json(c, "life", { action: "create", item_type: "outcome", title: t.title, parent_id: t.project.id, status: lifeStatus, description: describe(t), tags: tags(t) });
       if (!made?.item_id) throw new Error("MIND did not create the LIFE item");
       return { lifeId: String(made.item_id), lifeStatus };
     },
     async push(t) {
-      const lifeStatus = lifeStatusOf(t.status);
+      const lifeStatus = lifeStatusOfTask(t);
       await json(c, "life", { action: "update", item_id: t.lifeId, title: t.title, status: lifeStatus, description: describe(t) });
       return lifeStatus;
     },

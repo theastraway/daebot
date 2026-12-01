@@ -145,6 +145,9 @@ export function createRuntimeHub(o: HubOptions): { runtimeFor(p: Principal): Run
       listSessions: () => inner.listSessions(),
       history: (id) => inner.history?.(id),
       bots: inner.bots,
+      // Hiring proposals and the Studio's Approve / "Hire a team" (bot_manage as this user's own request).
+      hiring: inner.hiring,
+      ...(inner.botManage ? { botManage: (a: Record<string, unknown>) => inner.botManage!(a) } : {}),
       sessionInfo: (id) => inner.sessionInfo?.(id),
       settings: inner.settings,
       permissions: inner.permissions,

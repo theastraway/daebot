@@ -3,6 +3,8 @@
 //                                                      and only honors it from the gateway origin.
 //   window.mindclawDesktop.signOut({ all })           signs out the ACTIVE account (another remembered one takes over); all:true signs out of every account
 //   window.mindclawDesktop.accounts.list() / switch(id) / add()   remembered accounts: ids and names only, never a key; switch restarts the gateway
+//   window.mindclawDesktop.accounts.portfolio() / open(id)   the Studio Portfolio: each account's counts (asked with its own key in main) and
+//                                                      that account in a separate window. Neither changes the active account.
 //                                                      as that account, add opens the sign-in window (all main-process, gateway origin only)
 //   window.mindclawDesktop.shortcuts.get() / set(accelerator)   the global Summon shortcut (main validates, registers, saves to desktop.json)
 //   window.mindclawDesktop.updates.get() / check() / install() / onChange(cb)   the in-window update control (main only
@@ -62,6 +64,8 @@ contextBridge.exposeInMainWorld("mindclawDesktop", Object.freeze({
     list: () => ipcRenderer.invoke("desktop:accounts-list"),
     switch: (id) => ipcRenderer.invoke("desktop:account-switch", typeof id === "string" ? id.slice(0, 64) : ""),
     add: () => ipcRenderer.invoke("desktop:account-add"),
+    portfolio: () => ipcRenderer.invoke("desktop:accounts-portfolio"),   // counts per saved account; never switches the active one
+    open: (id) => ipcRenderer.invoke("desktop:account-open", typeof id === "string" ? id.slice(0, 64) : ""), // that account in its own window
   }),
   shortcuts: Object.freeze({   // the global "Summon Daebot" shortcut (an Electron accelerator, e.g. CommandOrControl+Shift+Space)
     get: () => ipcRenderer.invoke("desktop:shortcut-get"),

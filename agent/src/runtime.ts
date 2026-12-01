@@ -25,6 +25,8 @@ import { BotStore, botMindApi } from "./bots/store.ts";
 import { createBotTalkTool } from "./bots/talk-tool.ts";
 import { createStartVoiceAgentTool } from "./bots/voicechat-tool.ts";
 import { createBotManageTool } from "./bots/manage-tool.ts";
+import type { BotManageDeps } from "./bots/manage-tool.ts";
+import { HiringStore } from "./bots/hiring.ts";
 import { createBotSelfTool } from "./bots/self-tool.ts";
 import type { ThreadView } from "./bots/self-tool.ts";
 import { botRecall, recordBotLesson } from "./bots/lessons.ts";
@@ -62,6 +64,8 @@ import { PROTOCOL_RULES } from "./studio/index.ts";
 import { parseGuards } from "./permissions/guards.ts";
 import { assembleStudio } from "./studio/index.ts";
 import type { StudioRowIn, StudioSessionIn } from "./studio/index.ts";
+import { goalViews, linkedProjectIds, rollupOf } from "./studio/goals.ts";
+import type { GoalRollup } from "./studio/goals.ts";
 import type { LearnedTable } from "./provider/learned.ts";
 import { mergeGrants, parseTenantRepos } from "./kernel/coder.ts";
 import { factGateMode } from "./kernel/fact.ts";
@@ -89,7 +93,7 @@ import { PhotoStore, messageWithPhotos } from "./photos.ts";
 import { HistoryRecorder, messageWithQuote, withMessageIds } from "./events.ts";
 import { createMcpLoader, parseMcpServers } from "./mcp/client.ts";
 import { createMcpConnectTool } from "./mcpconnect/tool.ts";
-import { BOARD_PROMPT, DECISION_PROMPT, MAX_TASKS, cancelTask, checkTask, createTaskBoardTool, deleteLinked, loadTasks, pushTask, resumeStopped, rowsFor } from "./board/board.ts";
+import { BOARD_PROMPT, DECISION_PROMPT, MAX_TASKS, cancelTask, checkTask, createTaskBoardTool, deleteLinked, loadTasks, pushTask, resumeStopped, reviewTask, rowsFor } from "./board/board.ts";
 import type { BoardRow, BoardTask } from "./board/board.ts";
 import { boardStatusOf, createBoardMind } from "./board/mind.ts";
 import { createTaskDecisionTool } from "./board/decision.ts";
@@ -541,6 +545,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   const ownerKey = overrides.owner ?? "owner";
   const botStore = botsCtx ? new BotStore({ dir: botsCtx.dir, owner: ownerKey, mind: botMindApi(client), env: defaultHome(ownEnv) }) : undefined;
   if (botsCtx) botsCtx.routines ??= new RoutineHub(botsCtx.dir); // routines of every bot, shared by all runtimes and the gateway
+  const hiring = botsCtx ? new HiringStore({ dir: botsCtx.dir, owner: ownerKey }) : undefined; // hiring proposals (bots/hiring.ts)
   const settings = botsCtx ? createSettings(botsCtx.dir, ownerKey) : undefined;
   // Granular permissions + suggested-reply feedback: per owner, under the data dir (hosted: the Render disk).
   const stateDir = overrides.stateDir ?? botsCtx?.dir;
@@ -584,7 +589,30 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     planner: studioPlanner,
     now: hosted?.now ? () => hosted.now!().getTime() : undefined,
   }) : undefined;
-  const studioTools = studioStore ? createStudioTools({ store: studioStore, builder: studioBuilder, botOf: (sid) => sessions.get(sid)?.bot ?? "main", nameOf: (id) => (id === "main" ? (settings?.get().main?.name || "Dae") : botStore?.get(id)?.name) }) : [];
+  // Goals (studio/goals.ts): each linked project's MIND to-do rollup, read with this runtime's own key and kept a minute (the Studio refreshes often).
+  const rollupCache = new Map<string, { at: number; r: GoalRollup | null }>();
+  async function goalRollups(ids: string[]): Promise<Record<string, GoalRollup | null>> {
+    const out: Record<string, GoalRollup | null> = {};
+    if (!client.rest) return out;
+    const read = Promise.all(ids.slice(0, 24).map(async (id) => {
+      const hit = rollupCache.get(id);
+      if (hit && Date.now() - hit.at < 60_000) { out[id] = hit.r; return; }
+      const r = await client.rest!({ method: "GET", path: `/projects/${encodeURIComponent(id)}/progress`, timeoutMs: 4000 }).then(rollupOf, () => null);
+      rollupCache.set(id, { at: Date.now(), r });
+      out[id] = r;
+    }));
+    await Promise.race([read, new Promise((r) => setTimeout(r, 4500))]);
+    return out;
+  }
+  /** The owner's goals with their progress, from the board rows given (or every main and bot board row of this owner). */
+  async function studioGoalViews(rows?: StudioRowIn[]) {
+    const goals = studioStore ? studioStore.goals() : [];
+    if (!goals.length) return [];
+    let all = rows;
+    if (!all) { all = [...(self.rt?.boardRows?.() ?? [])]; for (const b of botStore ? await botStore.list() : []) for (const r of self.rt?.botBoardRows?.(b.id) ?? []) all.push({ ...r, bot: b.id }); }
+    return goalViews(goals, all, await goalRollups(linkedProjectIds(goals)));
+  }
+  const studioTools = studioStore ? createStudioTools({ store: studioStore, builder: studioBuilder, goals: () => studioGoalViews(), botOf: (sid) => sessions.get(sid)?.bot ?? "main", nameOf: (id) => (id === "main" ? (settings?.get().main?.name || "Dae") : botStore?.get(id)?.name) }) : [];
   const advisorTool = createAdvisorTool({ endpoint: (sid) => { const bid = sid ? sessions.get(sid)?.bot : undefined; return llmEndpoint(cfg, billingKey, bid ? botStore?.get(bid)?.slug : undefined); }, fetchImpl: overrides.fetchImpl, model: () => ({ model: ROUTER_POLICY.frontier.model, ...(ROUTER_POLICY.frontier.effort ? { effort: ROUTER_POLICY.frontier.effort } : {}) }), now: hosted?.now ? () => hosted.now!().getTime() : undefined });
   // A handoff card goes to MIND as a private entry (best effort, never awaited by the turn), so the next session can start from it.
   const fileHandoff = async (e: Entry, c: HandoffCard): Promise<void> => {
@@ -715,16 +743,16 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     return true;
   }
   /** Reads and rewrites the task board of one session of this owner, live or saved. `touch:false` leaves the session's place in the lists alone (a sync is not activity). */
-  async function editBoard<T>(sid: string, fn: (tasks: BoardTask[]) => Promise<{ tasks?: BoardTask[]; result: T }>, touch = true): Promise<{ found: false } | { found: true; result: T }> {
+  async function editBoard<T>(sid: string, fn: (tasks: BoardTask[]) => Promise<{ tasks?: BoardTask[]; result: T }>, touch = true, botThreads = false): Promise<{ found: false } | { found: true; result: T }> {
     const live = sessions.get(sid);
     if (live) {
-      if (live.peer || live.bot) return { found: false };
+      if (live.peer || (live.bot && !botThreads)) return { found: false };
       const r = await fn(live.board ?? []);
       if (r.tasks) { live.board = r.tasks; if (touch) live.updatedAt = Date.now(); persist(sid); boardCache.delete(sid); }
       return { found: true, result: r.result };
     }
     const rec = store?.load(sid);
-    if (!rec || !mine(rec) || rec.bot || rec.peer) return { found: false };
+    if (!rec || !mine(rec) || (rec.bot && !botThreads) || rec.peer) return { found: false };
     const r = await fn(loadTasks(rec.board));
     if (r.tasks) { await store!.save({ ...rec, board: r.tasks, ...(touch ? { updatedAt: Date.now() } : {}) }); boardCache.delete(sid); }
     return { found: true, result: r.result };
@@ -753,6 +781,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
             if (seen === undefined) { const { lifeId: _i, lifeStatus: _s, ...rest } = t; return { ...rest, sync: "Removed from MIND LIFE" }; }
             const next: BoardTask = { ...t, lifeStatus: seen };
             if (mapped && mapped !== t.status) { next.status = mapped; delete next.question; delete next.peer; }
+            if (next.status === "ready_to_test" && seen === "completed" && !next.acceptedAt) next.acceptedAt = Date.now(); // completed in MIND = approved
+            else if (next.status !== "ready_to_test") delete next.acceptedAt;
             return next;
           }),
           result: true,
@@ -762,25 +792,28 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     }
     return changed;
   }
+  /** bot_manage's wiring for one session (selfBot = a bot's own thread). Also behind Runtime.botManage (the Studio's hiring and team installs). */
+  const manageDeps = (selfBot: string | undefined): BotManageDeps | undefined => {
+    if (!botStore || !botsCtx) return undefined;
+    const botRows = (botId: string, all: boolean) => (self.rt?.listSessions() ?? []).filter((s) => (botId === MAIN_BOT_ID ? !s.bot : s.bot === botId) && !s.peer && (all || !s.archived));
+    return {
+      bots: botStore, owner: ownerKey, hooks: () => botsCtx.manage?.current, routines: botsCtx.routines, selfBot, main: !selfBot && settings ? settings : undefined, hiring,
+      threads: (id) => botRows(id, false).length,
+      purge: (id) => self.rt?.purgeBotSessions?.(id) ?? Promise.resolve(),
+      threadOps: {
+        list: (botId, all) => botRows(botId, all).slice(0, 100).map((s) => ({ id: s.id, title: s.title || "Untitled", updatedAt: s.updatedAt, surface: s.surface, ...(s.archived ? { archived: true } : {}) })),
+        rename: async (botId, tid, title) => botRows(botId, true).some((s) => s.id === tid) && !!(await self.rt?.renameSession?.(tid, title)),
+        archive: async (botId, tid, on) => botRows(botId, true).some((s) => s.id === tid) && !!(await self.rt?.archiveSession?.(tid, on)),
+      },
+    };
+  };
   const toolsFor = (home: string, selfBot: string | undefined, peerMain = false, localTools = false): Tool[] => {
     const on = botsOn();
     const talk = on && botStore && botsCtx ? [createBotTalkTool({ bus: botsCtx.bus, owner: ownerKey, selfBot })] : [];
     // bot_manage: the user's own session creates and configures bots internally (never through the screen). Every bot gets the same full
     // skill (create, change, delete any bot; selfBot makes slug "self" mean that bot). A peer-driven main turn gets none, and the tool
     // refuses every change on a peer-originated turn.
-    const botRows = (botId: string, all: boolean) => (self.rt?.listSessions() ?? []).filter((s) => (botId === MAIN_BOT_ID ? !s.bot : s.bot === botId) && !s.peer && (all || !s.archived));
-    const manage = on && botStore && botsCtx && !peerMain
-      ? [createBotManageTool({
-          bots: botStore, owner: ownerKey, hooks: () => botsCtx.manage?.current, routines: botsCtx.routines, selfBot, main: !selfBot && settings ? settings : undefined,
-          threads: (id) => botRows(id, false).length,
-          purge: (id) => self.rt?.purgeBotSessions?.(id) ?? Promise.resolve(),
-          threadOps: {
-            list: (botId, all) => botRows(botId, all).slice(0, 100).map((s) => ({ id: s.id, title: s.title || "Untitled", updatedAt: s.updatedAt, surface: s.surface, ...(s.archived ? { archived: true } : {}) })),
-            rename: async (botId, tid, title) => botRows(botId, true).some((s) => s.id === tid) && !!(await self.rt?.renameSession?.(tid, title)),
-            archive: async (botId, tid, on) => botRows(botId, true).some((s) => s.id === tid) && !!(await self.rt?.archiveSession?.(tid, on)),
-          },
-        })]
-      : [];
+    const manage = on && botStore && botsCtx && !peerMain ? [createBotManageTool(manageDeps(selfBot)!)] : [];
     // bot_self: a bot's own tool for the Heartbeat (see its threads, push work along, record lessons). Bots only.
     const self2 = on && botStore && botsCtx && selfBot ? [createBotSelfTool({
       threads: async () => botThreadViews(selfBot),
@@ -1268,6 +1301,18 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       });
       return r.found ? r.result : "nosession";
     },
+    async boardReview(sid, taskId, verdict) {
+      type Out = "ok" | "notask" | { error: string };
+      const r = await editBoard<Out>(sid, async (tasks) => {
+        const t = tasks.find((x) => x.id === taskId);
+        if (!t) return { result: "notask" };
+        const c = reviewTask(t, verdict, Date.now());
+        if (!c.ok) return { result: { error: c.error } };
+        const next = await pushTask(boardMind, c.value);
+        return { tasks: tasks.map((x) => (x.id === taskId ? next : x)), result: "ok" };
+      }, true, true);
+      return r.found ? r.result : "nosession";
+    },
     async boardDelete(sid, taskId) {
       type Out = "ok" | { error: "notask" | "mind"; message?: string };
       const r = await editBoard<Out>(sid, async (tasks) => {
@@ -1372,13 +1417,14 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       const view = assembleStudio({
         ...(layout ? { layout } : {}), scheduled,
         main: { name: main.name || "Daebot", ...(main.color ? { color: main.color } : {}), ...(main.face ? { face: main.face } : {}) },
-        bots: bots.map((b) => ({ id: b.id, slug: b.slug, name: b.name, color: b.color, ...(b.face ? { face: b.face } : {}), ...(b.department ? { department: b.department } : {}), purpose: b.purpose })),
+        bots: bots.map((b) => ({ id: b.id, slug: b.slug, name: b.name, color: b.color, ...(b.face ? { face: b.face } : {}), ...(b.department ? { department: b.department } : {}), ...(b.reportsTo ? { reportsTo: b.reportsTo } : {}), purpose: b.purpose })),
+        proposals: hiring?.list({ status: "pending" }) ?? [],
         sessions: [...sess.values()], rows, pending, exchanges: extra.exchanges,
         chip: { mode: ROUTER_MODE, model: settings?.get().defaultModel ?? cfg.models.default, ...(ROUTER_MODE !== "off" ? { tier: "coder" } : {}) },
         now: Date.now(),
         ...(studioStore ? { counters: studioStore.allCounters(), pipelines: studioStore.pipelines() } : {}),
       });
-      return { ...view, live: helperHub.list() };
+      return { ...view, goals: await studioGoalViews(rows), live: helperHub.list() };
     },
     studioLive() { return helperHub.list(); },
     studioPeople(change) {
@@ -1396,6 +1442,15 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       const l = await studioBuilder.edit(e);
       return { islands: l.islands.length, updatedAt: l.updatedAt };
     },
+    studioGoals(change) {
+      if (!studioStore) return [];
+      if (change && "save" in change) return studioStore.saveGoal(change.save);
+      if (change && "remove" in change) return studioStore.removeGoal(change.remove);
+      if (change && "link" in change) return studioStore.linkProject(change.link.goal, change.link.project);
+      return studioStore.goals();
+    },
+    studioGoalsWire() { return studioStore ? studioStore.wireGoals() : []; },
+    studioGoalsMerge(rows) { return studioStore ? studioStore.mergeGoals(rows) : false; },
     async studioRebuild() {
       if (!studioBuilder) throw new Error("the studio is not available on this deployment");
       const l = await studioBuilder.rebuild();
@@ -1426,6 +1481,12 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       return { mode: ROUTER_MODE, tiers: TIER_ORDER.map((t) => ({ tier: t, model: t === "local" && localModel ? localModel : ROUTER_POLICY[t].model, use: ROUTER_POLICY[t].use, ...(ROUTER_POLICY[t].effort ? { effort: ROUTER_POLICY[t].effort } : {}) })), ...(localModel ? { local: localModel } : {}), frontierSpentUsd: Number(frontierBudget.total().toFixed(4)), frontierCapUsd: frontierBudget.capUsd, learned: describeTable(learnedTable()), factGate: FACT_MODE };
     },
     bots: botStore,
+    hiring,
+    async botManage(args) {
+      const deps = manageDeps(undefined);
+      if (!deps || !botsOn()) return { ok: false, output: "bot_manage: bots are not enabled here" };
+      return createBotManageTool(deps).run(args, { cwd: process.cwd(), sessionId: "studio", origin: "user" });
+    },
     settings,
     permissions,
     photos: photoStore,

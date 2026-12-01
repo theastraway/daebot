@@ -8,7 +8,7 @@ import { outsideBots, outsideDept, beatSnippet, OUTSIDE_SLUG } from "../../web/s
 // @ts-expect-error plain browser module
 import { ringOrder, stepSlot, PALETTE_KEYS } from "../../web/studio-editor.js";
 // @ts-expect-error plain browser module
-import { ALWAYS_ROOMS, MORE_ROOM_HINT, PAL } from "../../web/studio.js";
+import { ALWAYS_ROOMS, MORE_ROOM_HINT, PAL, ROOMS, TAB_ROOMS, coverCount } from "../../web/studio.js";
 import { PALETTE } from "../../src/studio/layout.ts";
 
 test("audit room: outcome words, filter keys match the server's groups, the page path", () => {
@@ -68,4 +68,15 @@ test("the new Studio CSS uses theme variables only (no hard-coded colours) and h
   assert.equal((block.match(/@media \(max-width: 760px\)/g) || []).length, 2);
   // no innerHTML in the new modules
   for (const f of ["studio-audit.js", "studio-outside.js", "studio-editor.js"]) assert.doesNotMatch(readFileSync(new URL(`../../web/${f}`, import.meta.url), "utf8"), /innerHTML/);
+});
+
+test("rooms: goals, org, audit and portfolio are all in, five phone tabs; the floor counts a card on an island top", () => {
+  for (const k of ["goals", "org", "audit", "portfolio"]) { assert.ok(ROOMS.some((r: string[]) => r[0] === k), k); assert.ok(ALWAYS_ROOMS.includes(k), k); assert.ok(MORE_ROOM_HINT[k], k); }
+  assert.equal(TAB_ROOMS.length, 5);
+  const items = [{ id: "a", w: 100, h: 60 }, { id: "b", w: 100, h: 60 }];
+  const diamond = { cx: 500, cy: 300, hw: 100, hh: 50 };
+  // a card in the empty corner of the island's box is fine; one over the diamond is not; two cards on each other count both
+  assert.equal(coverCount({ a: { x: 560, y: 190 }, b: { x: 100, y: 100 } }, items, [diamond]), 0);
+  assert.equal(coverCount({ a: { x: 450, y: 280 }, b: { x: 100, y: 100 } }, items, [diamond]), 1);
+  assert.equal(coverCount({ a: { x: 100, y: 100 }, b: { x: 150, y: 120 } }, items, [diamond]), 2);
 });

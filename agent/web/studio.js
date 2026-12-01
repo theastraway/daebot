@@ -13,9 +13,13 @@ import { roomOrg, commonPrefix, shortName } from "./studio-org.js";
 import { createAuditRoom } from "./studio-audit.js";
 import { outsideBots, outsideDept, outsideSheet, connectBox, OUTSIDE_SLUG } from "./studio-outside.js";
 import { createOfficeEditor } from "./studio-editor.js";
+import { teamSheet } from "./studio-hire.js";
+import { roomPortfolio, portfolioBridge } from "./studio-portfolio.js";
 import { proofChips } from "./board.js";
 import { markFor } from "./apps-icons.js";
 import { initProjects } from "./projects.js";
+import { roomGoals, goalForm, sendBackForm, deliverablesShelf, sendBackText, mergeLinked } from "./studio-goals.js";
+import { liveLayer, bubbleText, islandSpendRow, botSpend, sheetBits, finishedSince, playChime, unlockAudio } from "./studio-activity.js";
 import { createSheet, handoffPicker, botSheet, personSheet, needCard, addPersonForm, phoneOffice, avatarFor, mergePeople, mentionAt, mentionMatches, parseMentions, paletteItems, timeline, partOfDay, briefFor, STATUS_WORD, reactions, joinForm, QUICK_REPLIES, dropBrief, presenceText, byPresence } from "./studio-plus.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -24,18 +28,20 @@ export const VIEW_W = 1000, VIEW_H = 640;
 export const STATUS = { idle: "Idle", working: "Working", blocked: "Needs you" };
 export const FILTERS = [["all", "All"], ["waiting", "Waiting"], ["in_progress", "In progress"], ["not_started", "Backlog"], ["ready_to_test", "Done"]];
 export const LIGHT = { not_started: "red", in_progress: "yellow", ready_to_test: "green", stopped: "red", cancelled: "grey" };
-export const ROOMS = [["overview", "Overview"], ["projects", "Projects"], ["people", "People"], ["org", "Org chart"], ["audit", "Audit"], ["today", "Today"], ["live", "Live"], ["office", "Manager office"], ["meeting", "Meeting room"], ["lounge", "Lounge"], ["workspaces", "Workspaces"], ["team", "Token team"], ["pipelines", "Pipelines"]];
+export const ROOMS = [["overview", "Overview"], ["projects", "Projects"], ["goals", "Goals"], ["people", "People"], ["org", "Org chart"], ["audit", "Audit"], ["today", "Today"], ["live", "Live"], ["office", "Manager office"], ["meeting", "Meeting room"], ["lounge", "Lounge"], ["workspaces", "Workspaces"], ["team", "Token team"], ["pipelines", "Pipelines"], ["portfolio", "Portfolio"]];
 /** Stage marks for an island: done ✓, running ◐, failed ✗, todo ○. */
 /** The Live room (helpers and loops, agents/hub.ts) refreshes this often while something runs or the room is open. */
 export const LIVE_MS = 2000;
 /** Rooms every office has, whatever its saved layout lists. */
-export const ALWAYS_ROOMS = ["overview", "projects", "people", "org", "audit", "today", "live"];
+export const ALWAYS_ROOMS = ["overview", "projects", "goals", "people", "org", "audit", "today", "live", "portfolio"];
+/** Rooms that need the desktop app (the Portfolio reads the accounts saved on this computer). */
+export const roomHere = (key) => key !== "portfolio" || !!portfolioBridge();
 /** The phone tab bar (five fit at 390px); every other room is under More. */
 export const TAB_ROOMS = ["overview", "projects", "people", "today", "live"];
 /** Studio 7: changes arrive over the live feed (GET /studio/events); this slow poll only covers a dropped feed or a change made elsewhere (a MIND board edit). */
 export const FALLBACK_MS = 30000;
 /** One line under each room in the phone's More sheet. */
-export const MORE_ROOM_HINT = { org: "Who reports to whom, and what each bot is doing", audit: "Every outward action a bot took or tried, and who allowed it", office: "Dae's desk, its last turn and its tasks", meeting: "What the bots said to each other; join in", lounge: "Bots with nothing to do right now", workspaces: "Every department and its bots", team: "Which models did the work and what it cost", pipelines: "Staged pipelines and the skills they use" };
+export const MORE_ROOM_HINT = { goals: "Company goals, the projects serving them and how far each has come", org: "Who reports to whom, and what each bot is doing", audit: "Every outward action a bot took or tried, and who allowed it", office: "Dae's desk, its last turn and its tasks", meeting: "What the bots said to each other; join in", lounge: "Bots with nothing to do right now", workspaces: "Every department and its bots", team: "Which models did the work and what it cost", pipelines: "Staged pipelines and the skills they use", portfolio: "Every account on this computer, side by side" };
 /** Presence (online, away, last seen) is re-read this often even when no presence frame arrives. */
 export const PRESENCE_MS = 60000;
 /** Under this width the Studio is the phone office (cards, not the isometric floor). */
@@ -203,6 +209,8 @@ export const PAL = {
 export const palOf = (k) => PAL[k] || PAL.indigo;
 /** Grid step of the iso floor (one slot), the island and the Brain sizes, in world units. */
 export const TW = 250, TH = 146, IW = 146, IH = 73, ID = 22, BW = 128, BH = 64, BD = 28;
+/** World units above an island's top corner kept clear for the desk bubbles. */
+export const BUBBLE_HEAD = 22;
 export const iso = (u, v) => ({ x: (u - v) * TW, y: (u + v) * TH });
 /** The six filter pills of the task column, with what each counts. */
 export const PILLS = [["all", "All"], ["scheduled", "Scheduled"], ["not_started", "Backlog"], ["in_progress", "In progress"], ["waiting", "Waiting"], ["ready_to_test", "Done"]];
@@ -278,6 +286,18 @@ export function placeCards(items, fixed = [], islands = [], bounds = null, gap =
   return out;
 }
 
+/** How many cards sit on an island top (its diamond, desks and all, not the empty corners of its box) or on another card. The floor steps
+ *  back while any do. diamonds: [{ cx, cy, hw, hh }] in screen px. */
+export function coverCount(spots, items, diamonds) {
+  const rects = items.map((it) => ({ ...(spots[it.id] || {}), w: it.w, h: it.h })).filter((r) => r.x !== undefined);
+  const hit = (a, b) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+  // The point of the rect nearest the diamond's centre, in the diamond's own measure (|dx|/hw + |dy|/hh < 1 is inside).
+  const onDiamond = (r, d) => { const dx = Math.max(0, r.x - d.cx, d.cx - (r.x + r.w)), dy = Math.max(0, r.y - d.cy, d.cy - (r.y + r.h)); return dx / d.hw + dy / d.hh < 1; };
+  let n = 0;
+  for (const r of rects) if (diamonds.some((d) => onDiamond(r, d)) || rects.some((o) => o !== r && hit(r, o))) n++;
+  return n;
+}
+
 /** A desk's name tag: font size from the desk scale, the name clipped with an ellipsis to fit the room between desks. */
 export function tagText(name, scale, room) {
   const f = Math.max(7.5, Math.min(11, 10.5 * scale));
@@ -320,7 +340,7 @@ export function brainNodes(n = 16, seed = 7) {
 
 export function initStudio({ json, h, ago, app, els }) {
   if (!els || !els.section) return null;
-  const st = { orgFilter: "", orgCollapsed: new Set(), open: false, view: null, prev: null, filter: "all", room: "overview", dept: "", right: "tasks", timer: 0, clockTimer: 0, loading: false, error: "", meeting: null, log: [], logAt: 0, sendTo: "main", team: null, teamAt: 0, skills: null, skillsAt: 0, skillsError: "", apps: null, appsAt: 0, zoom: { k: 1, x: 0, y: 0 }, sig: "", building: false, liveTimer: 0, liveLoading: false, people: [], teammates: [], threads: [], peopleAt: 0, loadedAt: 0, seenNeeds: null, notify: false, needsOpen: false, presence: {}, presenceAt: 0, feed: null, live: false, feedFails: 0, feedRetry: 0, again: false, editing: false, agentsInfo: null };
+  const st = { pf: { rows: [], at: 0, loading: false, error: "" }, orgFilter: "", orgCollapsed: new Set(), open: false, view: null, prev: null, filter: "all", room: "overview", dept: "", right: "tasks", timer: 0, clockTimer: 0, loading: false, error: "", meeting: null, log: [], logAt: 0, sendTo: "main", team: null, teamAt: 0, skills: null, skillsAt: 0, skillsError: "", apps: null, appsAt: 0, zoom: { k: 1, x: 0, y: 0 }, sig: "", building: false, liveTimer: 0, liveLoading: false, people: [], teammates: [], threads: [], peopleAt: 0, loadedAt: 0, seenNeeds: null, notify: false, needsOpen: false, presence: {}, presenceAt: 0, feed: null, live: false, feedFails: 0, feedRetry: 0, again: false, caps: null, capsAt: 0, editing: false, agentsInfo: null };
   const S = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs || {}) n.setAttribute(k, String(attrs[k])); return n; };
   const T = (x, y, cls, text, attrs) => { const t = S("text", { x, y, class: cls, ...(attrs || {}) }); t.textContent = text; return t; };
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -388,6 +408,7 @@ export function initStudio({ json, h, ago, app, els }) {
     else if (typeof Notification !== "function") { note.textContent = "This browser cannot show notifications."; note.hidden = false; return; }
     else { const p = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission; st.notify = p === "granted"; if (!st.notify) { note.textContent = "Notifications are blocked for this site in the browser settings."; note.hidden = false; } }
     try { localStorage.setItem("daebot.studio.notify", st.notify ? "1" : "0"); } catch { /* per viewer */ }
+    if (st.notify) unlockAudio(); // this click lets the browser play the chime later
     paintBell();
   });
   paintBell();
@@ -422,7 +443,11 @@ export function initStudio({ json, h, ago, app, els }) {
   const teamStrip = h("div", "sp-team-strip"); teamStrip.setAttribute("aria-label", "Your team");
   stage.append(floor, hud, zoomBox, teamStrip, roomBox);
   // The Projects room: MIND workspaces, projects and to-dos (web/projects.js), the same rows as MIND and the Astra AI portal.
-  const projects = initProjects({ json, h, ago, app });
+  const projects = initProjects({ json, h, ago, app, goals: {
+    list: () => (st.view && st.view.goals) || [],
+    link: async (goalId, project) => { const r = await json("/studio/goals/link", { method: "POST", body: JSON.stringify({ goal: goalId || null, project }) }); if (st.view) st.view = { ...st.view, goals: mergeLinked(st.view.goals, r.goals) }; projects.repaint(); void load(); return r; },
+    open: () => { st.room = "goals"; paintRooms(); paintStage(); },
+  } });
 
   // ---- the right column: a new task, the filters, the cards (or the agent communication log) ----
   const aside = h("aside", "oc-col"); aside.setAttribute("aria-label", "Task status and agent communication");
@@ -531,7 +556,7 @@ export function initStudio({ json, h, ago, app, els }) {
     const allowed = st.view && st.view.layout && st.view.layout.rooms && st.view.layout.rooms.length ? st.view.layout.rooms : ROOMS.map((r) => r[0]);
     const list = h("div", "sp-more-rooms");
     for (const [key, label] of ROOMS) {
-      if (TAB_ROOMS.includes(key) || (!allowed.includes(key) && !ALWAYS_ROOMS.includes(key))) continue;
+      if (TAB_ROOMS.includes(key) || (!allowed.includes(key) && !ALWAYS_ROOMS.includes(key)) || !roomHere(key)) continue;
       const b = h("button", "sp-card"); b.type = "button"; b.setAttribute("aria-current", String(st.room === key));
       const t = h("div", "sp-card-id"); t.append(h("strong", "", label), h("span", "", MORE_ROOM_HINT[key] || ""));
       b.append(t); b.addEventListener("click", () => { sheet.close(); st.room = key; paintRooms(); paintStage(); });
@@ -556,10 +581,21 @@ export function initStudio({ json, h, ago, app, els }) {
     const c = pillCounts(st.view);
     for (const b of filters.children) { b.setAttribute("aria-pressed", String(b.dataset.key === st.filter)); b.lastChild.textContent = String(c[b.dataset.key] ?? 0); }
   }
+  function edgeRooms() {
+    const over = rooms.scrollWidth - rooms.clientWidth > 2;
+    rooms.classList.toggle("more-right", over && rooms.scrollLeft < rooms.scrollWidth - rooms.clientWidth - 2);
+    rooms.classList.toggle("more-left", over && rooms.scrollLeft > 2);
+  }
+  rooms.addEventListener("scroll", edgeRooms, { passive: true });
+  addEventListener("resize", edgeRooms, { passive: true });
   function paintRooms() {
     const allowed = st.view && st.view.layout && st.view.layout.rooms && st.view.layout.rooms.length ? st.view.layout.rooms : ROOMS.map((r) => r[0]);
     for (const t of tabbar.children) t.setAttribute("aria-current", String(t.dataset.key === st.room || (t.dataset.key === "more" && !TAB_ROOMS.includes(st.room))));
-    for (const b of rooms.children) { b.hidden = !allowed.includes(b.dataset.key) && !ALWAYS_ROOMS.includes(b.dataset.key); b.setAttribute("aria-selected", String(b.dataset.key === st.room)); }
+    for (const b of rooms.children) { b.hidden = (!allowed.includes(b.dataset.key) && !ALWAYS_ROOMS.includes(b.dataset.key)) || !roomHere(b.dataset.key); b.setAttribute("aria-selected", String(b.dataset.key === st.room)); }
+    // A long room strip scrolls sideways: fade the edge that has more rooms past it, and keep the current room in view.
+    const cur = [...rooms.children].find((b) => b.dataset.key === st.room && !b.hidden);
+    if (cur && rooms.scrollWidth > rooms.clientWidth) { const l = cur.offsetLeft - rooms.offsetLeft, r = l + cur.offsetWidth; if (l < rooms.scrollLeft || r > rooms.scrollLeft + rooms.clientWidth) rooms.scrollLeft = Math.max(0, l - 24); }
+    edgeRooms();
     const n = liveSummary(st.view && st.view.live);
     const liveTab = [...rooms.children].find((b) => b.dataset.key === "live");
     if (liveTab) { liveTab.classList.toggle("on-air", n.working + n.loops > 0); liveTab.textContent = n.working + n.loops > 0 ? `Live · ${n.working + n.loops}` : "Live"; }
@@ -587,7 +623,7 @@ export function initStudio({ json, h, ago, app, els }) {
     else await json(`/bots/${encodeURIComponent(bot.id)}`, { method: "PATCH", body: JSON.stringify({ face }) });
     st.sig = ""; await load();
   };
-  const ctx = () => ({ h, ago, json, app, view: st.view, people: st.people, setReportsTo, setFace, share, touch, addPerson, removePerson, refresh: () => void load(), closeSheet: () => sheet.close(), isleColor: (d) => palOf(d.palette)[3], openNeeds: () => openNeeds() });
+  const ctx = () => ({ h, ago, json, app, view: st.view, people: st.people, setReportsTo, setFace, share, touch, addPerson, removePerson, refresh: () => void load(), closeSheet: () => sheet.close(), isleColor: (d) => palOf(d.palette)[3], openNeeds: () => openNeeds(), liveBits: (b) => sheetBits(h, b, botSpend(st.caps, b)), isleSpend: (d) => islandSpendRow(h, d.bots.map((id) => botSpend(st.caps, (st.view.bots || []).find((b) => b.id === id)))) });
   function openBot(bot) { if (!st.view) return; sheet.open(bot.id === "main" ? "Your main Daebot" : "Bot", botSheet(ctx(), bot), { kind: `bot:${bot.id}` }); }
   // The Audit room (studio-audit.js), outside agents' sheets (studio-outside.js) and the office editor (studio-editor.js).
   const audit = createAuditRoom({ h, ago, json, openSession: (id) => app.openSession(id), avatar: (b, n) => avatarFor(h, b, n), repaint: () => { if (st.room === "audit") paintStage(); } });
@@ -597,6 +633,18 @@ export function initStudio({ json, h, ago, app, els }) {
   const editor = createOfficeEditor({ h, palOf, botsById: (id) => st.view && st.view.bots.find((b) => b.id === id), done: () => setEditing(false),
     edit: async (body) => { await json("/studio/layout", { method: "POST", body: JSON.stringify(body) }); st.sig = ""; await load(); } });
   function openPerson(p) { if (!st.view) return; sheet.open(p.teammate ? "Teammate" : "Person", personSheet(ctx(), p), { kind: `person:${p.username}` }); }
+  // Hiring (web/studio-hire.js): a proposal's card from the Org chart, and the "Hire a team" sheet.
+  function openProposal(p) { const n = st.view && st.view.needsYou.find((x) => x.kind === "hire" && x.hire && x.hire.id === p.id); if (n) sheet.open("Hiring proposal", [needCard(ctx(), n)], { kind: `hire:${p.id}` }); }
+  function openTeams() { sheet.open("Hire a team", [teamSheet({ h, json, faceSvg, refresh: () => void load() })], { kind: "teams" }); }
+  // The Portfolio (web/studio-portfolio.js): every saved account's counts, asked by the desktop with each account's own key. Never switches accounts.
+  async function loadPortfolio(force) {
+    const b = portfolioBridge();
+    if (!b || st.pf.loading || (!force && Date.now() - st.pf.at < 60_000)) return;
+    st.pf.loading = true; st.pf.error = ""; if (st.room === "portfolio") paintStage();
+    try { st.pf.rows = (await b.portfolio()) || []; } catch (e) { st.pf.error = `Could not read the accounts: ${String((e && e.message) || e).slice(0, 160)}`; }
+    st.pf.at = Date.now(); st.pf.loading = false;
+    if (st.room === "portfolio") paintStage();
+  }
   function openAddPerson() { sheet.open("Add a teammate", [h("p", "sp-hint", "Teammates are MIND accounts. Add someone here, then hand them a task or a whole thread: MIND notifies them and they work it from their own Daebot."), addPersonForm(ctx())], { kind: "add-person" }); }
   function openNeeds() {
     const v = st.view; if (!v) return;
@@ -692,8 +740,10 @@ export function initStudio({ json, h, ago, app, els }) {
   /** Desktop notifications for new things that wait on you (opt-in with the bell). */
   function notifyNeeds() {
     const v = st.view; if (!v) return;
-    const ids = v.needsYou.map((n) => `${n.kind}:${n.sessionId}:${n.taskId || n.pendingId || ""}`);
+    const ids = v.needsYou.map((n) => `${n.kind}:${n.sessionId}:${n.taskId || n.pendingId || (n.hire && n.hire.id) || ""}`);
     if (st.seenNeeds && st.notify && typeof Notification === "function" && Notification.permission === "granted") {
+      if (ids.some((id) => !st.seenNeeds.has(id))) playChime("need");
+      else if (finishedSince(st.prev, v).length) playChime("done");
       for (let i = 0; i < ids.length; i++) if (!st.seenNeeds.has(ids[i])) { const n = v.needsYou[i]; try { const x = new Notification(`${n.botName} needs you`, { body: n.question || n.title, tag: ids[i], icon: "/brand/icon-512.png" }); x.onclick = () => { window.focus(); openNeeds(); x.close(); }; } catch { /* no notifications here */ } }
     }
     st.seenNeeds = new Set(ids);
@@ -760,7 +810,8 @@ export function initStudio({ json, h, ago, app, els }) {
     }
     const items = cards.map((c) => {
       const x = Number(c.dataset.x), y = Number(c.dataset.y);
-      return { id: c.dataset.dept, cx: sx(x), cy: sy(y), top: sy(y - IH), bottom: sy(y + IH + ID), left: sx(x - IW), right: sx(x + IW), w: c.offsetWidth * cs, h: c.offsetHeight * cs, side: y < -1 ? "above" : y > 1 ? "below" : x >= 0 ? "right" : "left", wx: x, wy: y };
+      // top: headroom over the island for the desk bubbles (studio-activity.js), so no card sits on them.
+      return { id: c.dataset.dept, cx: sx(x), cy: sy(y), top: sy(y - IH - BUBBLE_HEAD), bottom: sy(y + IH + ID), left: sx(x - IW), right: sx(x + IW), w: c.offsetWidth * cs, h: c.offsetHeight * cs, side: y < -1 ? "above" : y > 1 ? "below" : x >= 0 ? "right" : "left", wx: x, wy: y };
     });
     const isles = items.map((it) => ({ id: it.id, x: it.left, y: it.top, w: it.right - it.left, h: it.bottom - it.top }));
     isles.push({ id: "brain", x: sx(-BW), y: sy(-BH), w: 2 * BW * s, h: (2 * BH + BD) * s });
@@ -768,6 +819,7 @@ export function initStudio({ json, h, ago, app, els }) {
     // The HUD and the zoom buttons sit over the floor: no card goes under them.
     for (const el of [hud, zoomBox, ...(editor.el.isConnected ? [editor.el] : [])]) { if (el.hidden) continue; const r = el.getBoundingClientRect(); if (r.width) fixed.push({ x: r.left - fr.left, y: r.top - fr.top, w: r.width, h: r.height }); }
     const spots = placeCards(items, fixed, isles, { w: fr.width, h: fr.height });
+    const covered = coverCount(spots, items, [...items.map((it) => ({ cx: it.cx, cy: it.cy, hw: IW * s, hh: IH * s })), { cx: sx(0), cy: sy(0), hw: BW * s, hh: BH * s }]);
     // A dotted leader from each card to its island, so a card that had to move still points home.
     leaders.replaceChildren();
     for (const c of cards) {
@@ -778,21 +830,32 @@ export function initStudio({ json, h, ago, app, els }) {
       c.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) scale(${cs.toFixed(3)})`;
       const cw = it.w, ch = it.h;
       const from = p.side === "above" ? { x: p.x + cw / 2, y: p.y + ch } : p.side === "below" ? { x: p.x + cw / 2, y: p.y } : p.side === "right" ? { x: p.x, y: p.y + ch / 2 } : { x: p.x + cw, y: p.y + ch / 2 };
-      const to = p.side === "above" ? { x: it.cx, y: it.top + 6 } : p.side === "below" ? { x: it.cx, y: it.bottom - 6 } : p.side === "right" ? { x: it.right - 8, y: it.cy } : { x: it.left + 8, y: it.cy };
+      const to = p.side === "above" ? { x: it.cx, y: it.top + (BUBBLE_HEAD + 6) * s } : p.side === "below" ? { x: it.cx, y: it.bottom - 6 } : p.side === "right" ? { x: it.right - 8, y: it.cy } : { x: it.left + 8, y: it.cy };
       leaders.append(S("line", { class: "oc-leader", x1: from.x.toFixed(1), y1: from.y.toFixed(1), x2: to.x.toFixed(1), y2: to.y.toFixed(1) }));
       const dot = S("circle", { class: "oc-leader-dot", cx: to.x.toFixed(1), cy: to.y.toFixed(1), r: 3.6 }); dot.style.fill = getComputedStyle(c).getPropertyValue("--isl"); leaders.append(dot);
     }
+    return covered;
   }
   function fit() {
     const r = floor.getBoundingClientRect();
     if (!r.width || !r.height) return;
     const top = box.padTop + 8, bottom = box.padBottom + 8, availH = Math.max(120, r.height - top - bottom);
     // The office editor's panel covers the left of the floor: the floor fits in what is left.
-    const lead = st.editing && st.room === "overview" && !narrow() ? 346 : 0;
+    const er = st.editing && st.room === "overview" && !narrow() && editor.el.isConnected ? editor.el.getBoundingClientRect() : null;
+    const lead = er && er.width ? Math.max(0, er.right - r.left + 8) : 0;
     const availW = Math.max(160, r.width - lead - 2 * box.padSide);
-    const s = Math.min(availW / box.w, availH / box.h, 1.3);
-    base = { s, x: lead + (r.width - lead - box.w * s) / 2, y: top + (availH - box.h * s) / 2 };
-    applyZoom();
+    let s = Math.min(availW / box.w, availH / box.h, 1.3);
+    // Cards keep a readable size while the floor scales: when one would sit on an island (a small window, the editor open), the floor
+    // steps back until every card finds open floor (at most 8 steps, about half the size).
+    const at = (k) => { base = { s: k, x: lead + (r.width - lead - box.w * k) / 2, y: top + (availH - box.h * k) / 2 }; return applyZoom(); };
+    let best = { s, n: Infinity };
+    for (let i = 0; i < 9; i++, s *= 0.92) {
+      const n = at(s);
+      if (n < best.n) best = { s, n };
+      if (!n) break;
+    }
+    // None cleared: keep the largest floor with the fewest cards in the way, not the smallest.
+    if (best.n) at(best.s);
   }
   function zoomBy(f, cx, cy) {
     const r = floor.getBoundingClientRect();
@@ -841,7 +904,7 @@ export function initStudio({ json, h, ago, app, els }) {
     const mouth = S("path", { class: "oc-led-mouth", d: bot.status === "blocked" ? "M-2.2,2.8 L2.2,2.8" : "M-2.4,1.6 Q0,4 2.4,1.6" }); mouth.style.stroke = c; head.append(mouth);
     w.append(body, head);
     g.append(w);
-    if (bot.needs > 0) { const b = S("g", { class: "oc-need", transform: "translate(10 -38)" }); b.append(S("circle", { r: 7 })); b.append(T(0, 3.6, "oc-need-mark", "!", { "text-anchor": "middle" })); g.append(b); }
+    if (bot.needs > 0 && !bubbleText(bot)) { const b = S("g", { class: "oc-need", transform: "translate(10 -38)" }); b.append(S("circle", { r: 7 })); b.append(T(0, 3.6, "oc-need-mark", "!", { "text-anchor": "middle" })); g.append(b); }
     if (bot.external) g.classList.add("external");
     if (bot.stale) g.classList.add("stale");
     const open = () => (bot.external ? void openOutside(bot) : openBot(bot));
@@ -856,6 +919,17 @@ export function initStudio({ json, h, ago, app, els }) {
     g.append(S("rect", { x: -t.w / 2, y: -t.f * 0.82, width: t.w, height: t.f * 1.5, rx: t.f * 0.75 }));
     g.append(T(0, t.f * 0.32, "oc-tag-text", t.text, { "text-anchor": "middle", "font-size": t.f.toFixed(1) }));
     return g;
+  }
+  const liveSpots = new Map();
+  /** Redraws only the bubbles and spend bars (the walking dots keep walking). */
+  function paintLive() {
+    const v = st.view; if (!v) return;
+    const bots = new Map(v.bots.map((b) => [b.id, b]));
+    for (const old of world.querySelectorAll(".oc-live")) {
+      const sp = liveSpots.get(old.dataset.dept); if (!sp) continue;
+      const fresh = liveLayer(S, T, sp.order.map(({ b, s }) => ({ b: bots.get(b.id) || b, s })), sp.scale, sp.room, st.caps, safeColor);
+      fresh.dataset.dept = old.dataset.dept; old.replaceWith(fresh);
+    }
   }
   function islandG(d, bots) {
     const p = iso(d.u, d.v), pal = palOf(d.palette);
@@ -875,6 +949,9 @@ export function initStudio({ json, h, ago, app, els }) {
     const tags = S("g", { class: "oc-tags" });
     for (const { b, s } of order) tags.append(nameTag(b.id === "main" ? b.name : shortName(b.name, pfx), s.x, s.y + 4 + 22 * scale, scale, room));
     g.append(tags);
+    // What each bot is doing now and its spend bar (studio-activity.js); repainted in place by paintLive when only that changes.
+    liveSpots.set(d.slug, { order, scale, room });
+    const live = liveLayer(S, T, order, scale, room, st.caps, safeColor); live.dataset.dept = d.slug; g.append(live);
     if (!bots.length) g.append(T(0, 5, "oc-empty-isl", "no desks yet", { "text-anchor": "middle" }));
     if (!d.external) g.addEventListener("dblclick", () => { st.dept = d.slug; st.room = "workspaces"; paintRooms(); paintStage(); });
     return g;
@@ -950,6 +1027,7 @@ export function initStudio({ json, h, ago, app, els }) {
     }
     c.append(head, agents, stats, flow);
     if (d.pipeline) c.append(h("div", "oc-pipe", `Stage ${d.pipeline.stage} of ${d.pipeline.of} ${stageMarks(d.pipeline.marks)}`));
+    const spend = ctx().isleSpend(d); if (spend) c.append(spend);
     if (d.needsYou > 0) {
       const wb = h("button", "oc-wait"); wb.type = "button";
       wb.append(h("i", "oc-wait-mark", "!"), document.createTextNode(` ${d.needsYou} waiting on you`));
@@ -1330,8 +1408,8 @@ export function initStudio({ json, h, ago, app, els }) {
     }
     if (onFloor) {
       // Redraw the floor only when something on it changed, so the walking dots keep walking between refreshes.
-      const sig = JSON.stringify([v.departments, v.links, v.bots.map((b) => [b.id, b.status, b.needs, b.name, b.color]), v.brain, v.outside && v.outside.agents.map((a) => [a.id, a.status, a.stale, a.task])]);
-      if (sig !== st.sig) { st.sig = sig; paintFloor(v); }
+      const sig = JSON.stringify([v.departments, v.links, v.bots.map((b) => [b.id, b.status, b.needs, b.name, b.color]), v.brain, st.capsAt, v.outside && v.outside.agents.map((a) => [a.id, a.status, a.stale, a.task])]);
+      if (sig !== st.sig) { st.sig = sig; paintFloor(v); } else paintLive();
       paintEditor(v, false);
       return;
     }
@@ -1340,25 +1418,29 @@ export function initStudio({ json, h, ago, app, els }) {
     if (st.room === "audit") { roomBox.append(audit.render(v)); audit.ensure(REFRESH_MS); }
     else if (st.room === "org") {
       const had = document.activeElement && document.activeElement.classList.contains("org-find") ? document.activeElement.selectionEnd : -1;
-      roomBox.append(roomOrg({ h, view: v, faceSvg, safeColor, openBot, collapsed: st.orgCollapsed, filter: st.orgFilter, outside: outsideBots(v), openOutside: (a) => void openOutside(a),
+      roomBox.append(roomOrg({ h, view: v, faceSvg, safeColor, openBot, collapsed: st.orgCollapsed, filter: st.orgFilter, onProposal: openProposal, onHireTeam: openTeams, outside: outsideBots(v), openOutside: (a) => void openOutside(a),
         onFilter: (t) => { st.orgFilter = t; paintStage(); },
         onToggle: (id) => { if (st.orgCollapsed.has(id)) st.orgCollapsed.delete(id); else st.orgCollapsed.add(id); paintStage(); } }));
       if (had >= 0) { const f = roomBox.querySelector(".org-find"); if (f) { f.focus(); try { f.setSelectionRange(had, had); } catch { /* search inputs */ } } }
     }
     else if (st.room === "people") { roomBox.append(roomPeople(v)); void loadPeople(); }
     else if (st.room === "today") roomBox.append(roomToday(v));
+    else if (st.room === "goals") roomBox.append(roomGoals({ h, view: v, openSession: (sid) => app.openSession(sid), onEdit: editGoal, onRemove: removeGoal, goProjects: () => { st.room = "projects"; paintRooms(); paintStage(); } }));
     else if (st.room === "live") roomBox.append(roomLive(v));
     else if (st.room === "office") roomBox.append(roomOffice(v));
     else if (st.room === "meeting") roomBox.append(roomMeeting(v));
     else if (st.room === "lounge") roomBox.append(roomLounge(v));
     else if (st.room === "workspaces") roomBox.append(roomWorkspaces(v));
     else if (st.room === "team") { roomBox.append(roomTeam(v)); if (!st.team || Date.now() - st.teamAt > REFRESH_MS) void loadTeam(); }
+    else if (st.room === "portfolio" && portfolioBridge()) { roomBox.append(roomPortfolio({ h, view: v, bridge: portfolioBridge(), state: st.pf, reload: () => void loadPortfolio(true) })); void loadPortfolio(false); }
     else if (st.room === "pipelines") { roomBox.append(roomPipelines(v)); if (st.skills && Date.now() - st.skillsAt > 60_000) void loadSkills(); }
   }
 
   /** The office editor: over the floor on a laptop, at the top of the phone office; gone in every other room or when not editing. */
   function paintEditor(v, phone) {
     const on = st.editing && st.room === "overview";
+    // While editing, the island cards shrink to their names: the editor panel takes a third of the floor and the islands stay in view.
+    cardsLayer.classList.toggle("compact", on && !phone);
     if (!on) { editor.el.remove(); stage.classList.remove("editing"); return; }
     const typing = document.activeElement && editor.el.contains(document.activeElement) && document.activeElement.classList.contains("oe-name");
     if (typing && editor.el.isConnected) return; // never repaint under a name being typed
@@ -1423,6 +1505,26 @@ export function initStudio({ json, h, ago, app, els }) {
     c.addEventListener("click", () => openPerson(p));
     return c;
   }
+  // ---- Goals and the Deliverables shelf (web/studio-goals.js): edits go through the sheet, so a refresh never eats what is being typed ----
+  function editGoal(g) {
+    sheet.open(g ? "Edit goal" : "New goal", [goalForm(h, g, async (f) => {
+      await json("/studio/goals", { method: "POST", body: JSON.stringify({ ...(g ? { id: g.id } : {}), ...f }) });
+      sheet.close(); void load();
+    })], { kind: "goal" });
+  }
+  async function removeGoal(g) {
+    if (!confirm(`Remove the goal "${g.title}"? Its projects stay; they are just no longer linked to it.`)) return;
+    try { await json(`/studio/goals/${encodeURIComponent(g.id)}`, { method: "DELETE" }); void load(); }
+    catch (e) { note.textContent = `Could not remove the goal: ${(e && e.message) || e}`; note.hidden = false; }
+  }
+  const review = (t, verdict) => json(`/board/tasks/${encodeURIComponent(t.sessionId)}/${encodeURIComponent(t.id)}/${verdict}`, { method: "POST", body: "{}" }).then(() => { void load(); });
+  function openSendBack(t) {
+    sheet.open(`Send back to ${t.botName}`, [sendBackForm(h, t, async (text) => {
+      await review(t, "send-back");
+      await app.reply(t.sessionId, sendBackText(t, text));
+      sheet.close();
+    })], { kind: "send-back" });
+  }
   function roomToday(v) {
     const wrap = h("div", "sp-room");
     const head = h("div", "sp-room-head");
@@ -1433,6 +1535,7 @@ export function initStudio({ json, h, ago, app, els }) {
     sum.append(k(v.today.completed, "finished"), k(v.today.moved, "threads moved"), k(v.needsYou.length, "waiting on you"), k(v.meetings.length, "conversations"));
     head.append(sum);
     wrap.append(head);
+    wrap.append(deliverablesShelf({ h, ago, view: v, openSession: (sid) => app.openSession(sid), approve: (t) => review(t, "approve"), sendBack: openSendBack }));
     const rows = timeline(v);
     if (!rows.length) { wrap.append(h("p", "sp-hint", "Nothing moved in the last day. Give the team a task and it shows up here as it happens.")); return wrap; }
     const list = h("ol", "sp-timeline");
@@ -1541,7 +1644,10 @@ export function initStudio({ json, h, ago, app, els }) {
     st.liveLoading = true;
     try {
       const live = await json("/studio/live");
-      st.view = { ...st.view, live };
+      const act = (live && live.activity) || {};
+      const changed = JSON.stringify(st.view.bots.map((b) => b.activity || null)) !== JSON.stringify(st.view.bots.map((b) => act[b.id] || null));
+      st.view = { ...st.view, live, bots: st.view.bots.map((b) => { const { activity: _drop, ...rest } = b; return act[b.id] ? { ...rest, activity: act[b.id] } : rest; }) };
+      if (changed && st.room === "overview") { if (narrow()) paintStage(); else paintLive(); }
       paintLiveBits();
       if (st.room === "live") paintStage();
     } catch { /* the next tick tries again */ } finally { st.liveLoading = false; }
@@ -1556,7 +1662,7 @@ export function initStudio({ json, h, ago, app, els }) {
   function liveTick() {
     if (!st.open || document.visibilityState === "hidden") return;
     const n = liveSummary(st.view && st.view.live);
-    if (st.room === "live" || n.working + n.loops > 0) void loadLive();
+    if (st.room === "live" || n.working + n.loops > 0 || (st.view && st.view.bots.some((b) => b.status === "working" || b.activity))) void loadLive();
   }
 
   function paintHud() {
@@ -1703,13 +1809,24 @@ export function initStudio({ json, h, ago, app, els }) {
       if (!st.building) { note.textContent = ""; note.hidden = true; }
       st.loadedAt = Date.now();
       paintTop(); paintRooms(); paintHud(); paintLiveBits(); fillDepts(); paintStage(); paintTasks(); paintNeeds(); notifyNeeds();
+      if (projects && st.room === "projects") projects.repaint();
       void loadPeople(false);
+      void loadCaps();
       if (st.right === "log") void loadLog(false);
       void loadApps();
     } catch (e) {
       st.error = (e && e.message) || "Could not load the studio.";
       note.textContent = `Could not load the studio: ${st.error}`; note.hidden = false;
     } finally { st.loading = false; if (st.again && st.open) void load(); }
+  }
+
+  /** Spend caps by bot slug (GET /spend-caps, MIND's own numbers), re-read at most once a minute. No MIND billing: no bars. */
+  async function loadCaps() {
+    if (Date.now() - st.capsAt < 60000 && st.capsAt) return;
+    st.capsAt = Date.now();
+    try { const r = await json("/spend-caps"); st.caps = r && r.source === "mind" && r.caps ? r.caps : null; } catch { st.caps = null; }
+    st.capsAt = Date.now();
+    if (st.room === "overview") paintStage();
   }
 
   // ---- the live feed: a frame names what changed; the page reloads only that. A dropped feed reconnects with backoff; tick() is the slow fallback. ----
@@ -1724,7 +1841,8 @@ export function initStudio({ json, h, ago, app, els }) {
       const why = Array.isArray(msg.reasons) ? msg.reasons : [];
       if (why.includes("people")) void loadPeople(true);
       if (why.includes("presence")) void loadPresence(true);
-      if (why.some((r) => r !== "people" && r !== "presence")) void load();
+      if (why.includes("activity")) void loadLive();
+      if (why.some((r) => r !== "people" && r !== "presence" && r !== "activity")) void load();
     }, ctl.signal).catch(() => { /* reconnect below */ }).finally(() => {
       if (st.feed !== ctl) return;
       st.feed = null; st.live = false; paintFeed();

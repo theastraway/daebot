@@ -94,7 +94,13 @@ export const parseOptions = (s) => String(s || "").split(/\n|,/).map((x) => x.tr
 const WS_KEY = "daebot.studio.work.ws";
 const enc = encodeURIComponent;
 
-export function initProjects({ json, h, ago, app }) {
+/** The goal chip on a project card: "Goal · Reach $10k MRR". */
+export const goalChipText = (g) => (g && g.title ? `Goal · ${g.title}` : "");
+
+export function initProjects({ json, h, ago, app, goals }) {
+  // Goals (web/studio-goals.js): the Studio passes its goals and the link call; without them the board works as before.
+  const goalList = () => (goals && typeof goals.list === "function" ? goals.list() : []);
+  const goalOf = (pid) => goalList().find((g) => Array.isArray(g.projects) && g.projects.some((x) => x.id === pid));
   const st = { open: false, ws: "", workspaces: [], me: "", bots: [], botTurns: false, projects: [], todos: [], project: "", filter: "all", q: "", at: 0, timer: 0, loading: false, error: "", detail: null, thread: [], threadFor: "", busy: false, showAllDone: false, drag: "" };
   try { st.ws = localStorage.getItem(WS_KEY) || ""; } catch { /* per-viewer only */ }
   const post = (path, body, method = "POST") => json(path, { method, body: JSON.stringify(body || {}) });
@@ -265,9 +271,11 @@ export function initProjects({ json, h, ago, app }) {
       const pr = st.todosFor === st.ws ? rollup(st.todos, p.id) : p.progress;
       const pct = progressPct(pr);
       const top = h("span", "pj-proj-top"); top.append(h("span", "pj-proj-name", p.title), h("span", `pj-stage ${p.portalStatus}`, PORTAL_LABEL[p.portalStatus] || p.portalStatus));
+      const g = goalOf(p.id);
       const meter = h("span", "pj-meter"); meter.setAttribute("role", "img"); meter.setAttribute("aria-label", `${pct}% done`); const fill = h("i"); fill.style.width = `${pct}%`; meter.append(fill);
       const counts = h("span", "pj-proj-meta", pr ? [`${pct}%`, `${pr.open} open`, `${pr.in_progress} in progress`, pr.blocked ? `${pr.blocked} blocked` : "", `${pr.done} done`, pr.waiting_on_reply ? `${pr.waiting_on_reply} waiting on reply` : ""].filter(Boolean).join(" · ") : "progress unavailable");
       b.append(top, meter, counts);
+      if (g) b.append(h("span", "pj-goal", goalChipText(g)));
       b.addEventListener("click", () => { st.project = st.project === p.id ? "" : p.id; paint(); });
       li.append(b);
       if (st.project === p.id) li.append(projectEditor(p));
@@ -288,6 +296,16 @@ export function initProjects({ json, h, ago, app }) {
     });
     const lbl = h("label", "pj-mini"); lbl.append(h("span", "pj-lbl", "Client stage"), sel);
     box.append(lbl, ren);
+    if (goals && typeof goals.link === "function") {
+      const gs = h("select", "pj-select"); gs.setAttribute("aria-label", "Goal this project serves");
+      const none = h("option", "", goalList().length ? "No goal" : "No goals yet"); none.value = ""; gs.append(none);
+      for (const g of goalList()) { const o = h("option", "", g.title); o.value = g.id; gs.append(o); }
+      const cur = goalOf(p.id); gs.value = cur ? cur.id : "";
+      gs.addEventListener("change", async () => { gs.disabled = true; try { await goals.link(gs.value, { id: p.id, name: p.title }); } catch (e) { flash(e); gs.value = cur ? cur.id : ""; } finally { gs.disabled = false; } });
+      const gl = h("label", "pj-mini"); gl.append(h("span", "pj-lbl", "Goal"), gs);
+      box.append(gl);
+      if (!goalList().length && typeof goals.open === "function") { const add = h("button", "pj-btn ghost small", "Set goals"); add.type = "button"; add.addEventListener("click", () => goals.open()); box.append(add); }
+    }
     return box;
   }
   function paintRunning() {
@@ -579,5 +597,5 @@ export function initProjects({ json, h, ago, app }) {
   }
   document.addEventListener("visibilitychange", () => { if (st.open && document.visibilityState === "visible") void load(false); });
   void app;
-  return { el, show, refresh: () => load(true), isOpen: () => st.open };
+  return { el, show, refresh: () => load(true), isOpen: () => st.open, repaint: () => { if (st.open) paintProjects(); } };
 }
