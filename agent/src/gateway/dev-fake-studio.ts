@@ -3,6 +3,8 @@
 // tasks in every state, two things waiting on the user, bot talk between islands, a pipeline, counters and a few teammates.
 // Nothing here is imported by the gateway itself.
 import { assembleStudio, PROTOCOL_RULES } from "../studio/index.ts";
+import { withActivity } from "../studio/activity.ts";
+import type { BotActivity } from "../studio/activity.ts";
 import type { StudioInput, StudioRowIn, StudioView, TeamView } from "../studio/index.ts";
 import type { BoardStatus } from "../board/board.ts";
 import type { StudioStore } from "../studio/store.ts";
@@ -86,7 +88,7 @@ export function studioFixtureInput(now = Date.now(), review?: FixtureReview): St
 
 export function studioFixture(now = Date.now(), o: { review?: FixtureReview; store?: StudioStore } = {}): StudioView {
   const input = studioFixtureInput(now, o.review);
-  const view = assembleStudio(input);
+  const view = withActivity(assembleStudio(input), activityFixture(now));
   if (!o.store) return view;
   return { ...view, goals: goalViews(o.store.goals(), input.rows, WORK_ROLLUPS, new Date(now).toISOString().slice(0, 10)) };
 }
@@ -129,6 +131,27 @@ export function fakeMindRest(now = Date.now()): (r: { method: string; path: stri
     throw Object.assign(new Error("not in the dev fixture"), { status: 404 });
   };
 }
+
+/** The desk bubbles of the fixture office (what GET /studio/live adds as `activity`). */
+export function activityFixture(now = Date.now()): Record<string, BotActivity> {
+  const W = 128_000;
+  const ctx = (used: number) => ({ contextLeft: Math.round(100 * (1 - used / W)), contextUsed: used, contextWindow: W });
+  return {
+    "b-forge": { doing: "Running tests", at: now - 20_000, kind: "work", ...ctx(79_400) },
+    "b-scout": { doing: "Reading g2.com/products/reviews", at: now - 9_000, kind: "work", ...ctx(31_000) },
+    "b-quill": { doing: "Editing launch-email-2.md", at: now - 4_000, kind: "work", ...ctx(112_600) },
+  };
+}
+
+/** GET /spend-caps as MIND answers it for the fixture bots (keyed by slug): caps on four, spend without a cap on one. */
+export function spendCapsFixture(): Record<string, unknown> {
+  const v = (usd: number | null, period: "daily" | "weekly" | "monthly", spent: number) => {
+    const pct = usd ? Math.round((100 * spent) / usd) : null;
+    return { cap: usd ? { usd, period, alertPct: 80 } : null, period, spentUsd: spent, remainingUsd: usd ? Math.max(0, usd - spent) : null, pct, reached: !!usd && spent >= usd, alert: !!usd && (pct ?? 0) >= 80, periodStart: null, resetsAt: new Date(Date.now() + 5 * 86_400_000).toISOString() };
+  };
+  return { source: "mind", caps: { account: v(50, "monthly", 21.4), bots: { scout: v(5, "monthly", 3.1), quill: v(null, "monthly", 0.84), pixel: v(5, "monthly", 1.2), forge: v(20, "weekly", 17.6), lens: v(2, "weekly", 2.05) }, alert: true, reached: false } };
+}
+
 
 export function teamFixture(now = Date.now()): TeamView {
   const sum = (usd: number, cf: number, k = 1) => ({ turns: 42 * k, costUsd: usd, frontierUsd: cf, known: 40 * k, byTier: {

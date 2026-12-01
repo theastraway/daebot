@@ -2736,3 +2736,33 @@ button.sp-tile { cursor: pointer; }
 }
 .pj-projedit .pj-mini { min-width: 0; max-width: 100%; }
 .pj-projedit .pj-select { max-width: 100%; min-width: 0; }
+/* ---------- Studio: live activity bubbles, context left, spend bars (studio-activity.js) ---------- */
+.oc-live { pointer-events: none; }
+.oc-bubble-box { fill: var(--o-tag-bg); stroke: var(--o-line-2); stroke-width: .7; }
+.oc-bubble-tail { fill: var(--o-tag-bg); }
+.oc-bubble-text { fill: var(--o-tag-ink); font-family: var(--sans); font-weight: 600; }
+.oc-bubble-dot { fill: var(--o-ok); }
+.oc-bubble.need .oc-bubble-box, .oc-bubble.need .oc-bubble-tail { fill: var(--o-led); stroke: var(--o-on-led); }
+.oc-bubble.need .oc-bubble-text { fill: var(--o-on-led); font-weight: 700; }
+.oc-bubble-mark { fill: var(--o-on-led); font-family: var(--sans); font-weight: 900; }
+.oc-bubble { animation: oc-bubble-in .35s ease-out both; }
+.oc-bubble:not(.need) .oc-bubble-dot { animation: oc-bubble-pulse 1.4s ease-in-out infinite; }
+@keyframes oc-bubble-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes oc-bubble-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+.oc-ctx-track, .oc-spend-track { fill: var(--o-line-2); }
+.oc-ctx-fill.t-ok, .oc-spend.t-ok .oc-spend-fill { fill: var(--o-ok); }
+.oc-ctx-fill.t-low, .oc-spend.t-low .oc-spend-fill { fill: var(--o-led); }
+.oc-ctx-fill.t-empty, .oc-spend.t-empty .oc-spend-fill { fill: var(--o-red); }
+.oc-spendrow { display: grid; grid-template-columns: auto 1fr; align-items: baseline; gap: 2px 8px; margin-top: 6px; font: 500 11px var(--sans); color: var(--o-ink-3); }
+.oc-spendrow b { font: 600 11px var(--sans); color: var(--o-ink); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.oc-spendrow .cap-bar { grid-column: 1 / -1; height: 4px; background: var(--o-line-2); }
+.oc-spendrow .cap-bar i, .sp-live .cap-bar i, .sp-spend .cap-bar i { background: var(--o-ok); }
+.oc-spendrow .cap-bar.t-low i, .sp-live .cap-bar.t-low i, .sp-spend .cap-bar.t-low i { background: var(--o-led); }
+.oc-spendrow .cap-bar.t-empty i, .sp-live .cap-bar.t-empty i, .sp-spend .cap-bar.t-empty i { background: var(--o-red); }
+.sp-isle .oc-spendrow { margin: 0; font-size: 12px; }
+.sp-live, .sp-spend { display: flex; flex-direction: column; gap: 6px; }
+.sp-live .cap-bar, .sp-spend .cap-bar { background: var(--o-line-2); }
+.sp-live-line { margin: 0; font: 600 14px/1.4 var(--sans); color: var(--o-ink); }
+.sp-live-fine { margin: 0; font: 500 12px var(--sans); color: var(--o-ink-3); }
+.sp-desk-info .sp-desk-now { color: var(--o-ink-2); }
+@media (prefers-reduced-motion: reduce) { .oc-bubble, .oc-bubble-dot { animation: none !important; } }
