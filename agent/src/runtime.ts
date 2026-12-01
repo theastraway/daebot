@@ -1028,9 +1028,13 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       const tools = [...baseTools, ...(delegateTool ? [delegateTool] : []), ...(loopTool ? [loopTool] : [])];
       // The model: an explicit choice (open / PATCH), else the stored one, else the user's default, else the configured default.
       const explicitModel = opts.model && validModelId(opts.model) ? opts.model : stored?.model && validModelId(stored.model) ? stored.model : undefined;
-      // The user's default: a model they picked as the Daebot default, else the model chosen in their MIND account (read with the plan, cached),
-      // else undefined (Daebot's configured default). A per-bot model and a per-session pick sit above both (resolveTurnModel).
-      const userDefault = () => pickDefaultModel(settings?.get().defaultModel, mindBilled ? credits?.peek(billingKey())?.accountModel : undefined);
+      // The user's default: a model they picked as the Daebot default, else undefined (Daebot's configured default). Daebot's model is its
+      // own choice, never the model set on the MIND account, with one exception: an account on its OWN key (byo) passes that key's model,
+      // since that is the only model the key serves. A per-bot model and a per-session pick sit above both (resolveTurnModel).
+      const userDefault = () => {
+        const acct = mindBilled ? credits?.peek(billingKey()) : undefined;
+        return pickDefaultModel(settings?.get().defaultModel, acct?.keySource === "byo" ? acct.accountModel : undefined);
+      };
       let curModel: string | undefined = explicitModel;
       // This chat's permission mode: stored with the session. A stored bypass is re-checked against the waiver on every call (the loop), never trusted from the file.
       let curPerm: SessionPermMode | undefined = isSessionMode(stored?.permMode) ? stored!.permMode as SessionPermMode : undefined;

@@ -137,6 +137,23 @@ test("404 from the LLM route (MIND flag off) gives a plain user message, no fall
   assert.equal(w.llm.length, 1);
 });
 
+test("free tier: a free model the user picked runs as picked, not swapped to DAEBOT_FREE_MODEL", async () => {
+  const free = provider({ tiers: { mind_user_key: "free" } });
+  const ev = await ask(free.p, "google/gemma-4-31b-it:free");
+  assert.deepEqual(free.llm.map((c) => c.model), ["google/gemma-4-31b-it:free"]);
+  const done = ev.find((e: any) => e.type === "done") as any;
+  assert.equal(done?.model, "google/gemma-4-31b-it:free", "the badge shows the model the user picked");
+  assert.ok(!done?.notice, "no swap, no notice");
+});
+
+test("free tier: a paid model swapped to the free model is never silent", async () => {
+  const free = provider({ tiers: { mind_user_key: "free" } });
+  const ev = await ask(free.p, "m/default");
+  const done = ev.find((e: any) => e.type === "done") as any;
+  assert.equal(done?.model, "m/free");
+  assert.match(String(done?.notice), /m\/default can't run.*m\/free/);
+});
+
 test("free tier (Explorer) runs on DAEBOT_FREE_MODEL and never offers a paid fallback; paid tiers use the requested model", async () => {
   const free = provider({ tiers: { mind_user_key: "free" } });
   await ask(free.p, "m/default");
@@ -431,14 +448,14 @@ test("an account on its own key is NOT forced onto the free model even on the MI
   assert.equal(plat.llm[0].model, "m/free", "platform free tier: the free model");
 });
 
-test("model precedence end to end: session pick > the MIND account's model > Daebot's configured default", async () => {
+test("model precedence end to end: session pick > Daebot's configured default; the MIND account's model is never inherited", async () => {
   const w = await world({ routing: (k) => ({ [k.alice]: { model: "acct/model-x", model_source: "account", key_source: "platform", provider: null } }) });
   try {
     const rt = w.auth.runtimeFor(w.principal("alice"));
-    // 1. never touched the picker: the MIND account's model
+    // 1. never touched the picker: Daebot's own default, NOT the model set on the MIND account
     w.llm.llm.length = 0;
     await collect((await rt.openSession({ surface: "web" })).send("hi"));
-    assert.equal(w.llm.llm[0].model, "acct/model-x");
+    assert.equal(w.llm.llm[0].model, w.cfg.models.default);
     // 2/3. a model picked for this very thread beats both
     w.llm.llm.length = 0;
     await collect((await rt.openSession({ surface: "web", model: "thread/pick-z" })).send("hi"));
