@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { runCycle } from "../../src/autopilot/cycle.ts";
 import type { CycleDeps, TurnOut } from "../../src/autopilot/cycle.ts";
 import { AutopilotStore } from "../../src/autopilot/store.ts";
-import { classifyApproval, setupTopic, toBoardItem } from "../../src/autopilot/core.ts";
+import { approvalKey, classifyApproval, setupTopic, toBoardItem } from "../../src/autopilot/core.ts";
 import type { BotLite } from "../../src/autopilot/core.ts";
 import {
   GH_READ_TOOLS, KPI_MAX, boardKpis, commitCount, cleanSources, compareGoals, ghRead, goalRows, matchRow, measure, missingOf, priorityOf, privateAddress, safeUrl, setupAskAction, snapshotDoc,
@@ -303,4 +303,31 @@ test("the measure step never breaks a cycle: every source failing still files a 
   assert.equal(r.summary.startsWith("error"), false, r.summary);
   assert.ok([...f.docs.values()].some((v) => v.tags.includes("kpi-snapshot")));
   assert.ok(r.kpiPriority, "the down site is today's priority");
+});
+
+test("missing sources: an open analytics ask gets one note instead of a second ask; a stale remembered ask is queued fresh", async () => {
+  const f = fake();
+  const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "kpi-")), "Co");
+  f.docs.set("goals", { title: "Company goals", content: HOOK_GOALS, tags: [] });
+  store.set({ projectId: "board", goalsDocId: "goals" });
+  for (const t of ["A", "B", "C"]) await f.mind("todos", { action: "create", project_id: "board", title: t, spec: { autopilot: { kind: "work", role: "co-cfo", value: 1, effort: 5 } } });
+  await f.mind("todos", { action: "create", project_id: "board", title: "Approval needed: Connect a Stripe or analytics data source", spec: { autopilot: { kind: "approval", action: "Connect a Stripe or analytics data source", theme: "setup" } } });
+  const comments: string[] = [];
+  const mind = async (tool: string, args: Record<string, any>) => { if (tool === "todos" && args.action === "comment") comments.push(`${args.todo_id}|${args.body}`); return f.mind(tool, args); };
+  const cd: CycleDeps = {
+    company: "Co", tz: "America/New_York", store, mind, bots: () => BOTS, now: () => NOW, perCycle: 1, kpi: true,
+    fetchImpl: (async () => { throw new Error("no"); }) as unknown as typeof fetch,
+    async turn(): Promise<TurnOut> { return { ok: true, threadId: "t", finalText: "```autopilot\nRESULT: done\nSUMMARY: ok\n```" }; },
+  };
+  await runCycle(cd, "cycle", new AbortController().signal);
+  await runCycle({ ...cd, now: () => NOW + 3_600_000 }, "cycle", new AbortController().signal, true);
+  const asks = [...f.todos.values()].filter((t) => /^Approval needed: Connect a/.test(t.title));
+  assert.equal(asks.length, 1, "no second ask");
+  const notes = comments.filter((c) => c.includes("The KPI measure step needs this connection too: the company goals ask for signups, revenue"));
+  assert.equal(notes.length, 1, "one note, not one per cycle");
+  // the open ask is closed by the owner; the remembered key is stale: the next cycle queues the KPI ask itself
+  asks[0].status = "done";
+  store.noteApproval(approvalKey({ action: "setup:analytics", to: "", draft: "", why: "" }, "setup"), asks[0].todo_id);
+  await runCycle({ ...cd, now: () => NOW + 2 * 3_600_000 }, "cycle", new AbortController().signal, true);
+  assert.equal([...f.todos.values()].filter((t) => /^Approval needed: Connect a read-only analytics data source for Co/.test(t.title)).length, 1);
 });

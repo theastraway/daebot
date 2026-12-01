@@ -130,6 +130,8 @@ export class AutopilotStore {
     return true;
   }
   hasApproval(key: string): boolean { return !!this.data.approvals[key]; }
+  /** Drops a queued-approval key whose to-do is gone or closed, so the same ask can be queued again. */
+  forgetApproval(key: string): void { if (this.data.approvals[key]) { delete this.data.approvals[key]; this.save(); } }
 
   set(p: { projectId?: string; goalsDocId?: string; perCycle?: number; digestDate?: string; digestDocId?: string; kpi?: KpiSources; kpiLast?: AutopilotData["kpiLast"] }): void {
     if (p.projectId !== undefined) this.data.projectId = p.projectId || undefined;

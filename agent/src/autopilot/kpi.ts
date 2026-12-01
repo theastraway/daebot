@@ -241,7 +241,7 @@ export function boardKpis(board: BoardItem[], now: number): KpiValue[] {
     { key: "deliverables", label: "Deliverables shipped, last 7 days", value: shipped.length, display: String(shipped.length), target: `${BARS.deliverables7d}+ per week`, ok: shipped.length >= BARS.deliverables7d, behindBy: shipped.length < BARS.deliverables7d ? `${BARS.deliverables7d - shipped.length} short` : undefined, source: "Company Autopilot board" },
     avg === null
       ? { key: "grade", label: "Average quality grade, last 7 days", value: null, display: "nothing graded this week", target: `${BARS.grade}/10 or better`, source: "quality gate grades on the board" }
-      : { key: "grade", label: "Average quality grade, last 7 days", value: avg, display: `${avg}/10 over ${graded.length} graded`, target: `${BARS.grade}/10 or better`, ok: avg >= BARS.grade, behindBy: avg < BARS.grade ? `${Math.round((BARS.grade - avg) * 10) / 10} points` : undefined, source: "quality gate grades on the board" },
+      : { key: "grade", label: "Average quality grade, last 7 days", value: avg, display: `${avg}/10 over ${graded.length} graded`, target: `${BARS.grade}/10 or better`, ok: avg >= BARS.grade, behindBy: avg < BARS.grade ? (() => { const gap = Math.round((BARS.grade - avg) * 10) / 10; return `${gap} point${gap === 1 ? "" : "s"}`; })() : undefined, source: "quality gate grades on the board" },
     { key: "decisions", label: "Owner decisions waiting", value: waiting.length, display: String(waiting.length), target: `${BARS.decisions} or fewer (the daily top 5)`, ok: waiting.length <= BARS.decisions, behindBy: waiting.length > BARS.decisions ? `${waiting.length - BARS.decisions} over` : undefined, source: "approval queue on the board" },
   ];
   return out;

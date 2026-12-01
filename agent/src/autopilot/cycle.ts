@@ -491,9 +491,22 @@ export class Cycle {
     const ceo = findCeo(bots);
     // Missing business sources: one setup ask (topic "analytics"), deduped for good by the approval key. Never a blocker.
     if (missing.length && ceo && this.projectId) {
-      const id = await queueApprovalTodo({ mind: this.d.mind, store: st, projectId: this.projectId }, { id: "kpi-measure", title: "the KPI measure step" }, ceo,
-        { action: setupAskAction(this.d.company, missing), to: "", draft: "", why: `The company goals need ${missing.join(", ")}, and no read-only source for them is connected, so the autopilot cannot check those goals against reality. Until then it measures what it can (see the KPI snapshot).` }, r.key, signal).catch(() => undefined);
-      if (id) { r.queuedForApproval.push(setupAskAction(this.d.company, missing)); changed = true; }
+      const ask = { action: setupAskAction(this.d.company, missing), to: "", draft: "", why: `The company goals need ${missing.join(", ")}, and no read-only source for them is connected, so the autopilot cannot check those goals against reality. Until then it measures what it can (see the KPI snapshot).` };
+      // An analytics setup ask may already be open (worded by a bot, e.g. "Connect a Stripe or analytics data source"): the KPI needs go
+      // on it as one note instead of a second ask. If the remembered ask was closed, the key is dropped and the ask is queued fresh.
+      const open = board.find((i) => isApproval(i) && i.status !== "done" && !i.auto.decided && !i.auto.dismissed && !i.auto.handled && classifyApproval({ action: i.auto.action ?? i.title.replace(APPROVAL_PREFIX, "") }) === "setup" && setupTopic(i.auto.action ?? i.title.replace(APPROVAL_PREFIX, "")) === "analytics");
+      if (open) {
+        const noteKey = approvalKey({ action: `kpi-note:${missing.join(",")}`, to: "", draft: "", why: "" }, `kpi:${open.id}`);
+        if (!st.hasApproval(noteKey)) {
+          await this.d.mind("todos", { action: "comment", todo_id: open.id, body: `${AUTO_TAG} The KPI measure step needs this connection too: the company goals ask for ${missing.join(", ")}, and no read-only source for them is connected yet. A read-only source (for example Vercel Web Analytics, PostHog or a restricted read-only Stripe key) lets every cycle check those goals against reality.` }, signal).catch(() => undefined);
+          st.noteApproval(noteKey, open.id);
+        }
+      } else {
+        const setupKey = approvalKey({ action: "setup:analytics", to: "", draft: "", why: "" }, "setup");
+        if (st.hasApproval(setupKey)) st.forgetApproval(setupKey);
+        const id = await queueApprovalTodo({ mind: this.d.mind, store: st, projectId: this.projectId }, { id: "kpi-measure", title: "the KPI measure step" }, ceo, ask, r.key, signal).catch(() => undefined);
+        if (id) { r.queuedForApproval.push(ask.action); changed = true; }
+      }
     }
     if (pri && await this.planForKpi(pri, board, docId, signal)) changed = true;
     return changed;
