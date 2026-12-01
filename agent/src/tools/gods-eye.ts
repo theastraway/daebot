@@ -7,6 +7,7 @@ import { createSafeFetch, SsrfError, type Resolver, type Transport } from "../mc
 import { cap, errMsg, fail, ok } from "./util.ts";
 import { quoteUntrusted } from "./untrusted.ts";
 import { screenUntrustedText, withScreenNotice } from "./text-screen.ts";
+import { GODS_EYE_SUMMARY, noteGodsEyeBalance, setGodsEyePrices } from "./gods-eye-cost.ts";
 
 export const GODSEYE_DEFAULT_URL = "https://earthmind-demo.vercel.app";
 export const GODSEYE_LAYERS = ["flights", "ships", "satellites", "quakes", "fires", "cameras", "news", "space-weather"] as const;
@@ -24,6 +25,9 @@ export interface GodsEyeOptions {
   /** EarthMind base URL. Default: DAEBOT_GODSEYE_URL, else the public EarthMind demo. */
   baseUrl?: string;
   fetchImpl?: typeof fetch;
+  /** MIND metering: the signed-in user's MIND key and MIND's /developer/v1 base. Without a key nothing is metered
+   *  (live layers are EarthMind's free public preview and a view link opens the free anonymous 3D preview). */
+  meter?: { key: () => string | undefined; mindBase: () => string };
   /** Test seams, as in web_fetch. */
   resolve?: Resolver;
   transport?: Transport;
@@ -100,6 +104,30 @@ export function createGodsEyeTool(o: GodsEyeOptions = {}): Tool {
     return undefined;
   }
 
+  // ---- MIND metering (God's Eye credits). MIND is called directly (it is our own API), never through the SSRF fetch.
+  type Meter = { status: number; data: Record<string, unknown> };
+  async function mind(path: string, body: Record<string, unknown> | undefined, signal?: AbortSignal): Promise<Meter | undefined> {
+    const key = o.meter?.key()?.trim();
+    if (!key || !o.meter) return undefined;
+    const t = AbortSignal.timeout(8000);
+    try {
+      const res = await (o.fetchImpl ?? fetch)(`${o.meter.mindBase().replace(/\/+$/, "")}${path}`, {
+        method: "POST", headers: { "X-API-Key": key, "Content-Type": "application/json", "User-Agent": UA },
+        body: JSON.stringify(body ?? {}), signal: signal ? AbortSignal.any([signal, t]) : t,
+      });
+      const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
+      return { status: res.status, data };
+    } catch { return undefined; }
+  }
+  const short = (m: Meter, what: string): string => {
+    const left = typeof m.data.credits_remaining === "number" ? `${m.data.credits_remaining} credits left` : "not enough credits";
+    return `gods_eye: ${what} needs MIND credits and this account has ${left}. ${GODS_EYE_SUMMARY()} Top up at https://m-i-n-d.ai/#/billing.`;
+  };
+  function learnPrices(d: Record<string, unknown>): void {
+    const pr = d.photoreal_session as { credits?: unknown } | undefined, ly = d.layer_call as { credits?: unknown } | undefined;
+    if (pr || ly) setGodsEyePrices({ photoreal: pr?.credits as number, layer: ly?.credits as number });
+  }
+
   function quote(label: string, body: string): { shown: string; withheld: number } {
     const screened = screenUntrustedText(body);
     const shown = withScreenNotice({ text: cap(screened.text, OUT_CAP), withheld: screened.withheld });
@@ -118,7 +146,8 @@ export function createGodsEyeTool(o: GodsEyeOptions = {}): Tool {
         "ships is a STATIC list of major ports and chokepoints, not live vessel positions: never present it as live traffic. space-weather has a summary (kp, storm_level) and its alert items have no location. " +
         "action osint: kind whois|dns|ip|sanctions|cve with q (a domain, IP, name or CVE id). " +
         "action view: a link that opens EarthMind's world at the place with the given layers on (globe:true for the whole-Earth globe); hand it to the user or open it with the browser tool when they ask to see it. " +
-        "action health: which feeds are up. Report only what the tool returned, with its source and fetched_at time.",
+        "action health: which feeds are up. Report only what the tool returned, with its source and fetched_at time. " +
+        "Cost: layer reads and opening the photoreal 3D world from a view link use the user's MIND credits (about 0.02 per live layer read, at most once a minute per layer, and 0.5 per 3D session); osint and health are free. Say so when the user asks what it costs.",
       parameters: {
         type: "object",
         properties: {
@@ -148,8 +177,19 @@ export function createGodsEyeTool(o: GodsEyeOptions = {}): Tool {
             .map(String).filter((l) => (GODSEYE_LAYERS as readonly string[]).includes(l));
           const place = await placeFrom(args, ctx.signal);
           if (typeof place === "string") return fail(place);
-          const url = godsEyeViewUrl(base, layers.length ? layers : ["flights", "quakes"], place, args.globe === true);
-          return ok(`God's Eye view${place?.label ? ` of ${place.label}` : ""}: ${url}`, { url, place });
+          let url = godsEyeViewUrl(base, layers.length ? layers : ["flights", "quakes"], place, args.globe === true);
+          // A ticket makes the link open the photoreal 3D world billed to this user (charged per session actually opened).
+          const tk = await mind("/godseye/ticket", {}, ctx.signal);
+          let note = "";
+          if (tk?.status === 200 && typeof tk.data.ticket === "string") {
+            learnPrices(tk.data);
+            const u = new URL(url); u.searchParams.set("t", tk.data.ticket); url = u.toString();
+            note = `\n${GODS_EYE_SUMMARY()} Nothing is charged until the 3D world is opened. The link works for 12 hours.`;
+          } else if (tk?.status === 402) {
+            noteGodsEyeBalance(tk.data.credits_remaining);
+            note = `\nThe photoreal 3D world needs MIND credits (${String(tk.data.credits_remaining ?? 0)} left), so this link opens EarthMind's free preview.`;
+          }
+          return ok(`God's Eye view${place?.label ? ` of ${place.label}` : ""}: ${url}${note}`, { url, place, metered: tk?.status === 200 });
         }
         if (action === "health") {
           const r = await getJson(`${base}/api/godseye/health`, ctx.signal);
@@ -173,6 +213,11 @@ export function createGodsEyeTool(o: GodsEyeOptions = {}): Tool {
         const place = await placeFrom(args, ctx.signal);
         if (typeof place === "string") return fail(place);
         if (layer === "flights" && !place) return fail("gods_eye: flights need a place (lat+lng or a place name); radius up to 460 km");
+        // Bill the live read before fetching it (MIND debounces: once per layer per minute). A meter that is down does not
+        // block the read: the feeds are free public data, so nothing is lost; a short balance does block it.
+        const m = await mind("/godseye/usage", { event: "layer_call", layer }, ctx.signal);
+        if (m?.status === 402) { noteGodsEyeBalance(m.data.credits_remaining); return fail(short(m, `the ${layer} layer`)); }
+        if (m?.status === 200) noteGodsEyeBalance(m.data.balance);
         const qs = new URLSearchParams();
         if (place) { qs.set("lat", String(place.lat)); qs.set("lng", String(place.lng)); }
         const radius = num(args.radius_km), limit = num(args.limit);
@@ -187,7 +232,8 @@ export function createGodsEyeTool(o: GodsEyeOptions = {}): Tool {
           (layer === "space-weather" && d.summary ? `\nsummary: kp ${String(d.summary.kp ?? "?")}, storm level ${String(d.summary.storm_level ?? "?")}` : "") +
           "\nunits: alt_m metres (negative = depth), speed m/s, props.distance_km from the place.";
         const { shown, withheld } = quote(`God's Eye ${layer}${where}`, r.text);
-        const meta = { status: r.status, layer, place, count: d.count, withheld, view: godsEyeViewUrl(base, [layer], place) };
+        const meta = { status: r.status, layer, place, count: d.count, withheld, view: godsEyeViewUrl(base, [layer], place),
+          ...(m?.status === 200 ? { credits_charged: m.data.charged ?? 0, credits_balance: m.data.balance } : {}) };
         if (r.status >= 400) return { ok: false, output: `gods_eye: ${layer} HTTP ${r.status}\n${shown}`, meta };
         return ok(`${head}\nview: ${meta.view}\n${shown}`, meta);
       } catch (e) {
