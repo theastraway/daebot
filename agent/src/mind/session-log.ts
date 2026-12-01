@@ -6,6 +6,7 @@
 // transcript from the session store, keeps a cursor per session, and only logs what THIS device wrote itself (a record that arrived by device
 // sync was already logged by the device that ran it). A first run backfills every saved session. A delete closes the MIND session with a note;
 // its history stays. Calls go through the MIND client (edge-fallback: gzip, other address) with the tenant's own key.
+import { stripReceiptLines } from "../kernel/receipt.ts";
 import { createHash } from "node:crypto";
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
@@ -27,7 +28,8 @@ export function messagesFrom(history: HistoryEvent[], from: number, complete = f
   let tools = new Map<string, number>();
   const flushAssistant = () => {
     if (tools.size) msgs.push({ role: "tool", content: `Tools: ${[...tools].map(([t, n]) => (n > 1 ? `${t} x${n}` : t)).join(", ")}` });
-    if (text.trim()) msgs.push({ role: "assistant", content: text });
+    const shown = stripReceiptLines(text); // what the person saw: receipt lines are the kernel's, never part of the transcript
+    if (shown.trim()) msgs.push({ role: "assistant", content: shown });
     text = ""; tools = new Map();
   };
   for (let i = from; i < history.length; i++) {
@@ -269,10 +271,12 @@ export class SessionLogger {
     // What MIND holds, as a multiset of (role, text): a message another device logged without an id still counts as present.
     const held = new Map<string, number>();
     const cids = new Set<string>();
-    for (const m of have) { const k = `${m.role}\0${m.content}`; held.set(k, (held.get(k) ?? 0) + 1); if (m.cid) cids.add(m.cid); }
+    // Compared without receipt lines and edge spaces: a message logged before receipts were left out of transcripts still counts as present.
+    const keyOf = (m: { role: string; content: string }): string => `${m.role}\0${stripReceiptLines(m.content).trim()}`;
+    for (const m of have) { const k = keyOf(m); held.set(k, (held.get(k) ?? 0) + 1); if (m.cid) cids.add(m.cid); }
     const missing: { role: string; content: string; client_message_id: string }[] = [];
     want.forEach((m, i) => {
-      const k = `${m.role}\0${m.content}`;
+      const k = keyOf(m);
       const cid = messageIdFor(id, i, m);
       if ((held.get(k) ?? 0) > 0) { held.set(k, held.get(k)! - 1); return; }
       if (cids.has(cid)) return;

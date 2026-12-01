@@ -6,9 +6,12 @@ import { randomUUID } from "node:crypto";
 import type { AgentEvent, DeviceBridge, DeviceReply } from "../types.ts";
 
 /** Capabilities a client may list on a send. Anything else is dropped. */
-export const CLIENT_CAPABILITIES: ReadonlySet<string> = new Set(["apple_calendar", "spoken", "craft"]);
-/** The capabilities that need a device relay (the others only shape the turn, e.g. "spoken": the answer will be read aloud; "craft": the composer's Craft switch, the message runs as a loop). */
-export const DEVICE_CAPABILITIES: ReadonlySet<string> = new Set(["apple_calendar"]);
+export const CLIENT_CAPABILITIES: ReadonlySet<string> = new Set(["apple_calendar", "spoken", "craft", "desktop"]);
+/** The capabilities that need a device relay (the others only shape the turn, e.g. "spoken": the answer will be read aloud; "craft": the composer's Craft switch, the message runs as a loop).
+ *  "desktop": the turn was sent from the Daebot desktop app, whose own gateway runs the desktop_* tools (shell, files, screen, computer) on the user's computer. */
+export const DEVICE_CAPABILITIES: ReadonlySet<string> = new Set(["apple_calendar", "desktop"]);
+/** Device capabilities that DO reach back through a desktop's MIND Cloud window: the desktop's own gateway streams the cloud turn and answers its device calls. */
+const WINDOW_RELAYED: ReadonlySet<string> = new Set(["desktop"]);
 
 /** The capabilities named in a send body: known names only, each once. */
 export function parseCapabilities(v: unknown): string[] {
@@ -16,9 +19,15 @@ export function parseCapabilities(v: unknown): string[] {
   return [...new Set(v.filter((x): x is string => typeof x === "string" && CLIENT_CAPABILITIES.has(x)))];
 }
 
-/** The capabilities a turn keeps when it runs somewhere else (a desktop's MIND Cloud session runs on daebot.live): the turn-shaping ones only. */
+/** The capabilities a page's own send may carry: "desktop" never (only a desktop gateway answers desktop_* calls, over the agent API). */
+export function pageCapabilities(v: unknown): string[] {
+  return parseCapabilities(v).filter((c) => !WINDOW_RELAYED.has(c));
+}
+
+/** The capabilities a turn keeps when it runs somewhere else (a desktop's MIND Cloud session runs on daebot.live): the turn-shaping ones, plus "desktop"
+ *  (the desktop's gateway answers those device calls itself). A device capability answered by the page (apple_calendar) cannot ride along. */
 export function cloudCapabilities(v: unknown): string[] {
-  return parseCapabilities(v).filter((c) => !DEVICE_CAPABILITIES.has(c));
+  return parseCapabilities(v).filter((c) => !DEVICE_CAPABILITIES.has(c) || WINDOW_RELAYED.has(c));
 }
 
 const MAX_PENDING_PER_SESSION = 8;
