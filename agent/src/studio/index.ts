@@ -142,11 +142,11 @@ export function assembleStudio(input: StudioInput): StudioView {
   const now = input.now;
   const byBot = new Map<string, StudioBotIn>();
   for (const b of input.bots) byBot.set(b.id, b);
-  const layout = input.layout ?? rulesLayout(input.bots.map((b) => ({ id: b.id, name: b.name, department: b.department })), now);
+  const layout = input.layout ?? rulesLayout(input.bots.map((b) => ({ id: b.id, name: b.name, department: b.department, purpose: b.purpose })), now);
   const islandBy = new Map(layout.islands.map((i) => [i.slug, i]));
   const deptOf = (b: StudioBotIn | undefined): { slug: string; name: string } => {
     if (!b) return MANAGER_DEPT;
-    const slug = islandFor(layout, { id: b.id, name: b.name, department: b.department });
+    const slug = islandFor(layout, { id: b.id, name: b.name, department: b.department, purpose: b.purpose });
     const isl = islandBy.get(slug);
     return isl ? { slug, name: isl.name } : GENERAL_DEPT;
   };
