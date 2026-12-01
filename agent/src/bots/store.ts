@@ -127,6 +127,11 @@ export class BotStore implements BotsApi {
         }
       }
     } catch { /* absent or torn file = no bots yet */ }
+    // Bot definitions update themselves: the base rules under every bot move to the latest on load. DAEBOT.md, threads and the
+    // bot's MIND are never touched, and the look clocks do not move (an update is not an edit that device sync should carry).
+    let bumped = false;
+    for (const b of Object.values(this.bots)) if ((b.version ?? 1) < LATEST_BOT_VERSION) { b.version = LATEST_BOT_VERSION; bumped = true; }
+    if (bumped) try { this.save(); } catch { /* read-only disk: updated in memory, saved with the next change */ }
   }
 
   private save(): void {
@@ -185,7 +190,7 @@ export class BotStore implements BotsApi {
         if (have.has(r.slug) || !SLUG_RE.test(r.slug) || r.slug === "main") continue;
         const id = this.newId();
         const t = this.now();
-        this.bots[id] = { id, slug: r.slug, name: clip(r.label, 80) || r.slug, purpose: "", color: PALETTE[this.colorIndex(r.slug)], createdAt: t, updatedAt: t, version: 1 };
+        this.bots[id] = { id, slug: r.slug, name: clip(r.label, 80) || r.slug, purpose: "", color: PALETTE[this.colorIndex(r.slug)], createdAt: t, updatedAt: t, version: LATEST_BOT_VERSION };
         changed = true;
       }
       if (remote.length === 0 && have.size > 0) return this.snapshot(); // an empty answer is never proof that every bot is gone
