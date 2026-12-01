@@ -11,9 +11,9 @@ const MIN = 60_000;
 const BOTS = [
   { id: "b-scout", slug: "scout", name: "Scout", color: "#5ee0ff", face: "researcher", department: "Research", purpose: "Finds leads, competitors and sources; files briefs in MIND." },
   { id: "b-quill", slug: "quill", name: "Quill", color: "#ff9a3d", face: "creator", department: "Content", purpose: "Writes posts, emails and landing copy in your voice." },
-  { id: "b-pixel", slug: "pixel", name: "Pixel", color: "#a98bff", face: "concierge", department: "Content", purpose: "Designs images, decks and thumbnails." },
+  { id: "b-pixel", slug: "pixel", name: "Pixel", color: "#a98bff", face: "concierge", department: "Content", purpose: "Designs images, decks and thumbnails.", reportsTo: "quill" },
   { id: "b-forge", slug: "forge", name: "Forge", color: "#7dff9a", face: "builder", department: "Engineering", purpose: "Builds and ships code, opens PRs, runs tests." },
-  { id: "b-lens", slug: "lens", name: "Lens", color: "#ff7ad9", face: "skeptic", department: "Engineering", purpose: "Reviews every PR before it ships." },
+  { id: "b-lens", slug: "lens", name: "Lens", color: "#ff7ad9", face: "skeptic", department: "Engineering", purpose: "Reviews every PR before it ships.", reportsTo: "forge" },
   { id: "b-ledger", slug: "ledger", name: "Ledger", color: "#ffd25a", face: "analyst", department: "Operations", purpose: "Invoices, bills and the weekly numbers." },
 ];
 

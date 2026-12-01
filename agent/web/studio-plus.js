@@ -8,6 +8,7 @@
 //  - Today: what each bot and person did in the last day, newest first.
 //  - The phone office: the islands as swipeable cards with the bots' faces, instead of the isometric floor.
 // DOM only (createElement, textContent): no innerHTML anywhere. Pure helpers are exported for tests.
+import { reportsToPicker } from "./studio-org.js";
 import { mascotFor } from "./mbadge.js";
 import { proofChips } from "./board.js";
 
@@ -323,6 +324,7 @@ export function botSheet(ctx, bot) {
   talk.addEventListener("click", () => app.pickBot(bot.id));
   acts.append(talk);
   if (bot.task && ctx.people.length) acts.append(handoffPicker(ctx, bot.task.sessionId, `Share ${bot.name}'s current task`));
+  if (bot.id !== "main" && ctx.setReportsTo) out.push(reportsToPicker(h, view, bot, (slug) => ctx.setReportsTo(bot, slug)));
   out.push(acts);
   return out;
 }

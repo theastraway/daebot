@@ -575,7 +575,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   })();
   const studioBuilder = studioStore ? new StudioBuilder({
     store: studioStore,
-    bots: async () => (botStore ? await botStore.list() : []).map((b) => ({ id: b.id, name: b.name, ...(b.department ? { department: b.department } : {}), purpose: b.purpose })),
+    bots: async () => (botStore ? await botStore.list() : []).map((b) => ({ id: b.id, name: b.name, ...(b.department ? { department: b.department } : {}), ...(b.reportsTo ? { reportsTo: b.reportsTo } : {}), purpose: b.purpose })),
     planner: studioPlanner,
     now: hosted?.now ? () => hosted.now!().getTime() : undefined,
   }) : undefined;
