@@ -57,6 +57,8 @@ export interface CycleDeps {
 
 /** The whole measure step (all reads side by side) gets this long; a slow source is a note in the snapshot, never a stuck cycle. */
 export const KPI_STEP_MS = 90_000;
+/** Wait before the one retry of a failed KPI snapshot save (a MIND blip or a deploy restart). */
+export const KPI_DOC_RETRY = { ms: 3_000 };
 /** A KPI priority item is planned at most once a day per priority (an unfinished one is never duplicated). */
 const KPI_ITEM_EVERY_MS = 20 * 60 * 60_000;
 
@@ -489,7 +491,17 @@ export class Cycle {
     const missing = missingOf(src, checks);
     const z = zoned(this.d.now(), this.d.tz);
     const stamp = `${z.date} ${String(z.hour).padStart(2, "0")}:${String(z.minute).padStart(2, "0")}`;
-    const docId = await this.saveDoc(`KPI snapshot ${cleanTitle(this.d.company)} ${stamp}`, snapshotDoc(snap, `${stamp} ${this.d.tz}`, checks, pri, missing, st.data.kpiLast), ["autopilot", "kpi-snapshot"], signal).catch(() => undefined);
+    // The snapshot doc is best-effort (the plan still runs on the values), but a lost doc must not be silent: retry once, then say so in the summary.
+    const snapTitle = `KPI snapshot ${cleanTitle(this.d.company)} ${stamp}`;
+    const snapBody = snapshotDoc(snap, `${stamp} ${this.d.tz}`, checks, pri, missing, st.data.kpiLast);
+    let docErr = "";
+    let docId: string | undefined;
+    for (let attempt = 0; attempt < 2 && !docId && !signal.aborted; attempt++) {
+      if (attempt) await new Promise((res) => setTimeout(res, KPI_DOC_RETRY.ms));
+      docId = await this.saveDoc(snapTitle, snapBody, ["autopilot", "kpi-snapshot"], signal).catch((e) => { docErr = String((e as Error)?.message ?? e).slice(0, 120); return undefined; });
+      if (!docId && !docErr) docErr = "MIND returned no document id";
+    }
+    if (!docId) r.kpiDocError = docErr || "not saved";
     st.set({ kpiLast: { at: snap.at, docId, values: snap.values.map((v) => ({ key: v.key, value: v.value })), priority: pri?.line } });
     r.kpiDocId = docId;
     r.kpiCount = snap.values.length;

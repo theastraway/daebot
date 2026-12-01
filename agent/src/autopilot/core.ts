@@ -688,6 +688,8 @@ export interface CycleReport {
   digestDocId?: string;
   /** measure step: the KPI snapshot document, how many KPIs were read, today's KPI priority and the board item planned for it */
   kpiDocId?: string;
+  /** set when the KPI snapshot document could not be saved (after one retry) */
+  kpiDocError?: string;
   kpiCount?: number;
   kpiPriority?: string;
   kpiItem?: string;
@@ -700,7 +702,7 @@ export function summarize(r: CycleReport): string {
   if (r.skipped) return `skipped: ${r.skipped}`;
   const parts: string[] = [];
   if (r.goalsDrafted) parts.push("drafted the company goals (proposed)");
-  if (typeof r.kpiCount === "number") parts.push(`KPI snapshot: ${r.kpiCount} KPI${r.kpiCount === 1 ? "" : "s"} read${r.kpiItem ? ", 1 KPI priority item planned" : ""}`);
+  if (typeof r.kpiCount === "number") parts.push(`KPI snapshot: ${r.kpiCount} KPI${r.kpiCount === 1 ? "" : "s"} read${r.kpiDocError ? ", snapshot doc NOT saved" : ""}${r.kpiItem ? ", 1 KPI priority item planned" : ""}`);
   if (r.created.length) parts.push(`added ${r.created.length} item${r.created.length === 1 ? "" : "s"} to the board`);
   const done = r.items.filter((i) => i.status === "done").length;
   if (r.items.length) parts.push(`delegated ${r.items.length} (${done} done, ${r.items.filter((i) => i.status === "partial").length} partial, ${r.items.filter((i) => i.status === "blocked" || i.status === "error").length} blocked)`);
@@ -719,7 +721,7 @@ export function cycleLog(company: string, r: CycleReport): string {
   const rows = r.items.map((i) => `- ${i.rework ? `Rework of "${i.rework}"` : i.title} -> ${i.bot}: ${i.status.toUpperCase()}${typeof i.grade === "number" ? ` (grade ${i.grade}/10${i.gradeErrors ? `, ${i.gradeErrors} factual error${i.gradeErrors === 1 ? "" : "s"}` : ""}${i.gradeUnverified ? `, ${i.gradeUnverified} unverified` : ""}${i.revised ? ", revised once" : ""}${i.held ? ", HELD: not shipped" : ""})` : ""}. ${i.summary}${i.docId ? ` (deliverable doc ${i.docId})` : ""}`);
   return [
     `${company} company autopilot ran cycle ${r.key}. ${summarize(r)}.`,
-    r.kpiDocId || r.kpiPriority ? `Measure step: KPI snapshot${r.kpiDocId ? ` MIND document ${r.kpiDocId}` : ""}. ${r.kpiPriority ?? "Every measured KPI is on target."}${r.kpiItem ? ` Planned for it: ${r.kpiItem}.` : ""}` : "",
+    r.kpiDocId || r.kpiPriority ? `Measure step: KPI snapshot${r.kpiDocId ? ` MIND document ${r.kpiDocId}` : ""}${r.kpiDocError ? ` (snapshot document not saved: ${r.kpiDocError})` : ""}. ${r.kpiPriority ?? "Every measured KPI is on target."}${r.kpiItem ? ` Planned for it: ${r.kpiItem}.` : ""}` : "",
     r.created.length ? `New board items: ${r.created.join("; ")}.` : "",
     rows.length ? `Delegated work:\n${rows.join("\n")}` : "",
     r.items.some((i) => i.rework) ? "Rework items: a \"rework the lowest-graded deliverable\" item is not a deliverable of its own. Its work is the reworked deliverable, graded under that deliverable's title (the new grade replaces the old one on the board, so it counts once in the weekly average, failures included). A rework that needs the owner's input is blocked with the reason and never shipped." : "",
