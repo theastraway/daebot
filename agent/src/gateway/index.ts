@@ -862,6 +862,17 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
               return createMindClient(opts.cfg!, opts.fetchImpl, { getKey: () => appsKeyFor(p) ?? key }).call(tool, args, signal);
             }
           : undefined,
+        // The autopilot measure step: read-only MIND REST with the owner's own key (GET /mcp/servers, read tools of the GitHub connection).
+        mindRest: opts.cfg
+          ? async (owner, method, path, body, signal) => {
+              const p = owner === OWNER.id ? OWNER : auth?.store.principal(owner);
+              const key = p ? appsKeyFor(p) : undefined;
+              if (!p || !key) throw new Error("this account has no MIND key to read with");
+              const c = createMindClient(opts.cfg!, opts.fetchImpl, { getKey: () => appsKeyFor(p) ?? key });
+              if (!c.rest) throw new Error("this MIND client has no REST access");
+              return c.rest({ method, path, ...(body !== undefined ? { body } : {}) }, signal);
+            }
+          : undefined,
       })
     : undefined;
   // ---- Portal engineer (desktop only): one Daebot thread per portal project, Claude Code does the work, milestones are appended with no model turn.

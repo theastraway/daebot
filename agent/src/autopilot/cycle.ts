@@ -22,6 +22,8 @@ import { THEME_LABEL, digestDoc, digestEntries, packetText, parsePicks, partialA
 import type { PacketChild, Theme } from "./decisions.ts";
 import { gradeNote, gradePrompt, parseGrade, passes, revisePrompt } from "./quality.ts";
 import type { Grade } from "./quality.ts";
+import { compareGoals, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc } from "./kpi.ts";
+import type { KpiDeps, KpiPriority } from "./kpi.ts";
 
 export interface TurnOut { ok: boolean; finalText: string; threadId: string; error?: string }
 
@@ -42,7 +44,20 @@ export interface CycleDeps {
   gate?: boolean;
   /** Grader turn limit (default 6 minutes). */
   gradeTimeoutMs?: number;
+  /** Measure step (kpi.ts): read KPIs read-only, file a dated snapshot, plan one item for the KPI that is behind. Off in old tests. */
+  kpi?: boolean;
+  /** Public GET for the KPI step (global fetch in production). */
+  fetchImpl?: typeof fetch;
+  /** MIND REST with the owner's key (GitHub reads through the company's MIND GitHub connection). */
+  mindRest?: KpiDeps["mindRest"];
+  /** DNS for the KPI step's public-host check (tests pass a fake). */
+  resolve?: KpiDeps["resolve"];
 }
+
+/** The whole measure step (all reads side by side) gets this long; a slow source is a note in the snapshot, never a stuck cycle. */
+export const KPI_STEP_MS = 90_000;
+/** A KPI priority item is planned at most once a day per priority (an unfinished one is never duplicated). */
+const KPI_ITEM_EVERY_MS = 20 * 60 * 60_000;
 
 const THREAD_MAX = 60;
 /** Approval items read for an owner decision per cycle. */
@@ -87,6 +102,8 @@ export class Cycle {
   private launchId = "";
   /** Lowercased titles on the board (dedupes the fact-check items this cycle adds). */
   private titles = new Set<string>();
+  /** The measure step's brief for the planning CEO (empty when the step is off or failed). */
+  private kpiText = "";
 
   constructor(d: CycleDeps, mode: "cycle" | "report") {
     this.d = d;
@@ -116,6 +133,10 @@ export class Cycle {
       }
       await this.loadGoals(ceo, signal);
       let board = await this.board(signal);
+      // MEASURE: real KPIs, read-only, against the goals; the KPI that is behind becomes today's priority item on the board.
+      if (this.d.kpi) {
+        try { if (await this.measureStep(board, bots, signal)) board = await this.board(signal); } catch { /* the measure step is extra; never costs the cycle */ }
+      }
       if (await this.tidyApprovals(board, bots, signal)) board = await this.board(signal);
       await this.decideApprovals(board, bots, signal);
       board = await this.board(signal);
@@ -437,10 +458,72 @@ export class Cycle {
     return !!id;
   }
 
+  // ---------------------------------------------------------------- measure
+  /**
+   * The measure step: reads the KPIs (kpi.ts, read-only), files "KPI snapshot <company> <date> <hour>" in the company MIND, compares it
+   * with the goals, and puts ONE item for today's KPI priority on the board (value 5, so it is delegated first). A business number no
+   * source covers becomes one setup ask in the owner's digest. Returns true when it changed the board.
+   */
+  private async measureStep(board: BoardItem[], bots: BotLite[], signal: AbortSignal): Promise<boolean> {
+    const r = this.report;
+    const st = this.d.store;
+    const src = st.data.kpi ?? {};
+    const ac = new AbortController();
+    const stop = () => ac.abort();
+    signal.addEventListener("abort", stop, { once: true });
+    const timer = setTimeout(stop, KPI_STEP_MS);
+    let snap;
+    try {
+      snap = await measure({ fetch: this.d.fetchImpl ?? ((...a) => fetch(...a)), mindRest: this.d.mindRest, resolve: this.d.resolve, now: this.d.now }, this.d.company, src, board, ac.signal);
+    } finally { clearTimeout(timer); signal.removeEventListener("abort", stop); }
+    const checks = compareGoals(snap, this.company.goals);
+    const pri = priorityOf(snap, checks);
+    const missing = missingOf(src, checks);
+    const z = zoned(this.d.now(), this.d.tz);
+    const stamp = `${z.date} ${String(z.hour).padStart(2, "0")}:${String(z.minute).padStart(2, "0")}`;
+    const docId = await this.saveDoc(`KPI snapshot ${cleanTitle(this.d.company)} ${stamp}`, snapshotDoc(snap, `${stamp} ${this.d.tz}`, checks, pri, missing, st.data.kpiLast), ["autopilot", "kpi-snapshot"], signal).catch(() => undefined);
+    st.set({ kpiLast: { at: snap.at, docId, values: snap.values.map((v) => ({ key: v.key, value: v.value })), priority: pri?.line } });
+    r.kpiDocId = docId;
+    r.kpiCount = snap.values.length;
+    r.kpiPriority = pri?.line;
+    this.kpiText = kpiBrief(snap, pri, docId);
+    let changed = false;
+    const ceo = findCeo(bots);
+    // Missing business sources: one setup ask (topic "analytics"), deduped for good by the approval key. Never a blocker.
+    if (missing.length && ceo && this.projectId) {
+      const id = await queueApprovalTodo({ mind: this.d.mind, store: st, projectId: this.projectId }, { id: "kpi-measure", title: "the KPI measure step" }, ceo,
+        { action: setupAskAction(this.d.company, missing), to: "", draft: "", why: `The company goals need ${missing.join(", ")}, and no read-only source for them is connected, so the autopilot cannot check those goals against reality. Until then it measures what it can (see the KPI snapshot).` }, r.key, signal).catch(() => undefined);
+      if (id) { r.queuedForApproval.push(setupAskAction(this.d.company, missing)); changed = true; }
+    }
+    if (pri && await this.planForKpi(pri, board, docId, signal)) changed = true;
+    return changed;
+  }
+
+  /** One board item for today's KPI priority, unless one is still open or was made in the last 20 hours. */
+  private async planForKpi(pri: KpiPriority, board: BoardItem[], docId: string | undefined, signal: AbortSignal): Promise<boolean> {
+    const now = this.d.now();
+    const have = board.find((i) => !isApproval(i) && i.auto.kpi === pri.key && (i.status !== "done" || now - (i.createdAt ?? 0) < KPI_ITEM_EVERY_MS));
+    if (have) { this.report.kpiItem = `${have.title} (already on the board)`; return false; }
+    const spec: AutoSpec = { kind: "work", role: pri.role, done: pri.done, value: 5, effort: 2, outward: false, attempts: 0, cycle: this.report.key, kpi: pri.key };
+    const description = [
+      `KPI: ${pri.line}`,
+      docId ? `KPI snapshot: MIND document ${docId}.` : "",
+      "Use only the company's own records (and the snapshot). Internal work: nothing is sent, posted or spent.",
+      `Definition of done: ${pri.done}`,
+      `Role: ${pri.role} · value 5/5 · effort 2/5`,
+      `Planned by the measure step of the CEO autopilot, cycle ${this.report.key}.`,
+    ].filter(Boolean).join("\n\n");
+    const made = await this.d.mind("todos", { action: "create", project_id: this.projectId, title: cleanTitle(pri.task), description: description.slice(0, 5000), priority: "high", spec: { autopilot: spec } }, signal).catch(() => undefined);
+    if (!idOf(made)) return false;
+    this.report.created.push(pri.task);
+    this.report.kpiItem = cleanTitle(pri.task);
+    return true;
+  }
+
   // ---------------------------------------------------------------- planning
   private async plan(ceo: BotLite, board: BoardItem[], bots: BotLite[], signal: AbortSignal): Promise<void> {
     const want = Math.max(2, Math.min(5, MIN_OPEN + 1 - board.filter(isOpenWork).length));
-    const text = planPrompt(this.company, { board, roster: bots, cycle: this.report.key, want, lastCycle: this.d.store.lastDone("cycle")?.summary });
+    const text = planPrompt(this.company, { board, roster: bots, cycle: this.report.key, want, lastCycle: this.d.store.lastDone("cycle")?.summary, kpi: this.kpiText || undefined });
     const out = await this.timedTurn(ceo.id, "Autopilot: planning", text, signal);
     if (!out.ok) throw new Error(`the CEO could not plan: ${out.error ?? "no reply"}`);
     const parsed = parsePlan(out.finalText, want);

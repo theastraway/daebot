@@ -46,6 +46,8 @@ export interface AutoSpec {
   human?: boolean;          // the owner does this one himself: never delegated, never counted as open work
   phase?: number;           // checklist phase 1-9: an earlier phase goes first when scores tie
   checklist?: string;       // checklist id, e.g. "launch-v1"
+  // measure step (kpi.ts)
+  kpi?: string;             // the KPI priority key this item was planned for ("kpi:grade", "baseline:<goal>")
 }
 
 export interface BoardItem {
@@ -455,7 +457,7 @@ export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; p
   ].filter((x) => x !== "").join("\n");
 }
 
-export function planPrompt(c: PromptCompany, o: { board: BoardItem[]; roster: BotLite[]; cycle: string; want: number; lastCycle?: string }): string {
+export function planPrompt(c: PromptCompany, o: { board: BoardItem[]; roster: BotLite[]; cycle: string; want: number; lastCycle?: string; kpi?: string }): string {
   const open = o.board.filter(isOpenWork).map((i) => `- [${i.status}] ${i.title}`).slice(0, 25);
   const done = o.board.filter((i) => !isApproval(i) && i.status === "done").sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).map((i) => `- ${i.title}${i.auto.last ? ` -> ${i.auto.last}` : ""}`).slice(0, 12);
   const waiting = o.board.filter((i) => isApproval(i) && i.status !== "done").map((i) => `- ${i.title}`).slice(0, 10);
@@ -463,6 +465,7 @@ export function planPrompt(c: PromptCompany, o: { board: BoardItem[]; roster: Bo
   return [
     `[Company autopilot, cycle ${o.cycle}] You are the CEO of ${c.name}. Plan the next work for your team. Nobody is watching this thread.`,
     `Company goals${c.goalsProposed ? " (PROPOSED)" : ""}:\n${safeText(c.goals || "(none written yet)", 3000)}`,
+    o.kpi ? `${safeText(o.kpi, 1800)}\nPlan against these measured numbers: a KPI that is behind comes first, and each item's description says which goal or KPI it moves.` : "",
     `Open work on the board:\n${open.join("\n") || "(none)"}`,
     `Recently finished:\n${done.join("\n") || "(none)"}`,
     `Waiting on the owner's approval:\n${waiting.join("\n") || "(none)"}`,
@@ -580,6 +583,11 @@ export interface CycleReport {
   ownerOpen?: number;
   setupOpen?: number;
   digestDocId?: string;
+  /** measure step: the KPI snapshot document, how many KPIs were read, today's KPI priority and the board item planned for it */
+  kpiDocId?: string;
+  kpiCount?: number;
+  kpiPriority?: string;
+  kpiItem?: string;
   summary: string;
   logId?: string;
   reportDocId?: string;
@@ -589,6 +597,7 @@ export function summarize(r: CycleReport): string {
   if (r.skipped) return `skipped: ${r.skipped}`;
   const parts: string[] = [];
   if (r.goalsDrafted) parts.push("drafted the company goals (proposed)");
+  if (typeof r.kpiCount === "number") parts.push(`KPI snapshot: ${r.kpiCount} KPI${r.kpiCount === 1 ? "" : "s"} read${r.kpiItem ? ", 1 KPI priority item planned" : ""}`);
   if (r.created.length) parts.push(`added ${r.created.length} item${r.created.length === 1 ? "" : "s"} to the board`);
   const done = r.items.filter((i) => i.status === "done").length;
   if (r.items.length) parts.push(`delegated ${r.items.length} (${done} done, ${r.items.filter((i) => i.status === "partial").length} partial, ${r.items.filter((i) => i.status === "blocked" || i.status === "error").length} blocked)`);
@@ -607,6 +616,7 @@ export function cycleLog(company: string, r: CycleReport): string {
   const rows = r.items.map((i) => `- ${i.title} -> ${i.bot}: ${i.status.toUpperCase()}${typeof i.grade === "number" ? ` (grade ${i.grade}/10${i.gradeErrors ? `, ${i.gradeErrors} factual error${i.gradeErrors === 1 ? "" : "s"}` : ""}${i.gradeUnverified ? `, ${i.gradeUnverified} unverified` : ""}${i.revised ? ", revised once" : ""}${i.held ? ", HELD: not shipped" : ""})` : ""}. ${i.summary}${i.docId ? ` (deliverable doc ${i.docId})` : ""}`);
   return [
     `${company} company autopilot ran cycle ${r.key}. ${summarize(r)}.`,
+    r.kpiDocId || r.kpiPriority ? `Measure step: KPI snapshot${r.kpiDocId ? ` MIND document ${r.kpiDocId}` : ""}. ${r.kpiPriority ?? "Every measured KPI is on target."}${r.kpiItem ? ` Planned for it: ${r.kpiItem}.` : ""}` : "",
     r.created.length ? `New board items: ${r.created.join("; ")}.` : "",
     rows.length ? `Delegated work:\n${rows.join("\n")}` : "",
     r.queuedForApproval.length ? `Waiting on the owner (approval queue, project ${PROJECT_TITLE}): ${r.queuedForApproval.join("; ")}.` : "",
