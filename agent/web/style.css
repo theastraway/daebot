@@ -2766,3 +2766,8 @@ button.sp-tile { cursor: pointer; }
 .sp-live-fine { margin: 0; font: 500 12px var(--sans); color: var(--o-ink-3); }
 .sp-desk-info .sp-desk-now { color: var(--o-ink-2); }
 @media (prefers-reduced-motion: reduce) { .oc-bubble, .oc-bubble-dot { animation: none !important; } }
+
+/* ---- Studio: the room strip fades at an edge with more rooms past it (studio.js edgeRooms) ---- */
+.oc-rooms.more-right { -webkit-mask-image: linear-gradient(to right, black calc(100% - 40px), transparent); mask-image: linear-gradient(to right, black calc(100% - 40px), transparent); }
+.oc-rooms.more-left { -webkit-mask-image: linear-gradient(to left, black calc(100% - 40px), transparent); mask-image: linear-gradient(to left, black calc(100% - 40px), transparent); }
+.oc-rooms.more-left.more-right { -webkit-mask-image: linear-gradient(to right, transparent, black 40px, black calc(100% - 40px), transparent); mask-image: linear-gradient(to right, transparent, black 40px, black calc(100% - 40px), transparent); }

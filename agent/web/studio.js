@@ -552,10 +552,21 @@ export function initStudio({ json, h, ago, app, els }) {
     const c = pillCounts(st.view);
     for (const b of filters.children) { b.setAttribute("aria-pressed", String(b.dataset.key === st.filter)); b.lastChild.textContent = String(c[b.dataset.key] ?? 0); }
   }
+  function edgeRooms() {
+    const over = rooms.scrollWidth - rooms.clientWidth > 2;
+    rooms.classList.toggle("more-right", over && rooms.scrollLeft < rooms.scrollWidth - rooms.clientWidth - 2);
+    rooms.classList.toggle("more-left", over && rooms.scrollLeft > 2);
+  }
+  rooms.addEventListener("scroll", edgeRooms, { passive: true });
+  addEventListener("resize", edgeRooms, { passive: true });
   function paintRooms() {
     const allowed = st.view && st.view.layout && st.view.layout.rooms && st.view.layout.rooms.length ? st.view.layout.rooms : ROOMS.map((r) => r[0]);
     for (const t of tabbar.children) t.setAttribute("aria-current", String(t.dataset.key === st.room || (t.dataset.key === "more" && !TAB_ROOMS.includes(st.room))));
     for (const b of rooms.children) { b.hidden = !allowed.includes(b.dataset.key) && !ALWAYS_ROOMS.includes(b.dataset.key); b.setAttribute("aria-selected", String(b.dataset.key === st.room)); }
+    // A long room strip scrolls sideways: fade the edge that has more rooms past it, and keep the current room in view.
+    const cur = [...rooms.children].find((b) => b.dataset.key === st.room && !b.hidden);
+    if (cur && rooms.scrollWidth > rooms.clientWidth) { const l = cur.offsetLeft - rooms.offsetLeft, r = l + cur.offsetWidth; if (l < rooms.scrollLeft || r > rooms.scrollLeft + rooms.clientWidth) rooms.scrollLeft = Math.max(0, l - 24); }
+    edgeRooms();
     const n = liveSummary(st.view && st.view.live);
     const liveTab = [...rooms.children].find((b) => b.dataset.key === "live");
     if (liveTab) { liveTab.classList.toggle("on-air", n.working + n.loops > 0); liveTab.textContent = n.working + n.loops > 0 ? `Live · ${n.working + n.loops}` : "Live"; }
