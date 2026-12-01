@@ -237,13 +237,27 @@ test("models: GET /models proxies MIND's list with free/allowed flags; per-sessi
   } finally { await r.close(); }
 });
 
-test("free plan: only free models are allowed; anything else is a 402 with the upgrade link", async () => {
+test("free plan with free usage left: paid models are allowed and the picker is told what is left", async () => {
   const r = await rig();
   try {
     const alice = await r.login(r.keys.alice);
     r.credits.note(r.keys.alice, { tier: "free", creditsRemaining: 10, upgradeUrl: "https://m-i-n-d.ai/#/billing" });
     const m = await r.call(alice, "GET", "/models");
+    assert.equal(m.json.plan, "free_usage");
+    assert.equal(m.json.freeUsage.left, 10);
+    assert.ok(m.json.models.every((x: any) => x.allowed), "every model runs while free usage lasts");
+    assert.equal((await r.call(alice, "POST", "/sessions", { surface: "web", model: "vendor/big" })).status, 200);
+  } finally { await r.close(); }
+});
+
+test("free plan, free usage spent: only free models are allowed; anything else is a 402 with the upgrade link", async () => {
+  const r = await rig();
+  try {
+    const alice = await r.login(r.keys.alice);
+    r.credits.note(r.keys.alice, { tier: "free", creditsRemaining: 0, upgradeUrl: "https://m-i-n-d.ai/#/billing" });
+    const m = await r.call(alice, "GET", "/models");
     assert.equal(m.json.plan, "free");
+    assert.equal(m.json.freeUsage.left, 0);
     assert.deepEqual(m.json.models.map((x: any) => [x.id, x.allowed]), [["vendor/big", false], ["vendor/small", false], ["vendor/free-one:free", true]]);
     const bad = await r.call(alice, "POST", "/sessions", { surface: "web", model: "vendor/big" });
     assert.equal(bad.status, 402);

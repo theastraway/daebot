@@ -242,7 +242,7 @@ test("MIND provider: pinModel on the free plan uses the exact model asked for (n
   const calls: { model: string; key: string }[] = [];
   const f = (async (input: string | URL | Request, init?: RequestInit) => {
     const url = String(input);
-    if (url.endsWith("/credits")) return new Response(JSON.stringify({ tier: "free", credits_balance: 10, credits_limit: 10 }), { status: 200 });
+    if (url.endsWith("/credits")) return new Response(JSON.stringify({ tier: "free", credits_balance: 0, credits_limit: 10 }), { status: 200 });
     const body = JSON.parse(String(init?.body));
     calls.push({ model: body.model, key: (init?.headers as Record<string, string>)["X-API-Key"] });
     return okSse("seen");
@@ -252,9 +252,9 @@ test("MIND provider: pinModel on the free plan uses the exact model asked for (n
   const p = createMindProvider(cfg, { getKey: () => "mind_alice", credits, fetchImpl: f, backoffMs: 0 });
   await drain(p.stream({ model: "google/gemma-4-31b-it:free", messages: [{ role: "user", content: "x" }], tools: [], pinModel: true }));
   assert.deepEqual(calls, [{ model: "google/gemma-4-31b-it:free", key: "mind_alice" }]);
-  // unpinned chat on the same plan still swaps to the chat free model
-  await drain(p.stream({ model: "m/paid", messages: [{ role: "user", content: "x" }], tools: [] }));
-  assert.equal(calls[1].model, "chat/free");
+  // unpinned chat on the same plan (free usage spent): a paid pick is refused, never swapped behind the person's back
+  await assert.rejects(drain(p.stream({ model: "m/paid", messages: [{ role: "user", content: "x" }], tools: [] })), (e: any) => e.code === "free_usage_exhausted");
+  assert.equal(calls.length, 1);
 });
 
 // ---------------------------------------------------------------- prompt skill, allowlist, config
@@ -376,7 +376,7 @@ test("hosted + MIND billing, paid plan: the model is told about the photo, calls
   } finally { await w.close(); }
 });
 
-test("hosted + MIND billing, free plan (Explorer): the photo is read with the free vision model only", async () => {
+test("hosted + MIND billing, free plan (Explorer): the photo is read with the free vision model; chat runs on the free usage grant", async () => {
   const w = await hosted("free");
   try {
     await runPhotoTurn(w);
@@ -384,7 +384,8 @@ test("hosted + MIND billing, free plan (Explorer): the photo is read with the fr
     assert.equal(vision.length, 1);
     assert.equal(vision[0].model, "google/gemma-4-31b-it:free");
     assert.equal(vision[0].key, w.alice);
-    assert.ok(w.llm.filter((c) => c.model.startsWith("chat/")).every((c) => c.model === "chat/free"), "chat itself runs on the free chat model");
+    // the photo is read on the free vision model; chat itself runs on Daebot's default while the account's free usage lasts
+    assert.ok(w.llm.filter((c) => c.model.startsWith("chat/")).every((c) => c.model === "chat/default"), "chat runs on the free usage grant");
   } finally { await w.close(); }
 });
 

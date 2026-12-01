@@ -222,6 +222,30 @@ export async function startFakeMind(initial: Record<string, string> = {}): Promi
         if (rest === "/query") return json(res, 200, { response: `bot ${botHdr} of ${username} says hello` });
         return json(res, 200, { ok: true, bot: botHdr });
       }
+      if (rest === "/billing/plans" || rest === "/billing/checkout" || rest.startsWith("/billing/checkout/")) {
+        const tier = m.usage.get(username)?.plan ?? "free";
+        if (rest === "/billing/plans") {
+          if (req.method !== "GET") return json(res, 405, { detail: "method" });
+          const rows = [["free", "Free", 0], ["plus", "Plus", 29], ["pro", "Pro", 149], ["max", "Max", 299]] as const;
+          return json(res, 200, { current_tier: tier, current_name: tier[0].toUpperCase() + tier.slice(1), paying: tier !== "free",
+            plans: rows.map(([t, n, p]) => ({ tier: t, name: n, price: p, interval: "month", description: `${n} plan`, features: [`${n} feature`], credits: 1, current: t === tier, purchasable: t !== "free" })),
+            publishable_key: "pk_test_fake123", manage_url: "https://m-i-n-d.ai/#/billing" });
+        }
+        if (rest === "/billing/checkout") {
+          if (req.method !== "POST") return json(res, 405, { detail: "method" });
+          const want = String(parsed?.tier ?? "");
+          if (!["plus", "pro", "max"].includes(want)) return json(res, 400, { detail: { error: "invalid_tier", message: "That plan can't be bought here." } });
+          if (tier !== "free") {
+            if (tier === want) return json(res, 409, { detail: { error: "already_on_plan", message: "You are already on this plan." } });
+            m.usage.set(username, { ...(m.usage.get(username) ?? { percentUsed: 2, available: false, enabled: false }), plan: want });
+            return json(res, 200, { status: "changed", tier: want });
+          }
+          return json(res, 200, { status: "embedded", client_secret: `cs_test_${username}_secret_x`, session_id: `cs_test_${username}`, publishable_key: "pk_test_fake123" });
+        }
+        const sid = rest.slice("/billing/checkout/".length);
+        if (sid !== `cs_test_${username}`) return json(res, 404, { detail: "no such checkout" });
+        return json(res, 200, { status: "complete", payment_status: "paid", tier: "plus", current_tier: tier });
+      }
       if (rest === "/usage" || rest === "/usage/additional") {
         const u = m.usage.get(username) ?? m.usage.set(username, { plan: "free", percentUsed: 2, available: false, enabled: false }).get(username)!;
         if (rest === "/usage/additional") {

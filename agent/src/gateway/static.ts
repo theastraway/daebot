@@ -20,7 +20,10 @@ const TYPES: Record<string, string> = {
 };
 
 export const STATIC_CSP =
-  "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; connect-src 'self' wss://api.elevenlabs.io; media-src 'self' blob:; " +
+  "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self' https://js.stripe.com; " +
+  "connect-src 'self' wss://api.elevenlabs.io https://api.stripe.com https://checkout.stripe.com https://m.stripe.network https://q.stripe.com https://merchant-ui-api.stripe.com; " +
+  // Stripe Embedded Checkout (web/upgrade.js, the in-app Upgrade plan modal): Stripe.js and its checkout/3-D Secure frames.
+  "frame-src https://js.stripe.com https://checkout.stripe.com https://hooks.stripe.com; media-src 'self' blob:; " +
   "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
 /** Resolves a raw request path to a file under root, or null. Never serves dotfiles or escapes root. */
