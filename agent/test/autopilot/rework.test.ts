@@ -194,3 +194,15 @@ test("a draft the output limit cut off gets a continuation turn, and the grader 
   assert.match(grader.text, /End of section 9\./);
   assert.equal(rep.items[0].status, "done");
 });
+
+test("a rework that passes the gate as PARTIAL (an owner step is left) closes the rework card as done; the deliverable stays in progress", async () => {
+  const f = fake(); const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "ap-rw-")), "u_co"); await seed(f, store);
+  const partial = LOGO("p").replace("RESULT: done", "RESULT: partial").replace("SUMMARY: logo set with SVG source", "SUMMARY: SVG source done; PNG rasters are an owner step");
+  const { deps } = rig(store, f, (_b, thread) => thread.startsWith("Autopilot: grade") ? { ok: true, threadId: "g", finalText: PASS } : { ok: true, threadId: "w", finalText: partial });
+  await runCycle(deps, "cycle", new AbortController().signal);
+  const target = card(f, "P2 Logo"); const meta = card(f, "Lift deliverable quality");
+  assert.equal(target.spec.autopilot.grade.score, 8.6);
+  assert.equal(target.status, "in_progress");
+  assert.equal(meta.status, "done");
+  assert.match(f.comments.get(meta.todo_id)!.at(-1)!, /now 8\.6\/10, filed as MIND document .*stays in progress for what is left: SVG source done/);
+});
