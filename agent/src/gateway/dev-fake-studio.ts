@@ -6,6 +6,9 @@ import { assembleStudio, PROTOCOL_RULES } from "../studio/index.ts";
 import type { StudioInput, StudioRowIn, StudioView, TeamView } from "../studio/index.ts";
 import type { BoardStatus } from "../board/board.ts";
 import type { StudioStore } from "../studio/store.ts";
+import type { AuditRow } from "../studio/audit.ts";
+import type { OutsideDesks } from "../studio/outside.ts";
+import type { StudioLayout } from "../studio/layout.ts";
 
 const MIN = 60_000;
 const BOTS = [
@@ -73,8 +76,8 @@ export function studioFixtureInput(now = Date.now()): StudioInput {
   };
 }
 
-export function studioFixture(now = Date.now()): StudioView {
-  return assembleStudio(studioFixtureInput(now));
+export function studioFixture(now = Date.now(), layout?: StudioLayout): StudioView {
+  return assembleStudio({ ...studioFixtureInput(now), ...(layout ? { layout } : {}) });
 }
 
 export function teamFixture(now = Date.now()): TeamView {
@@ -128,3 +131,30 @@ export function exchangeFixture(id: string, now = Date.now()): Record<string, un
   const messages = sc.lines.map(([from, text, ago], i) => ({ id: `m${i}`, from, text, at: now - ago * MIN, kind: i === 0 || from === sc.lines[i - 1][0] ? "message" : "reply" }));
   return { id, a: party(sc.a), b: party(sc.b), createdAt: messages[0].at, updatedAt: messages[messages.length - 1].at, seenAt: now, messages, readOnly: true };
 }
+
+/** The Audit room's dev rows: what the trail looks like after a working day (written through the real AuditLog by dev-fake.ts). */
+export function auditFixture(now = Date.now()): AuditRow[] {
+  const r = (id: string, ago: number, bot: string, session: string, tool: string, cls: AuditRow["cls"], action: string, outcome: AuditRow["outcome"], extra: Partial<AuditRow> = {}): AuditRow => ({ id, at: now - ago * MIN, bot, session, tool, cls, action, outcome, ...extra });
+  return [
+    r("a01", 300, "b-ledger", "s-ledger", "mind_mail", "outward", "Send an email", "approved", { target: "@northwind.com", by: "owner" }),
+    r("a02", 296, "b-ledger", "s-ledger", "mind_mail", "outward", "Send an email", "approved", { target: "@contoso.io", by: "owner" }),
+    r("a03", 190, "b-scout", "s-scout", "web_fetch", "outward", "Open a web page with a query", "allowed", { target: "www.g2.com" }),
+    r("a04", 185, "b-scout", "s-scout", "web_fetch", "outward", "Open a web page with a query", "allowed", { target: "www.capterra.com" }),
+    r("a05", 120, "b-scout", "s-scout", "web_fetch", "outward", "Send data to a website (POST)", "blocked", { target: "api.leadlist.example", by: "gate", reason: "peer: peer request has no decision receipt (blind job)" }),
+    r("a06", 60, "main", "s-main", "github__create_pull_request", "outward", "Use create_pull_request in github", "allowed", { target: "github" }),
+    r("a07", 45, "b-quill", "s-quill", "mind_remember", "public", "Post to your MIND feed", "denied", { by: "owner" }),
+    r("a08", 30, "b-forge", "s-forge", "bash", "write", "Run a command on this computer", "approved", { by: "rule", reason: "your rule: always allow npm test" }),
+    r("a09", 12, "b-forge", "s-forge", "vercel__deploy", "irreversible", "Use deploy in vercel", "asked", { target: "vercel", by: "gate", reason: "danger: deploys to production; ask the user first" }),
+    r("a10", 6, "b-lens", "s-lens", "github__merge_pull_request", "irreversible", "Use merge_pull_request in github", "expired", { target: "github", by: "owner" }),
+    r("a11", 3, "b-scout", "s-scout", "web_fetch", "outward", "Open a web page with a query", "failed", { target: "news.ycombinator.com", reason: "HTTP 503" }),
+  ];
+}
+
+/** Two outside agents for the dev floor: a Claude Code session working now and a Grok session that went quiet (grey). */
+export function seedOutside(book: OutsideDesks, owner = "owner", now = Date.now()): void {
+  book.beat(owner, { name: "Claude Code", kind: "claude-code", status: "working", task: "Refactor the billing webhooks", url: "https://github.com/acme/app/pull/88" }, now - 40_000);
+  book.beat(owner, { name: "Grok research", kind: "grok", status: "idle", task: "Market sizing for the spring launch" }, now - 22 * 60_000);
+}
+
+/** The bots as the layout builder sees them (dev-fake.ts runs a real StudioBuilder over them, so "Edit office" really edits). */
+export const layoutBots = () => BOTS.map((b) => ({ id: b.id, name: b.name, department: b.department, purpose: b.purpose }));

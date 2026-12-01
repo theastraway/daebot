@@ -6,7 +6,7 @@ import type { ServerResponse } from "node:http";
 
 export const DEBOUNCE_MS = 350;
 export const PING_MS = 25_000;
-export const STUDIO_REASONS = ["board", "permission", "exchange", "turn", "people", "presence", "sync"] as const;
+export const STUDIO_REASONS = ["board", "permission", "exchange", "turn", "people", "presence", "sync", "agents"] as const;
 export type StudioReason = (typeof STUDIO_REASONS)[number];
 
 export class StudioBus {

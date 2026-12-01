@@ -301,7 +301,8 @@ export type AgentEvent =
   | { type: "text"; delta: string }                                   // streaming assistant text
   | { type: "toolStart"; receiptId: string; tool: string; args: Record<string, unknown> }
   | { type: "toolEnd"; receiptId: string; tool: string; ok: boolean; preview: string; /** mind_decision_record: the receipt id it filed */ decisionId?: string }
-  | { type: "gate"; verdict: GateVerdict; enforced: boolean }         // kernel intervened (or would have)
+  // kernel intervened (or would have). tool/args: the call a pre-tool gate refused or held (the Studio audit trail reads them).
+  | { type: "gate"; verdict: GateVerdict; enforced: boolean; tool?: string; args?: Record<string, unknown> }
   | { type: "confirm"; id: string; tool: string; args: Record<string, unknown>; reason: string } // needs a new user message
   // A tool call is waiting for the user's click (Allow once / Always allow / Deny / Always deny). The turn is paused until
   // POST /permissions/<id>/decide answers it (or it expires). Surfaces without a UI never get this: they keep the typed `confirm`.
@@ -454,6 +455,10 @@ export interface Runtime {
   /** Studio teammates as they travel between devices (stamps and tombstones included), and the merge of another device's rows (true = changed here). */
   studioPeopleWire?(): import("./studio/store.ts").WirePerson[];
   studioPeopleMerge?(rows: unknown): boolean;
+  /** The Studio's Audit room: a page of the account's outward-action audit trail (studio/audit.ts), newest first. */
+  studioAudit?(q: import("./studio/audit.ts").AuditQuery): import("./studio/audit.ts").AuditPage;
+  /** "Edit office": one layout edit by the user's hand (rename, recolour, move an island, move a bot). Throws LayoutEditError on a bad edit. */
+  studioEdit?(e: import("./studio/layout.ts").LayoutEdit): Promise<{ islands: number; updatedAt: number }>;
   /** "Rebuild office": a fresh layout plan from the account's bots (the model's when one is offered), keeping the user's edits. */
   studioRebuild?(): Promise<{ builtBy: string; islands: number; note?: string }>;
   /** The token team (Studio): the route log's bill per tier today, all time and for one session, with the all-frontier counterfactual, plus the rules in play. */

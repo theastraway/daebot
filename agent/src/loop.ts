@@ -607,7 +607,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
           const reason = missing === "issuer" ? "peer request has no decision receipt (blind job)" : "no decision receipt filed by the receiver this turn";
           messages.push(toolMsg(call, peerGateMessage(missing)));
           blockedThisTurn.push({ tool: tool.spec.name, gate: "peer" });
-          yield { type: "gate", verdict: { gate: "peer", action: "block", reason }, enforced: true };
+          yield { type: "gate", verdict: { gate: "peer", action: "block", reason }, enforced: true, tool: tool.spec.name, args };
           localViolations.push({ at: Date.now(), sessionId: id, gate: "peer", action: "block", reason: `peer turn tried ${tool.spec.name} (${cls}): ${reason}`, enforced: true, detail: { missing, ...(turnPeerReceipt ? { issuerReceipt: turnPeerReceipt } : {}) } });
           return "ok";
         }
@@ -628,7 +628,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         const why = `blocked by a permission rule you (the user) set: never ${ruleEval.rule.scope}.`;
         messages.push(toolMsg(call, `${why} Do not retry this or propose it again. Tell the user in plain words what you could not do, or offer a different way.`));
         blockedThisTurn.push({ tool: tool.spec.name, gate: "permission" });
-        yield { type: "gate", verdict: { gate: "permission", action: "block", reason: `denied by your rule: ${ruleEval.rule.scope}` }, enforced: true };
+        yield { type: "gate", verdict: { gate: "permission", action: "block", reason: `denied by your rule: ${ruleEval.rule.scope}` }, enforced: true, tool: tool.spec.name, args };
         return "ok";
       }
     }
@@ -659,7 +659,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         blockedThisTurn.push({ tool: tool.spec.name, gate: "permission" });
         if (dangerAsk) dropPending();
         messages.push(toolMsg(call, "not executed: the user already denied this exact request in this conversation. Do not retry it; offer another way or ask what they want."));
-        yield { type: "gate", verdict: { gate: "permission", action: "block", reason: "you already denied this exact request in this chat" }, enforced: true };
+        yield { type: "gate", verdict: { gate: "permission", action: "block", reason: "you already denied this exact request in this chat" }, enforced: true, tool: tool.spec.name, args };
         return "ok";
       } else if (turnInteractive) {
         const req = perms.open({ sessionId: id, facts, args });
@@ -693,7 +693,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
       blockedThisTurn.push({ tool: tool.spec.name, gate: "peer" });
       messages.push(toolMsg(call, `not executed: this needs the user's decision. It is on the user's task board as "awaiting decision" with both decision receipts linked. Tell the requester it is waiting on the user; do not retry.`));
       const aw: GateVerdict = { gate: "peer", action: "needs-confirmation", reason: `awaiting the user's decision on the task board: ${title}` };
-      yield { type: "gate", verdict: aw, enforced: true };
+      yield { type: "gate", verdict: aw, enforced: true, tool: tool.spec.name, args };
       localViolations.push({ at: Date.now(), sessionId: id, gate: "peer", action: "needs-confirmation", reason: aw.reason, enforced: true, detail: { ...peerReceipts } });
       return "ok";
     }
@@ -703,7 +703,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
       yield { type: "notice", level: "info", text: `auto-approved (bypass): ${d?.title ?? tool.spec.name} [${tool.spec.name}]` };
     }
     if (v && !permitted) {
-      yield { type: "gate", verdict: v, enforced: enforced() };
+      yield { type: "gate", verdict: v, enforced: enforced(), tool: tool.spec.name, args };
       if (enforced()) {
         if (v.action === "block") {
           blockedThisTurn.push({ tool: tool.spec.name, gate: v.gate });

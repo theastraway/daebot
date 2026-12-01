@@ -52,6 +52,9 @@ import { createStudioTools } from "./tools/studio.ts";
 import { StudioStore } from "./studio/store.ts";
 import { StudioBuilder } from "./studio/builder.ts";
 import type { PlannerCall } from "./studio/builder.ts";
+import { AuditLog, AuditTap, classIn } from "./studio/audit.ts";
+import { LayoutEditError } from "./studio/layout.ts";
+import type { LayoutEdit } from "./studio/layout.ts";
 import { TIER_ORDER, loadPolicy } from "./provider/policy.ts";
 import { adviseTier, appendRouteLog, classOf, costSummary, describeTable, loadTable, routeLogPath, rowFor } from "./provider/learned.ts";
 import { consultBeforeDone } from "./provider/router.ts";
@@ -555,6 +558,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   // advisor: one frontier-model call for a stuck point (tools/advisor.ts); same billing path as web_search. Offered when a model endpoint exists.
   // The Studio's own state (counters, pipelines) and the tools that write it. A session's caller is its bot, or "main".
   const studioStore = stateDir ? new StudioStore({ dir: joinPath(stateDir, "studio"), owner: ownerKey, now: hosted?.now ? () => hosted.now!().getTime() : undefined }) : undefined;
+  // The Studio's outward-action audit trail (studio/audit.ts), one append-only log per account next to the studio file.
+  const auditLog = stateDir ? new AuditLog({ dir: joinPath(stateDir, "studio"), owner: ownerKey }) : undefined;
   // The Studio Builder: keeps this account's office layout true to its bots (studio/builder.ts). Its model plan runs on the account's
   // own endpoint and default model (the same billing as the chat), once per build, never per read.
   const studioPlanner: PlannerCall | undefined = (() => {
@@ -1174,6 +1179,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           const run: RunMark = entry.run = { id: runId, status: "running", startedAt: Date.now(), updatedAt: Date.now() };
           persist(id); // the message and the "running" mark reach the disk before the model is called
           let lastCheckpoint = Date.now();
+          // The Studio audit trail: this turn's outward calls, permission answers and kernel blocks, written as they happen.
+          const tap = auditLog ? new AuditTap({ bot: entry.bot ?? "main", session: id, classOf: classIn(tools) }) : undefined;
           try {
           while (startNotices.length) { const n = startNotices.shift()!; entry.recorder.push(n); yield n; }
           // MIND holds the user's connected MCP servers (when it does): make this turn's view of them current before the model is called (cached for seconds; never waits long).
@@ -1193,6 +1200,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           const modelMsg = craftTurn && loopTool ? expandCraftMessage(msg, { canBuild: canBuild && !hosted }) : loopTool && o?.origin !== "bot" ? expandLoopCommand(msg) : msg;
           for await (const ev of inner.send(messageWithQuote(messageWithPhotos(modelMsg, photos), o?.quote), o)) {
             entry.recorder.push(ev);
+            if (tap) { const rows = tap.feed(ev); if (rows.length) auditLog!.append(rows); }
             if (ev.type === "route") turnDecision = ev.decision; // the row for the route log is written when the proof arrives
             if (ev.type === "usage") { turnTokensIn += ev.usage.promptTokens || 0; turnTokensOut += ev.usage.completionTokens || 0; }
             if (ev.type === "proof") { entry.proof = ev.proof; if (routeLog && turnDecision) { appendRouteLog(routeLog, rowFor(msg, turnDecision, ev.proof, lastTotal - turnCostStart, { tokensIn: turnTokensIn, tokensOut: turnTokensOut, session: id })); turnDecision = undefined; } } // the board's proof card: the last human turn of this chat
@@ -1212,6 +1220,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           }
           entry.updatedAt = Date.now();
           } finally {
+            if (tap) { const rows = tap.end(); if (rows.length) auditLog!.append(rows); }
             if (run.status === "running") { run.status = "error"; run.updatedAt = Date.now(); persist(id); }
           }
         },
@@ -1381,6 +1390,12 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     },
     studioPeopleWire() { return studioStore ? studioStore.wirePeople() : []; },
     studioPeopleMerge(rows) { return studioStore ? studioStore.mergePeople(rows) : false; },
+    studioAudit(q) { return auditLog ? auditLog.list(q) : { rows: [], counts: { all: 0, allowed: 0, approved: 0, blocked: 0, asked: 0 }, bots: [] }; },
+    async studioEdit(e: LayoutEdit) {
+      if (!studioBuilder) throw new LayoutEditError("the studio is not available on this deployment");
+      const l = await studioBuilder.edit(e);
+      return { islands: l.islands.length, updatedAt: l.updatedAt };
+    },
     async studioRebuild() {
       if (!studioBuilder) throw new Error("the studio is not available on this deployment");
       const l = await studioBuilder.rebuild();
