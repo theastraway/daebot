@@ -10,7 +10,7 @@ import { runCycle } from "../../src/autopilot/cycle.ts";
 import type { CycleDeps, TurnOut } from "../../src/autopilot/cycle.ts";
 import { AutopilotStore } from "../../src/autopilot/store.ts";
 import type { BoardItem, BotLite } from "../../src/autopilot/core.ts";
-import { cutOff, cycleLog, fencedDraft, parseResult, reworkTarget, stitch } from "../../src/autopilot/core.ts";
+import { RULES, cutOff, cycleLog, doneFor, fencedDraft, internalDone, parseResult, reworkTarget, stitch } from "../../src/autopilot/core.ts";
 import { BODY_MAX, gradePrompt } from "../../src/autopilot/quality.ts";
 
 const BOTS: BotLite[] = [
@@ -87,6 +87,29 @@ test("the deliverable keeps its own code blocks: an inner ```svg fence no longer
   assert.match(parseResult(LOGO("a")).body, /All sizes listed\./);
   // An unclosed draft runs to the trailer, never past it.
   assert.equal(fencedDraft("```markdown\n# A\ntext\n```autopilot\nRESULT: done\n```"), "# A\ntext");
+});
+
+test("v3.5: a routine item's definition of done is the exact change (bot turns cannot apply it); other internal work is unchanged", () => {
+  assert.match(internalDone("Narrow the \"Keyword report\" routine prompt so one run fits 10 minutes"), /exact routine or bot change written out/);
+  assert.match(internalDone("Tag and consolidate loose MIND items"), /^Done by the team itself/);
+  // a card filed before v3.5 with the generic text gets the routine wording; a specific definition is kept as written
+  assert.match(doneFor({ title: "Reset support triage routine until inbox is connected", auto: { done: "Done by the team itself; no owner approval needed (internal work)." } })!, /Applying it is one owner step/);
+  assert.equal(doneFor({ title: "Split routine X", auto: { done: "Two routines, each under 10 minutes." } }), "Two routines, each under 10 minutes.");
+  assert.match(RULES, /Routines and bots cannot be created, changed, paused or removed on an autopilot turn/);
+});
+
+test("v3.5: an unlabeled inner block (a replacement prompt in bare ``` fences) stays inside the draft; the last bare fence closes it", () => {
+  const reply = [
+    "Done.", "```markdown", "# Narrow the Keyword report routine", "Replace the routine's prompt with this text:", "```",
+    "Pull 5 keywords from MIND and write one line each.", "```", "## Acceptance", "One run fits 10 minutes.", "```",
+    "```autopilot", "RESULT: done", "SUMMARY: narrowed", "```",
+  ].join("\n");
+  const body = fencedDraft(reply)!;
+  assert.match(body, /Pull 5 keywords from MIND/);
+  assert.match(body, /## Acceptance\nOne run fits 10 minutes\.$/);
+  assert.match(parseResult(reply).body, /Pull 5 keywords/);
+  // a labeled inner block and a normal close still behave as before; nothing after the close leaks in
+  assert.equal(fencedDraft("```markdown\n# A\n```json\n{}\n```\nend\n```\nafter\n```autopilot\nRESULT: done\n```"), "# A\n```json\n{}\n```\nend");
 });
 
 test("cutOff spots a reply the output limit stopped; stitch merges the continuation's repeated words", () => {

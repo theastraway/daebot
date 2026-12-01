@@ -422,6 +422,18 @@ export function cycleKey(mode: "cycle" | "report", t: number, tz: string): strin
 // ------------------------------------------------------------------------------------------------ prompts
 export interface PromptCompany { name: string; goals: string; goalsProposed: boolean }
 
+/** The definition of done for internal work (v3.5): a routine or bot change is delivered as the exact change, since bot turns cannot apply it. */
+export function internalDone(action: string): string {
+  return /\b(routines?|bot instructions|bot prompt|daebot\.md)\b/i.test(action)
+    ? "The exact routine or bot change written out in full (bot, routine name and id, new prompt, schedule, what it replaces), ready to apply. Applying it is one owner step: bots cannot change routines on an autopilot turn."
+    : "Done by the team itself; no owner approval needed (internal work).";
+}
+
+/** An item's definition of done; internal items filed before v3.5 with the generic text get the routine-change one when they are about a routine. */
+export function doneFor(i: { title: string; auto: { done?: string } }): string | undefined {
+  return i.auto.done && /^Done by the team itself/.test(i.auto.done) ? internalDone(i.title) : i.auto.done;
+}
+
 export const RULES = [
   "Rules for this work (they are not optional):",
   "- Internal work only: research, analysis, plans, drafts, content, checklists, organizing knowledge. You may read the company MIND with mind_query mind:\"main\" and the web with web_search / web_fetch.",
@@ -432,6 +444,7 @@ export const RULES = [
   "- If part of the definition of done cannot be produced as text in this turn (images or visuals, accounts, sign-ups, payments, a real person's answer), deliver the whole text part that stands in for it (the brief, the generation prompts, the spec, the checklist) and name the rest as an owner step. Never claim it was done.",
   "- Fact-check legal and tax numbers: every figure with legal, tax or regulatory meaning (state taxes, filing and annual-report fees, penalties, deadlines, statutory limits) must be checked in this turn against a primary source, the government agency's or the statute's own page (for example a .gov site), with that URL written right next to the figure. If you cannot reach a primary source, write UNVERIFIED next to the figure. Never quote such a figure from memory or from a blog.",
   "- Write the deliverable COMPLETE: every section the definition of done asks for, in full; a deliverable cut off midway fails the grader. When it would run long, keep each section tight instead of stopping. Code inside it (SVG, CSS, JSON) goes in its own fence that names its language (```svg, ```css), never a bare ``` fence. Counts and names that describe your own document (\"five variants\", file names) must match what the document actually contains.",
+  "- Routines and bots cannot be created, changed, paused or removed on an autopilot turn (the platform refuses it: only the owner's own turn can). For an item about a routine or a bot, the deliverable is the exact change written out: the bot, the routine name and id, the new prompt in full (in a ```text fence), the schedule, and what it replaces. That is the whole job; applying it is one owner step, named at the end. Do not try the change and do not report it as blocked.",
   "- Stay on this item. Use at most about 6 tool calls; do not re-check the site, deploys or health unless this item is about them. Finish within 5 minutes.",
 ].join("\n");
 
@@ -455,12 +468,12 @@ export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; p
     `[Company autopilot, cycle ${o.cycle}] You were handed this item from the ${c.name} board by the CEO. Nobody is watching this thread: do the work now, in this turn.`,
     `Item: ${i.title}`,
     i.description ? `Details: ${safeText(i.description, 1500)}` : "",
-    i.auto.done ? `Definition of done: ${safeText(i.auto.done, 600)}` : "",
+    doneFor(i) ? `Definition of done: ${safeText(doneFor(i)!, 600)}` : "",
     o.previous ? `Last attempt ended: ${safeText(o.previous, 400)}. Continue from there; do not start over.` : "",
     goals,
     "",
     RULES,
-    "- Your reply carries the deliverable in full (the document, the plan, the draft), not a description of it, inside ONE ```markdown fenced block: it is a draft for the owner's review, and the autopilot files it in the company MIND and on the board. Do not save it yourself (no mind_remember). Outside the fences write at most two plain sentences.",
+    "- Your reply carries the deliverable in full (the document, the plan, the draft), not a description of it, inside ONE ```markdown fenced block (give every code block inside it a language, e.g. ```text for a prompt): it is a draft for the owner's review, and the autopilot files it in the company MIND and on the board. Do not save it yourself (no mind_remember). Outside the fences write at most two plain sentences.",
     "",
     REPLY_FORMAT,
   ].filter((x) => x !== "").join("\n");
@@ -510,7 +523,20 @@ export function goalsProposed(text: string): boolean {
   return /status:\s*proposed/i.test(text);
 }
 
-/** The document text a model reply contains: from the first "# " heading on (anything before it is chatter). */
+/** A bare ``` fence after line `from` that no labeled fence before it opened, before the ```autopilot trailer (or the end). */
+function unmatchedBareAfter(lines: string[], from: number): boolean {
+  let d = 0;
+  for (let k = from + 1; k < lines.length; k++) {
+    const f = /^\s*(`{3,})\s*([^\s`]*)/.exec(lines[k]);
+    if (!f) continue;
+    if (/^autopilot$/i.test(f[2])) return false;
+    if (f[2]) d++;
+    else if (d > 0) d--;
+    else return true;
+  }
+  return false;
+}
+
 /** The draft inside the longest ```markdown (or ```md) fence of a reply, if there is one. */
 export function fencedDraft(reply: string): string | undefined {
   // Read line by line, because a deliverable carries its own code blocks (```svg, ```css, ```json). A fence with a language opens an
@@ -528,7 +554,13 @@ export function fencedDraft(reply: string): string | undefined {
       const f = /^\s*(`{3,})\s*([^\s`]*)/.exec(l);
       if (f && depth === 0 && /^autopilot$/i.test(f[2])) break;   // an unclosed draft ends at the trailer
       if (f && f[2]) depth++;
-      else if (f && !f[2]) { if (depth === 0) break; depth--; }
+      else if (f && !f[2]) {
+        // v3.5: a bare fence at depth 0 opens an unlabeled inner block (a replacement prompt, a config) when a bare fence that
+        // nothing else closes still follows before the trailer; only the last one closes the draft. Dec 1 17:00 ET: three drafts
+        // ("Replace the routine's prompt with this text:") were cut right before the prompt and graded 4.
+        if (depth === 0 && !unmatchedBareAfter(lines, j)) break;
+        if (depth === 0) depth++; else depth--;
+      }
       out.push(l);
     }
     const body = out.join("\n");
