@@ -14,7 +14,7 @@ import type { StudioLayout } from "./layout.ts";
 export type BotStatus = "idle" | "working" | "blocked";
 export type NeedKind = "question" | "decision" | "permission";
 
-export interface StudioBotIn { id: string; slug: string; name: string; color?: string; face?: string; department?: string; purpose?: string }
+export interface StudioBotIn { id: string; slug: string; name: string; color?: string; face?: string; department?: string; purpose?: string; reportsTo?: string }
 export interface StudioSessionIn { id: string; title: string; updatedAt: number; bot?: string; peer?: string; running?: boolean }
 /** A board row with the bot it belongs to (absent = a main session). */
 export type StudioRowIn = BoardRow & { bot?: string };
@@ -44,7 +44,7 @@ export interface StudioPipelineView { department: string; stage: number; of: num
 
 export interface StudioTask { id: string; sessionId: string; sessionTitle: string; title: string; status: BoardStatus; question?: string; updatedAt: number; bot: string; botName: string; department: string; project?: string; peer?: boolean; inMind: boolean; /** Share of its session's plan that is done (ready to test), 0-100. */ progress: number }
 export interface StudioNeed { kind: NeedKind; sessionId: string; title: string; question?: string; bot: string; botName: string; department: string; at: number; taskId?: string; pendingId?: string }
-export interface StudioBot { id: string; slug: string; name: string; color: string; face?: string; department: string; purpose: string; status: BotStatus; needs: number; task?: { id: string; sessionId: string; title: string; status: BoardStatus }; lastSeen: number; sessions: number; /** The last human turn of this bot's newest session (what ran, verified or not, the model). */ proof?: TurnProof; counters?: Counter[] }
+export interface StudioBot { id: string; slug: string; name: string; color: string; face?: string; department: string; purpose: string; status: BotStatus; needs: number; task?: { id: string; sessionId: string; title: string; status: BoardStatus }; lastSeen: number; sessions: number; /** The last human turn of this bot's newest session (what ran, verified or not, the model). */ proof?: TurnProof; counters?: Counter[]; /** Org chart: the id of the bot this one reports to (the main Daebot when unset; absent on the main Daebot). */ reportsTo?: string }
 /** A Life project seen on the board, with how its tasks stand (the left panel's progress bars). */
 export interface StudioProject { id: string; name: string; total: number; done: number; working: number; waiting: number; next: number }
 /** A bot_talk exchange for the Meeting room: who, how many messages, the last line. */
@@ -116,6 +116,21 @@ const oneLine = (v: unknown, max: number): string => String(v ?? "").replace(/[\
 /** A department name as the user typed it, clipped to one line; empty when it is blank. */
 export function cleanDepartment(v: unknown): string {
   return oneLine(v, MAX_DEPARTMENT);
+}
+
+/** A reportsTo value: a bot slug or "main"; empty when it is not one. */
+export function cleanReportsTo(v: unknown): string {
+  if (typeof v !== "string") return "";
+  const t = v.trim().toLowerCase();
+  return /^[a-z0-9-]{1,32}$/.test(t) ? t : "";
+}
+
+/** true when making `slug` report to `to` closes a loop (walking up from `to` reaches `slug`). */
+export function reportsCycle(bots: readonly { slug: string; reportsTo?: string }[], slug: string, to: string): boolean {
+  const up = new Map(bots.map((b) => [b.slug, b.reportsTo]));
+  let cur: string | undefined = to;
+  for (let i = 0; cur && cur !== "main" && i <= bots.length; i++) { if (cur === slug) return true; cur = up.get(cur); }
+  return false;
 }
 
 /** The island key of a department name: lower-case, dashes, never empty. */
@@ -197,6 +212,13 @@ export function assembleStudio(input: StudioInput): StudioView {
   const needsBy = new Map<string, number>();
   for (const n of needs) needsBy.set(n.bot, (needsBy.get(n.bot) ?? 0) + 1);
   // Bots, the main Daebot first (it is the manager).
+  // Org chart: a bot's manager by id. Unset, unknown, itself or part of a loop: the main Daebot.
+  const bySlug = new Map(input.bots.map((b) => [b.slug, b]));
+  const managerOf = (b: StudioBotIn): string => {
+    const to = b.reportsTo && b.reportsTo !== "main" ? bySlug.get(b.reportsTo) : undefined;
+    if (!to || to.id === b.id || reportsCycle(input.bots, b.slug, to.slug)) return MAIN_ID;
+    return to.id;
+  };
   const countersOf = (bot: string): Counter[] => (input.counters?.[bot] ?? []).filter((c) => c && typeof c.name === "string" && Number.isFinite(c.value)).map((c) => ({ name: oneLine(c.name, 32), value: c.value, at: c.at || 0, ...(c.note ? { note: oneLine(c.note, 80) } : {}) }));
   const proofFor = (bot: string): TurnProof | undefined => {
     let best: TurnProof | undefined;
@@ -219,7 +241,7 @@ export function assembleStudio(input: StudioInput): StudioView {
   bots.push({ id: MAIN_ID, slug: MAIN_ID, name: oneLine(input.main.name, 80) || "Daebot", color: safeColor(input.main.color), ...(input.main.face ? { face: input.main.face } : {}), department: MANAGER_DEPT.slug, purpose: "Your main Daebot: plans, builds, verifies and directs your bots.", status: statusOf(MAIN_ID), needs: needsBy.get(MAIN_ID) ?? 0, ...(taskFor(MAIN_ID) ? { task: taskFor(MAIN_ID) } : {}), lastSeen: mainSessions?.last ?? 0, sessions: mainSessions?.n ?? 0, ...(proofFor(MAIN_ID) ? { proof: proofFor(MAIN_ID) } : {}), ...(countersOf(MAIN_ID).length ? { counters: countersOf(MAIN_ID) } : {}) });
   for (const b of [...input.bots].sort((x, y) => oneLine(x.name, 80).localeCompare(oneLine(y.name, 80)))) {
     const s = sessionsOf.get(b.id);
-    bots.push({ id: b.id, slug: b.slug, name: oneLine(b.name, 80), color: safeColor(b.color), ...(b.face ? { face: b.face } : {}), department: deptOf(b).slug, purpose: oneLine(b.purpose, 140), status: statusOf(b.id), needs: needsBy.get(b.id) ?? 0, ...(taskFor(b.id) ? { task: taskFor(b.id) } : {}), lastSeen: s?.last ?? 0, sessions: s?.n ?? 0, ...(proofFor(b.id) ? { proof: proofFor(b.id) } : {}), ...(countersOf(b.id).length ? { counters: countersOf(b.id) } : {}) });
+    bots.push({ id: b.id, slug: b.slug, name: oneLine(b.name, 80), color: safeColor(b.color), ...(b.face ? { face: b.face } : {}), department: deptOf(b).slug, purpose: oneLine(b.purpose, 140), status: statusOf(b.id), needs: needsBy.get(b.id) ?? 0, ...(taskFor(b.id) ? { task: taskFor(b.id) } : {}), lastSeen: s?.last ?? 0, sessions: s?.n ?? 0, ...(proofFor(b.id) ? { proof: proofFor(b.id) } : {}), ...(countersOf(b.id).length ? { counters: countersOf(b.id) } : {}), reportsTo: managerOf(b) });
   }
   // Departments: the Manager office first, then the user's, alphabetically; General last when it exists.
   const depts = new Map<string, StudioDepartment>();

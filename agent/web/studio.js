@@ -9,6 +9,7 @@
 // pills with counts, cards with a progress pill) or the bot talk log. Everything is built with createElement/createElementNS and
 // textContent: no innerHTML anywhere. Pure helpers are exported for tests; the DOM lives in initStudio.
 import { faceSvg } from "./faces.js";
+import { roomOrg, commonPrefix, shortName } from "./studio-org.js";
 import { proofChips } from "./board.js";
 import { markFor } from "./apps-icons.js";
 import { initProjects } from "./projects.js";
@@ -20,16 +21,18 @@ export const VIEW_W = 1000, VIEW_H = 640;
 export const STATUS = { idle: "Idle", working: "Working", blocked: "Needs you" };
 export const FILTERS = [["all", "All"], ["waiting", "Waiting"], ["in_progress", "In progress"], ["not_started", "Backlog"], ["ready_to_test", "Done"]];
 export const LIGHT = { not_started: "red", in_progress: "yellow", ready_to_test: "green", stopped: "red", cancelled: "grey" };
-export const ROOMS = [["overview", "Overview"], ["projects", "Projects"], ["people", "People"], ["today", "Today"], ["live", "Live"], ["office", "Manager office"], ["meeting", "Meeting room"], ["lounge", "Lounge"], ["workspaces", "Workspaces"], ["team", "Token team"], ["pipelines", "Pipelines"]];
+export const ROOMS = [["overview", "Overview"], ["projects", "Projects"], ["people", "People"], ["org", "Org chart"], ["today", "Today"], ["live", "Live"], ["office", "Manager office"], ["meeting", "Meeting room"], ["lounge", "Lounge"], ["workspaces", "Workspaces"], ["team", "Token team"], ["pipelines", "Pipelines"]];
 /** Stage marks for an island: done ✓, running ◐, failed ✗, todo ○. */
 /** The Live room (helpers and loops, agents/hub.ts) refreshes this often while something runs or the room is open. */
 export const LIVE_MS = 2000;
 /** Rooms every office has, whatever its saved layout lists. */
-export const ALWAYS_ROOMS = ["overview", "projects", "people", "today", "live"];
+export const ALWAYS_ROOMS = ["overview", "projects", "people", "org", "today", "live"];
+/** The phone tab bar (five fit at 390px); every other room is under More. */
+export const TAB_ROOMS = ["overview", "projects", "people", "today", "live"];
 /** Studio 7: changes arrive over the live feed (GET /studio/events); this slow poll only covers a dropped feed or a change made elsewhere (a MIND board edit). */
 export const FALLBACK_MS = 30000;
 /** One line under each room in the phone's More sheet. */
-export const MORE_ROOM_HINT = { office: "Dae's desk, its last turn and its tasks", meeting: "What the bots said to each other; join in", lounge: "Bots with nothing to do right now", workspaces: "Every department and its bots", team: "Which models did the work and what it cost", pipelines: "Staged pipelines and the skills they use" };
+export const MORE_ROOM_HINT = { org: "Who reports to whom, and what each bot is doing", office: "Dae's desk, its last turn and its tasks", meeting: "What the bots said to each other; join in", lounge: "Bots with nothing to do right now", workspaces: "Every department and its bots", team: "Which models did the work and what it cost", pipelines: "Staged pipelines and the skills they use" };
 /** Presence (online, away, last seen) is re-read this often even when no presence frame arrives. */
 export const PRESENCE_MS = 60000;
 /** Under this width the Studio is the phone office (cards, not the isometric floor). */
@@ -314,7 +317,7 @@ export function brainNodes(n = 16, seed = 7) {
 
 export function initStudio({ json, h, ago, app, els }) {
   if (!els || !els.section) return null;
-  const st = { open: false, view: null, prev: null, filter: "all", room: "overview", dept: "", right: "tasks", timer: 0, clockTimer: 0, loading: false, error: "", meeting: null, log: [], logAt: 0, sendTo: "main", team: null, teamAt: 0, skills: null, skillsAt: 0, skillsError: "", apps: null, appsAt: 0, zoom: { k: 1, x: 0, y: 0 }, sig: "", building: false, liveTimer: 0, liveLoading: false, people: [], teammates: [], threads: [], peopleAt: 0, loadedAt: 0, seenNeeds: null, notify: false, needsOpen: false, presence: {}, presenceAt: 0, feed: null, live: false, feedFails: 0, feedRetry: 0, again: false };
+  const st = { orgFilter: "", orgCollapsed: new Set(), open: false, view: null, prev: null, filter: "all", room: "overview", dept: "", right: "tasks", timer: 0, clockTimer: 0, loading: false, error: "", meeting: null, log: [], logAt: 0, sendTo: "main", team: null, teamAt: 0, skills: null, skillsAt: 0, skillsError: "", apps: null, appsAt: 0, zoom: { k: 1, x: 0, y: 0 }, sig: "", building: false, liveTimer: 0, liveLoading: false, people: [], teammates: [], threads: [], peopleAt: 0, loadedAt: 0, seenNeeds: null, notify: false, needsOpen: false, presence: {}, presenceAt: 0, feed: null, live: false, feedFails: 0, feedRetry: 0, again: false };
   const S = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs || {}) n.setAttribute(k, String(attrs[k])); return n; };
   const T = (x, y, cls, text, attrs) => { const t = S("text", { x, y, class: cls, ...(attrs || {}) }); t.textContent = text; return t; };
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -514,13 +517,13 @@ export function initStudio({ json, h, ago, app, els }) {
   const tabIcon = (key) => { const svg = S("svg", { viewBox: "0 0 24 24", width: 22, height: 22, fill: "none", stroke: "currentColor", "stroke-width": 1.8, "stroke-linecap": "round", "stroke-linejoin": "round", "aria-hidden": "true" }); svg.append(S("path", { d: TAB_ICONS[key] })); return svg; };
   const tabbar = h("nav", "sp-tabbar"); tabbar.setAttribute("aria-label", "Rooms");
   const tabFor = (key, label, onClick) => { const b = h("button", "sp-tab"); b.type = "button"; b.dataset.key = key; b.append(tabIcon(key), h("span", "", label)); b.addEventListener("click", onClick); return b; };
-  for (const key of ALWAYS_ROOMS) { const label = (ROOMS.find((r) => r[0] === key) || [key, key])[1]; tabbar.append(tabFor(key, label, () => { st.room = key; paintRooms(); paintStage(); body.scrollTo?.({ top: 0 }); })); }
+  for (const key of TAB_ROOMS) { const label = (ROOMS.find((r) => r[0] === key) || [key, key])[1]; tabbar.append(tabFor(key, label, () => { st.room = key; paintRooms(); paintStage(); body.scrollTo?.({ top: 0 }); })); }
   tabbar.append(tabFor("more", "More", () => openMoreRooms()));
   function openMoreRooms() {
     const allowed = st.view && st.view.layout && st.view.layout.rooms && st.view.layout.rooms.length ? st.view.layout.rooms : ROOMS.map((r) => r[0]);
     const list = h("div", "sp-more-rooms");
     for (const [key, label] of ROOMS) {
-      if (ALWAYS_ROOMS.includes(key) || !allowed.includes(key)) continue;
+      if (TAB_ROOMS.includes(key) || (!allowed.includes(key) && !ALWAYS_ROOMS.includes(key))) continue;
       const b = h("button", "sp-card"); b.type = "button"; b.setAttribute("aria-current", String(st.room === key));
       const t = h("div", "sp-card-id"); t.append(h("strong", "", label), h("span", "", MORE_ROOM_HINT[key] || ""));
       b.append(t); b.addEventListener("click", () => { sheet.close(); st.room = key; paintRooms(); paintStage(); });
@@ -542,7 +545,7 @@ export function initStudio({ json, h, ago, app, els }) {
   }
   function paintRooms() {
     const allowed = st.view && st.view.layout && st.view.layout.rooms && st.view.layout.rooms.length ? st.view.layout.rooms : ROOMS.map((r) => r[0]);
-    for (const t of tabbar.children) t.setAttribute("aria-current", String(t.dataset.key === st.room || (t.dataset.key === "more" && !ALWAYS_ROOMS.includes(st.room))));
+    for (const t of tabbar.children) t.setAttribute("aria-current", String(t.dataset.key === st.room || (t.dataset.key === "more" && !TAB_ROOMS.includes(st.room))));
     for (const b of rooms.children) { b.hidden = !allowed.includes(b.dataset.key) && !ALWAYS_ROOMS.includes(b.dataset.key); b.setAttribute("aria-selected", String(b.dataset.key === st.room)); }
     const n = liveSummary(st.view && st.view.live);
     const liveTab = [...rooms.children].find((b) => b.dataset.key === "live");
@@ -565,7 +568,8 @@ export function initStudio({ json, h, ago, app, els }) {
   }
   const addPerson = async (p) => { const r = await json("/studio/people", { method: "POST", body: JSON.stringify(p) }); st.teammates = r.people || []; mergeNow(); };
   const removePerson = async (u) => { const r = await json(`/studio/people/${encodeURIComponent(u)}`, { method: "DELETE" }); st.teammates = r.people || []; mergeNow(); };
-  const ctx = () => ({ h, ago, json, app, view: st.view, people: st.people, share, touch, addPerson, removePerson, refresh: () => void load(), closeSheet: () => sheet.close(), isleColor: (d) => palOf(d.palette)[3], openNeeds: () => openNeeds() });
+  const setReportsTo = async (bot, slug) => { try { await json(`/bots/${encodeURIComponent(bot.id)}`, { method: "PATCH", body: JSON.stringify({ reportsTo: slug }) }); await load(); sheet.close(); openBot((st.view.bots || []).find((b) => b.id === bot.id) || bot); } catch (e) { throw new Error(String((e && e.message) || e).slice(0, 200)); } };
+  const ctx = () => ({ h, ago, json, app, view: st.view, people: st.people, setReportsTo, share, touch, addPerson, removePerson, refresh: () => void load(), closeSheet: () => sheet.close(), isleColor: (d) => palOf(d.palette)[3], openNeeds: () => openNeeds() });
   function openBot(bot) { if (!st.view) return; sheet.open(bot.id === "main" ? "Your main Daebot" : "Bot", botSheet(ctx(), bot), { kind: `bot:${bot.id}` }); }
   function openPerson(p) { if (!st.view) return; sheet.open(p.teammate ? "Teammate" : "Person", personSheet(ctx(), p), { kind: `person:${p.username}` }); }
   function openAddPerson() { sheet.open("Add a teammate", [h("p", "sp-hint", "Teammates are MIND accounts. Add someone here, then hand them a task or a whole thread: MIND notifies them and they work it from their own Daebot."), addPersonForm(ctx())], { kind: "add-person" }); }
@@ -836,10 +840,11 @@ export function initStudio({ json, h, ago, app, els }) {
     g.append(S("polygon", { class: "oc-rim", points: `0,${-IH + 5} ${IW - 10},0 0,${IH - 5} ${-IW + 10},0` }));
     const { slots, scale, room } = deskGrid(bots.length);
     const order = bots.map((b, i) => ({ b, s: slots[i] })).sort((a, z) => a.s.y - z.s.y);
+    const pfx = commonPrefix((st.view ? st.view.bots : bots).filter((x) => x.id !== "main").map((x) => x.name));
     for (const { b, s } of order) g.append(desk(b, s.x, s.y + 4, scale));
     // Every desk has its name tag, on a layer above all desks (a desk in front never hides a name), sized to the room between desks.
     const tags = S("g", { class: "oc-tags" });
-    for (const { b, s } of order) tags.append(nameTag(b.name, s.x, s.y + 4 + 22 * scale, scale, room));
+    for (const { b, s } of order) tags.append(nameTag(b.id === "main" ? b.name : shortName(b.name, pfx), s.x, s.y + 4 + 22 * scale, scale, room));
     g.append(tags);
     if (!bots.length) g.append(T(0, 5, "oc-empty-isl", "no desks yet", { "text-anchor": "middle" }));
     g.addEventListener("dblclick", () => { st.dept = d.slug; st.room = "workspaces"; paintRooms(); paintStage(); });
@@ -979,7 +984,7 @@ export function initStudio({ json, h, ago, app, els }) {
     const face = faceSvg(bot.face);
     const av = h("span", "st-botcard-face"); av.style.color = safeColor(bot.color);
     if (face) av.append(face); else av.textContent = (bot.name || "?").slice(0, 1).toUpperCase();
-    const nm = h("div", "st-botcard-name"); nm.append(h("strong", "", bot.name), statusChip(bot));
+    const nm = h("div", "st-botcard-name"); nm.append(h("strong", "", bot.id === "main" ? bot.name : shortName(bot.name, commonPrefix(v.bots.filter((x) => x.id !== "main").map((x) => x.name)))), statusChip(bot)); nm.title = bot.name;
     head.append(av, nm);
     head.classList.add("clickable"); head.tabIndex = 0; head.setAttribute("role", "button"); head.setAttribute("aria-label", `About ${bot.name}`);
     head.addEventListener("click", () => openBot(bot));
@@ -1290,7 +1295,14 @@ export function initStudio({ json, h, ago, app, els }) {
       return;
     }
     roomBox.replaceChildren();
-    if (st.room === "people") { roomBox.append(roomPeople(v)); void loadPeople(); }
+    if (st.room === "org") {
+      const had = document.activeElement && document.activeElement.classList.contains("org-find") ? document.activeElement.selectionEnd : -1;
+      roomBox.append(roomOrg({ h, view: v, faceSvg, safeColor, openBot, collapsed: st.orgCollapsed, filter: st.orgFilter,
+        onFilter: (t) => { st.orgFilter = t; paintStage(); },
+        onToggle: (id) => { if (st.orgCollapsed.has(id)) st.orgCollapsed.delete(id); else st.orgCollapsed.add(id); paintStage(); } }));
+      if (had >= 0) { const f = roomBox.querySelector(".org-find"); if (f) { f.focus(); try { f.setSelectionRange(had, had); } catch { /* search inputs */ } } }
+    }
+    else if (st.room === "people") { roomBox.append(roomPeople(v)); void loadPeople(); }
     else if (st.room === "today") roomBox.append(roomToday(v));
     else if (st.room === "live") roomBox.append(roomLive(v));
     else if (st.room === "office") roomBox.append(roomOffice(v));

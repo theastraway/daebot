@@ -193,7 +193,7 @@ export function createBotManageTool(d: BotManageDeps): Tool {
       description:
         "Create, configure and delete the user's own Daebots (the Bots tab: slug, name, purpose, face, color, optional model, its own DAEBOT.md instructions and threads). Works internally; never use the screen or computer tool for this. " +
         "list: every bot (slug, name, purpose, face, model, thread count). faces: the personalities you can pick. models: the models the user's plan allows. " +
-        "create {slug, name, purpose, face?, color?, model?, instructions?}: makes the bot AND writes its DAEBOT.md in ONE call. update {slug, name?, purpose?, face?, color?, model? (\"\" clears), instructions? (replaces the whole DAEBOT.md)}: edit a bot, never recreate it. " +
+        "create {slug, name, purpose, face?, color?, model?, instructions?}: makes the bot AND writes its DAEBOT.md in ONE call. update {slug, name?, purpose?, face?, color?, model? (\"\" clears), department?, reports_to? (a bot slug or \"main\"), instructions? (replaces the whole DAEBOT.md)}: edit a bot, never recreate it. " +
         "delete {slug}: permanent (its threads go too); the user is asked to confirm first. " +
         "WORKFORCE (a whole team in one go): create_many {bots:[{slug, name, purpose, face?, color?, model?, instructions?, routines?:[{name, prompt, kind, expression, tz, trigger, weekdays_only, active_from, active_to, ...}]}]} makes up to 20 bots in ONE call (a slug that already exists is updated, never duplicated; a bot without instructions gets the house shape from its name and purpose) and returns a table of created / updated / failed. delete_many {slugs:[...]} deletes a listed set of bots under ONE confirmation (never yourself or the main Daebot). Plan the team first (names, purposes, who hands work to whom with bot_talk), then call create_many once. " +
         "ONE-FIELD EDITS (same as update): rename {slug, name}, set_face {slug, face}, set_color {slug, color}, set_purpose {slug, purpose}, set_model {slug, model (\"\" clears)}, pin {slug}, unpin {slug}. get {slug}: the bot's settings plus its instructions. " +
@@ -216,6 +216,8 @@ export function createBotManageTool(d: BotManageDeps): Tool {
           name: { type: "string", description: "Display name, up to 80 characters" },
           purpose: { type: "string", description: "One line: what the bot is for (up to 500 characters)" },
           face: { type: "string", description: "A face id from the faces action (its personality preset). \"\" clears it on update." },
+          department: { type: "string", description: "Update or create_many: the Studio team/island this bot sits on, e.g. \"Marketing\" (40 characters). \"\" moves it back to General." },
+          reports_to: { type: "string", description: "Update or create_many: the org chart manager, a bot slug or \"main\" (the main Daebot, the default). No loops, never itself." },
           color: { type: "string", description: "Optional #rrggbb; a color is chosen for you if absent" },
           model: { type: "string", description: "Optional model id from the models action. Leave out to use the normal model. \"\" clears it on update." },
           routine: { type: "string", description: "A routine's id (r_...) or its name" },
@@ -244,7 +246,7 @@ export function createBotManageTool(d: BotManageDeps): Tool {
           title: { type: "string", description: "create_thread / rename_thread: the thread's name (up to 80 characters)" },
           message: { type: "string", description: "create_thread: the first message; the bot starts working on it" },
           archived: { type: "boolean", description: "list_threads: include archived threads" },
-          bots: { type: "array", maxItems: MAX_TEAM_BOTS, description: "create_many: the team. Each item is {slug, name, purpose, face?, color?, model?, instructions?, routines?: [routine specs with the same fields as add_routine]}", items: { type: "object" } },
+          bots: { type: "array", maxItems: MAX_TEAM_BOTS, description: "create_many: the team. Each item is {slug, name, purpose, face?, color?, model?, department?, reports_to?, instructions?, routines?: [routine specs with the same fields as add_routine]}. Give every team a department and a reports_to (its lead, or \"main\") so the Studio org chart reads right.", items: { type: "object" } },
           slugs: { type: "array", maxItems: MAX_TEAM_BOTS, description: "delete_many: the slugs to delete, confirmed once", items: { type: "string" } },
         },
         required: ["action"],
@@ -348,10 +350,11 @@ export function createBotManageTool(d: BotManageDeps): Tool {
         // check (slug, size, secrets, face, model, plan limit) applies per bot; one bad item never stops the rest.
         if (action === "create_many") {
           const specs = Array.isArray(args.bots) ? args.bots : undefined;
-          if (!specs || !specs.length) return fail("create_many needs bots: a list of {slug, name, purpose, face?, model?, instructions?, routines?}");
+          if (!specs || !specs.length) return fail("create_many needs bots: a list of {slug, name, purpose, face?, model?, department?, reports_to?, instructions?, routines?}");
           if (specs.length > MAX_TEAM_BOTS) return fail(`create_many takes at most ${MAX_TEAM_BOTS} bots per call (you sent ${specs.length}); send the rest in a second call`);
           const seen = new Set<string>();
           const rows: { slug: string; name?: string; status: "created" | "updated" | "failed"; routines?: number; error?: string }[] = [];
+          const lines: { slug: string; department?: unknown; reports_to?: unknown }[] = [];
           for (const raw of specs) {
             const sp = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
             const slug = (str(sp.slug) ?? "").trim();
@@ -374,6 +377,14 @@ export function createBotManageTool(d: BotManageDeps): Tool {
               if (rr.ok) made++; else { routineErr = rr.output.replace(/^bot_manage: /, ""); break; }
             }
             rows.push({ slug, name: name ?? d.bots.bySlug(slug)?.name, status: existed ? "updated" : "created", routines: made, ...(routineErr ? { error: `bot saved; a routine failed: ${routineErr}` } : {}) });
+            if (typeof sp.department === "string" || typeof sp.reports_to === "string") lines.push({ slug, department: sp.department, reports_to: sp.reports_to });
+          }
+          // Teams and reporting lines after every bot exists (a manager can be listed after its reports).
+          for (const l of lines) {
+            const row = rows.find((x) => x.slug === l.slug && x.status !== "failed");
+            if (!row) continue;
+            const rr = await tool.run({ action: "update", slug: l.slug, ...(typeof l.department === "string" ? { department: l.department } : {}), ...(typeof l.reports_to === "string" ? { reports_to: l.reports_to } : {}) }, ctx);
+            if (!rr.ok) row.error = `${row.error ? `${row.error}; ` : ""}team or manager not set: ${rr.output.replace(/^bot_manage: /, "")}`;
           }
           const table = ["| slug | name | result |", "| --- | --- | --- |", ...rows.map((x) => `| ${x.slug} | ${x.name ?? ""} | ${x.status}${x.routines ? ` (+${x.routines} routine${x.routines === 1 ? "" : "s"})` : ""}${x.error ? `: ${x.error}` : ""} |`)].join("\n");
           return { ok: rows.some((x) => x.status !== "failed"), output: JSON.stringify({ created: rows.filter((x) => x.status === "created").length, updated: rows.filter((x) => x.status === "updated").length, failed: rows.filter((x) => x.status === "failed").length, rows, table, note: "Show the user the table. Offer to hand each bot a first task with bot_talk or open a thread." }) };
@@ -583,8 +594,10 @@ export function createBotManageTool(d: BotManageDeps): Tool {
         if (args.color !== undefined) patch.color = args.color as string;
         if (mc.model !== undefined) patch.model = mc.model;
         if (typeof args.pinned === "boolean") patch.pinned = args.pinned;
+        if (typeof args.department === "string") patch.department = args.department.trim() ? args.department : null;
+        if (typeof args.reports_to === "string") patch.reportsTo = args.reports_to.trim() && args.reports_to.trim() !== "main" ? args.reports_to.trim() : null;
         const changes = Object.keys(patch).length + (args.instructions !== undefined ? 1 : 0);
-        if (!changes) return fail("update needs at least one of name, purpose, face, color, model, instructions, pinned");
+        if (!changes) return fail("update needs at least one of name, purpose, face, color, model, instructions, pinned, department, reports_to");
         let cur = rec;
         if (args.instructions !== undefined) bots.setInstructions(rec.id, args.instructions as string);
         if (Object.keys(patch).length) cur = bots.update(rec.id, patch);
