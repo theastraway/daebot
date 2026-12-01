@@ -1402,7 +1402,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       const view = assembleStudio({
         ...(layout ? { layout } : {}), scheduled,
         main: { name: main.name || "Daebot", ...(main.color ? { color: main.color } : {}), ...(main.face ? { face: main.face } : {}) },
-        bots: bots.map((b) => ({ id: b.id, slug: b.slug, name: b.name, color: b.color, ...(b.face ? { face: b.face } : {}), ...(b.department ? { department: b.department } : {}), purpose: b.purpose })),
+        bots: bots.map((b) => ({ id: b.id, slug: b.slug, name: b.name, color: b.color, ...(b.face ? { face: b.face } : {}), ...(b.department ? { department: b.department } : {}), ...(b.reportsTo ? { reportsTo: b.reportsTo } : {}), purpose: b.purpose })),
         sessions: [...sess.values()], rows, pending, exchanges: extra.exchanges,
         chip: { mode: ROUTER_MODE, model: settings?.get().defaultModel ?? cfg.models.default, ...(ROUTER_MODE !== "off" ? { tier: "coder" } : {}) },
         now: Date.now(),
