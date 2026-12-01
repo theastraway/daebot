@@ -525,7 +525,9 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   const sessionClient = cfg.mindSessionApiKey && cfg.mindSessionApiKey !== cfg.mindApiKey
     ? createMindClient({ ...cfg, mindApiKey: cfg.mindSessionApiKey }, overrides.fetchImpl, hosted?.mindClient)
     : client;
-  const builtinTools = createBuiltinTools({ fetchImpl: overrides.fetchImpl, decisionKey: cfg.openrouterKey });
+  // God's Eye bills live layers and photoreal 3D links to the signed-in user's MIND credits (the same key the chat bills).
+  const builtinTools = createBuiltinTools({ fetchImpl: overrides.fetchImpl, decisionKey: cfg.openrouterKey,
+    godsEyeMeter: { key: () => billingKey() || undefined, mindBase: () => cfg.mindBaseUrl } });
   // Helpers and loops of this owner, live (agents/hub.ts): Daebot Studio's Live room reads it. Build helpers get git worktrees (local only).
   const helperHub = overrides.helperHub ?? new HelperHub();
   const worktreeOps = hosted ? undefined : (overrides.worktrees ?? createWorktreeOps());
