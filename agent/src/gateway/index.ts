@@ -27,7 +27,7 @@ import { AppHandoff, appRedirect, isValidChallenge } from "../auth/app-handoff.t
 import { ENTER_PATH, PROVISION_PATH, bearerOf, provisionTokenOk } from "../auth/provision.ts";
 import { AGENT_BOTS_PATH, AGENT_SURFACE_RE, AGENT_TURN_PATH, KeyIdentityCache, TurnRateLimiter } from "./agent-api.ts";
 import { userIdFor } from "../auth/users.ts";
-import { FREE_TIER, usageLeftPct, usesOwnKey } from "../provider/mind.ts";
+import { FREE_TIER, usageLeftPct, usesOwnKey, freeModelsOnly } from "../provider/mind.ts";
 import { createBotBus } from "../bots/bus.ts";
 import { ExchangeHub, MAIN as EX_MAIN } from "../bots/exchanges.ts";
 import { createRoutineGateway, isRoutineThreadId } from "./routines.ts";
@@ -70,7 +70,7 @@ import { AdminLedger } from "./mistakes.ts";
 import { AngerLedger } from "./anger.ts";
 import { MindFeed } from "./mind-feed.ts";
 import { createWorkApi } from "./work.ts";
-import { fetchUsage, setAdditional, UsageError } from "./usage.ts";
+import { fetchUsage, setAdditional, UsageError, fetchPlans, startCheckout, checkoutStatus, fetchMode, setMode } from "./usage.ts";
 import { loadSkills } from "../skills/index.ts";
 import { fetchSpendCaps, putSpendCaps, SpendCapsError, toMindBody, validBotId } from "./spendcaps.ts";
 import { createMindClient } from "../mind/client.ts";
@@ -2164,7 +2164,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     // ---- API surface: everything below needs the token (except opted-out webhooks)
-    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/audit" || path === "/studio/layout" || path === "/studio/agents" || path.startsWith("/studio/agents/") || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/envs/rename" || path.startsWith("/work/");
+    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/audit" || path === "/studio/layout" || path === "/studio/agents" || path.startsWith("/studio/agents/") || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/envs/rename" || path.startsWith("/work/");
     if (isApi) {
       if (!openHook && !authorized(req, query, false)) {
         res.setHeader("www-authenticate", "Bearer");
@@ -2285,6 +2285,49 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       const b = await readJson(req);
       if (typeof b.enabled !== "boolean") return sendJson(res, 400, { error: "enabled must be true or false" });
       return sendJson(res, 200, await setAdditional(base, key, b.enabled, f));
+    } catch (e) {
+      if (e instanceof UsageError) return sendJson(res, e.status, { error: e.message });
+      return sendJson(res, 502, { error: "Could not reach MIND." });
+    }
+  }
+
+  // ---------- in-app upgrade (the Upgrade plan modal): plan cards, Stripe Embedded Checkout, completion. Always the signed-in user's
+  // own MIND key, so a request can only ever buy or change that user's own plan. After a finished checkout or plan change the cached
+  // plan is re-read at once, so paid models unlock in the picker without a reload.
+  async function billingApi(req: IncomingMessage, res: ServerResponse, path: string, method: string, me: Principal): Promise<void> {
+    const isMode = path.startsWith("/billing/mode");
+    const want = path === "/billing/checkout" ? ["POST"] : path === "/billing/mode" ? ["GET", "DELETE"] : isMode ? ["PUT"] : ["GET"];
+    if (!want.includes(method)) return sendJson(res, 405, { error: "method not allowed" });
+    let key: string | undefined;
+    if (hosted) {
+      if (me.owner) return sendJson(res, 409, { error: "This sign-in uses the server's own MIND. Sign in with your MIND account to change a plan." });
+      key = billingKeyOf(me);
+    } else {
+      key = opts.cfg?.billing === "mind" ? opts.cfg.mindApiKey || undefined : undefined;
+    }
+    if (!key) return sendJson(res, 409, { error: "Daebot is running on your own AI key, so there is no MIND plan to change here." });
+    const base = auth?.mindBaseUrl ?? opts.cfg?.mindBaseUrl ?? "https://m-i-n-d.ai/developer/v1";
+    const f = opts.fetchImpl ?? auth?.fetchImpl;
+    const replan = async () => { try { await auth?.credits?.get(key!, true); } catch { /* the next turn re-reads it */ } };
+    try {
+      if (path === "/billing/plans") return sendJson(res, 200, await fetchPlans(base, key, f));
+      if (isMode) {
+        if (method === "GET") return sendJson(res, 200, await fetchMode(base, key, f));
+        const which = method === "DELETE" ? "off" : path.endsWith("/db-only") ? "db-only" : "free-forever";
+        const out = await setMode(base, key, which, which === "off" ? {} : await readJson(req), f);
+        await replan(); // an own key changes which models run and how they are billed
+        return sendJson(res, 200, out);
+      }
+      if (path === "/billing/checkout") {
+        const b = await readJson(req);
+        const out = await startCheckout(base, key, typeof b.tier === "string" ? b.tier.trim().toLowerCase() : "", f);
+        if (out.status === "changed") await replan();
+        return sendJson(res, 200, out);
+      }
+      const sid = decodeURIComponent(path.slice("/billing/checkout/".length));
+      const st = await checkoutStatus(base, key, sid, f);
+      if (st.status === "complete") await replan();
+      return sendJson(res, 200, st);
     } catch (e) {
       if (e instanceof UsageError) return sendJson(res, e.status, { error: e.message });
       return sendJson(res, 502, { error: "Could not reach MIND." });
@@ -2693,7 +2736,11 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (!opts.cfg || !free) return undefined;
     const rt = manager.runtimeOf(me.id);
     let notice: string | undefined;
-    const dflt = rt.settings?.get().defaultModel;
+    // MIND Free with its free usage spent: the chat's own pick and the default are left as they are. The turn answers
+    // free_usage_exhausted and the person chooses Upgrade or "Continue with MIND Free" (no silent switch). A bot's paid model is
+    // still cleared below, with a notice, because a bot thread's model is not changed from the chat.
+    const spentFree = (await planOf(me)).free;
+    const dflt = spentFree ? undefined : rt.settings?.get().defaultModel;
     if (dflt && (await modelProblem(me, dflt))?.status === 402) {
       rt.settings?.set({ defaultModel: null });
       notice = `Your default model (${dflt}) is not on your plan. Using the free model.`;
@@ -2705,7 +2752,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       rt.bots!.update(botId, { model: null });
       notice = `This bot's model (${bm}) is not on your plan. Its threads use the normal model again.`;
     }
-    const cur = rt.sessionInfo?.(id)?.model;
+    const cur = spentFree ? undefined : rt.sessionInfo?.(id)?.model;
     if (cur && cur !== free && (await modelProblem(me, cur))?.status === 402) {
       manager.setModel(id, free);
       notice = `The model for this chat (${cur}) is not on your plan. Switched to the free model.`;
@@ -2717,12 +2764,17 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     return auth ? auth.billingKey(p) : opts.cfg?.mindApiKey || undefined;
   }
 
-  async function planOf(p: Principal): Promise<{ free: boolean; upgradeUrl?: string }> {
+  /** free: only free models may run (MIND Free with its one-time free usage spent). freeUsage: a MIND Free account's free usage left. */
+  async function planOf(p: Principal): Promise<{ free: boolean; upgradeUrl?: string; freeUsage?: { left: number; granted: number | null } }> {
     const key = billingKeyOf(p);
     if (!auth?.credits || !key) return { free: false };
     try {
       const b = await auth.credits.get(key, false);
-      return { free: b?.tier === FREE_TIER && !usesOwnKey(b), upgradeUrl: b?.upgradeUrl };
+      const onMindFree = b?.tier === FREE_TIER && !usesOwnKey(b);
+      return {
+        free: freeModelsOnly(b), upgradeUrl: b?.upgradeUrl,
+        ...(onMindFree ? { freeUsage: { left: Math.max(0, b?.creditsRemaining ?? 0), granted: b?.creditsLimit ?? null } } : {}),
+      };
     } catch {
       return { free: false };
     }
@@ -2896,7 +2948,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       const acctModel = acct?.keySource === "byo" && acct.accountModel && cat.models.some((m) => m.id === acct.accountModel && m.allowed) ? acct.accountModel : undefined;
       const defaultSource = picked ? "picked" : acctModel ? "account" : "default";
       return sendJson(res, 200, {
-        models: cat.models, source: cat.source, plan: auth?.credits ? (plan.free ? "free" : "paid") : null,
+        models: cat.models, source: cat.source, plan: auth?.credits ? (plan.free ? "free" : plan.freeUsage ? "free_usage" : "paid") : null,
+        ...(plan.freeUsage ? { freeUsage: plan.freeUsage } : {}),
         default: picked ?? acctModel ?? opts.cfg.models.default, defaultSource,
         keySource: acct?.keySource ?? null, keyProvider: acct?.provider ?? null, freeModel: opts.cfg.freeModel ?? null,
       });
@@ -3029,6 +3082,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       return sendJson(res, 200, b ?? { name: "", line: "", starters: [], source: "empty", at: Date.now() });
     }
     if (path === "/usage" || path === "/usage/additional") return usageApi(req, res, path, method, me);
+    if (path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever") return billingApi(req, res, path, method, me);
     if (path === "/spend-caps") return spendCapsApi(req, res, method, me, new URLSearchParams((req.url ?? "").includes("?") ? req.url!.slice(req.url!.indexOf("?") + 1) : ""));
     if (path === "/routing") {
       // The model router's mode and policy table (read-only; the operator changes it with env or DAEBOT_ROUTING_POLICY).

@@ -4,6 +4,8 @@
 // the switch is subscriptions.payg_overage_enabled, read at middleware/usage_tracker.py payg_extra_usage_active).
 // Every call carries the signed-in user's own MIND key. Usage language only: the billing unit (credits) is never shown.
 import { tierDisplayName } from "../provider/mind.ts";
+import { mindBillingUrl, MIND_BILLING_URL } from "../mind-web.ts";
+export { mindBillingUrl, MIND_BILLING_URL };
 
 export interface AdditionalUsage {
   /** The switch can be offered and turned on right now (paid plan, live subscription, platform feature on). */
@@ -30,7 +32,7 @@ const n = (v: unknown): number | null => (typeof v === "number" && Number.isFini
 const clamp = (v: number): number => Math.max(0, Math.min(100, v));
 
 /** What the menu shows from MIND's /usage body. Tolerates a missing or partial body (older MIND): the line just has less in it. */
-export function usageFromMind(j: any, manageUrl = "https://m-i-n-d.ai"): Extract<UsageView, { plan: string }> {
+export function usageFromMind(j: any, manageUrl = MIND_BILLING_URL): Extract<UsageView, { plan: string }> {
   const plan = typeof j?.plan === "string" && j.plan.trim() ? j.plan.trim() : "free";
   const unlimited = j?.unlimited === true;
   const used = n(j?.percent_used);
@@ -60,7 +62,7 @@ export class UsageError extends Error {
 }
 
 const trim = (s: string): string => s.replace(/\/+$/, "");
-const originOf = (base: string): string => { try { return new URL(base).origin; } catch { return "https://m-i-n-d.ai"; } };
+const originOf = mindBillingUrl;
 
 export async function fetchUsage(base: string, key: string, fetchImpl: typeof fetch = fetch): Promise<UsageView> {
   let res: Response;
@@ -84,4 +86,103 @@ export async function setAdditional(base: string, key: string, enabled: boolean,
   if (res.status === 401) throw new UsageError("MIND did not accept your sign-in. Sign in again.", 401);
   if (!res.ok) throw new UsageError("MIND could not change Additional usage right now.", 502);
   return usageFromMind(await res.json().catch(() => ({})), originOf(base));
+}
+
+
+// ---------- in-app upgrade: the plan cards and Stripe Embedded Checkout in Daebot's Upgrade modal.
+// MIND's GET /billing/plans, POST /billing/checkout and GET /billing/checkout/{id} (MINDapp routes/dev_billing_routes.py), with the
+// signed-in user's own key. The checkout is MIND's normal subscription checkout rendered embedded, fulfilled by MIND's Stripe webhook.
+
+export interface PlanCard { tier: string; name: string; price: number; interval: string; description: string; features: string[]; current: boolean; purchasable: boolean }
+export interface PlansView { currentTier: string; currentName: string; paying: boolean; plans: PlanCard[]; publishableKey: string; manageUrl: string }
+
+const str = (v: unknown, max = 200): string => (typeof v === "string" ? v.slice(0, max) : "");
+
+async function mindCall(base: string, key: string, path: string, init: RequestInit, f: typeof fetch, notFound?: UsageError): Promise<any> {
+  let res: Response;
+  try {
+    res = await f(`${trim(base)}${path}`, { ...init, headers: { "X-API-Key": key, Accept: "application/json", ...(init.body ? { "content-type": "application/json" } : {}) }, signal: AbortSignal.timeout(20_000) });
+  } catch { throw new UsageError("Could not reach MIND. Try again in a moment.", 502); }
+  const j: any = await res.json().catch(() => ({}));
+  if (res.ok) return j;
+  if (res.status === 401) throw new UsageError("MIND did not accept your sign-in. Sign in again.", 401);
+  if (res.status === 404) throw notFound ?? new UsageError("Upgrading from Daebot is not available yet.", 409);
+  const d = j?.detail;
+  const msg = typeof d === "string" ? d : typeof d?.message === "string" ? d.message : "MIND could not start the upgrade right now.";
+  throw new UsageError(msg.slice(0, 300), [400, 402, 409, 422].includes(res.status) ? res.status : 502);
+}
+
+export async function fetchPlans(base: string, key: string, f: typeof fetch = fetch): Promise<PlansView> {
+  const j = await mindCall(base, key, "/billing/plans", { method: "GET" }, f);
+  const plans: PlanCard[] = (Array.isArray(j?.plans) ? j.plans : []).slice(0, 12).map((p: any) => ({
+    tier: str(p?.tier, 40), name: str(p?.name, 60), price: n(p?.price) ?? 0, interval: str(p?.interval, 20) || "month",
+    description: str(p?.description), features: (Array.isArray(p?.features) ? p.features : []).slice(0, 10).map((x: unknown) => str(x)),
+    current: !!p?.current, purchasable: !!p?.purchasable,
+  })).filter((p: PlanCard) => p.tier);
+  const pk = str(j?.publishable_key, 300);
+  return {
+    currentTier: str(j?.current_tier, 40) || "free", currentName: str(j?.current_name, 60) || "Free", paying: !!j?.paying, plans,
+    publishableKey: /^pk_(live|test)_[A-Za-z0-9]+$/.test(pk) ? pk : "", manageUrl: MIND_BILLING_URL,
+  };
+}
+
+export type CheckoutStart =
+  | { status: "embedded"; clientSecret: string; sessionId: string; publishableKey: string }
+  | { status: "changed"; tier: string }
+  | { status: "checkout"; url: string };
+
+export async function startCheckout(base: string, key: string, tier: string, f: typeof fetch = fetch): Promise<CheckoutStart> {
+  if (!/^[a-z0-9_]{1,40}$/.test(tier)) throw new UsageError("Pick a plan.", 400);
+  const j = await mindCall(base, key, "/billing/checkout", { method: "POST", body: JSON.stringify({ tier }) }, f);
+  if (j?.status === "embedded" && typeof j.client_secret === "string" && typeof j.session_id === "string") {
+    return { status: "embedded", clientSecret: j.client_secret, sessionId: j.session_id, publishableKey: str(j.publishable_key, 300) };
+  }
+  if (j?.status === "changed") return { status: "changed", tier: str(j.tier, 40) || tier };
+  if (j?.status === "checkout" && typeof j.checkout_url === "string" && /^https:\/\/checkout\.stripe\.com\//.test(j.checkout_url)) return { status: "checkout", url: j.checkout_url };
+  throw new UsageError("MIND could not start the upgrade right now.", 502);
+}
+
+export async function checkoutStatus(base: string, key: string, sessionId: string, f: typeof fetch = fetch): Promise<{ status: string; tier: string; currentTier: string }> {
+  if (!/^cs_[A-Za-z0-9_]{1,190}$/.test(sessionId)) throw new UsageError("bad session id", 400);
+  const j = await mindCall(base, key, `/billing/checkout/${encodeURIComponent(sessionId)}`, { method: "GET" }, f, new UsageError("No such checkout.", 404));
+  return { status: str(j?.status, 20), tier: str(j?.tier, 40), currentTier: str(j?.current_tier, 40) || "free" };
+}
+
+
+// ---------- MIND Free: Database Only and Free Forever (the MIND Free screen). MIND's /billing/mode* (MINDapp dev_billing_routes.py),
+// thin wrappers over its pricing_mode_service. The key travels only in the PUT body, to MIND, which verifies and stores it encrypted.
+
+export interface ModeView {
+  available: boolean; mode: string; providers: { id: string; label: string }[];
+  llm: { configured: boolean; provider?: string; model?: string; keyLast4?: string };
+  storage: { freeMb: number | null; basePriceUsd: number | null; baseIncludedGb: number | null; perGbMonthUsd: number | null };
+  ownDatabaseReady: boolean; freeUsage: { left: number; granted: number } | null;
+}
+
+export async function fetchMode(base: string, key: string, f: typeof fetch = fetch): Promise<ModeView> {
+  const j = await mindCall(base, key, "/billing/mode", { method: "GET" }, f);
+  const sp = j?.storage_pricing ?? {};
+  const fu = j?.free_usage;
+  return {
+    available: !!j?.feature_available, mode: str(j?.mode, 30) || "standard",
+    providers: (Array.isArray(j?.providers) ? j.providers : []).slice(0, 20).map((p: any) => ({ id: str(p?.id, 40), label: str(p?.label, 80) })).filter((p: any) => p.id),
+    llm: { configured: !!j?.llm?.configured, ...(j?.llm?.provider ? { provider: str(j.llm.provider, 40) } : {}), ...(j?.llm?.model ? { model: str(j.llm.model, 120) } : {}), ...(j?.llm?.key_last4 ? { keyLast4: str(j.llm.key_last4, 8) } : {}) },
+    storage: { freeMb: n(sp.free_mb), basePriceUsd: n(sp.base_price_usd), baseIncludedGb: n(sp.base_included_gb), perGbMonthUsd: n(sp.per_gb_month_usd) },
+    ownDatabaseReady: !!j?.routing_enabled,
+    freeUsage: fu && fu.tier === "free" ? { left: n(fu.credits_left) ?? 0, granted: n(fu.credits_granted) ?? 0 } : null,
+  };
+}
+
+export async function setMode(base: string, key: string, which: "db-only" | "free-forever" | "off", body: Record<string, unknown>, f: typeof fetch = fetch): Promise<ModeView> {
+  if (which === "off") await mindCall(base, key, "/billing/mode", { method: "DELETE" }, f);
+  else {
+    const payload = {
+      provider: str(body.provider, 40), api_key: str(body.apiKey, 400), model: str(body.model, 160),
+      ...(typeof body.baseUrl === "string" && body.baseUrl ? { base_url: str(body.baseUrl, 300) } : {}),
+      ...(which === "free-forever" ? { use_db_bridge: body.useDbBridge === true, server_url: str(body.serverUrl, 300) } : {}),
+    };
+    if (!payload.provider || !payload.model) throw new UsageError("Pick a provider and the model your key should use.", 400);
+    await mindCall(base, key, `/billing/mode/${which}`, { method: "PUT", body: JSON.stringify(payload) }, f);
+  }
+  return fetchMode(base, key, f);
 }

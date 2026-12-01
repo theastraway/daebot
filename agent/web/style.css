@@ -2963,3 +2963,40 @@ button.sp-tile { cursor: pointer; }
 .oc-alert-answer .sp-need-top, .oc-alert-answer .sp-need-title { display: none; }
 .oc-alert-all { align-self: flex-start; border: 0; background: none; padding: 2px 4px; font: 600 11px var(--sans); color: var(--warn); cursor: pointer; }
 @media (prefers-reduced-motion: reduce) { .oc-card-more { transition: none; } }
+
+/* ---- Upgrade plan (upgrade.js): the in-app plan cards and Stripe Embedded Checkout in one modal ---- */
+.am-usage-detail .plan-upgrade[hidden] { display: none; }
+.am-usage-detail .plan-upgrade { justify-self: start; margin-top: 2px; }
+.bot-card.up-card { width: min(760px, 100%); gap: 12px; }
+.up-sub { color: var(--ink-2); font-size: 14px; margin: 0; }
+.up-body { display: grid; gap: 12px; min-height: 120px; }
+.up-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; }
+.up-plan { display: grid; align-content: start; gap: 6px; padding: 14px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); }
+.up-plan.suggested { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.up-plan.current { background: var(--surface-2); }
+.up-name { font: 600 16px var(--sans); color: var(--ink); }
+.up-price { font: 500 22px var(--serif); color: var(--ink); }
+.up-desc { font-size: 13px; color: var(--ink-2); }
+.up-feats { margin: 4px 0 6px; padding-left: 16px; display: grid; gap: 3px; font-size: 12.5px; color: var(--ink-2); }
+.up-plan button { margin-top: auto; }
+.up-pick { font: 600 15px var(--sans); color: var(--ink); margin: 0; }
+.up-checkout { min-height: 420px; border-radius: 12px; overflow: hidden; }
+.up-back { justify-self: start; }
+.up-close { justify-self: end; }
+.up-ok { font-size: 15px; color: var(--ok); margin: 0; }
+.up-err { font-size: 14px; color: var(--accent); margin: 0; }
+.up-fine { margin: 0; }
+.mm-item.locked:not([aria-disabled="true"]) { cursor: pointer; }
+.mm-link.mm-upgrade { color: var(--accent); font-weight: 600; }
+@media (max-width: 560px) { .up-grid { grid-template-columns: 1fr; } .up-checkout { min-height: 520px; } }
+
+/* ---- MIND Free (mindfree.js): the free-usage-up screen and the MIND Free explainer ---- */
+.bot-card.mf-card { width: min(560px, 100%); gap: 12px; }
+.mf-body, .mf-form { display: grid; gap: 10px; }
+.mf-opt { display: grid; gap: 6px; padding: 14px; border: 1px solid var(--line-strong); border-radius: 14px; background: var(--surface); }
+.mf-opt.mf-on { border-color: var(--ok); }
+.mf-opt button { justify-self: start; }
+.mf-line { margin: 0; font-size: 13.5px; color: var(--ink-2); }
+.mf-actions { flex-wrap: wrap; gap: 8px; }
+.mf-how, .up-free { justify-self: start; }
+.mm-free { margin: 2px 12px 6px; font-size: 12px; color: var(--ink-2); }

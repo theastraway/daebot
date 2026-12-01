@@ -54,7 +54,7 @@ test("hosted /usage: needs a session; a user sees only their own plan, read with
     assert.equal(a.source, "mind"); assert.equal(a.planName, "Pro"); assert.equal(a.percentLeft, 62); assert.equal(a.state, "normal");
     assert.equal(a.resetAt, "2026-11-01T00:00:00.000Z");
     assert.equal(a.additional.available, true); assert.equal(a.additional.enabled, false);
-    assert.equal(a.manageUrl, r.fake.url);
+    assert.equal(a.manageUrl, `${new URL(r.fake.url).origin}/#/billing`, "a page on MIND's web app, never the API host");
     assert.doesNotMatch(JSON.stringify(a), /credits|mind_/i, "usage language only; no credit counts, no keys");
     const b = JSON.parse((await http(r.gw.url, "GET", "/usage", { headers: { ...H, cookie: await r.cookie(r.keys.bob) } })).body);
     assert.equal(b.percentLeft, 10); assert.equal(b.state, "low");
@@ -153,4 +153,43 @@ test("usageFromMind: normal, near limit, exhausted, unlimited, overage on, no al
   assert.equal(none.percentLeft, null); assert.equal(none.state, "normal"); assert.equal(none.additional.rateNote, null, "no price unless MIND sent one");
   assert.equal(usageFromMind({}).planName, "Explorer");
   assert.equal(usageFromMind({ plan: "pro", percent_used: 10, reset_at: "garbage" }).resetAt, null);
+});
+
+
+test("hosted /billing: plans, embedded checkout and its status, always with the user's own key and only for them", async () => {
+  const r = await hostedRig();
+  try {
+    assert.equal((await http(r.gw.url, "GET", "/billing/plans", { headers: H })).status, 401);
+    const cb = await r.cookie(r.keys.bob);
+    r.fake.usage.set("carol", { plan: "free", percentUsed: 2, available: false, enabled: false });
+    r.fake.usage.set("bob", { plan: "free", percentUsed: 2, available: false, enabled: false });
+    const plans = JSON.parse((await http(r.gw.url, "GET", "/billing/plans", { headers: { ...H, cookie: cb } })).body);
+    assert.equal(plans.currentTier, "free"); assert.equal(plans.paying, false);
+    assert.deepEqual(plans.plans.map((p: any) => p.tier), ["free", "plus", "pro", "max"]);
+    assert.equal(plans.publishableKey, "pk_test_fake123");
+    assert.equal(plans.manageUrl, "https://m-i-n-d.ai/#/billing");
+    assert.equal((await http(r.gw.url, "GET", "/billing/checkout", { headers: { ...H, cookie: cb } })).status, 405);
+    assert.equal((await http(r.gw.url, "POST", "/billing/checkout", { headers: { ...H, cookie: cb }, body: { tier: "free" } })).status, 400);
+    const co = JSON.parse((await http(r.gw.url, "POST", "/billing/checkout", { headers: { ...H, cookie: cb }, body: { tier: "plus" } })).body);
+    assert.deepEqual(co, { status: "embedded", clientSecret: "cs_test_bob_secret_x", sessionId: "cs_test_bob", publishableKey: "pk_test_fake123" });
+    const st = JSON.parse((await http(r.gw.url, "GET", "/billing/checkout/cs_test_bob", { headers: { ...H, cookie: cb } })).body);
+    assert.equal(st.status, "complete");
+    // another user's checkout id is not theirs to read
+    const ca = await r.cookie(r.keys.alice);
+    assert.equal((await http(r.gw.url, "GET", "/billing/checkout/cs_test_bob", { headers: { ...H, cookie: ca } })).status, 404);
+    assert.equal((await http(r.gw.url, "GET", "/billing/checkout/not-a-session", { headers: { ...H, cookie: ca } })).status, 400);
+    const seen = r.fake.seen.filter((s) => s.path.startsWith("/developer/v1/billing"));
+    assert.ok(seen.length >= 4 && seen.every((s) => s.key === r.keys.bob || s.key === r.keys.alice), "every call used a signed-in user's own key");
+  } finally { await r.close(); }
+});
+
+test("hosted /billing/checkout: a paying user changes plan in place (no second checkout)", async () => {
+  const r = await hostedRig();
+  try {
+    const ca = await r.cookie(r.keys.alice); // alice is on pro in the rig
+    assert.equal((await http(r.gw.url, "POST", "/billing/checkout", { headers: { ...H, cookie: ca }, body: { tier: "pro" } })).status, 409);
+    const ch = JSON.parse((await http(r.gw.url, "POST", "/billing/checkout", { headers: { ...H, cookie: ca }, body: { tier: "max" } })).body);
+    assert.deepEqual(ch, { status: "changed", tier: "max" });
+    assert.equal(r.fake.usage.get("alice")!.plan, "max");
+  } finally { await r.close(); }
 });

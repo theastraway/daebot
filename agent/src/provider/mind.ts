@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import type { Config, Provider, StreamEvent } from "../types.ts";
 import { createOpenRouterProvider, ProviderHttpError } from "./openrouter.ts";
 import { edgeFallbackFetch } from "./edge-fallback.ts";
+import { mindBillingUrl } from "../mind-web.ts";
 
 export const FREE_TIER = "free";
 export const DEFAULT_FREE_MODEL = "nvidia/nemotron-3-super-120b-a12b:free";
@@ -14,7 +15,11 @@ export const CREDITS_TTL_MS = 5 * 60 * 1000;
 const isFreeModel = (id: string | undefined): id is string => !!id && (id.endsWith(":free") || id === "openrouter/free");
 
 // model_not_available: MIND answered 400, the model is not in its list. endpoint_disabled: MIND answered 404, the LLM proxy flag is off.
-export type BillingCode = "insufficient_credits" | "model_not_in_plan" | "model_not_available" | "endpoint_disabled" | "spend_cap_reached";
+// free_usage_exhausted: a Free account's one-time free usage can no longer cover a paid model (MIND's Daebot proxy gate).
+export type BillingCode = "insufficient_credits" | "model_not_in_plan" | "model_not_available" | "endpoint_disabled" | "spend_cap_reached" | "free_usage_exhausted";
+
+/** The line shown when free usage runs out. The web app recognises it and opens the "Your free usage is up" screen. */
+export const FREE_USAGE_UP_NOTICE = "Your free usage is up. Upgrade for premium models, or continue with MIND Free: free models stay unlimited.";
 
 export interface MindBilling {
   tier: string;              // MIND plan id ("free", "starter", ...)
@@ -33,6 +38,11 @@ export interface MindBilling {
 
 /** True when the account's own key serves the call: plan tier and credits do not limit it, so the free-plan model swap must not apply. */
 export const usesOwnKey = (b: Pick<MindBilling, "keySource"> | undefined): boolean => b?.keySource === "byo";
+/** Free plan with its one-time free usage left: paid models run (metered against that usage) until it is spent. */
+export const hasFreeUsage = (b: Pick<MindBilling, "tier" | "creditsRemaining"> | undefined): boolean => b?.tier === FREE_TIER && (b.creditsRemaining ?? 0) > 0;
+/** Only free models may run: a MIND Free account on MIND's key whose free usage is spent. */
+export const freeModelsOnly = (b: Pick<MindBilling, "tier" | "creditsRemaining" | "keySource"> | undefined): boolean =>
+  b?.tier === FREE_TIER && !usesOwnKey(b) && !hasFreeUsage(b);
 
 /** Percent of the plan's usage still left (0-100), or null when there is no fixed allowance to measure against. */
 export function usageLeftPct(b: Pick<MindBilling, "creditsRemaining" | "creditsLimit">): number | null {
@@ -59,6 +69,7 @@ export class MindBillingError extends ProviderHttpError {
   constructor(code: BillingCode, b: { tier: string; creditsRemaining: number | null; upgradeUrl: string; message?: string }, status = 402) {
     const plan = tierDisplayName(b.tier);
     const text = code === "spend_cap_reached" ? (b.message || "Your spend cap is reached. Raise it in Settings.")
+      : code === "free_usage_exhausted" ? FREE_USAGE_UP_NOTICE
       : code === "model_not_in_plan" ? `This model needs a paid MIND plan (you are on ${plan}). Upgrade: ${b.upgradeUrl}`
       : code === "model_not_available" ? `This model is not available on MIND (${plan} plan). See plans: ${b.upgradeUrl}`
       : code === "endpoint_disabled" ? "Daebot can't reach the AI on your MIND account right now. Please try again in a few minutes."
@@ -87,7 +98,6 @@ interface Entry { b: MindBilling; at: number }
  */
 export class MindCredits {
   private base: string;
-  private origin: string;
   private doFetch: typeof fetch;
   private ttl: number;
   private now: () => number;
@@ -95,14 +105,13 @@ export class MindCredits {
   private inflight = new Map<string, Promise<MindBilling | undefined>>();
   constructor(o: { mindBaseUrl: string; fetchImpl?: typeof fetch; ttlMs?: number; now?: () => number }) {
     this.base = o.mindBaseUrl.replace(/\/+$/, "");
-    this.origin = (() => { try { return new URL(this.base).origin; } catch { return this.base; } })();
     this.doFetch = edgeFallbackFetch(o.fetchImpl ?? ((...a) => fetch(...a)));
     this.ttl = o.ttlMs ?? CREDITS_TTL_MS;
     this.now = o.now ?? Date.now;
   }
 
   /** Where "manage your plan" points when MIND did not send an upgrade_url. */
-  get defaultUpgradeUrl(): string { return this.origin; }
+  get defaultUpgradeUrl(): string { return mindBillingUrl(this.base); }
 
   /**
    * Cached billing state, fetched from GET /credits when missing, older than `maxAgeMs` (default the 5 minute TTL) or `force`d.
@@ -138,7 +147,7 @@ export class MindCredits {
         tierName: !changed && cur ? cur.tierName : tierDisplayName(tier),
         creditsRemaining: u.creditsRemaining !== undefined && u.creditsRemaining !== null ? u.creditsRemaining : cur?.creditsRemaining ?? null,
         creditsLimit: cur?.creditsLimit ?? null, // the allowance only changes with the plan; /credits refreshes it
-        upgradeUrl: u.upgradeUrl || cur?.upgradeUrl || this.origin,
+        upgradeUrl: u.upgradeUrl || cur?.upgradeUrl || this.defaultUpgradeUrl,
         keySource: u.keySource === "byo" || u.keySource === "platform" ? u.keySource : cur?.keySource,
         provider: cur?.provider, accountModel: cur?.accountModel,
       },
@@ -163,7 +172,7 @@ export class MindCredits {
         tierName: tierDisplayName(tier, j.tier_name ?? j.tierName),
         creditsRemaining: num(j.credits_balance ?? j.credits_remaining),
         creditsLimit: num(j.credits_limit),
-        upgradeUrl: typeof j.upgrade_url === "string" && j.upgrade_url ? j.upgrade_url : stale?.upgradeUrl ?? this.origin,
+        upgradeUrl: typeof j.upgrade_url === "string" && j.upgrade_url ? j.upgrade_url : stale?.upgradeUrl ?? this.defaultUpgradeUrl,
         keySource: ks,
         provider: routing ? (typeof routing.provider === "string" ? routing.provider : null) : stale?.provider,
         accountModel: routing ? (typeof routing.model === "string" && routing.model ? routing.model : null) : stale?.accountModel,
@@ -218,11 +227,11 @@ export function createMindProvider(cfg: Config, o: MindProviderOptions): Provide
         const message = typeof j.message === "string" && j.message.trim() ? j.message.trim().slice(0, 300) : undefined;
         return new MindBillingError("spend_cap_reached", { tier: known?.tier ?? "", creditsRemaining: known?.creditsRemaining ?? null, upgradeUrl: known?.upgradeUrl ?? o.credits.defaultUpgradeUrl, message }, 402);
       }
-      if (status === 402 ? code !== "insufficient_credits" && code !== "model_not_in_plan" : code !== "model_not_available") return undefined;
+      if (status === 402 ? code !== "insufficient_credits" && code !== "model_not_in_plan" && code !== "free_usage_exhausted" : code !== "model_not_available") return undefined;
       const tier = typeof j.tier === "string" && j.tier ? j.tier : known?.tier ?? "";
       const upgradeUrl = typeof j.upgrade_url === "string" && j.upgrade_url ? j.upgrade_url : known?.upgradeUrl ?? o.credits.defaultUpgradeUrl;
       const creditsRemaining = num(j.credits_balance ?? j.credits_remaining);
-      if (tier) o.credits.note(o.getKey(), { tier, creditsRemaining, upgradeUrl });
+      if (tier) o.credits.note(o.getKey(), { tier, creditsRemaining: code === "free_usage_exhausted" ? 0 : creditsRemaining, upgradeUrl });
       return new MindBillingError(code, { tier, creditsRemaining, upgradeUrl }, status);
     },
   };
@@ -238,10 +247,18 @@ export function createMindProvider(cfg: Config, o: MindProviderOptions): Provide
       // fallback list (`free` has none); a billing refusal still surfaces as MindBillingError for the caller to word.
       if (req.pinModel) { yield* free.stream(req); return; }
       const b = await o.credits.get(o.getKey());
-      const onFree = b?.tier === FREE_TIER && !usesOwnKey(b); // an own key is not limited by the MIND plan
-      // Free plan: a free model the user picked runs as picked (the picker offers every free model). Only a paid model, which the
-      // plan cannot pay for, is swapped to the free default.
-      const freeRun = onFree ? (isFreeModel(req.model) ? req.model : freeModel) : req.model;
+      // Free plan: while its one-time free usage lasts, the picked model runs (paid ones are metered against that usage). Once it is
+      // spent, only free models run. An own key is not limited by the MIND plan.
+      const onFree = freeModelsOnly(b);
+      // Free usage spent: a free model the user picked runs as picked. A paid model for the person's own turn is refused with
+      // free_usage_exhausted, before any call, so the app can offer Upgrade or "Continue with MIND Free" (never a silent swap).
+      // Daebot's own side jobs (compaction, reply suggestions, the speech writer) quietly use the free default instead.
+      const sideJob = req.model === cfg.models.cheap || (!!cfg.speechModel && req.model === cfg.speechModel);
+      const pickedFree = isFreeModel(req.model) || req.model === freeModel;
+      if (onFree && !pickedFree && !sideJob) {
+        throw new MindBillingError("free_usage_exhausted", { tier: b?.tier ?? FREE_TIER, creditsRemaining: b?.creditsRemaining ?? 0, upgradeUrl: b?.upgradeUrl ?? o.credits.defaultUpgradeUrl });
+      }
+      const freeRun = onFree ? (pickedFree ? req.model : freeModel) : req.model;
       let emitted = false;
       try {
         for await (const ev of (onFree ? free : paid).stream({ ...req, model: freeRun }) as AsyncIterable<StreamEvent>) {
@@ -252,6 +269,7 @@ export function createMindProvider(cfg: Config, o: MindProviderOptions): Provide
         return;
       } catch (e) {
         // The plan lookup was wrong or stale (e.g. just downgraded), or the model is not in MIND's list: one retry on the free model, only if nothing reached the user.
+        // free_usage_exhausted is never retried: the person chooses (Upgrade or MIND Free).
         if (!(e instanceof MindBillingError) || (e.code !== "model_not_in_plan" && e.code !== "model_not_available") || onFree || emitted || req.model === freeModel) throw e;
       }
       // The user asked for a paid model and got the free one: say so (the loop shows `notice` once, after the answer).

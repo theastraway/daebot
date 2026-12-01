@@ -61,7 +61,22 @@ export function extraState(u) {
   return { show: true, on: false, canToggle: false, note: u.plan === "free" ? "Off. Paid plans can keep going past the limit." : "Not available on your plan yet." };
 }
 
-export function initUsage({ json, notify, locale }) {
+/** The plan buttons under the usage line. Free plan: "Upgrade plan" (in-app) and no outside link. Paid plan: "Change plan" (in-app)
+ *  and "Manage plan" to MIND's billing page (card, invoices, cancel). Where buying in-app is not allowed (iOS app), only the link. */
+export function planLinks(u, canUpgrade) {
+  const out = { upgrade: false, upgradeLabel: "Upgrade plan", manage: "" };
+  if (!u || u.source !== "mind" || u.error) return out;
+  let href = "";
+  try { const m = new URL(u.manageUrl || "https://m-i-n-d.ai/#/billing"); if (m.protocol === "https:" && !/onrender\.com$/i.test(m.hostname)) href = m.href; } catch { /* no link */ }
+  if (!href) href = "https://m-i-n-d.ai/#/billing";
+  const free = !u.plan || u.plan === "free";
+  out.upgrade = !!canUpgrade && u.state !== "unlimited";
+  out.upgradeLabel = free ? "Upgrade plan" : "Change plan";
+  out.manage = free && canUpgrade ? "" : href;
+  return out;
+}
+
+export function initUsage({ json, notify, locale, onUpgrade, canUpgrade }) {
   const $ = (id) => document.getElementById(id);
   const box = $("um-box"), head = $("usage-head"), line = $("usage-line"), bar = $("usage-bar"), fill = $("usage-fill");
   const detail = $("usage-detail"), rows = $("usage-rows"), extra = $("usage-extra"), sw = $("usage-switch"), note = $("usage-extra-note"), link = $("plan-link");
@@ -88,16 +103,19 @@ export function initUsage({ json, notify, locale }) {
     sw.disabled = !e.canToggle || busy;
     sw.classList.toggle("on", e.on);
     note.textContent = e.note;
-    let href = "";
-    try { const m = new URL(u?.manageUrl || "https://m-i-n-d.ai"); if (m.protocol === "https:") href = m.href; } catch { /* no link */ }
-    link.hidden = !(u && u.source === "mind" && !u.error && href);
-    if (href) link.href = href;
+    const pl = planLinks(u, canUpgrade ? canUpgrade() : false);
+    link.hidden = !pl.manage;
+    if (pl.manage) link.href = pl.manage;
+    const up = $("plan-upgrade");
+    if (up) { up.hidden = !pl.upgrade; up.textContent = pl.upgradeLabel; }
     const expandable = !!(u && u.source === "mind" && !u.error);
     head.disabled = !expandable;
     head.classList.toggle("static", !expandable);
     if (!expandable) setOpen(false);
     head.title = t;
   }
+  const upBtn = $("plan-upgrade");
+  if (upBtn) upBtn.addEventListener("click", () => onUpgrade && onUpgrade());
   function setOpen(on) { open = on; detail.hidden = !on; head.setAttribute("aria-expanded", String(on)); }
   head.addEventListener("click", () => setOpen(!open));
   setOpen(false);
