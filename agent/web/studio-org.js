@@ -1,6 +1,8 @@
 // Daebot Studio: the Org chart room. Who reports to whom (a bot's reportsTo, the main Daebot when unset), what each bot is doing now,
 // and who needs you, as a collapsible tree that stays readable at 40+ bots. Also the short-name helper the floor and cards use, so a
 // company that prefixes every bot with its own name ("Wick & Edge CEO", "Wick & Edge CFO", ...) reads as "CEO", "CFO".
+// Hiring proposals hang under their would-be manager as dashed cards (studio-hire.js); "Hire a team" sits in the header.
+import { proposalsBy, proposedNodes } from "./studio-hire.js";
 
 /** The word prefix most bot names share (at least 3 bots and 60% of them), e.g. "Wick & Edge"; "" when there is none. */
 export function commonPrefix(names) {
@@ -53,7 +55,7 @@ export function orgDepth(kids, id = "main", seen = new Set()) {
 
 const STATUS_WORD = { idle: "Idle", working: "Working", blocked: "Needs you" };
 
-/** The Org chart room. ctx: { h, view, openBot, openSession, safeColor, faceSvg, collapsed:Set, filter:string, onFilter(text), onToggle(id) }. */
+/** The Org chart room. ctx: { h, view, openBot, openSession, safeColor, faceSvg, collapsed:Set, filter:string, onFilter(text), onToggle(id), onProposal?(p), onHireTeam?() }. */
 export function roomOrg(ctx) {
   const { h, view, faceSvg, safeColor } = ctx;
   const bots = view.bots || [];
@@ -68,15 +70,22 @@ export function roomOrg(ctx) {
   const shows = new Map();
   const walk = (id, seen = new Set()) => { if (seen.has(id)) return false; seen.add(id); let any = false; for (const c of kids.get(id) || []) if (walk(c.id, seen)) any = true; const b = bots.find((x) => x.id === id); const v = any || (b ? hit(b) : false); shows.set(id, v); return v; };
   walk("main");
+  // Proposals: under a bot or another proposal by slug; an unknown manager means the main Daebot. Hidden while filtering.
+  const known = new Set([...bots.map((b) => b.slug), ...(view.proposals || []).map((p) => p.slug)]);
+  const props = q || !ctx.onProposal ? new Map() : proposalsBy((view.proposals || []).map((p) => (known.has(p.reportsTo) ? p : { ...p, reportsTo: "main" })));
+  const nProps = (view.proposals || []).length;
 
   const wrap = h("div", "org-room");
   const working = bots.filter((b) => b.status === "working").length, blocked = bots.filter((b) => b.status === "blocked").length;
   const head = h("div", "org-head");
   const title = h("div", "org-title");
-  title.append(h("h2", "org-h", "Org chart"), h("p", "org-sub", `${bots.length} ${bots.length === 1 ? "bot" : "bots"} · ${orgDepth(kids) } levels · ${working} working${blocked ? ` · ${blocked} need${blocked === 1 ? "s" : ""} you` : ""}`));
+  title.append(h("h2", "org-h", "Org chart"), h("p", "org-sub", `${bots.length} ${bots.length === 1 ? "bot" : "bots"} · ${orgDepth(kids) } levels · ${working} working${blocked ? ` · ${blocked} need${blocked === 1 ? "s" : ""} you` : ""}${nProps ? ` · ${nProps} proposed` : ""}`));
   const find = h("input", "org-find"); find.type = "search"; find.placeholder = "Find a bot, team or task"; find.value = ctx.filter || ""; find.setAttribute("aria-label", "Find a bot");
   find.addEventListener("input", () => ctx.onFilter(find.value));
-  head.append(title, find);
+  const tools = h("div", "org-tools");
+  if (ctx.onHireTeam) { const hire = h("button", "sp-btn org-hire", "Hire a team"); hire.type = "button"; hire.addEventListener("click", () => ctx.onHireTeam()); tools.append(hire); }
+  tools.append(find);
+  head.append(title, tools);
   wrap.append(head);
   if (!(kids.get("main") || []).some((b) => b.reportsTo)) {
     wrap.append(h("p", "org-hint", "Everyone reports to your main Daebot until you set a manager. Open a bot and pick who it reports to, or ask Daebot: \"set up reporting lines for my team\"."));
@@ -86,11 +95,12 @@ export function roomOrg(ctx) {
   const row = (b, depth, seen) => {
     const li = h("li", "org-node"); li.setAttribute("role", "treeitem");
     const mine = (kids.get(b.id) || []).filter((c) => shows.get(c.id)).sort(byName);
+    const proposed = proposedNodes(h, props, b.slug, ctx.onProposal || (() => {}), safeColor);
     const open = !ctx.collapsed.has(b.id) || !!q;
-    if (mine.length) li.setAttribute("aria-expanded", String(open));
+    if (mine.length || proposed.length) li.setAttribute("aria-expanded", String(open));
     const card = h("div", `org-card ${b.status || "idle"}${hit(b) && q ? " match" : ""}`);
     card.style.setProperty("--bot", safeColor(b.color));
-    if (mine.length) {
+    if (mine.length || proposed.length) {
       const tog = h("button", "org-toggle", open ? "−" : "+"); tog.type = "button";
       tog.setAttribute("aria-label", `${open ? "Collapse" : "Expand"} ${b.name}'s team`);
       tog.addEventListener("click", (e) => { e.stopPropagation(); ctx.onToggle(b.id); });
@@ -117,12 +127,13 @@ export function roomOrg(ctx) {
     card.addEventListener("click", () => ctx.openBot(b));
     card.addEventListener("keydown", (e) => {
       if (e.key === "Enter" || e.key === " ") { e.preventDefault(); ctx.openBot(b); }
-      else if (mine.length && ((e.key === "ArrowLeft" && open) || (e.key === "ArrowRight" && !open))) { e.preventDefault(); ctx.onToggle(b.id); }
+      else if ((mine.length || proposed.length) && ((e.key === "ArrowLeft" && open) || (e.key === "ArrowRight" && !open))) { e.preventDefault(); ctx.onToggle(b.id); }
     });
     li.append(card);
-    if (mine.length && open) {
+    if ((mine.length || proposed.length) && open) {
       const ul = h("ul", "org-kids"); ul.setAttribute("role", "group");
       for (const c of mine) if (!seen.has(c.id)) { seen.add(c.id); ul.append(row(c, depth + 1, seen)); }
+      ul.append(...proposed);
       li.append(ul);
     }
     return li;

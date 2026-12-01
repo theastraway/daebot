@@ -51,6 +51,8 @@ import { EMBEDDED_FILES } from "../embedded.generated.ts";
 import { hasEmbeddedSite } from "../embedded.ts";
 import { acceptWebSocket } from "./ws.ts";
 import { StudioBus, studioReasonFor } from "./studio-bus.ts";
+import { hiringApi } from "./hiring-api.ts";
+import { portfolioSummary } from "../studio/index.ts";
 import { PresenceBook } from "./presence.ts";
 import { exchangePeople } from "../sync/people.ts";
 import { createVoiceHandler } from "./voice.ts";
@@ -1732,6 +1734,14 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (method === "POST") return sendJson(res, 200, await botSync.exchange(me.id, parseJsonObject(await readBody(req, 4 * 1024 * 1024))));
       return sendJson(res, 405, { error: "method not allowed" });
     }
+    // GET /api/sync/portfolio: the desktop's Portfolio asks each saved account, with that account's own key, how its office stands (counts only).
+    if (path === "/api/sync/portfolio") {
+      if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
+      const rt = manager.runtimeOf(me.id);
+      if (!rt.studio) return sendJson(res, 404, { error: "the studio is not available on this deployment" });
+      const exchanges = botsOn() && exchangeHub ? exchangeHub.list(me.id).map((x) => ({ id: x.id, a: x.a, b: x.b, updatedAt: x.updatedAt, count: x.count })) : [];
+      return sendJson(res, 200, { name: me.username, ...portfolioSummary(await rt.studio({ exchanges })), at: Date.now() });
+    }
     // POST /api/sync/sessions/:id/abort: a desktop stops a MIND Cloud turn it started (the key is the only credential it has here).
     const am = /^\/api\/sync\/sessions\/([^/]+)\/abort$/.exec(path);
     if (am && method === "POST") {
@@ -2539,6 +2549,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   async function botsApi(req: IncomingMessage, res: ServerResponse, path: string, method: string, me: Principal): Promise<void> {
     const bots = manager.runtimeOf(me.id).bots;
     if (!botsOn() || !bots) return sendJson(res, 404, { error: "bots are not enabled on this deployment" });
+    // Hiring proposals and ready-made teams (hiring-api.ts): Approve and "Hire a team" run bot_manage as the owner's own request.
+    if (await hiringApi(manager.runtimeOf(me.id), req, res, path, method, { readJson: (r) => readJson(r), sendJson, changed: () => { remoteAgent?.kick(); syncAgent?.noteBotsChanged(); studioBus.notify(me.id, "board"); } })) return;
     try {
       if (path === "/bots") {
         if (method === "GET") { const rows = (await bots.list()).map((b) => ({ ...botView(b), ...manager.botState(me.id, b.id), ...remoteView(me.id, b) })); return sendJson(res, 200, { bots: rows, envs: envsFor(me.id, rows.map((b) => b.env)) }); }

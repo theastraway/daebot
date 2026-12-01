@@ -10,6 +10,7 @@
 // DOM only (createElement, textContent): no innerHTML anywhere. Pure helpers are exported for tests.
 import { reportsToPicker } from "./studio-org.js";
 import { mascotFor } from "./mbadge.js";
+import { hireCard } from "./studio-hire.js";
 import { proofChips } from "./board.js";
 
 export const PERSON_COLORS = ["#ff8a65", "#4fc3f7", "#aed581", "#ba68c8", "#ffd54f", "#4db6ac", "#f06292", "#9fa8da"];
@@ -350,6 +351,7 @@ export function handoffPicker(ctx, sessionId, label = "Hand to a teammate") {
 
 /** One thing that waits on you, answered in place. */
 export function needCard(ctx, n) {
+  if (n.kind === "hire" && n.hire) return hireCard(ctx, n, avatarFor); // a hiring proposal: Approve / Decline (studio-hire.js)
   const { h, ago, app, json } = ctx;
   const card = h("div", `sp-need ${n.kind}`);
   const top = h("div", "sp-need-top");

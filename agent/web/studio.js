@@ -10,6 +10,8 @@
 // textContent: no innerHTML anywhere. Pure helpers are exported for tests; the DOM lives in initStudio.
 import { faceSvg } from "./faces.js";
 import { roomOrg, commonPrefix, shortName } from "./studio-org.js";
+import { teamSheet } from "./studio-hire.js";
+import { roomPortfolio, portfolioBridge } from "./studio-portfolio.js";
 import { proofChips } from "./board.js";
 import { markFor } from "./apps-icons.js";
 import { initProjects } from "./projects.js";
@@ -21,18 +23,20 @@ export const VIEW_W = 1000, VIEW_H = 640;
 export const STATUS = { idle: "Idle", working: "Working", blocked: "Needs you" };
 export const FILTERS = [["all", "All"], ["waiting", "Waiting"], ["in_progress", "In progress"], ["not_started", "Backlog"], ["ready_to_test", "Done"]];
 export const LIGHT = { not_started: "red", in_progress: "yellow", ready_to_test: "green", stopped: "red", cancelled: "grey" };
-export const ROOMS = [["overview", "Overview"], ["projects", "Projects"], ["people", "People"], ["org", "Org chart"], ["today", "Today"], ["live", "Live"], ["office", "Manager office"], ["meeting", "Meeting room"], ["lounge", "Lounge"], ["workspaces", "Workspaces"], ["team", "Token team"], ["pipelines", "Pipelines"]];
+export const ROOMS = [["overview", "Overview"], ["projects", "Projects"], ["people", "People"], ["org", "Org chart"], ["today", "Today"], ["live", "Live"], ["office", "Manager office"], ["meeting", "Meeting room"], ["lounge", "Lounge"], ["workspaces", "Workspaces"], ["team", "Token team"], ["pipelines", "Pipelines"], ["portfolio", "Portfolio"]];
 /** Stage marks for an island: done ✓, running ◐, failed ✗, todo ○. */
 /** The Live room (helpers and loops, agents/hub.ts) refreshes this often while something runs or the room is open. */
 export const LIVE_MS = 2000;
 /** Rooms every office has, whatever its saved layout lists. */
-export const ALWAYS_ROOMS = ["overview", "projects", "people", "org", "today", "live"];
+export const ALWAYS_ROOMS = ["overview", "projects", "people", "org", "today", "live", "portfolio"];
+/** Rooms that need the desktop app (the Portfolio reads the accounts saved on this computer). */
+export const roomHere = (key) => key !== "portfolio" || !!portfolioBridge();
 /** The phone tab bar (five fit at 390px); every other room is under More. */
 export const TAB_ROOMS = ["overview", "projects", "people", "today", "live"];
 /** Studio 7: changes arrive over the live feed (GET /studio/events); this slow poll only covers a dropped feed or a change made elsewhere (a MIND board edit). */
 export const FALLBACK_MS = 30000;
 /** One line under each room in the phone's More sheet. */
-export const MORE_ROOM_HINT = { org: "Who reports to whom, and what each bot is doing", office: "Dae's desk, its last turn and its tasks", meeting: "What the bots said to each other; join in", lounge: "Bots with nothing to do right now", workspaces: "Every department and its bots", team: "Which models did the work and what it cost", pipelines: "Staged pipelines and the skills they use" };
+export const MORE_ROOM_HINT = { org: "Who reports to whom, and what each bot is doing", office: "Dae's desk, its last turn and its tasks", meeting: "What the bots said to each other; join in", lounge: "Bots with nothing to do right now", workspaces: "Every department and its bots", team: "Which models did the work and what it cost", pipelines: "Staged pipelines and the skills they use", portfolio: "Every account on this computer, side by side" };
 /** Presence (online, away, last seen) is re-read this often even when no presence frame arrives. */
 export const PRESENCE_MS = 60000;
 /** Under this width the Studio is the phone office (cards, not the isometric floor). */
@@ -317,7 +321,7 @@ export function brainNodes(n = 16, seed = 7) {
 
 export function initStudio({ json, h, ago, app, els }) {
   if (!els || !els.section) return null;
-  const st = { orgFilter: "", orgCollapsed: new Set(), open: false, view: null, prev: null, filter: "all", room: "overview", dept: "", right: "tasks", timer: 0, clockTimer: 0, loading: false, error: "", meeting: null, log: [], logAt: 0, sendTo: "main", team: null, teamAt: 0, skills: null, skillsAt: 0, skillsError: "", apps: null, appsAt: 0, zoom: { k: 1, x: 0, y: 0 }, sig: "", building: false, liveTimer: 0, liveLoading: false, people: [], teammates: [], threads: [], peopleAt: 0, loadedAt: 0, seenNeeds: null, notify: false, needsOpen: false, presence: {}, presenceAt: 0, feed: null, live: false, feedFails: 0, feedRetry: 0, again: false };
+  const st = { pf: { rows: [], at: 0, loading: false, error: "" }, orgFilter: "", orgCollapsed: new Set(), open: false, view: null, prev: null, filter: "all", room: "overview", dept: "", right: "tasks", timer: 0, clockTimer: 0, loading: false, error: "", meeting: null, log: [], logAt: 0, sendTo: "main", team: null, teamAt: 0, skills: null, skillsAt: 0, skillsError: "", apps: null, appsAt: 0, zoom: { k: 1, x: 0, y: 0 }, sig: "", building: false, liveTimer: 0, liveLoading: false, people: [], teammates: [], threads: [], peopleAt: 0, loadedAt: 0, seenNeeds: null, notify: false, needsOpen: false, presence: {}, presenceAt: 0, feed: null, live: false, feedFails: 0, feedRetry: 0, again: false };
   const S = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs || {}) n.setAttribute(k, String(attrs[k])); return n; };
   const T = (x, y, cls, text, attrs) => { const t = S("text", { x, y, class: cls, ...(attrs || {}) }); t.textContent = text; return t; };
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -523,7 +527,7 @@ export function initStudio({ json, h, ago, app, els }) {
     const allowed = st.view && st.view.layout && st.view.layout.rooms && st.view.layout.rooms.length ? st.view.layout.rooms : ROOMS.map((r) => r[0]);
     const list = h("div", "sp-more-rooms");
     for (const [key, label] of ROOMS) {
-      if (TAB_ROOMS.includes(key) || (!allowed.includes(key) && !ALWAYS_ROOMS.includes(key))) continue;
+      if (TAB_ROOMS.includes(key) || (!allowed.includes(key) && !ALWAYS_ROOMS.includes(key)) || !roomHere(key)) continue;
       const b = h("button", "sp-card"); b.type = "button"; b.setAttribute("aria-current", String(st.room === key));
       const t = h("div", "sp-card-id"); t.append(h("strong", "", label), h("span", "", MORE_ROOM_HINT[key] || ""));
       b.append(t); b.addEventListener("click", () => { sheet.close(); st.room = key; paintRooms(); paintStage(); });
@@ -546,7 +550,7 @@ export function initStudio({ json, h, ago, app, els }) {
   function paintRooms() {
     const allowed = st.view && st.view.layout && st.view.layout.rooms && st.view.layout.rooms.length ? st.view.layout.rooms : ROOMS.map((r) => r[0]);
     for (const t of tabbar.children) t.setAttribute("aria-current", String(t.dataset.key === st.room || (t.dataset.key === "more" && !TAB_ROOMS.includes(st.room))));
-    for (const b of rooms.children) { b.hidden = !allowed.includes(b.dataset.key) && !ALWAYS_ROOMS.includes(b.dataset.key); b.setAttribute("aria-selected", String(b.dataset.key === st.room)); }
+    for (const b of rooms.children) { b.hidden = (!allowed.includes(b.dataset.key) && !ALWAYS_ROOMS.includes(b.dataset.key)) || !roomHere(b.dataset.key); b.setAttribute("aria-selected", String(b.dataset.key === st.room)); }
     const n = liveSummary(st.view && st.view.live);
     const liveTab = [...rooms.children].find((b) => b.dataset.key === "live");
     if (liveTab) { liveTab.classList.toggle("on-air", n.working + n.loops > 0); liveTab.textContent = n.working + n.loops > 0 ? `Live · ${n.working + n.loops}` : "Live"; }
@@ -572,6 +576,18 @@ export function initStudio({ json, h, ago, app, els }) {
   const ctx = () => ({ h, ago, json, app, view: st.view, people: st.people, setReportsTo, share, touch, addPerson, removePerson, refresh: () => void load(), closeSheet: () => sheet.close(), isleColor: (d) => palOf(d.palette)[3], openNeeds: () => openNeeds() });
   function openBot(bot) { if (!st.view) return; sheet.open(bot.id === "main" ? "Your main Daebot" : "Bot", botSheet(ctx(), bot), { kind: `bot:${bot.id}` }); }
   function openPerson(p) { if (!st.view) return; sheet.open(p.teammate ? "Teammate" : "Person", personSheet(ctx(), p), { kind: `person:${p.username}` }); }
+  // Hiring (web/studio-hire.js): a proposal's card from the Org chart, and the "Hire a team" sheet.
+  function openProposal(p) { const n = st.view && st.view.needsYou.find((x) => x.kind === "hire" && x.hire && x.hire.id === p.id); if (n) sheet.open("Hiring proposal", [needCard(ctx(), n)], { kind: `hire:${p.id}` }); }
+  function openTeams() { sheet.open("Hire a team", [teamSheet({ h, json, faceSvg, refresh: () => void load() })], { kind: "teams" }); }
+  // The Portfolio (web/studio-portfolio.js): every saved account's counts, asked by the desktop with each account's own key. Never switches accounts.
+  async function loadPortfolio(force) {
+    const b = portfolioBridge();
+    if (!b || st.pf.loading || (!force && Date.now() - st.pf.at < 60_000)) return;
+    st.pf.loading = true; st.pf.error = ""; if (st.room === "portfolio") paintStage();
+    try { st.pf.rows = (await b.portfolio()) || []; } catch (e) { st.pf.error = `Could not read the accounts: ${String((e && e.message) || e).slice(0, 160)}`; }
+    st.pf.at = Date.now(); st.pf.loading = false;
+    if (st.room === "portfolio") paintStage();
+  }
   function openAddPerson() { sheet.open("Add a teammate", [h("p", "sp-hint", "Teammates are MIND accounts. Add someone here, then hand them a task or a whole thread: MIND notifies them and they work it from their own Daebot."), addPersonForm(ctx())], { kind: "add-person" }); }
   function openNeeds() {
     const v = st.view; if (!v) return;
@@ -667,7 +683,7 @@ export function initStudio({ json, h, ago, app, els }) {
   /** Desktop notifications for new things that wait on you (opt-in with the bell). */
   function notifyNeeds() {
     const v = st.view; if (!v) return;
-    const ids = v.needsYou.map((n) => `${n.kind}:${n.sessionId}:${n.taskId || n.pendingId || ""}`);
+    const ids = v.needsYou.map((n) => `${n.kind}:${n.sessionId}:${n.taskId || n.pendingId || (n.hire && n.hire.id) || ""}`);
     if (st.seenNeeds && st.notify && typeof Notification === "function" && Notification.permission === "granted") {
       for (let i = 0; i < ids.length; i++) if (!st.seenNeeds.has(ids[i])) { const n = v.needsYou[i]; try { const x = new Notification(`${n.botName} needs you`, { body: n.question || n.title, tag: ids[i], icon: "/brand/icon-512.png" }); x.onclick = () => { window.focus(); openNeeds(); x.close(); }; } catch { /* no notifications here */ } }
     }
@@ -1297,7 +1313,7 @@ export function initStudio({ json, h, ago, app, els }) {
     roomBox.replaceChildren();
     if (st.room === "org") {
       const had = document.activeElement && document.activeElement.classList.contains("org-find") ? document.activeElement.selectionEnd : -1;
-      roomBox.append(roomOrg({ h, view: v, faceSvg, safeColor, openBot, collapsed: st.orgCollapsed, filter: st.orgFilter,
+      roomBox.append(roomOrg({ h, view: v, faceSvg, safeColor, openBot, collapsed: st.orgCollapsed, filter: st.orgFilter, onProposal: openProposal, onHireTeam: openTeams,
         onFilter: (t) => { st.orgFilter = t; paintStage(); },
         onToggle: (id) => { if (st.orgCollapsed.has(id)) st.orgCollapsed.delete(id); else st.orgCollapsed.add(id); paintStage(); } }));
       if (had >= 0) { const f = roomBox.querySelector(".org-find"); if (f) { f.focus(); try { f.setSelectionRange(had, had); } catch { /* search inputs */ } } }
@@ -1310,6 +1326,7 @@ export function initStudio({ json, h, ago, app, els }) {
     else if (st.room === "lounge") roomBox.append(roomLounge(v));
     else if (st.room === "workspaces") roomBox.append(roomWorkspaces(v));
     else if (st.room === "team") { roomBox.append(roomTeam(v)); if (!st.team || Date.now() - st.teamAt > REFRESH_MS) void loadTeam(); }
+    else if (st.room === "portfolio" && portfolioBridge()) { roomBox.append(roomPortfolio({ h, view: v, bridge: portfolioBridge(), state: st.pf, reload: () => void loadPortfolio(true) })); void loadPortfolio(false); }
     else if (st.room === "pipelines") { roomBox.append(roomPipelines(v)); if (st.skills && Date.now() - st.skillsAt > 60_000) void loadSkills(); }
   }
 

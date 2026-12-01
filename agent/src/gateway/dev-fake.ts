@@ -183,6 +183,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   });
   const backendPort = Number(new URL(gw.url).port);
   const fake = createBotsFake({ token: gw.token, backendPort, botLimit: Number(process.env.BOT_LIMIT ?? 3) });
+  runtime.studio = async () => studioFixture(Date.now(), fake.studioExtras()); // hires, team installs and proposals show on the floor and the Org chart
   for (const t of fake.seedThreads) void runtime.openSession({ surface: "web", title: t.title, resumeId: t.id }).then((s) => s.close());
   const port = Number(process.env.PORT ?? 7788);
   const host = process.env.HOST ?? "127.0.0.1";
