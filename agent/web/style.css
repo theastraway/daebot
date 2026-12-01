@@ -2930,3 +2930,7 @@ button.sp-tile { cursor: pointer; }
 /* Edit office: the island cards shrink to their names so the floor keeps its size beside the editor panel. */
 .oc-cards-layer.compact .oc-card { width: auto; max-width: 180px; padding: 6px 10px; }
 .oc-cards-layer.compact .oc-card > :not(.oc-card-head) { display: none; }
+
+/* ---- Studio: while editing the office the task column steps aside so the floor keeps its size ---- */
+.studio.editing-office .oc-col { display: none; }
+.studio.editing-office .oc-body { grid-template-columns: minmax(0, 1fr); }

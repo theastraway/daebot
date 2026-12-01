@@ -120,7 +120,9 @@ export function roomOrg(ctx) {
     const mine = (kids.get(b.id) || []).filter((c) => shows.get(c.id)).sort(byName);
     const proposed = proposedNodes(h, props, b.slug, ctx.onProposal || (() => {}), safeColor);
     const ext = b.id === "main" ? outside : [];
-    const open = !ctx.collapsed.has(b.id) || !!q;
+    // Big offices (over 20 bots) open two levels deep; deeper teams start folded. A click flips the default either way.
+    const foldByDefault = bots.length > 20 && depth >= 2;
+    const open = !!q || (foldByDefault ? ctx.collapsed.has(b.id) : !ctx.collapsed.has(b.id));
     if (mine.length || proposed.length || ext.length) li.setAttribute("aria-expanded", String(open));
     const card = h("div", `org-card ${b.status || "idle"}${hit(b) && q ? " match" : ""}`);
     card.style.setProperty("--bot", safeColor(b.color));

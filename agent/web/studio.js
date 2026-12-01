@@ -1441,6 +1441,7 @@ export function initStudio({ json, h, ago, app, els }) {
     const on = st.editing && st.room === "overview";
     // While editing, the island cards shrink to their names: the editor panel takes a third of the floor and the islands stay in view.
     cardsLayer.classList.toggle("compact", on && !phone);
+    els.section.classList.toggle("editing-office", on && !narrow());
     if (!on) { editor.el.remove(); stage.classList.remove("editing"); return; }
     const typing = document.activeElement && editor.el.contains(document.activeElement) && document.activeElement.classList.contains("oe-name");
     if (typing && editor.el.isConnected) return; // never repaint under a name being typed
