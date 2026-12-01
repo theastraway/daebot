@@ -686,9 +686,11 @@ export class Cycle {
     const cut = draft.indexOf("\n---\n");
     if (cut >= 0 && /^# Held draft/.test(draft)) draft = draft.slice(cut + 5);
     const row = await this.work({ ...target, auto: { ...target.auto, reworks: (target.auto.reworks ?? 0) + 1 } }, bot, signal, { rework: i, extra: reworkBrief(target, draft) });
-    const passed = row.status === "done" && !row.held;
+    // Passed = the gate passed it and it was filed as a deliverable. A "partial" that passed (the text part is done, an owner step is
+    // left, e.g. rendering the PNGs) is a passed rework too: the deliverable's own card stays in progress for the rest.
+    const passed = !row.held && row.status !== "blocked" && !!row.docId;
     const note = passed
-      ? `Reworked "${target.title}" (board item ${target.id}) with ${bot.name}: now ${row.grade}/10, shipped${row.docId ? ` as MIND document ${row.docId}` : ""}.`
+      ? `Reworked "${target.title}" (board item ${target.id}) with ${bot.name}: now ${typeof row.grade === "number" ? `${row.grade}/10` : "done"}, filed as MIND document ${row.docId}.${row.status === "partial" ? ` The deliverable's card stays in progress for what is left: ${row.summary}` : ""}`
       : `Reworked "${target.title}" (board item ${target.id}) with ${bot.name}: ${row.summary}. Not shipped; the deliverable's card has the grade and reasons.`;
     await close(passed ? "done" : "blocked", note, target);
   }
