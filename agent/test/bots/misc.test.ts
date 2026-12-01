@@ -78,6 +78,16 @@ test("model catalog: caches per key, fails soft to the configured models", async
   assert.equal(nokey.source, "config");
 });
 
+test("model catalog: when MIND's list has no free model, the deployment's free model is listed (MIND Free has something to switch to)", async () => {
+  const f = (async () => new Response(JSON.stringify({ models: [{ id: "a/b", name: "AB" }] }), { status: 200 })) as typeof fetch;
+  const cat = createModelCatalog({ cfg: baseCfg({ mindBaseUrl: "https://mind.test/developer/v1", freeModel: "nvidia/x-ultra:free" }), fetchImpl: f });
+  const one = await cat.list("k1", true);
+  assert.deepEqual(one.models.map((m) => [m.id, m.free, m.allowed]), [["a/b", false, false], ["nvidia/x-ultra:free", true, true]]);
+  const g = (async () => new Response(JSON.stringify({ models: [{ id: "a/b" }, { id: "c/d:free" }] }), { status: 200 })) as typeof fetch;
+  const two = createModelCatalog({ cfg: baseCfg({ mindBaseUrl: "https://mind.test/developer/v1", freeModel: "nvidia/x-ultra:free" }), fetchImpl: g });
+  assert.deepEqual((await two.list("k", true)).models.map((m) => m.id), ["a/b", "c/d:free"], "a list with its own free model is left alone");
+});
+
 test("composeSystemPrompt: an ordinary session prompt is unchanged when there are no bots", () => {
   const p = composeSystemPrompt({ bootContext: "", surface: "web", cwd: "/x", now: new Date("2026-01-02T12:00:00Z") });
   assert.ok(!p.includes("MINDs and bots"));

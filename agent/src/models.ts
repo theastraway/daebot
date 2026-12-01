@@ -70,7 +70,11 @@ export function createModelCatalog(o: { cfg: Config; fetchImpl?: typeof fetch; n
       let hit = cache.get(k);
       if (!hit || now() - hit.at > TTL_MS) {
         const mind = key ? await fromMind(key) : undefined;
-        hit = { at: now(), rows: mind ?? configRows(), source: mind ? "mind" : "config" };
+        // MIND's curated list can carry no free model at all; MIND Free still needs one to switch to, and MIND's proxy serves the
+        // deployment's free model (unmetered), so it is listed whenever the list has no free model of its own.
+        const fm = o.cfg.freeModel;
+        const rows = mind && fm && !mind.some((r) => r.free) ? [...mind, { id: fm, name: `${fm.split("/").pop()!.replace(/:free$/, "")} (free)`.slice(0, 120), free: true }] : mind;
+        hit = { at: now(), rows: rows ?? configRows(), source: mind ? "mind" : "config" };
         if (cache.size > 500) cache.clear();
         cache.set(k, hit);
       }
