@@ -9,7 +9,7 @@ import { runCycle } from "../../src/autopilot/cycle.ts";
 import type { CycleDeps, TurnOut } from "../../src/autopilot/cycle.ts";
 import { AutopilotStore } from "../../src/autopilot/store.ts";
 import type { BotLite } from "../../src/autopilot/core.ts";
-import { classifyApproval, setupTopic } from "../../src/autopilot/core.ts";
+import { classifyApproval, setupTopic, RULES } from "../../src/autopilot/core.ts";
 import { parseGrade, passes, gradeNote } from "../../src/autopilot/quality.ts";
 import { triage, namedDate, partialApproval, digestDoc, parsePicks } from "../../src/autopilot/decisions.ts";
 
@@ -236,6 +236,32 @@ test("a turn that comes back [aborted] although nobody stopped it is retried onc
   assert.equal(work, 2, "the aborted work turn was retried once");
   assert.match(rep.items[0].held ?? "", /the grader gave no verdict \(model request timed out\)/);
   assert.equal(rep.items[0].docId, undefined);
+});
+
+test("a grader that runs out of time gets one no-tools retry that grades from the text, so the item is graded, not held ungraded", async () => {
+  const f = fake(); const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "ap-v3-")), "u_co"); seedGoals(f, store);
+  await f.mind("todos", { action: "create", project_id: "board", title: "Draft the price sheet", spec: { autopilot: { kind: "work", role: "cfo", done: "A price sheet", value: 5, effort: 1 } } });
+  const graderTexts: string[] = [];
+  const { deps } = rig(store, f, (_b, thread, text) => {
+    if (thread.startsWith("Autopilot: grade")) {
+      graderTexts.push(text);
+      return /Do NOT call any tool/.test(text)
+        ? { ok: true, threadId: "g", finalText: '```grade\n{"score": 8.6, "errors": [], "unverified": [], "reasons": []}\n```' }
+        : { ok: false, threadId: "g", finalText: "", error: "no answer within 9 minutes" };
+    }
+    if (!/price sheet/i.test(thread)) return { ok: true, threadId: "p", finalText: "[]" };
+    return { ok: true, threadId: "w", finalText: DELIV("ok") };
+  });
+  const rep = await runCycle(deps, "cycle", new AbortController().signal);
+  assert.equal(graderTexts.length, 2, "one grader turn, one no-tools retry");
+  assert.equal(rep.items[0].grade, 8.6);
+  assert.equal(rep.items[0].status, "done");
+  assert.ok(rep.items[0].docId, "shipped with its grade");
+});
+
+test("work rules ask for a source next to every relied-on claim and a text stand-in for non-text deliverables", () => {
+  assert.match(RULES, /source \(a URL you opened in this turn, or the MIND document\) right next to it/);
+  assert.match(RULES, /cannot be produced as text in this turn/);
 });
 
 test("a turn our own limit stops is reported as over the turn limit, not as a model failure, and is not retried", async () => {
