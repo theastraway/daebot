@@ -554,7 +554,10 @@ export function cutOff(reply: string): boolean {
     else if (depth === 0) open = false;
     else depth--;
   }
-  return open;
+  if (open) return true;
+  // v3.3: a draft written without a ```markdown fence that stops with no trailer at all (no ```autopilot block, no RESULT line)
+  // was cut too. The Dec 1 12:00 ET cycles held four drafts that ended mid-section this way, each capped at 6 by the grader.
+  return t.trim().length >= 300 && !/^\s*\**RESULT\**\s*:/im.test(t);
 }
 
 /** The ask for the rest of a reply the output limit cut off. Every turn starts fresh, so it carries the task and what was written. */
