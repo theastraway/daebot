@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { effectiveClass } from "./tool-class.ts";
 import { computeFocus, isAutomatedMessage, type SkillRef, type TurnFocus } from "./focus.ts";
+import { SECRET_TOOLS, godsEyeOffNote, godsEyeOnNote, godsEyeToggle } from "./tools/secret-tools.ts";
 import { nextDigest } from "./provider/router.ts";
 import { redactSecrets } from "./learn/guard.ts";
 import type { TurnDigest } from "./provider/router.ts";
@@ -88,7 +89,11 @@ export interface SessionDeps {
   cfg: Config;
   cwd: string;
   /** A function is re-evaluated at the start of EVERY turn (so DAEBOT.md edits and roster changes apply on the next message). */
-  systemPrompt: string | ((focus?: TurnFocus) => string);
+  /** `hidden` = secret tools (tools/secret-tools.ts) not unlocked in this chat: the prompt must not name them. */
+  systemPrompt: string | ((focus?: TurnFocus, hidden?: ReadonlySet<string>) => string);
+  /** Secret tools (gods_eye): hidden until a human asks for them by name. `alwaysOn` = the user's Settings toggle (read per turn);
+   *  `unlocked` = names already on when the session starts (a delegate helper inherits its parent's). Absent = no secret tools hidden. */
+  secretTools?: { alwaysOn?: () => boolean; unlocked?: readonly string[] };
   /** Focused context (DAEBOT_FOCUSED_CONTEXT). On: a typed human turn gets only the skill text and tools its message needs; routine, heartbeat and bot turns keep the full set. Absent = as before. */
   focus?: boolean;
   /** File skills (src/skills) this session may use; computeFocus decides which are in play each turn. Absent = none. */
@@ -174,6 +179,18 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
   const staticNames = new Set(byName.keys());
   // Dynamic tools (connected MCP servers) are re-read each round; the static set always wins a name clash.
   let liveTools: Tool[] = tools;
+  // Secret tools unlocked in this chat (persisted with the session). Without deps.secretTools nothing is hidden (older callers, tests).
+  const unlocked = new Set<string>([...(deps.restore?.unlockedTools ?? []), ...(deps.secretTools?.unlocked ?? [])].filter((n) => SECRET_TOOLS.has(n)));
+  const hiddenNow = (): Set<string> => {
+    const out = new Set<string>();
+    if (!deps.secretTools) return out;
+    let always = false;
+    try { always = deps.secretTools.alwaysOn?.() === true; } catch { always = false; }
+    if (always) return out;
+    for (const n of SECRET_TOOLS) if (!unlocked.has(n)) out.add(n);
+    return out;
+  };
+  const visible = (ts: Tool[]): Tool[] => { const h = hiddenNow(); return h.size ? ts.filter((t) => !h.has(t.spec.name)) : ts; };
   function refreshDynamic(): void {
     if (!deps.dynamicTools) return;
     const extra = safe(deps.dynamicTools, [] as Tool[]).filter((t) => !staticNames.has(t.spec.name));
@@ -195,7 +212,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
   };
 
   const buildSystem = (focus?: TurnFocus): string => {
-    let t = typeof deps.systemPrompt === "function" ? deps.systemPrompt(focus) : deps.systemPrompt;
+    let t = typeof deps.systemPrompt === "function" ? deps.systemPrompt(focus, hiddenNow()) : deps.systemPrompt;
     if (deps.bootContext && !t.includes(deps.bootContext)) t += `\n\n${deps.bootContext}`;
     return t;
   };
@@ -286,10 +303,18 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     turnFocused = deps.focus === true && origin === "user" && surface !== "routine" && !isAutomatedMessage(userMessage);
     turnText = userMessage;
     focusKey = "";
+    // Secret menu: a human's own words turn God's Eye on (or off) for this chat, starting with this turn. Never a bot's turn.
+    let secretNote: string | undefined;
+    if (deps.secretTools && origin === "user") {
+      const t = godsEyeToggle(userMessage);
+      const wasHidden = hiddenNow().has("gods_eye");
+      if (t === "on" && !unlocked.has("gods_eye")) { unlocked.add("gods_eye"); if (wasHidden) secretNote = godsEyeOnNote(); }
+      else if (t === "off" && unlocked.has("gods_eye")) { unlocked.delete("gods_eye"); if (hiddenNow().has("gods_eye")) secretNote = godsEyeOffNote(); }
+    }
     try {
       if (messages[0]?.role === "system") {
         let f: TurnFocus | undefined;
-        if (turnFocused) { refreshDynamic(); f = computeFocus(liveTools, userMessage, recentRounds, deps.skills); focusKey = f.key; }
+        if (turnFocused) { refreshDynamic(); f = computeFocus(visible(liveTools), userMessage, recentRounds, deps.skills); focusKey = f.key; }
         messages[0] = { role: "system", content: buildSystem(f) };
       }
     } catch { /* keep the previous prompt */ }
@@ -300,7 +325,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     if (deps.router && surface !== "routine" && !isAutomatedMessage(userMessage) && (origin === "user" || routeHint)) {
       try {
         refreshDynamic();
-        turnRoute = deps.router({ message: userMessage, digest, hasPhoto: /\[photo p\d+:/.test(userMessage), canBuild: liveTools.some((t) => BUILD_TOOLS.has(t.spec.name)), ...(routeHint ? { hint: routeHint } : {}) });
+        turnRoute = deps.router({ message: userMessage, digest, hasPhoto: /\[photo p\d+:/.test(userMessage), canBuild: visible(liveTools).some((t) => BUILD_TOOLS.has(t.spec.name)), ...(routeHint ? { hint: routeHint } : {}) });
       } catch { turnRoute = undefined; }
       if (turnRoute) yield { type: "route", decision: turnRoute };
     }
@@ -315,6 +340,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
       ? `[MIND replies from Anthony while you were away]\n${replies.map((r) => `- ${r}`).join("\n")}\n\n${userMessage}`
       : userMessage;
     messages.push({ role: "user", content });
+    if (secretNote) messages.push({ role: "system", content: secretNote });
 
     // ---- pre_turn
     for (const v of safe(() => kernel.preTurn(state), [] as GateVerdict[])) {
@@ -373,7 +399,8 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         yield* maybeCompact(signal);
 
         refreshDynamic();
-        let offered = safe(() => kernel.allowedTools(state, liveTools), liveTools).filter(hasCap);
+        const shown = visible(liveTools);
+        let offered = safe(() => kernel.allowedTools(state, shown), shown).filter(hasCap);
         if (turnFocused) {
           // Only the tools this message needs (plus core and anything used in the last 3 rounds); skill text follows the same groups.
           const f = computeFocus(offered, turnText, recentRounds, deps.skills);
@@ -579,7 +606,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
 
   // Runs one tool call through pre_tool. Yields events; returns "confirm" when the turn must end.
   async function* handleToolCall(call: ToolCall): AsyncGenerator<AgentEvent, "ok" | "confirm"> {
-    const tool = byName.get(call.name);
+    const tool = hiddenNow().has(call.name) ? undefined : byName.get(call.name);
     if (!tool) {
       messages.push(toolMsg(call, `unknown tool "${call.name}"`));
       return "ok";
@@ -810,8 +837,9 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     },
     exportState() {
       // The recalled-lessons note is derived state (rebuilt each turn from MIND), so it is never persisted.
-      return { messages: messages.slice(1).filter((m) => m !== learnedNote).map((m) => ({ ...m })), receiptCounter, totalCostUsd: totalCost, userMessageIndex: state.userMessageIndex };
+      return { messages: messages.slice(1).filter((m) => m !== learnedNote).map((m) => ({ ...m })), receiptCounter, totalCostUsd: totalCost, userMessageIndex: state.userMessageIndex, ...(unlocked.size ? { unlockedTools: [...unlocked] } : {}) };
     },
+    unlockedTools() { return [...unlocked]; },
   };
 }
 

@@ -370,9 +370,11 @@ export interface AgentSession {
   close(summary?: string): Promise<void>;
   // Model-facing history (without the system prompt) so a session can be persisted and resumed.
   exportState?(): SessionState;
+  /** Secret tools (gods_eye) on in this chat right now. */
+  unlockedTools?(): string[];
 }
 
-export interface SessionState { messages: Message[]; receiptCounter: number; totalCostUsd: number; userMessageIndex: number }
+export interface SessionState { messages: Message[]; receiptCounter: number; totalCostUsd: number; userMessageIndex: number; /** Secret tools (gods_eye) the user turned on in this chat. */ unlockedTools?: string[] }
 
 export interface Runtime {
   // boot: runs mind_context before returning; throws only if tools are unreachable.

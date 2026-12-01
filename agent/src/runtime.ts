@@ -116,6 +116,7 @@ import { routingSection } from "./routing.ts";
 import { screenFeed } from "./screen/feed.ts";
 import type { AgentEvent, AgentSession, Config, HandoffCard, HistoryEvent, LessonView, Message, MessageMeta, MindClient, ModelTier, Provider, Runtime, SessionSync, Tool, ToolResult, TurnProof } from "./types.ts";
 import { createClaudeCodeTool } from "./engineer/claude-code.ts";
+import { SECRET_TOOLS } from "./tools/secret-tools.ts";
 
 const noSync: SessionSync = { async open() {}, async append() {}, async pendingReplies() { return []; }, async close() {} };
 
@@ -570,6 +571,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   if (botsCtx) botsCtx.routines ??= new RoutineHub(botsCtx.dir); // routines of every bot, shared by all runtimes and the gateway
   const hiring = botsCtx ? new HiringStore({ dir: botsCtx.dir, owner: ownerKey }) : undefined; // hiring proposals (bots/hiring.ts)
   const settings = botsCtx ? createSettings(botsCtx.dir, ownerKey) : undefined;
+  // Settings > Permissions "God's Eye: always on" (off by default): the secret tool is offered in every chat without asking.
+  const godsEyeAlwaysOn = (): boolean => settings?.get().godsEyeAlwaysOn === true;
   // Granular permissions + suggested-reply feedback: per owner, under the data dir (hosted: the Render disk).
   const stateDir = overrides.stateDir ?? botsCtx?.dir;
   const permissions = stateDir ? new PermissionService({ dir: stateDir, owner: ownerKey, guards: () => settings?.get().guards }) : undefined;
@@ -1021,7 +1024,9 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       const spawnHelper: SpawnHelper = async (task, o): Promise<HelperRun> => {
         const live = botId ? botStore?.get(botId) ?? botRec : undefined;
         const model = resolveTurnModel({ botModel: live?.model, sessionModel: curModel, userDefault: userDefault() });
-        const kit = task.kind === "build" && canBuild ? buildTools : helperTools;
+        // A helper gets the secret tools (gods_eye) only when its parent chat has them on.
+        const parentOn = new Set(godsEyeAlwaysOn() ? [...SECRET_TOOLS] : sessions.get(id)?.session.unlockedTools?.() ?? []);
+        const kit = (task.kind === "build" && canBuild ? buildTools : helperTools).filter((t) => !SECRET_TOOLS.has(t.spec.name) || parentOn.has(t.spec.name));
         const helper = createAgentSession({
           id: `${id}:helper-${o.index + 1}-${randomUUID().slice(0, 8)}`, surface: "helper", provider: botRec ? withBot(provider, botRec.slug) : provider,
           kernel: kernelFor(tier), tools: helperSafeTools(kit), sync: noSync, cfg, cwd: o.cwd, bootContext, model,
@@ -1099,6 +1104,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       const wasInterrupted = stored?.run?.status === "running"; // a process died with this turn in flight
       const inner = createAgentSession({
         id, surface: opts.surface, provider: botRec ? withBot(provider, botRec.slug) : provider, kernel: kernelFor(tier), tools, sync, cfg, cwd, bootContext, learn,
+        // God's Eye is a secret tool: offered only after the user asks for it by name, or always with the Settings toggle.
+        secretTools: { alwaysOn: godsEyeAlwaysOn },
         // Bots take their orders from their owner's rules too; a bot's turns are never interactive, so they keep the typed confirmation.
         permissions,
         permMode: () => curPerm,
@@ -1146,7 +1153,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
               return parts.length ? parts.join("\n\n") : undefined;
             }
           : undefined,
-        systemPrompt: (focus) => {
+        systemPrompt: (focus, hidden) => {
           const live = botId ? botStore?.get(botId) ?? botRec : undefined;
           // A bot's own model (Bot settings) is what its threads run on; the prompt must say the same.
           const used = resolveTurnModel({ botModel: live?.model, sessionModel: curModel, userDefault: userDefault() });
@@ -1161,7 +1168,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
             coder: tier === "staff" ? coderGrant() : undefined,
             sessions: tools.some((t) => t.spec.name === "mind_sessions"),
             astraBoard: tools.some((t) => t.spec.name === "astra_board"),
-            toolNames: focus ? [...focus.toolNames] : tools.map((t) => t.spec.name),
+            toolNames: (focus ? [...focus.toolNames] : tools.map((t) => t.spec.name)).filter((n) => !hidden?.has(n)),
             focus,
             screenWatching: screenFeed.active(),
             photos: tools.some((t) => t.spec.name === "view_photo") || tools.some((t) => t.spec.name === "read_document"),
@@ -1291,6 +1298,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         },
         violations: () => inner.violations(),
         exportState: () => inner.exportState!(),
+        unlockedTools: () => inner.unlockedTools?.() ?? [],
         setModel(m) {
           const next = m && validModelId(m) ? m : undefined;
           curModel = next;
