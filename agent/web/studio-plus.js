@@ -297,6 +297,7 @@ export function botSheet(ctx, bot) {
   fact("last seen", bot.lastSeen ? ago(bot.lastSeen) : "never");
   for (const c of (bot.counters || []).slice(0, 2)) fact(c.name, String(c.value));
   out.push(facts);
+  if (ctx.liveBits) out.push(...ctx.liveBits(bot));
   const needs = view.needsYou.filter((n) => n.bot === bot.id);
   if (bot.task && !(bot.status === "blocked" && needs.some((n) => n.sessionId === bot.task.sessionId))) {
     const now = h("div", "sp-now");
@@ -484,7 +485,7 @@ export function phoneOffice(ctx, onBot, onDept) {
     here.sort((x, y) => (rank[x.status] ?? 3) - (rank[y.status] ?? 3));
     for (const b of here.slice(0, PHONE_DESKS)) {
       const desk = h("button", `sp-desk ${b.status}`); desk.type = "button"; desk.setAttribute("aria-label", `${b.name}: ${STATUS_TEXT[b.status]}${b.task ? `, ${b.task.title}` : ""}`);
-      const info = h("span", "sp-desk-info"); info.append(h("strong", "", b.name), h("span", "", b.task ? b.task.title : STATUS_TEXT[b.status]));
+      const info = h("span", "sp-desk-info"); info.append(h("strong", "", b.name), h("span", b.activity && b.status !== "idle" ? "sp-desk-now" : "", b.activity && b.status !== "idle" ? b.activity.doing : b.task ? b.task.title : STATUS_TEXT[b.status]));
       desk.append(avatarFor(h, b, 40), info);
       if (b.needs) desk.append(h("b", "sp-desk-need", String(b.needs)));
       desk.addEventListener("click", () => onBot(b));
@@ -495,6 +496,7 @@ export function phoneOffice(ctx, onBot, onDept) {
     const flow = h("div", "sp-isle-flow");
     for (const [k, n] of [["doing", d.counts.working], ["next", d.counts.next], ["done", d.counts.done]]) { const x = h("span", ""); x.append(h("b", "", String(n)), document.createTextNode(` ${k}`)); flow.append(x); }
     c.append(head, desks, flow);
+    const spend = ctx.isleSpend && ctx.isleSpend(d); if (spend) c.append(spend);
     if (d.needsYou) { const w = h("button", "sp-isle-wait", `${d.needsYou} waiting on you`); w.type = "button"; w.addEventListener("click", () => ctx.openNeeds(d.slug)); c.append(w); }
     rail.append(c);
   }

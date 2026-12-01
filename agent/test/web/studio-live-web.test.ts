@@ -20,7 +20,7 @@ test("Live room helpers: summary counts, the loop rail, elapsed text", () => {
   assert.equal(elapsedText(3_720_000), "1h 02m");
   assert.equal(elapsedText(-5), "0s");
   assert.equal(LIVE_MS, 2000);
-  assert.deepEqual(ALWAYS_ROOMS, ["overview", "projects", "people", "org", "today", "live", "portfolio"]); // portfolio shows only in the desktop app (roomHere)
+  assert.deepEqual(ALWAYS_ROOMS, ["overview", "projects", "goals", "people", "org", "today", "live", "portfolio"]); // portfolio shows only in the desktop app (roomHere)
   assert.equal(KIND_LABEL.build, "Build");
   assert.equal(PHASE_LABEL.cleared, "Cleared");
   assert.ok(LIVE_EXAMPLES.some(([, text]: string[]) => text.startsWith("/loop ")));

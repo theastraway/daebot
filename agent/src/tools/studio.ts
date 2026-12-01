@@ -9,6 +9,8 @@ import { done, failed } from "./contract.ts";
 import type { StudioBuilder } from "../studio/builder.ts";
 import { LayoutEditError, PALETTE, STAT_KEYS } from "../studio/layout.ts";
 import type { LayoutEdit, StudioLayout } from "../studio/layout.ts";
+import { goalsText } from "../studio/goals.ts";
+import type { StudioGoal } from "../studio/goals.ts";
 
 export interface StudioToolsOptions {
   store: StudioStore;
@@ -18,6 +20,8 @@ export interface StudioToolsOptions {
   botOf: (sessionId: string) => string;
   /** A bot's name for the log, by id. */
   nameOf?: (botId: string) => string | undefined;
+  /** The owner's company goals with their progress (studio/goals.ts): studio_goals is offered only with it. */
+  goals?: () => Promise<StudioGoal[]>;
 }
 
 export function createStudioTools(o: StudioToolsOptions): Tool[] {
@@ -57,6 +61,21 @@ export function createStudioTools(o: StudioToolsOptions): Tool[] {
     },
   };
   const tools: Tool[] = [counter, pipeline];
+  const goalsOf = o.goals;
+  if (goalsOf) {
+    tools.push({
+      spec: {
+        name: "studio_goals",
+        description: "Read the owner's company goals (set in the Studio Goals room): each goal's title, measurable target and target date, the projects linked to it with their progress (done / all tasks and to-dos), and what is blocked or waiting on the owner. Read it before planning or prioritising work, file new tasks under a project linked to the goal they serve, and say which goal a piece of work moves. Read-only: the owner sets goals and links projects.",
+        parameters: { type: "object", properties: {}, required: [] },
+      },
+      class: "read",
+      async run(): Promise<ToolResult> {
+        try { const g = await goalsOf(); return done(`${g.length} company goal${g.length === 1 ? "" : "s"}`, { output: goalsText(g) }); }
+        catch (e) { return failed(`could not read the goals: ${String((e as Error)?.message ?? e).slice(0, 160)}`); }
+      },
+    });
+  }
   const b = o.builder;
   if (b) {
     const plan = (l: StudioLayout): string => l.islands.slice().sort((x, y) => x.slot - y.slot).map((i) => `${i.name} (${i.color}, slot ${i.slot}${i.slot > 0 && i.slot < 8 ? ", next to the Brain" : ""}; card: ${i.stats.join(" + ")})`).join("; ");
