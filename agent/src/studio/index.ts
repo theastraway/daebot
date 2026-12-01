@@ -42,7 +42,7 @@ export interface StudioInput {
 export interface StudioScheduled { id: string; name: string; bot: string; botName: string; department: string; nextDueAt: number }
 export interface StudioPipelineView { department: string; stage: number; of: number; done: number; current?: string; status: StageStatus; marks: StageStatus[]; stages: Pipeline["stages"]; log: Pipeline["log"]; updatedAt: number }
 
-export interface StudioTask { id: string; sessionId: string; sessionTitle: string; title: string; status: BoardStatus; question?: string; updatedAt: number; bot: string; botName: string; department: string; project?: string; peer?: boolean; inMind: boolean; /** Share of its session's plan that is done (ready to test), 0-100. */ progress: number }
+export interface StudioTask { id: string; sessionId: string; sessionTitle: string; title: string; status: BoardStatus; question?: string; updatedAt: number; bot: string; botName: string; department: string; project?: string; peer?: boolean; inMind: boolean; /** The owner approved it on the Deliverables shelf. */ accepted?: boolean; /** Share of its session's plan that is done (ready to test), 0-100. */ progress: number }
 export interface StudioNeed { kind: NeedKind; sessionId: string; title: string; question?: string; bot: string; botName: string; department: string; at: number; taskId?: string; pendingId?: string }
 export interface StudioBot { id: string; slug: string; name: string; color: string; face?: string; department: string; purpose: string; status: BotStatus; needs: number; task?: { id: string; sessionId: string; title: string; status: BoardStatus }; lastSeen: number; sessions: number; /** The last human turn of this bot's newest session (what ran, verified or not, the model). */ proof?: TurnProof; counters?: Counter[]; /** Org chart: the id of the bot this one reports to (the main Daebot when unset; absent on the main Daebot). */ reportsTo?: string }
 /** A Life project seen on the board, with how its tasks stand (the left panel's progress bars). */
@@ -58,6 +58,10 @@ export interface StudioView {
   departments: StudioDepartment[];
   bots: StudioBot[];
   tasks: StudioTask[];
+  /** The Deliverables shelf: finished tasks (ready to test) the owner has not approved yet, newest first. */
+  deliverables: StudioTask[];
+  /** The owner's company goals with their progress (studio/goals.ts); filled by the runtime. */
+  goals?: import("./goals.ts").StudioGoal[];
   needsYou: StudioNeed[];
   links: StudioLink[];
   projects: StudioProject[];
@@ -102,6 +106,7 @@ export const MAX_DEPARTMENT = 40;
 export const MAX_TASKS = 80;
 export const MAX_NEEDS = 40;
 export const MAX_MEETINGS = 20;
+export const MAX_DELIVERABLES = 30;
 export const MAX_LOG_SHOWN = 30;
 export const DAY_MS = 24 * 60 * 60 * 1000;
 /** A bot with an in-progress row touched this recently counts as working even when no turn is in flight right now. */
@@ -193,7 +198,7 @@ export function assembleStudio(input: StudioInput): StudioView {
     if (seen.has(key)) continue;
     seen.add(key);
     const w = who(r.bot);
-    tasks.push({ id: r.id, sessionId: r.sessionId, sessionTitle: oneLine(r.sessionTitle, 120), title: oneLine(r.title, 140), status: r.status, ...(r.question ? { question: oneLine(r.question, 300) } : {}), updatedAt: r.updatedAt || 0, bot: w.bot, botName: w.botName, department: w.department, ...(r.project?.name ? { project: oneLine(r.project.name, 120) } : {}), ...(r.peer ? { peer: true } : {}), inMind: !!r.lifeId, progress: 0 });
+    tasks.push({ id: r.id, sessionId: r.sessionId, sessionTitle: oneLine(r.sessionTitle, 120), title: oneLine(r.title, 140), status: r.status, ...(r.question ? { question: oneLine(r.question, 300) } : {}), updatedAt: r.updatedAt || 0, bot: w.bot, botName: w.botName, department: w.department, ...(r.project?.name ? { project: oneLine(r.project.name, 120) } : {}), ...(r.peer ? { peer: true } : {}), ...(r.acceptedAt && r.status === "ready_to_test" ? { accepted: true } : {}), inMind: !!r.lifeId, progress: 0 });
   }
   // Progress of a task: how much of its session's plan is ready to test.
   const plan = new Map<string, { n: number; done: number }>();
@@ -341,6 +346,7 @@ export function assembleStudio(input: StudioInput): StudioView {
     departments, bots,
     tasks: tasks.slice(0, MAX_TASKS),
     needsYou: needs.slice(0, MAX_NEEDS),
+    deliverables: tasks.filter((t) => t.status === "ready_to_test" && !t.accepted && !t.peer).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_DELIVERABLES),
     links, projects, meetings, pipelines, today, scheduled,
     layout: { v: layout.v, renderer: layout.renderer, builtBy: layout.builtBy, builtAt: layout.builtAt, updatedAt: layout.updatedAt, rooms: [...layout.rooms] },
     brain: {

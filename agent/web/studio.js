@@ -13,6 +13,7 @@ import { roomOrg, commonPrefix, shortName } from "./studio-org.js";
 import { proofChips } from "./board.js";
 import { markFor } from "./apps-icons.js";
 import { initProjects } from "./projects.js";
+import { roomGoals, goalForm, sendBackForm, deliverablesShelf, sendBackText, mergeLinked } from "./studio-goals.js";
 import { createSheet, handoffPicker, botSheet, personSheet, needCard, addPersonForm, phoneOffice, avatarFor, mergePeople, mentionAt, mentionMatches, parseMentions, paletteItems, timeline, partOfDay, briefFor, STATUS_WORD, reactions, joinForm, QUICK_REPLIES, dropBrief, presenceText, byPresence } from "./studio-plus.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -21,18 +22,18 @@ export const VIEW_W = 1000, VIEW_H = 640;
 export const STATUS = { idle: "Idle", working: "Working", blocked: "Needs you" };
 export const FILTERS = [["all", "All"], ["waiting", "Waiting"], ["in_progress", "In progress"], ["not_started", "Backlog"], ["ready_to_test", "Done"]];
 export const LIGHT = { not_started: "red", in_progress: "yellow", ready_to_test: "green", stopped: "red", cancelled: "grey" };
-export const ROOMS = [["overview", "Overview"], ["projects", "Projects"], ["people", "People"], ["org", "Org chart"], ["today", "Today"], ["live", "Live"], ["office", "Manager office"], ["meeting", "Meeting room"], ["lounge", "Lounge"], ["workspaces", "Workspaces"], ["team", "Token team"], ["pipelines", "Pipelines"]];
+export const ROOMS = [["overview", "Overview"], ["projects", "Projects"], ["goals", "Goals"], ["people", "People"], ["org", "Org chart"], ["today", "Today"], ["live", "Live"], ["office", "Manager office"], ["meeting", "Meeting room"], ["lounge", "Lounge"], ["workspaces", "Workspaces"], ["team", "Token team"], ["pipelines", "Pipelines"]];
 /** Stage marks for an island: done ✓, running ◐, failed ✗, todo ○. */
 /** The Live room (helpers and loops, agents/hub.ts) refreshes this often while something runs or the room is open. */
 export const LIVE_MS = 2000;
 /** Rooms every office has, whatever its saved layout lists. */
-export const ALWAYS_ROOMS = ["overview", "projects", "people", "org", "today", "live"];
+export const ALWAYS_ROOMS = ["overview", "projects", "goals", "people", "org", "today", "live"];
 /** The phone tab bar (five fit at 390px); every other room is under More. */
 export const TAB_ROOMS = ["overview", "projects", "people", "today", "live"];
 /** Studio 7: changes arrive over the live feed (GET /studio/events); this slow poll only covers a dropped feed or a change made elsewhere (a MIND board edit). */
 export const FALLBACK_MS = 30000;
 /** One line under each room in the phone's More sheet. */
-export const MORE_ROOM_HINT = { org: "Who reports to whom, and what each bot is doing", office: "Dae's desk, its last turn and its tasks", meeting: "What the bots said to each other; join in", lounge: "Bots with nothing to do right now", workspaces: "Every department and its bots", team: "Which models did the work and what it cost", pipelines: "Staged pipelines and the skills they use" };
+export const MORE_ROOM_HINT = { goals: "Company goals, the projects serving them and how far each has come", org: "Who reports to whom, and what each bot is doing", office: "Dae's desk, its last turn and its tasks", meeting: "What the bots said to each other; join in", lounge: "Bots with nothing to do right now", workspaces: "Every department and its bots", team: "Which models did the work and what it cost", pipelines: "Staged pipelines and the skills they use" };
 /** Presence (online, away, last seen) is re-read this often even when no presence frame arrives. */
 export const PRESENCE_MS = 60000;
 /** Under this width the Studio is the phone office (cards, not the isometric floor). */
@@ -414,7 +415,11 @@ export function initStudio({ json, h, ago, app, els }) {
   const teamStrip = h("div", "sp-team-strip"); teamStrip.setAttribute("aria-label", "Your team");
   stage.append(floor, hud, zoomBox, teamStrip, roomBox);
   // The Projects room: MIND workspaces, projects and to-dos (web/projects.js), the same rows as MIND and the Astra AI portal.
-  const projects = initProjects({ json, h, ago, app });
+  const projects = initProjects({ json, h, ago, app, goals: {
+    list: () => (st.view && st.view.goals) || [],
+    link: async (goalId, project) => { const r = await json("/studio/goals/link", { method: "POST", body: JSON.stringify({ goal: goalId || null, project }) }); if (st.view) st.view = { ...st.view, goals: mergeLinked(st.view.goals, r.goals) }; projects.repaint(); void load(); return r; },
+    open: () => { st.room = "goals"; paintRooms(); paintStage(); },
+  } });
 
   // ---- the right column: a new task, the filters, the cards (or the agent communication log) ----
   const aside = h("aside", "oc-col"); aside.setAttribute("aria-label", "Task status and agent communication");
@@ -1304,6 +1309,7 @@ export function initStudio({ json, h, ago, app, els }) {
     }
     else if (st.room === "people") { roomBox.append(roomPeople(v)); void loadPeople(); }
     else if (st.room === "today") roomBox.append(roomToday(v));
+    else if (st.room === "goals") roomBox.append(roomGoals({ h, view: v, openSession: (sid) => app.openSession(sid), onEdit: editGoal, onRemove: removeGoal, goProjects: () => { st.room = "projects"; paintRooms(); paintStage(); } }));
     else if (st.room === "live") roomBox.append(roomLive(v));
     else if (st.room === "office") roomBox.append(roomOffice(v));
     else if (st.room === "meeting") roomBox.append(roomMeeting(v));
@@ -1369,6 +1375,26 @@ export function initStudio({ json, h, ago, app, els }) {
     c.addEventListener("click", () => openPerson(p));
     return c;
   }
+  // ---- Goals and the Deliverables shelf (web/studio-goals.js): edits go through the sheet, so a refresh never eats what is being typed ----
+  function editGoal(g) {
+    sheet.open(g ? "Edit goal" : "New goal", [goalForm(h, g, async (f) => {
+      await json("/studio/goals", { method: "POST", body: JSON.stringify({ ...(g ? { id: g.id } : {}), ...f }) });
+      sheet.close(); void load();
+    })], { kind: "goal" });
+  }
+  async function removeGoal(g) {
+    if (!confirm(`Remove the goal "${g.title}"? Its projects stay; they are just no longer linked to it.`)) return;
+    try { await json(`/studio/goals/${encodeURIComponent(g.id)}`, { method: "DELETE" }); void load(); }
+    catch (e) { note.textContent = `Could not remove the goal: ${(e && e.message) || e}`; note.hidden = false; }
+  }
+  const review = (t, verdict) => json(`/board/tasks/${encodeURIComponent(t.sessionId)}/${encodeURIComponent(t.id)}/${verdict}`, { method: "POST", body: "{}" }).then(() => { void load(); });
+  function openSendBack(t) {
+    sheet.open(`Send back to ${t.botName}`, [sendBackForm(h, t, async (text) => {
+      await review(t, "send-back");
+      await app.reply(t.sessionId, sendBackText(t, text));
+      sheet.close();
+    })], { kind: "send-back" });
+  }
   function roomToday(v) {
     const wrap = h("div", "sp-room");
     const head = h("div", "sp-room-head");
@@ -1379,6 +1405,7 @@ export function initStudio({ json, h, ago, app, els }) {
     sum.append(k(v.today.completed, "finished"), k(v.today.moved, "threads moved"), k(v.needsYou.length, "waiting on you"), k(v.meetings.length, "conversations"));
     head.append(sum);
     wrap.append(head);
+    wrap.append(deliverablesShelf({ h, ago, view: v, openSession: (sid) => app.openSession(sid), approve: (t) => review(t, "approve"), sendBack: openSendBack }));
     const rows = timeline(v);
     if (!rows.length) { wrap.append(h("p", "sp-hint", "Nothing moved in the last day. Give the team a task and it shows up here as it happens.")); return wrap; }
     const list = h("ol", "sp-timeline");
@@ -1649,6 +1676,7 @@ export function initStudio({ json, h, ago, app, els }) {
       if (!st.building) { note.textContent = ""; note.hidden = true; }
       st.loadedAt = Date.now();
       paintTop(); paintRooms(); paintHud(); paintLiveBits(); fillDepts(); paintStage(); paintTasks(); paintNeeds(); notifyNeeds();
+      if (projects && st.room === "projects") projects.repaint();
       void loadPeople(false);
       if (st.right === "log") void loadLog(false);
       void loadApps();
