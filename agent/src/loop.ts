@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { effectiveClass } from "./tool-class.ts";
 import { computeFocus, isAutomatedMessage, type SkillRef, type TurnFocus } from "./focus.ts";
-import { SECRET_TOOLS, godsEyeOffNote, godsEyeOnNote, godsEyeToggle } from "./tools/secret-tools.ts";
+import { SECRET_TOOLS, godsEyeLine, godsEyeOffNote, godsEyeOnNote, godsEyeToggle } from "./tools/secret-tools.ts";
 import { nextDigest } from "./provider/router.ts";
 import { redactSecrets } from "./learn/guard.ts";
 import type { TurnDigest } from "./provider/router.ts";
@@ -305,11 +305,12 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     focusKey = "";
     // Secret menu: a human's own words turn God's Eye on (or off) for this chat, starting with this turn. Never a bot's turn.
     let secretNote: string | undefined;
+    let secretLine: string | undefined;
     if (deps.secretTools && origin === "user") {
       const t = godsEyeToggle(userMessage);
       const wasHidden = hiddenNow().has("gods_eye");
-      if (t === "on" && !unlocked.has("gods_eye")) { unlocked.add("gods_eye"); if (wasHidden) secretNote = godsEyeOnNote(); }
-      else if (t === "off" && unlocked.has("gods_eye")) { unlocked.delete("gods_eye"); if (hiddenNow().has("gods_eye")) secretNote = godsEyeOffNote(); }
+      if (t === "on" && !unlocked.has("gods_eye")) { unlocked.add("gods_eye"); if (wasHidden) { secretNote = godsEyeOnNote(); secretLine = godsEyeLine(true); } }
+      else if (t === "off" && unlocked.has("gods_eye")) { unlocked.delete("gods_eye"); if (hiddenNow().has("gods_eye")) { secretNote = godsEyeOffNote(); secretLine = godsEyeLine(false); } }
     }
     try {
       if (messages[0]?.role === "system") {
@@ -580,6 +581,11 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
       };
       if (origin === "user") yield { type: "proof", proof };
       digest = nextDigest(digest, { failedCalls, blocks, unverified, repeatHits: repeatHitsThisTurn, ...(turnRoute?.applied ? { lastTier: turnRoute.tier } : {}) });
+    }
+    // Secret menu: the one-line "God's Eye is on / off" acknowledgement, said by Daebot itself (the model cannot forget it).
+    if (secretLine && finalText !== "[aborted]") {
+      finalText = finalText ? `${finalText}\n\n${secretLine}` : secretLine;
+      yield { type: "text", delta: finalText === secretLine ? secretLine : `\n\n${secretLine}` };
     }
     yield { type: "done", finalText: finalText ?? "" };
   }

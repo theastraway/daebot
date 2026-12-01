@@ -43,14 +43,16 @@ test("hidden by default: gods_eye is not offered, not in the prompt, and a call 
 });
 
 test("unlock from the user's own words: on from that same turn, with the one-line acknowledgement note and the price", async () => {
-  const { provider, session, eye } = make([{ calls: [call("1", "gods_eye", { action: "layer", layer: "flights", place: "New York" })] }, { text: "God's Eye is on for this chat. 12 aircraft." }]);
-  await collect(session.send("use god's eye to show flights over NYC"));
+  const { provider, session, eye } = make([{ calls: [call("1", "gods_eye", { action: "layer", layer: "flights", place: "New York" })] }, { text: "12 aircraft." }]);
+  const ev = await collect(session.send("use god's eye to show flights over NYC"));
   assert.ok(names(provider, 0).includes("gods_eye"));
   assert.match(String(provider.requests[0].messages[0].content), /tools-hidden=$/m, "the prompt is rebuilt without hiding it");
   const note = provider.requests[0].messages.find((m) => m.role === "system" && /God's Eye was just turned on/.test(String(m.content)));
-  assert.ok(note, "the acknowledgement note is in context");
-  assert.match(String(note!.content), /credits/i);
-  assert.match(String(note!.content), /turn off God's Eye/);
+  assert.ok(note, "the model is told the tool is on");
+  const done = ev.at(-1) as any;
+  assert.equal(done.type, "done");
+  assert.match(done.finalText, /12 aircraft\.\n\nGod's Eye is on for this chat\. .*credits.* Say "turn off God's Eye" to hide it\.$/s, done.finalText);
+  assert.ok(ev.some((e: any) => e.type === "text" && /God's Eye is on for this chat/.test(e.delta)), "the line streams to the client too");
   assert.equal(eye.calls.length, 1);
   assert.deepEqual(session.exportState!().unlockedTools, ["gods_eye"]);
 });
@@ -71,8 +73,9 @@ test("the unlock survives a reload (persisted with the session), and 'turn off G
   const b = make([{ text: "12 aircraft" }, { text: "God's Eye is off." }, { text: "plain" }], { restore: saved });
   await collect(b.session.send("what is flying over Boston?"));
   assert.ok(names(b.provider, 0).includes("gods_eye"), "still on after the reload");
-  await collect(b.session.send("turn off God's Eye"));
+  const offEv = await collect(b.session.send("turn off God's Eye"));
   assert.ok(!names(b.provider, 1).includes("gods_eye"), "off from the same turn");
+  assert.match((offEv.at(-1) as any).finalText, /God's Eye is off for this chat\. Say "God's Eye" to turn it back on\.$/);
   assert.ok(b.provider.requests[1].messages.some((m) => m.role === "system" && /turned off/.test(String(m.content))));
   await collect(b.session.send("what is flying over Boston?"));
   assert.ok(!names(b.provider, 2).includes("gods_eye"));
@@ -86,9 +89,10 @@ test("Settings 'Always on' offers it in every chat without asking; it is off by 
   st.set({ godsEyeAlwaysOn: true });
   assert.equal(createSettings(dir, "pat").get().godsEyeAlwaysOn, true);
   const { provider, session } = make([{ text: "ok" }], { alwaysOn: () => createSettings(dir, "pat").get().godsEyeAlwaysOn === true });
-  await collect(session.send("what is flying over NYC?"));
+  const ev = await collect(session.send("what is flying over NYC? use god's eye"));
   assert.ok(names(provider, 0).includes("gods_eye"));
   assert.ok(!provider.requests[0].messages.some((m) => m.role === "system" && /just turned on/.test(String(m.content))), "no acknowledgement when it was never hidden");
+  assert.doesNotMatch((ev.at(-1) as any).finalText, /God's Eye is on/);
   st.set({ godsEyeAlwaysOn: false });
   assert.equal(st.get().godsEyeAlwaysOn, undefined);
 });
