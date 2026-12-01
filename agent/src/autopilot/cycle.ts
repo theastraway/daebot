@@ -15,6 +15,7 @@ import {
   APPROVAL_PREFIX, AUTO_TAG, BOARD_LIMIT, GOALS_TITLE, classifyApproval, normTitle, sameWork, setupTopic, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
   FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
   isApproval, isOpenWork, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
+  continuePrompt, cutOff, isRework, reworkBrief, reworkTarget, stitch,
 } from "./core.ts";
 import type { Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
 import type { AutopilotStore } from "./store.ts";
@@ -77,6 +78,12 @@ const HANDBACK_MS = 5 * 60_000;
 export const WORK_TURN_MS = 15 * 60_000;
 export const GRADE_TURN_MS = 9 * 60_000;
 export const GRADE_RETRY_MS = 5 * 60_000;
+/**
+ * A continuation turn after the model's output limit cut a reply off: one per draft, 5 minutes (it only writes the rest). Worst case
+ * with one on both the draft and the revision: the 77 minutes above plus 10, still inside the 90-minute cycle limit.
+ */
+export const CONTINUE_TURN_MS = 5 * 60_000;
+const CONTINUE_MAX = 1;
 const threadFor = (title: string): string => `Autopilot: ${title}`.replace(/\s+/g, " ").slice(0, THREAD_MAX);
 /** MIND titles: no slash, parentheses or em dash. */
 export const cleanTitle = (s: string): string => s.replace(/[\\/()—–[\]]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
@@ -148,7 +155,8 @@ export class Cycle {
       const pick = (i: BoardItem) => pickBot(i.auto.role ?? "", `${i.title} ${i.description ?? ""}`, bots);
       this.titles = new Set(board.map((i) => i.title.trim().toLowerCase()));
       const chosen = selectNext(board, k, (i) => pick(i)?.id);
-      const results = await Promise.allSettled(chosen.map((i) => this.work(i, pick(i)!, signal)));
+      const busy = new Set(chosen.map((i) => i.id));
+      const results = await Promise.allSettled(chosen.map((i) => isRework(i) ? this.rework(i, board, bots, busy, signal) : this.work(i, pick(i)!, signal)));
       results.forEach((x, n) => { if (x.status === "rejected") r.items.push({ todoId: chosen[n].id, title: chosen[n].title, bot: pick(chosen[n])?.slug ?? "?", status: "error", summary: String((x.reason as Error)?.message ?? x.reason).slice(0, 200), approvals: 0 }); });
       // The steps this cycle's work queued join the theme decisions too, so the owner never sees a raw queue; then the daily digest.
       try {
@@ -553,14 +561,16 @@ export class Cycle {
   }
 
   // ---------------------------------------------------------------- one delegated item
-  private async work(i: BoardItem, bot: BotLite, signal: AbortSignal): Promise<void> {
+  private async work(i: BoardItem, bot: BotLite, signal: AbortSignal, o: { rework?: BoardItem; extra?: string } = {}): Promise<CycleItemReport> {
     const r = this.report;
-    if (i.status === "open") await this.d.mind("todos", { action: "start", todo_id: i.id }, signal).catch(() => undefined);
-    await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Delegated to ${bot.name} (${bot.slug}) in cycle ${r.key}.` }, signal).catch(() => undefined);
-    const text = workPrompt(this.company, i, { cycle: r.key, previous: i.auto.last }) + (i.auto.outward ? "\n\nThis item ends in an outward step: prepare everything (the full draft, the recipient) and put that step in an APPROVAL NEEDED block. Do not perform it." : "");
-    let out = await this.timedTurn(bot.id, threadFor(i.title), text, signal);
+    if (i.status === "open" || o.rework) await this.d.mind("todos", { action: "start", todo_id: i.id }, signal).catch(() => undefined);
+    await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} ${o.rework ? `Rework (board item ${o.rework.id}, the KPI grade priority): sent back to` : "Delegated to"} ${bot.name} (${bot.slug}) in cycle ${r.key}${o.rework ? " with the held draft and every grader finding" : ""}.` }, signal).catch(() => undefined);
+    const text = workPrompt(this.company, i, { cycle: r.key, previous: o.rework ? undefined : i.auto.last }) + (i.auto.outward ? "\n\nThis item ends in an outward step: prepare everything (the full draft, the recipient) and put that step in an APPROVAL NEEDED block. Do not perform it." : "") + (o.extra ? `\n\n${o.extra}` : "");
+    let out = await this.finishCut(bot.id, threadFor(i.title), text, await this.timedTurn(bot.id, threadFor(i.title), text, signal), signal);
     let res: WorkResult = out.ok ? parseResult(out.finalText) : { status: "blocked", summary: `the turn failed: ${(out.error ?? "no reply").slice(0, 200)}`, body: "", approvals: [], kernelStopped: false };
-    const row: CycleItemReport = { todoId: i.id, title: i.title, bot: bot.slug, status: res.status, summary: res.summary, approvals: 0 };
+    const row: CycleItemReport = { todoId: i.id, title: i.title, bot: bot.slug, status: res.status, summary: res.summary, approvals: 0, ...(o.rework ? { rework: i.title } : {}) };
+    // A rework the author says needs the owner (NEEDS OWNER: ...) is blocked with that reason: never graded, never shipped.
+    const needsOwner = o.rework && res.status === "blocked" && /NEEDS OWNER/i.test(`${res.summary}\n${out.finalText}`) ? (/NEEDS OWNER:?\s*(.+)/i.exec(`${res.summary}\n${out.finalText}`)?.[1] ?? res.summary).trim().slice(0, 300) : "";
     // Deliverable review, fact-check: figures with legal or tax meaning need a primary source beside them.
     let flags = res.status !== "blocked" ? factCheckFlags(res.body) : [];
     // v3 quality gate: a grader checks the draft (sources for every number, date, price, name; the rubric) before it may ship.
@@ -574,7 +584,8 @@ export class Cycle {
         await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Quality gate, attempt 1: ${gradeNote(grade)}\nSent back to ${bot.name} once with these reasons.`.slice(0, 4000) }, signal).catch(() => undefined);
         row.revised = true;
         // Every turn starts fresh: the send-back carries the item's own prompt and the draft being fixed.
-        const again = await this.timedTurn(bot.id, threadFor(i.title), revisePrompt(grade, { task: text, draft: res.body }), signal);
+        const rp = revisePrompt(grade, { task: text, draft: res.body });
+        const again = await this.finishCut(bot.id, threadFor(i.title), rp, await this.timedTurn(bot.id, threadFor(i.title), rp, signal), signal);
         const r2 = again.ok ? parseResult(again.finalText) : undefined;
         if (r2 && r2.status !== "blocked" && r2.body.length >= 300) {
           out = again;
@@ -592,8 +603,9 @@ export class Cycle {
     const gradeLine = grade ? `Quality gate: ${grade.score}/10${row.revised ? " after one revision" : ""}${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ", 0 factual errors"}${grade.unverified.length ? `, ${grade.unverified.length} unverified` : ""}.\n\n` : "";
     // The deliverable goes into the company MIND (the bot's own writes land in its bot MIND; the company needs it in main).
     // A held draft is kept as a held draft (tagged, titled so), never as a deliverable.
+    let draftDoc: string | undefined;
     if (held && res.body.length >= 300) {
-      await this.saveDoc(`Held draft ${cleanTitle(i.title)}`, `# Held draft: ${cleanTitle(i.title)}\n\nNOT SHIPPED. ${this.d.company} - written by ${bot.name}, cycle ${r.key}, board to-do ${i.id}. The quality gate held it: ${held}.\n\n${grade ? `${gradeNote(grade)}\n\n` : ""}---\n\n${res.body}`, ["autopilot", "held-draft", bot.slug], signal).catch(() => undefined);
+      draftDoc = await this.saveDoc(`Held draft ${cleanTitle(i.title)}`, `# Held draft: ${cleanTitle(i.title)}\n\nNOT SHIPPED. ${this.d.company} - written by ${bot.name}, cycle ${r.key}, board to-do ${i.id}. The quality gate held it: ${held}.\n\n${grade ? `${gradeNote(grade)}\n\n` : ""}---\n\n${res.body}`, ["autopilot", "held-draft", bot.slug], signal).catch(() => undefined);
     } else if (res.status !== "blocked" && res.body.length >= 300) {
       row.docId = await this.saveDoc(cleanTitle(i.title), `# ${cleanTitle(i.title)}\n\n${this.d.company} - produced by ${bot.name} for the company autopilot, cycle ${r.key}. Board to-do ${i.id}.\n\n${gradeLine}${flagNote}${res.body}`, ["autopilot", "deliverable", bot.slug, ...(grade ? ["graded"] : []), ...(flags.length ? ["fact-check-needed"] : [])], signal).catch(() => undefined);
     }
@@ -610,7 +622,9 @@ export class Cycle {
       if (await this.queueApproval(i, bot, { action: `Outward step held by the kernel in ${bot.name}'s thread`, to: "", draft: "", why: `${res.summary}. Open the thread "${threadFor(i.title)}" to see it and answer there.` }, signal).catch(() => false)) row.approvals++;
     }
     const attempts = (i.auto.attempts ?? 0) + 1;
+    draftDoc ??= row.docId;
     const spec: AutoSpec = { ...i.auto, kind: "work", attempts, bot: bot.slug, last: `${res.status}: ${res.summary}`.slice(0, 300),
+      ...(draftDoc ? { draftDoc } : {}), ...(needsOwner ? { reworkBlocked: needsOwner } : {}),
       ...(grade ? { grade: { score: grade.score, errors: grade.errors.length, unverified: grade.unverified.length, reasons: [...grade.errors.map((e) => `error: ${e.claim}${e.correct ? ` -> ${e.correct}` : ""}`), ...grade.unverified.map((u) => `unverified: ${u.claim}`), ...grade.reasons].slice(0, 12).map((x) => x.slice(0, 300)), attempt: row.revised ? 2 : 1, passed: passes(grade) } } : {}) };
     await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: spec } }, signal).catch(() => undefined);
     const note = `${AUTO_TAG} ${bot.name}: ${res.status.toUpperCase()}. ${res.summary}${grade ? `\n${gradeNote(grade)}${row.revised ? "\n(after one revision)" : ""}\n` : ""}${row.docId ? ` Deliverable: MIND document ${row.docId}.` : ""}${row.approvals ? ` ${row.approvals} step${row.approvals === 1 ? "" : "s"} queued for the owner's approval.` : ""}${flags.length ? ` Fact-check flag: ${flags.length} legal or tax figure${flags.length === 1 ? "" : "s"} without a primary source; a fact-check item is on the board.` : ""}`;
@@ -620,10 +634,74 @@ export class Cycle {
       else await this.d.mind("todos", { action: "complete", todo_id: i.id, notes: res.summary }, signal).catch(() => undefined);
     } else if (held) {
       await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: `Held by the quality gate, not shipped: ${held}. The grade and reasons are in the comments.` }, signal).catch(() => undefined);
-    } else if (res.status === "blocked" && attempts >= 2) {
+    } else if (needsOwner) {
+      await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: `Needs the owner before it can pass the quality gate: ${needsOwner}` }, signal).catch(() => undefined);
+    } else if (res.status === "blocked" && (attempts >= 2 || o.rework)) {
       await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked" }, signal).catch(() => undefined);
     }
     r.items.push(row);
+    return row;
+  }
+
+  /**
+   * A "rework the lowest-graded deliverable" item (the measure step plans it when the weekly grade is behind). Nov 30 20:00 ET: it was
+   * handed to the CEO with only its title, so the CEO rewrote a deliverable it had never seen, from memory, and every one failed the
+   * grader (factual errors, cut off). Now it is not a deliverable of its own: it picks the actual lowest-graded held deliverable, sends
+   * it back to the bot that wrote it with the held draft and every grader finding, and the result is graded as THAT deliverable (its
+   * grade replaces the old one on the board). A deliverable already reworked once, or one that needs the owner, is blocked with the
+   * reason instead of being reworked again.
+   */
+  private async rework(i: BoardItem, board: BoardItem[], bots: BotLite[], busy: Set<string>, signal: AbortSignal): Promise<void> {
+    const r = this.report;
+    const close = async (status: "done" | "blocked", note: string, target?: BoardItem) => {
+      await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} ${note}`.slice(0, 4000) }, signal).catch(() => undefined);
+      await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: { ...i.auto, attempts: (i.auto.attempts ?? 0) + 1, last: `${status}: ${note}`.slice(0, 300), ...(target ? { reworkOf: target.id } : {}) } } }, signal).catch(() => undefined);
+      if (status === "done") await this.d.mind("todos", { action: "complete", todo_id: i.id, notes: note.slice(0, 1000) }, signal).catch(() => undefined);
+      else await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: note.slice(0, 1000) }, signal).catch(() => undefined);
+    };
+    if (i.status === "open") await this.d.mind("todos", { action: "start", todo_id: i.id }, signal).catch(() => undefined);
+    const target = reworkTarget(board, i, this.d.now(), busy);
+    if (!target) {
+      const note = "Nothing to rework: no deliverable graded in the last 7 days is below the 8/10 bar (or each one is waiting on the owner). Not a deliverable, so not graded.";
+      await close("done", note);
+      r.items.push({ todoId: i.id, title: i.title, bot: "-", status: "done", summary: note, approvals: 0 });
+      return;
+    }
+    busy.add(target.id);
+    const g = target.auto.grade!;
+    if ((target.auto.reworks ?? 0) >= 1) {
+      // Reworked once already and still below the bar: another blind pass will not fix it. The reasons go to the owner as a blocked card.
+      const why = `reworked once already and still ${g.score}/10; what it still needs: ${g.reasons.slice(0, 4).join("; ") || "see the grade comments"}`.slice(0, 600);
+      await this.d.mind("todos", { action: "update", todo_id: target.id, status: "blocked", notes: `Needs the owner before it can pass the quality gate: ${why}`, spec: { ...target.spec, autopilot: { ...target.auto, reworkBlocked: why.slice(0, 300) } } }, signal).catch(() => undefined);
+      const note = `Not reworked again: "${target.title}" (board item ${target.id}) was ${why}. Marked blocked for the owner instead; nothing shipped.`;
+      await close("blocked", note, target);
+      r.items.push({ todoId: i.id, title: i.title, bot: "-", status: "blocked", summary: note, approvals: 0, rework: target.title });
+      return;
+    }
+    const bot = (target.auto.bot ? bots.find((b) => b.slug === target.auto.bot) : undefined) ?? pickBot(target.auto.role ?? "", `${target.title} ${target.description ?? ""}`, bots);
+    if (!bot) { const note = `No bot on the team can rework "${target.title}".`; await close("blocked", note, target); r.items.push({ todoId: i.id, title: i.title, bot: "-", status: "blocked", summary: note, approvals: 0, rework: target.title }); return; }
+    // The held draft: its document id on the card (new cards), else the held-draft document by title (cards from before v3.1).
+    const docId = target.auto.draftDoc ?? await this.findDoc(cleanTitle(`Held draft ${cleanTitle(target.title)}`), signal) ?? await this.findDoc(cleanTitle(target.title), signal);
+    let draft = docId ? await this.docText(docId, signal) : "";
+    const cut = draft.indexOf("\n---\n");
+    if (cut >= 0 && /^# Held draft/.test(draft)) draft = draft.slice(cut + 5);
+    const row = await this.work({ ...target, auto: { ...target.auto, reworks: (target.auto.reworks ?? 0) + 1 } }, bot, signal, { rework: i, extra: reworkBrief(target, draft) });
+    const passed = row.status === "done" && !row.held;
+    const note = passed
+      ? `Reworked "${target.title}" (board item ${target.id}) with ${bot.name}: now ${row.grade}/10, shipped${row.docId ? ` as MIND document ${row.docId}` : ""}.`
+      : `Reworked "${target.title}" (board item ${target.id}) with ${bot.name}: ${row.summary}. Not shipped; the deliverable's card has the grade and reasons.`;
+    await close(passed ? "done" : "blocked", note, target);
+  }
+
+  /** A reply the model's output limit cut off (an open ```markdown draft, no trailer) gets a continuation turn, stitched on. */
+  private async finishCut(botId: string, thread: string, task: string, out: TurnOut, signal: AbortSignal): Promise<TurnOut> {
+    let o = out;
+    for (let n = 0; n < CONTINUE_MAX && o.ok && cutOff(o.finalText) && !signal.aborted; n++) {
+      const more = await this.timedTurn(botId, thread, continuePrompt(task, o.finalText), signal, CONTINUE_TURN_MS);
+      if (!more.ok || !more.finalText.trim()) break;
+      o = { ...o, finalText: stitch(o.finalText, more.finalText) };
+    }
+    return o;
   }
 
   /** One grader turn (the CEO bot, its own thread per item). A reply without a verdict is retried once. */
