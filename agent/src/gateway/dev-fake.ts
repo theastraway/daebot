@@ -8,7 +8,7 @@ import { PhotoStore } from "../photos.ts";
 import { createServer, request as httpRequest } from "node:http";
 import { startGateway } from "./index.ts";
 import { createBotsFake } from "./dev-fake-bots.ts";
-import { studioFixture, teamFixture, seedPeople, exchangeFixture } from "./dev-fake-studio.ts";
+import { studioFixture, teamFixture, seedPeople, exchangeFixture, activityFixture, spendCapsFixture } from "./dev-fake-studio.ts";
 import { StudioStore } from "../studio/store.ts";
 import { PermissionService } from "../permissions/index.ts";
 import type { SessionPermMode } from "../permissions/index.ts";
@@ -192,6 +192,17 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       const now = Date.now();
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ presence: { "maya.ortiz": { state: "online", lastSeen: now - 20_000 }, "sam.lee": { state: "away", lastSeen: now - 6 * 60_000 }, "jordan.k": { state: "offline", lastSeen: now - 3 * 3_600_000 } }, source: "dev" }));
+      return;
+    }
+    // Dev only: the desk bubbles (GET /studio/live's activity) and the bots' spend caps as MIND would answer them (no MIND account here).
+    if ((req.url ?? "").startsWith("/studio/live") && req.method === "GET") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ helpers: [], loops: [], running: 0, activity: activityFixture() }));
+      return;
+    }
+    if (/^\/spend-caps(\?|$)/.test(req.url ?? "") && req.method === "GET") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(spendCapsFixture()));
       return;
     }
     // Dev only: the Meeting room's transcripts (the fake runtime has no bot bus, so the real /exchanges route has nothing to read).

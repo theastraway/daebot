@@ -13,6 +13,7 @@ import { roomOrg, commonPrefix, shortName } from "./studio-org.js";
 import { proofChips } from "./board.js";
 import { markFor } from "./apps-icons.js";
 import { initProjects } from "./projects.js";
+import { liveLayer, bubbleText, islandSpendRow, botSpend, sheetBits, finishedSince, playChime, unlockAudio } from "./studio-activity.js";
 import { createSheet, handoffPicker, botSheet, personSheet, needCard, addPersonForm, phoneOffice, avatarFor, mergePeople, mentionAt, mentionMatches, parseMentions, paletteItems, timeline, partOfDay, briefFor, STATUS_WORD, reactions, joinForm, QUICK_REPLIES, dropBrief, presenceText, byPresence } from "./studio-plus.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -200,6 +201,8 @@ export const PAL = {
 export const palOf = (k) => PAL[k] || PAL.indigo;
 /** Grid step of the iso floor (one slot), the island and the Brain sizes, in world units. */
 export const TW = 250, TH = 146, IW = 146, IH = 73, ID = 22, BW = 128, BH = 64, BD = 28;
+/** World units above an island's top corner kept clear for the desk bubbles. */
+export const BUBBLE_HEAD = 22;
 export const iso = (u, v) => ({ x: (u - v) * TW, y: (u + v) * TH });
 /** The six filter pills of the task column, with what each counts. */
 export const PILLS = [["all", "All"], ["scheduled", "Scheduled"], ["not_started", "Backlog"], ["in_progress", "In progress"], ["waiting", "Waiting"], ["ready_to_test", "Done"]];
@@ -317,7 +320,7 @@ export function brainNodes(n = 16, seed = 7) {
 
 export function initStudio({ json, h, ago, app, els }) {
   if (!els || !els.section) return null;
-  const st = { orgFilter: "", orgCollapsed: new Set(), open: false, view: null, prev: null, filter: "all", room: "overview", dept: "", right: "tasks", timer: 0, clockTimer: 0, loading: false, error: "", meeting: null, log: [], logAt: 0, sendTo: "main", team: null, teamAt: 0, skills: null, skillsAt: 0, skillsError: "", apps: null, appsAt: 0, zoom: { k: 1, x: 0, y: 0 }, sig: "", building: false, liveTimer: 0, liveLoading: false, people: [], teammates: [], threads: [], peopleAt: 0, loadedAt: 0, seenNeeds: null, notify: false, needsOpen: false, presence: {}, presenceAt: 0, feed: null, live: false, feedFails: 0, feedRetry: 0, again: false };
+  const st = { orgFilter: "", orgCollapsed: new Set(), open: false, view: null, prev: null, filter: "all", room: "overview", dept: "", right: "tasks", timer: 0, clockTimer: 0, loading: false, error: "", meeting: null, log: [], logAt: 0, sendTo: "main", team: null, teamAt: 0, skills: null, skillsAt: 0, skillsError: "", apps: null, appsAt: 0, zoom: { k: 1, x: 0, y: 0 }, sig: "", building: false, liveTimer: 0, liveLoading: false, people: [], teammates: [], threads: [], peopleAt: 0, loadedAt: 0, seenNeeds: null, notify: false, needsOpen: false, presence: {}, presenceAt: 0, feed: null, live: false, feedFails: 0, feedRetry: 0, again: false, caps: null, capsAt: 0 };
   const S = (tag, attrs) => { const n = document.createElementNS(NS, tag); for (const k in attrs || {}) n.setAttribute(k, String(attrs[k])); return n; };
   const T = (x, y, cls, text, attrs) => { const t = S("text", { x, y, class: cls, ...(attrs || {}) }); t.textContent = text; return t; };
   const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -385,6 +388,7 @@ export function initStudio({ json, h, ago, app, els }) {
     else if (typeof Notification !== "function") { note.textContent = "This browser cannot show notifications."; note.hidden = false; return; }
     else { const p = Notification.permission === "default" ? await Notification.requestPermission() : Notification.permission; st.notify = p === "granted"; if (!st.notify) { note.textContent = "Notifications are blocked for this site in the browser settings."; note.hidden = false; } }
     try { localStorage.setItem("daebot.studio.notify", st.notify ? "1" : "0"); } catch { /* per viewer */ }
+    if (st.notify) unlockAudio(); // this click lets the browser play the chime later
     paintBell();
   });
   paintBell();
@@ -569,7 +573,7 @@ export function initStudio({ json, h, ago, app, els }) {
   const addPerson = async (p) => { const r = await json("/studio/people", { method: "POST", body: JSON.stringify(p) }); st.teammates = r.people || []; mergeNow(); };
   const removePerson = async (u) => { const r = await json(`/studio/people/${encodeURIComponent(u)}`, { method: "DELETE" }); st.teammates = r.people || []; mergeNow(); };
   const setReportsTo = async (bot, slug) => { try { await json(`/bots/${encodeURIComponent(bot.id)}`, { method: "PATCH", body: JSON.stringify({ reportsTo: slug }) }); await load(); sheet.close(); openBot((st.view.bots || []).find((b) => b.id === bot.id) || bot); } catch (e) { throw new Error(String((e && e.message) || e).slice(0, 200)); } };
-  const ctx = () => ({ h, ago, json, app, view: st.view, people: st.people, setReportsTo, share, touch, addPerson, removePerson, refresh: () => void load(), closeSheet: () => sheet.close(), isleColor: (d) => palOf(d.palette)[3], openNeeds: () => openNeeds() });
+  const ctx = () => ({ h, ago, json, app, view: st.view, people: st.people, setReportsTo, share, touch, addPerson, removePerson, refresh: () => void load(), closeSheet: () => sheet.close(), isleColor: (d) => palOf(d.palette)[3], openNeeds: () => openNeeds(), liveBits: (b) => sheetBits(h, b, botSpend(st.caps, b)), isleSpend: (d) => islandSpendRow(h, d.bots.map((id) => botSpend(st.caps, (st.view.bots || []).find((b) => b.id === id)))) });
   function openBot(bot) { if (!st.view) return; sheet.open(bot.id === "main" ? "Your main Daebot" : "Bot", botSheet(ctx(), bot), { kind: `bot:${bot.id}` }); }
   function openPerson(p) { if (!st.view) return; sheet.open(p.teammate ? "Teammate" : "Person", personSheet(ctx(), p), { kind: `person:${p.username}` }); }
   function openAddPerson() { sheet.open("Add a teammate", [h("p", "sp-hint", "Teammates are MIND accounts. Add someone here, then hand them a task or a whole thread: MIND notifies them and they work it from their own Daebot."), addPersonForm(ctx())], { kind: "add-person" }); }
@@ -669,6 +673,8 @@ export function initStudio({ json, h, ago, app, els }) {
     const v = st.view; if (!v) return;
     const ids = v.needsYou.map((n) => `${n.kind}:${n.sessionId}:${n.taskId || n.pendingId || ""}`);
     if (st.seenNeeds && st.notify && typeof Notification === "function" && Notification.permission === "granted") {
+      if (ids.some((id) => !st.seenNeeds.has(id))) playChime("need");
+      else if (finishedSince(st.prev, v).length) playChime("done");
       for (let i = 0; i < ids.length; i++) if (!st.seenNeeds.has(ids[i])) { const n = v.needsYou[i]; try { const x = new Notification(`${n.botName} needs you`, { body: n.question || n.title, tag: ids[i], icon: "/brand/icon-512.png" }); x.onclick = () => { window.focus(); openNeeds(); x.close(); }; } catch { /* no notifications here */ } }
     }
     st.seenNeeds = new Set(ids);
@@ -735,7 +741,8 @@ export function initStudio({ json, h, ago, app, els }) {
     }
     const items = cards.map((c) => {
       const x = Number(c.dataset.x), y = Number(c.dataset.y);
-      return { id: c.dataset.dept, cx: sx(x), cy: sy(y), top: sy(y - IH), bottom: sy(y + IH + ID), left: sx(x - IW), right: sx(x + IW), w: c.offsetWidth * cs, h: c.offsetHeight * cs, side: y < -1 ? "above" : y > 1 ? "below" : x >= 0 ? "right" : "left", wx: x, wy: y };
+      // top: headroom over the island for the desk bubbles (studio-activity.js), so no card sits on them.
+      return { id: c.dataset.dept, cx: sx(x), cy: sy(y), top: sy(y - IH - BUBBLE_HEAD), bottom: sy(y + IH + ID), left: sx(x - IW), right: sx(x + IW), w: c.offsetWidth * cs, h: c.offsetHeight * cs, side: y < -1 ? "above" : y > 1 ? "below" : x >= 0 ? "right" : "left", wx: x, wy: y };
     });
     const isles = items.map((it) => ({ id: it.id, x: it.left, y: it.top, w: it.right - it.left, h: it.bottom - it.top }));
     isles.push({ id: "brain", x: sx(-BW), y: sy(-BH), w: 2 * BW * s, h: (2 * BH + BD) * s });
@@ -753,7 +760,7 @@ export function initStudio({ json, h, ago, app, els }) {
       c.style.transform = `translate(${p.x.toFixed(1)}px, ${p.y.toFixed(1)}px) scale(${cs.toFixed(3)})`;
       const cw = it.w, ch = it.h;
       const from = p.side === "above" ? { x: p.x + cw / 2, y: p.y + ch } : p.side === "below" ? { x: p.x + cw / 2, y: p.y } : p.side === "right" ? { x: p.x, y: p.y + ch / 2 } : { x: p.x + cw, y: p.y + ch / 2 };
-      const to = p.side === "above" ? { x: it.cx, y: it.top + 6 } : p.side === "below" ? { x: it.cx, y: it.bottom - 6 } : p.side === "right" ? { x: it.right - 8, y: it.cy } : { x: it.left + 8, y: it.cy };
+      const to = p.side === "above" ? { x: it.cx, y: it.top + (BUBBLE_HEAD + 6) * s } : p.side === "below" ? { x: it.cx, y: it.bottom - 6 } : p.side === "right" ? { x: it.right - 8, y: it.cy } : { x: it.left + 8, y: it.cy };
       leaders.append(S("line", { class: "oc-leader", x1: from.x.toFixed(1), y1: from.y.toFixed(1), x2: to.x.toFixed(1), y2: to.y.toFixed(1) }));
       const dot = S("circle", { class: "oc-leader-dot", cx: to.x.toFixed(1), cy: to.y.toFixed(1), r: 3.6 }); dot.style.fill = getComputedStyle(c).getPropertyValue("--isl"); leaders.append(dot);
     }
@@ -814,7 +821,7 @@ export function initStudio({ json, h, ago, app, els }) {
     const mouth = S("path", { class: "oc-led-mouth", d: bot.status === "blocked" ? "M-2.2,2.8 L2.2,2.8" : "M-2.4,1.6 Q0,4 2.4,1.6" }); mouth.style.stroke = c; head.append(mouth);
     w.append(body, head);
     g.append(w);
-    if (bot.needs > 0) { const b = S("g", { class: "oc-need", transform: "translate(10 -38)" }); b.append(S("circle", { r: 7 })); b.append(T(0, 3.6, "oc-need-mark", "!", { "text-anchor": "middle" })); g.append(b); }
+    if (bot.needs > 0 && !bubbleText(bot)) { const b = S("g", { class: "oc-need", transform: "translate(10 -38)" }); b.append(S("circle", { r: 7 })); b.append(T(0, 3.6, "oc-need-mark", "!", { "text-anchor": "middle" })); g.append(b); }
     const open = () => openBot(bot);
     dropZone(g, { bot });
     g.addEventListener("click", open);
@@ -827,6 +834,17 @@ export function initStudio({ json, h, ago, app, els }) {
     g.append(S("rect", { x: -t.w / 2, y: -t.f * 0.82, width: t.w, height: t.f * 1.5, rx: t.f * 0.75 }));
     g.append(T(0, t.f * 0.32, "oc-tag-text", t.text, { "text-anchor": "middle", "font-size": t.f.toFixed(1) }));
     return g;
+  }
+  const liveSpots = new Map();
+  /** Redraws only the bubbles and spend bars (the walking dots keep walking). */
+  function paintLive() {
+    const v = st.view; if (!v) return;
+    const bots = new Map(v.bots.map((b) => [b.id, b]));
+    for (const old of world.querySelectorAll(".oc-live")) {
+      const sp = liveSpots.get(old.dataset.dept); if (!sp) continue;
+      const fresh = liveLayer(S, T, sp.order.map(({ b, s }) => ({ b: bots.get(b.id) || b, s })), sp.scale, sp.room, st.caps, safeColor);
+      fresh.dataset.dept = old.dataset.dept; old.replaceWith(fresh);
+    }
   }
   function islandG(d, bots) {
     const p = iso(d.u, d.v), pal = palOf(d.palette);
@@ -846,6 +864,9 @@ export function initStudio({ json, h, ago, app, els }) {
     const tags = S("g", { class: "oc-tags" });
     for (const { b, s } of order) tags.append(nameTag(b.id === "main" ? b.name : shortName(b.name, pfx), s.x, s.y + 4 + 22 * scale, scale, room));
     g.append(tags);
+    // What each bot is doing now and its spend bar (studio-activity.js); repainted in place by paintLive when only that changes.
+    liveSpots.set(d.slug, { order, scale, room });
+    const live = liveLayer(S, T, order, scale, room, st.caps, safeColor); live.dataset.dept = d.slug; g.append(live);
     if (!bots.length) g.append(T(0, 5, "oc-empty-isl", "no desks yet", { "text-anchor": "middle" }));
     g.addEventListener("dblclick", () => { st.dept = d.slug; st.room = "workspaces"; paintRooms(); paintStage(); });
     return g;
@@ -914,6 +935,7 @@ export function initStudio({ json, h, ago, app, els }) {
     for (const [k, n] of [["doing", d.counts.working], ["next", d.counts.next], ["done", d.counts.done]]) { const x = h("span", ""); x.append(h("b", "", String(n)), document.createTextNode(` ${k}`)); flow.append(x); }
     c.append(head, agents, stats, flow);
     if (d.pipeline) c.append(h("div", "oc-pipe", `Stage ${d.pipeline.stage} of ${d.pipeline.of} ${stageMarks(d.pipeline.marks)}`));
+    const spend = ctx().isleSpend(d); if (spend) c.append(spend);
     if (d.needsYou > 0) {
       const wb = h("button", "oc-wait"); wb.type = "button";
       wb.append(h("i", "oc-wait-mark", "!"), document.createTextNode(` ${d.needsYou} waiting on you`));
@@ -1290,8 +1312,8 @@ export function initStudio({ json, h, ago, app, els }) {
     }
     if (onFloor) {
       // Redraw the floor only when something on it changed, so the walking dots keep walking between refreshes.
-      const sig = JSON.stringify([v.departments, v.links, v.bots.map((b) => [b.id, b.status, b.needs, b.name, b.color]), v.brain]);
-      if (sig !== st.sig) { st.sig = sig; paintFloor(v); }
+      const sig = JSON.stringify([v.departments, v.links, v.bots.map((b) => [b.id, b.status, b.needs, b.name, b.color]), v.brain, st.capsAt]);
+      if (sig !== st.sig) { st.sig = sig; paintFloor(v); } else paintLive();
       return;
     }
     roomBox.replaceChildren();
@@ -1487,7 +1509,10 @@ export function initStudio({ json, h, ago, app, els }) {
     st.liveLoading = true;
     try {
       const live = await json("/studio/live");
-      st.view = { ...st.view, live };
+      const act = (live && live.activity) || {};
+      const changed = JSON.stringify(st.view.bots.map((b) => b.activity || null)) !== JSON.stringify(st.view.bots.map((b) => act[b.id] || null));
+      st.view = { ...st.view, live, bots: st.view.bots.map((b) => { const { activity: _drop, ...rest } = b; return act[b.id] ? { ...rest, activity: act[b.id] } : rest; }) };
+      if (changed && st.room === "overview") { if (narrow()) paintStage(); else paintLive(); }
       paintLiveBits();
       if (st.room === "live") paintStage();
     } catch { /* the next tick tries again */ } finally { st.liveLoading = false; }
@@ -1502,7 +1527,7 @@ export function initStudio({ json, h, ago, app, els }) {
   function liveTick() {
     if (!st.open || document.visibilityState === "hidden") return;
     const n = liveSummary(st.view && st.view.live);
-    if (st.room === "live" || n.working + n.loops > 0) void loadLive();
+    if (st.room === "live" || n.working + n.loops > 0 || (st.view && st.view.bots.some((b) => b.status === "working" || b.activity))) void loadLive();
   }
 
   function paintHud() {
@@ -1650,12 +1675,22 @@ export function initStudio({ json, h, ago, app, els }) {
       st.loadedAt = Date.now();
       paintTop(); paintRooms(); paintHud(); paintLiveBits(); fillDepts(); paintStage(); paintTasks(); paintNeeds(); notifyNeeds();
       void loadPeople(false);
+      void loadCaps();
       if (st.right === "log") void loadLog(false);
       void loadApps();
     } catch (e) {
       st.error = (e && e.message) || "Could not load the studio.";
       note.textContent = `Could not load the studio: ${st.error}`; note.hidden = false;
     } finally { st.loading = false; if (st.again && st.open) void load(); }
+  }
+
+  /** Spend caps by bot slug (GET /spend-caps, MIND's own numbers), re-read at most once a minute. No MIND billing: no bars. */
+  async function loadCaps() {
+    if (Date.now() - st.capsAt < 60000 && st.capsAt) return;
+    st.capsAt = Date.now();
+    try { const r = await json("/spend-caps"); st.caps = r && r.source === "mind" && r.caps ? r.caps : null; } catch { st.caps = null; }
+    st.capsAt = Date.now();
+    if (st.room === "overview") paintStage();
   }
 
   // ---- the live feed: a frame names what changed; the page reloads only that. A dropped feed reconnects with backoff; tick() is the slow fallback. ----
@@ -1670,7 +1705,8 @@ export function initStudio({ json, h, ago, app, els }) {
       const why = Array.isArray(msg.reasons) ? msg.reasons : [];
       if (why.includes("people")) void loadPeople(true);
       if (why.includes("presence")) void loadPresence(true);
-      if (why.some((r) => r !== "people" && r !== "presence")) void load();
+      if (why.includes("activity")) void loadLive();
+      if (why.some((r) => r !== "people" && r !== "presence" && r !== "activity")) void load();
     }, ctl.signal).catch(() => { /* reconnect below */ }).finally(() => {
       if (st.feed !== ctl) return;
       st.feed = null; st.live = false; paintFeed();
