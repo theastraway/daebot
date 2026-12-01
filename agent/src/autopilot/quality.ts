@@ -25,6 +25,7 @@ export const RUBRIC = [
   "  - errors: a claim you found WRONG against a source (say what the source says).",
   "  - unverified: a claim the deliverable states AS FACT, that the owner would rely on, which you tried to check and could neither confirm nor refute. NOT unverified: a claim the author marked UNKNOWN or UNVERIFIED (an honest gap; judge it under Complete), a claim whose value you confirmed yourself even if its citation is weak, the author's description of its own process or of internal records you cannot open, and wording or citation-style quibbles. Put those in reasons if they cost points.",
   "- Complete: it is the whole deliverable the definition of done asks for, not a description of it, not cut off, no placeholder sections.",
+  "  If the definition of done needs output a text bot cannot make (images, accounts, sign-ups, payments), judge the full text deliverable that stands in for it (brief, prompts, spec, checklist) plus an honest hand-off of the rest; that alone is not 'only describes the work'.",
   "- Specific: it uses this company's own facts (its products, prices, customers, records), not generic advice.",
   "- Useful: the owner can act on it today; clear next steps; no padding.",
   "- Consistent: it does not contradict the company's own records or other brands' own sheets.",
@@ -56,6 +57,11 @@ const issues = (v: unknown): FactIssue[] => (Array.isArray(v) ? v : []).map((x) 
   const r = (x ?? {}) as Record<string, unknown>;
   return { claim: String(r.claim ?? r.text ?? "").trim().slice(0, 300), correct: r.correct ? String(r.correct).slice(0, 300) : undefined, source: r.source ? String(r.source).slice(0, 300) : undefined };
 }).filter((x) => x.claim).slice(0, 12);
+
+/** The retry after a grader turn ran out of time or answered without a verdict: no tools, grade from the text, verdict now. */
+export function quickGradePrompt(prompt: string): string {
+  return `${prompt}\n\nIMPORTANT: your previous attempt ended without the grade block (it ran out of time or stopped). Do NOT call any tool this time. Grade from the deliverable text alone: a claim is verified only if its source is cited next to it and the cited value is plausible; a claim the owner would rely on with no source goes in unverified. Reply with the grade block now.`;
+}
 
 /** The grader's verdict from its reply (a ```grade fence, else the last JSON object with a score). Undefined when there is none. */
 export function parseGrade(text: string): Grade | undefined {

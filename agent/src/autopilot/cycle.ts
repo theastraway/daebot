@@ -20,7 +20,7 @@ import type { Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleRepo
 import type { AutopilotStore } from "./store.ts";
 import { THEME_LABEL, digestDoc, digestEntries, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, triage } from "./decisions.ts";
 import type { PacketChild, Theme } from "./decisions.ts";
-import { gradeNote, gradePrompt, parseGrade, passes, revisePrompt } from "./quality.ts";
+import { gradeNote, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt } from "./quality.ts";
 import type { Grade } from "./quality.ts";
 import { compareGoals, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc } from "./kpi.ts";
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
@@ -621,12 +621,13 @@ export class Cycle {
     const thread = threadFor(`grade ${attempt} ${i.title}`);
     const out = await this.timedTurn(ceo.id, thread, prompt, signal, this.d.gradeTimeoutMs ?? GRADE_TURN_MS);
     const g = out.ok ? parseGrade(out.finalText) : undefined;
-    if (!out.ok) why.error = out.error ?? "the grader turn failed";
-    if (g || !out.ok) return g;
-    // It answered without a verdict (or ran out before its final text). Every turn starts fresh, so the retry carries the whole prompt.
-    const again = await this.timedTurn(ceo.id, `${thread} retry`.slice(0, 60), `${prompt}\n\nIMPORTANT: your previous attempt ended without the grade block. Check at most 3 claims, then reply with the grade block.`, signal, GRADE_RETRY_MS);
+    if (g || signal.aborted) { if (!out.ok) why.error = out.error ?? "the grader turn failed"; return g; }
+    // No verdict: it answered without the grade block, ran past its turn limit, or the turn failed (Nov 30 cycles: graders still
+    // checking claims at 9 minutes left items ungraded). One short retry without tools grades from the text, so the author gets
+    // reasons to fix. Every turn starts fresh, so the retry carries the whole prompt.
+    const again = await this.timedTurn(ceo.id, `${thread} retry`.slice(0, 60), quickGradePrompt(prompt), signal, GRADE_RETRY_MS);
     const g2 = again.ok ? parseGrade(again.finalText) : undefined;
-    if (!g2) why.error = again.ok ? "the grader answered without a grade block" : again.error ?? "the grader turn failed";
+    if (!g2) why.error = again.ok ? "the grader answered without a grade block" : again.error ?? out.error ?? "the grader turn failed";
     return g2;
   }
 
