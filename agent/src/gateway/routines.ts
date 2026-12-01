@@ -50,6 +50,8 @@ export interface RoutineGatewayDeps {
   clientIp(req: IncomingMessage): string;
   /** Reads one MIND list with the owner's own key (the polled triggers). Absent = polled triggers are not offered. */
   mindCall?: MindCall;
+  /** MIND REST with the owner's own key (the autopilot measure step: GitHub reads through the company's MIND connection). */
+  mindRest?: (owner: string, method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal) => Promise<unknown>;
   /** The user's MIND apps (Gmail connected? GitHub?), asked with the owner's own key. Absent or undefined = could not be asked. */
   integrations?: (owner: string) => Promise<SetupApp[] | undefined>;
   /** Does this owner have a MIND key of their own (the owner access-code login has none)? */
@@ -146,7 +148,7 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
   });
 
   const autopilot = createAutopilot({
-    hub: d.hub, runner: () => runner, runTurn, mindCall: d.mindCall,
+    hub: d.hub, runner: () => runner, runTurn, mindCall: d.mindCall, mindRest: d.mindRest,
     bots: (owner) => manager.runtimeOf(owner).bots?.snapshot().map((b) => ({ id: b.id, slug: b.slug, name: b.name, purpose: b.purpose })),
     username: (owner) => d.principalOf(owner)?.username ?? owner,
     readJson: d.readJson, sendJson: d.sendJson,

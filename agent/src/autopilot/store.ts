@@ -4,6 +4,8 @@
 import { randomUUID } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { cleanSources } from "./kpi.ts";
+import type { KpiSources } from "./kpi.ts";
 
 export interface CycleRecord { key: string; status: "running" | "done" | "error"; startedAt: number; finishedAt?: number; summary?: string; /** which process ran it */ boot?: string }
 export interface AutopilotData {
@@ -16,6 +18,10 @@ export interface AutopilotData {
   digestDocId?: string;
   cycles: CycleRecord[];
   approvals: Record<string, string>;   // approval key -> to-do id
+  /** read-only KPI sources of the measure step (kpi.ts), set with PUT /autopilot/config {kpi} */
+  kpi?: KpiSources;
+  /** the last KPI snapshot: when, its MIND document, the values (for the "was" column) */
+  kpiLast?: { at: number; docId?: string; values: { key: string; value: number | null }[]; priority?: string };
 }
 
 /** A cycle that has been "running" longer than this died with its process; the same key may run again. */
@@ -43,6 +49,8 @@ export class AutopilotStore {
     try {
       const j = JSON.parse(readFileSync(this.file, "utf8"));
       if (j && j.v === 1) this.data = { v: 1, projectId: typeof j.projectId === "string" ? j.projectId : undefined, goalsDocId: typeof j.goalsDocId === "string" ? j.goalsDocId : undefined, perCycle: Number(j.perCycle) > 0 ? Number(j.perCycle) : undefined, digestDate: typeof j.digestDate === "string" ? j.digestDate : undefined, digestDocId: typeof j.digestDocId === "string" ? j.digestDocId : undefined, cycles: Array.isArray(j.cycles) ? j.cycles : [], approvals: j.approvals && typeof j.approvals === "object" ? j.approvals : {} };
+      if (j && j.v === 1 && j.kpi && typeof j.kpi === "object") { const k = cleanSources(j.kpi); if (Object.keys(k).length) this.data.kpi = k; }
+      if (j && j.v === 1 && j.kpiLast && typeof j.kpiLast === "object" && Number.isFinite(j.kpiLast.at) && Array.isArray(j.kpiLast.values)) this.data.kpiLast = j.kpiLast;
     } catch { /* absent or torn: start empty */ }
   }
 
@@ -123,12 +131,14 @@ export class AutopilotStore {
   }
   hasApproval(key: string): boolean { return !!this.data.approvals[key]; }
 
-  set(p: { projectId?: string; goalsDocId?: string; perCycle?: number; digestDate?: string; digestDocId?: string }): void {
+  set(p: { projectId?: string; goalsDocId?: string; perCycle?: number; digestDate?: string; digestDocId?: string; kpi?: KpiSources; kpiLast?: AutopilotData["kpiLast"] }): void {
     if (p.projectId !== undefined) this.data.projectId = p.projectId || undefined;
     if (p.goalsDocId !== undefined) this.data.goalsDocId = p.goalsDocId || undefined;
     if (p.perCycle !== undefined) this.data.perCycle = p.perCycle > 0 ? Math.min(6, Math.round(p.perCycle)) : undefined;
     if (p.digestDate !== undefined) this.data.digestDate = p.digestDate || undefined;
     if (p.digestDocId !== undefined) this.data.digestDocId = p.digestDocId || undefined;
+    if (p.kpi !== undefined) this.data.kpi = Object.keys(p.kpi).length ? p.kpi : undefined;
+    if (p.kpiLast !== undefined) this.data.kpiLast = p.kpiLast;
     this.save();
   }
 }

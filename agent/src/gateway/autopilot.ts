@@ -5,7 +5,8 @@
 //   POST /autopilot/enable             {cycle?: cron, report?: cron, tz?} creates or turns on the two routines on the CEO bot
 //   POST /autopilot/disable            turns both off (nothing is deleted)
 //   POST /autopilot/run                {mode?: "cycle"|"report", force?: true} runs one now (recorded like any routine run)
-//   PUT  /autopilot/config             {goalsDocId?, perCycle?}
+//   PUT  /autopilot/config             {goalsDocId?, perCycle?, kpi?: {sites?, health?, flags?: [{label, url}], repos?: ["owner/name"], missing?: [..]}}
+//                                      (the measure step's read-only KPI sources; public https URLs only)
 //   POST /autopilot/approvals/<todo>   {decision: "approve"|"reject", note?} records the owner's decision (the next cycle acts on it)
 //   GET  /autopilot/digest             the owner's decisions today: top 5 with a recommended pick, setup asks, the rest (?format=html:
 //                                      the same as a page with one-tap Approve / Reject buttons)
@@ -17,6 +18,7 @@ import type { DigestEntry } from "../autopilot/decisions.ts";
 import type { BotLite, CycleReport } from "../autopilot/core.ts";
 import { queueApprovalTodo, runCycle } from "../autopilot/cycle.ts";
 import { AutopilotStore } from "../autopilot/store.ts";
+import { cleanSources } from "../autopilot/kpi.ts";
 import type { RoutineRunner, TurnResult } from "../routines/runner.ts";
 import { RoutineError } from "../routines/store.ts";
 import type { RoutineHub, Routine } from "../routines/store.ts";
@@ -33,6 +35,8 @@ export interface AutopilotDeps {
   runTurn(a: { owner: string; botId: string; thread: string; text: string; signal: AbortSignal; fresh: true }): Promise<TurnResult>;
   /** One MIND call with the owner's own key. Returns the raw text the MIND client gives back (JSON as text). */
   mindCall?(owner: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<string>;
+  /** MIND REST with the owner's own key (the measure step reads GitHub through the company's MIND GitHub connection). */
+  mindRest?(owner: string, method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal): Promise<unknown>;
   bots(owner: string): BotLite[] | undefined;
   username(owner: string): string;
   readJson(req: IncomingMessage): Promise<Record<string, unknown>>;
@@ -42,6 +46,9 @@ export interface AutopilotDeps {
   turnTimeoutMs?: number;
   /** v3 quality gate on deliverables (default on). */
   gate?: boolean;
+  /** Measure step: real KPIs each cycle, read-only (default on). */
+  kpi?: boolean;
+  fetchImpl?: typeof fetch;
 }
 
 const parse = (t: string): unknown => { try { return JSON.parse(t); } catch { return t; } };
@@ -65,6 +72,8 @@ export function createAutopilot(d: AutopilotDeps) {
       bots: () => d.bots(owner) ?? [],
       turn: (botId, thread, text, sig) => d.runTurn({ owner, botId, thread, text, signal: sig, fresh: true }),
       turnTimeoutMs: d.turnTimeoutMs, gate: d.gate ?? true,
+      kpi: d.kpi ?? true, fetchImpl: d.fetchImpl,
+      mindRest: d.mindRest ? (method, path, body, sig) => d.mindRest!(owner, method, path, body, sig) : undefined,
     }, mode, signal, force);
   }
 
@@ -190,6 +199,7 @@ export function createAutopilot(d: AutopilotDeps) {
         return d.sendJson(res, 200, {
           enabled: !!rs.cycle?.enabled, ceo: ceo ?? null, cycle: view(rs.cycle), report: view(rs.report),
           projectId: st.projectId ?? null, goalsDocId: st.goalsDocId ?? null, perCycle: st.perCycle ?? 3,
+          kpi: st.kpi ?? null, kpiLast: st.kpiLast ?? null,
           cycles: st.cycles.slice(-10).reverse(), approvals: await pendingApprovals(owner),
         }), true;
       }
@@ -235,6 +245,7 @@ export function createAutopilot(d: AutopilotDeps) {
         storeOf(owner).set({
           ...(typeof b.goalsDocId === "string" ? { goalsDocId: b.goalsDocId.slice(0, 80) } : {}),
           ...(typeof b.perCycle === "number" ? { perCycle: b.perCycle } : {}),
+          ...(b.kpi !== undefined ? { kpi: cleanSources(b.kpi) } : {}),
         });
         return d.sendJson(res, 200, { ok: true, ...storeOf(owner).data, cycles: undefined, approvals: undefined }), true;
       }
