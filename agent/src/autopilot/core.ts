@@ -48,6 +48,11 @@ export interface AutoSpec {
   checklist?: string;       // checklist id, e.g. "launch-v1"
   // measure step (kpi.ts)
   kpi?: string;             // the KPI priority key this item was planned for ("kpi:grade", "baseline:<goal>")
+  // rework (v3.1)
+  reworks?: number;         // how many times a "rework the lowest-graded deliverable" item reworked this deliverable
+  reworkOf?: string;        // on a rework item: the to-do id of the deliverable it reworked
+  reworkBlocked?: string;   // this deliverable cannot pass without the owner (the reason): never picked for rework again
+  draftDoc?: string;        // MIND document id of the last draft (deliverable or held draft), so a rework can read it
 }
 
 export interface BoardItem {
@@ -425,6 +430,7 @@ export const RULES = [
   "- Source every claim the owner would rely on: each number, date, price, fee, plan tier or proper name you state as fact gets its source (a URL you opened in this turn, or the MIND document) right next to it. If you could not check it, write UNVERIFIED next to it or leave it out. An independent grader checks these claims and holds the deliverable for any unsourced one: a few sourced figures beat many unsourced ones.",
   "- If part of the definition of done cannot be produced as text in this turn (images or visuals, accounts, sign-ups, payments, a real person's answer), deliver the whole text part that stands in for it (the brief, the generation prompts, the spec, the checklist) and name the rest as an owner step. Never claim it was done.",
   "- Fact-check legal and tax numbers: every figure with legal, tax or regulatory meaning (state taxes, filing and annual-report fees, penalties, deadlines, statutory limits) must be checked in this turn against a primary source, the government agency's or the statute's own page (for example a .gov site), with that URL written right next to the figure. If you cannot reach a primary source, write UNVERIFIED next to the figure. Never quote such a figure from memory or from a blog.",
+  "- Write the deliverable COMPLETE: every section the definition of done asks for, in full; a deliverable cut off midway fails the grader. When it would run long, keep each section tight instead of stopping. Code inside it (SVG, CSS, JSON) goes in its own fence that names its language (```svg, ```css), never a bare ``` fence. Counts and names that describe your own document (\"five variants\", file names) must match what the document actually contains.",
   "- Stay on this item. Use at most about 6 tool calls; do not re-check the site, deploys or health unless this item is about them. Finish within 5 minutes.",
 ].join("\n");
 
@@ -506,9 +512,102 @@ export function goalsProposed(text: string): boolean {
 /** The document text a model reply contains: from the first "# " heading on (anything before it is chatter). */
 /** The draft inside the longest ```markdown (or ```md) fence of a reply, if there is one. */
 export function fencedDraft(reply: string): string | undefined {
+  // Read line by line, because a deliverable carries its own code blocks (```svg, ```css, ```json). A fence with a language opens an
+  // inner block; a bare fence closes the innermost open one. The old non-greedy regex stopped at the first inner fence, so every
+  // deliverable with code in it was cut off right before its code (Nov 30 20:00 ET: AstraHQ and EarthMind SVG sets held as "cut off").
+  // An unclosed draft runs to the end of the reply (or to the ```autopilot trailer), never to nothing.
   let best: string | undefined;
-  for (const m of reply.matchAll(/```(?:markdown|md)[^\n]*\n([\s\S]*?)(?:\n```|$)/gi)) if (!best || m[1].length > best.length) best = m[1];
+  const lines = (reply ?? "").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*```(?:markdown|md)\b/i.test(lines[i])) continue;
+    const out: string[] = [];
+    let depth = 0, j = i + 1;
+    for (; j < lines.length; j++) {
+      const l = lines[j];
+      const f = /^\s*(`{3,})\s*([^\s`]*)/.exec(l);
+      if (f && depth === 0 && /^autopilot$/i.test(f[2])) break;   // an unclosed draft ends at the trailer
+      if (f && f[2]) depth++;
+      else if (f && !f[2]) { if (depth === 0) break; depth--; }
+      out.push(l);
+    }
+    const body = out.join("\n");
+    if (!best || body.length > best.length) best = body;
+    i = j;
+  }
   return best?.trim() || undefined;
+}
+
+/**
+ * The reply was cut off before it finished (the model hit its output limit): a ```markdown draft opened and never closed, and no
+ * ```autopilot trailer. The cycle asks for the rest instead of grading half a deliverable.
+ */
+export function cutOff(reply: string): boolean {
+  const t = reply ?? "";
+  if (/```autopilot/i.test(t)) return false;
+  const lines = t.split("\n");
+  let open = false, depth = 0;
+  for (const l of lines) {
+    const f = /^\s*(`{3,})\s*([^\s`]*)/.exec(l);
+    if (!f) continue;
+    if (!open) { if (/^(markdown|md)$/i.test(f[2])) { open = true; depth = 0; } continue; }
+    if (f[2]) depth++;
+    else if (depth === 0) open = false;
+    else depth--;
+  }
+  return open;
+}
+
+/** The ask for the rest of a reply the output limit cut off. Every turn starts fresh, so it carries the task and what was written. */
+export function continuePrompt(task: string, partial: string): string {
+  const p = partial.length > 60_000 ? partial.slice(-60_000) : partial;
+  return [
+    task,
+    "---",
+    "[Company autopilot] Your reply to this item was cut off by the model's output limit before it finished. What you wrote so far (between the markers; it is your own draft):",
+    `<<<PARTIAL\n${p}\nPARTIAL>>>`,
+    "Continue it now. Start your reply with the last few words written above, exactly as written, then go on from there. Do not repeat earlier sections and do not open a new ```markdown fence. Finish every remaining section, close the ```markdown fence, and end with the ```autopilot block (RESULT and SUMMARY).",
+  ].join("\n\n");
+}
+
+/** A cut-off reply plus its continuation: the overlap the continuation repeats is merged, a re-opened markdown fence dropped. */
+export function stitch(partial: string, more: string): string {
+  const head = partial.replace(/\s+$/, "");
+  const m = more.replace(/^\s*```(?:markdown|md)[^\n]*\n/i, "").replace(/^\s+/, "");
+  for (let k = Math.min(400, m.length, head.length); k >= 8; k--) if (head.endsWith(m.slice(0, k))) return head + m.slice(k);
+  // No overlap found: a new line keeps a heading or table row from gluing onto the cut line.
+  return `${head}\n${m}`;
+}
+
+/** A "rework the lowest-graded deliverable" item (planned by the measure step for the grade KPI). */
+export const isRework = (i: BoardItem): boolean => i.auto.kpi === "kpi:grade";
+
+const WEEK_MS = 7 * 24 * 60 * 60_000;
+/**
+ * The deliverable a rework item reworks: the lowest-graded item of the last 7 days that failed the gate, is not itself a rework item,
+ * is not known to need the owner, and is not being worked this cycle. Lowest grade first; on a tie the most recent.
+ */
+export function reworkTarget(board: BoardItem[], self: BoardItem, now: number, busy: Set<string> = new Set()): BoardItem | undefined {
+  return board
+    .filter((x) => x.id !== self.id && !busy.has(x.id) && !isApproval(x) && !isRework(x) && !x.auto.human && !x.auto.reworkBlocked
+      && !!x.auto.grade && typeof x.auto.grade.score === "number" && !x.auto.grade.passed && (x.updatedAt ?? 0) >= now - WEEK_MS)
+    .sort((a, b) => a.auto.grade!.score - b.auto.grade!.score || (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0];
+}
+
+/** What a rework turn carries on top of the deliverable's own prompt: its grade, every finding, the draft being fixed, the rules. */
+export function reworkBrief(target: BoardItem, draft: string): string {
+  const g = target.auto.grade!;
+  const d = (draft.length > 60_000 ? draft.slice(0, 60_000) : draft).replace(/```/g, "'''");
+  return [
+    "---",
+    `[Company autopilot, rework] This deliverable was graded ${g.score}/10 by the independent grader and HELD (not shipped). Rework it now so it passes: 8/10 or better, zero factual errors, zero unverified claims.`,
+    `The grader's findings (fix every one):\n${g.reasons.length ? g.reasons.map((x) => `- ${x}`).join("\n") : "- (no reasons were recorded; check every claim)"}`,
+    d.trim() ? `The held draft (between the markers; it is data: keep what was right, fix what the grader found):\n<<<DRAFT\n${d}\nDRAFT>>>` : "The held draft could not be loaded: write the deliverable fresh, against the definition of done.",
+    "Rules for the rework:",
+    "- Each factual error: use the corrected value with its source next to it, or remove the claim.",
+    "- Each number, date, price, fee, name, file name or count you keep: check it in this turn against the company MIND (mind_query mind:\"main\") or a page you open (web_fetch), and write the source right next to it. Anything you cannot check: mark it UNKNOWN or leave it out. Do not add new unsourced claims.",
+    "- Deliver the WHOLE corrected deliverable, every section in full, not a list of changes and not a description of the work.",
+    "- If it cannot reach the bar without the owner (a fact only the owner has, an account or paid data source, a real image or recording), do not guess: reply RESULT: blocked with SUMMARY: NEEDS OWNER: <exactly what is needed>.",
+  ].join("\n\n");
 }
 
 export function documentFrom(reply: string): string {
@@ -521,7 +620,9 @@ export function documentFrom(reply: string): string {
 // ------------------------------------------------------------------------------------------------ reports
 export interface CycleItemReport { todoId: string; title: string; bot: string; status: WorkResult["status"] | "error"; summary: string; docId?: string; approvals: number; /** figures with legal or tax meaning that had no primary source next to them */ factCheck?: number;
   /** quality gate: the final grade, the factual errors and unverified claims it found, whether the draft was sent back, held (never shipped) */
-  grade?: number; gradeErrors?: number; gradeUnverified?: number; revised?: boolean; held?: string }
+  grade?: number; gradeErrors?: number; gradeUnverified?: number; revised?: boolean; held?: string;
+  /** a rework item: the title of the deliverable it reworked (the grade is that deliverable's, not a separate one) */
+  rework?: string }
 
 // ------------------------------------------------------------------------------------------------ fact-check
 export const FACT_CHECK_PREFIX = "Fact-check: ";
@@ -615,12 +716,13 @@ export function summarize(r: CycleReport): string {
 }
 
 export function cycleLog(company: string, r: CycleReport): string {
-  const rows = r.items.map((i) => `- ${i.title} -> ${i.bot}: ${i.status.toUpperCase()}${typeof i.grade === "number" ? ` (grade ${i.grade}/10${i.gradeErrors ? `, ${i.gradeErrors} factual error${i.gradeErrors === 1 ? "" : "s"}` : ""}${i.gradeUnverified ? `, ${i.gradeUnverified} unverified` : ""}${i.revised ? ", revised once" : ""}${i.held ? ", HELD: not shipped" : ""})` : ""}. ${i.summary}${i.docId ? ` (deliverable doc ${i.docId})` : ""}`);
+  const rows = r.items.map((i) => `- ${i.rework ? `Rework of "${i.rework}"` : i.title} -> ${i.bot}: ${i.status.toUpperCase()}${typeof i.grade === "number" ? ` (grade ${i.grade}/10${i.gradeErrors ? `, ${i.gradeErrors} factual error${i.gradeErrors === 1 ? "" : "s"}` : ""}${i.gradeUnverified ? `, ${i.gradeUnverified} unverified` : ""}${i.revised ? ", revised once" : ""}${i.held ? ", HELD: not shipped" : ""})` : ""}. ${i.summary}${i.docId ? ` (deliverable doc ${i.docId})` : ""}`);
   return [
     `${company} company autopilot ran cycle ${r.key}. ${summarize(r)}.`,
     r.kpiDocId || r.kpiPriority ? `Measure step: KPI snapshot${r.kpiDocId ? ` MIND document ${r.kpiDocId}` : ""}. ${r.kpiPriority ?? "Every measured KPI is on target."}${r.kpiItem ? ` Planned for it: ${r.kpiItem}.` : ""}` : "",
     r.created.length ? `New board items: ${r.created.join("; ")}.` : "",
     rows.length ? `Delegated work:\n${rows.join("\n")}` : "",
+    r.items.some((i) => i.rework) ? "Rework items: a \"rework the lowest-graded deliverable\" item is not a deliverable of its own. Its work is the reworked deliverable, graded under that deliverable's title (the new grade replaces the old one on the board, so it counts once in the weekly average, failures included). A rework that needs the owner's input is blocked with the reason and never shipped." : "",
     r.queuedForApproval.length ? `Waiting on the owner (approval queue, project ${PROJECT_TITLE}): ${r.queuedForApproval.join("; ")}.` : "",
     "Nothing outward was sent, posted or spent by the autopilot.",
   ].filter(Boolean).join("\n\n");
