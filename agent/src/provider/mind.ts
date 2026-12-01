@@ -10,6 +10,8 @@ import { edgeFallbackFetch } from "./edge-fallback.ts";
 export const FREE_TIER = "free";
 export const DEFAULT_FREE_MODEL = "nvidia/nemotron-3-super-120b-a12b:free";
 export const CREDITS_TTL_MS = 5 * 60 * 1000;
+/** A model the MIND free plan may run: OpenRouter's ":free" ids and its free router. */
+const isFreeModel = (id: string | undefined): id is string => !!id && (id.endsWith(":free") || id === "openrouter/free");
 
 // model_not_available: MIND answered 400, the model is not in its list. endpoint_disabled: MIND answered 404, the LLM proxy flag is off.
 export type BillingCode = "insufficient_credits" | "model_not_in_plan" | "model_not_available" | "endpoint_disabled" | "spend_cap_reached";
@@ -237,9 +239,16 @@ export function createMindProvider(cfg: Config, o: MindProviderOptions): Provide
       if (req.pinModel) { yield* free.stream(req); return; }
       const b = await o.credits.get(o.getKey());
       const onFree = b?.tier === FREE_TIER && !usesOwnKey(b); // an own key is not limited by the MIND plan
+      // Free plan: a free model the user picked runs as picked (the picker offers every free model). Only a paid model, which the
+      // plan cannot pay for, is swapped to the free default.
+      const freeRun = onFree ? (isFreeModel(req.model) ? req.model : freeModel) : req.model;
       let emitted = false;
       try {
-        for await (const ev of (onFree ? free : paid).stream({ ...req, model: onFree ? freeModel : req.model }) as AsyncIterable<StreamEvent>) { emitted = true; yield onFree && ev.type === "done" ? { ...ev, model: freeModel } : ev; }
+        for await (const ev of (onFree ? free : paid).stream({ ...req, model: freeRun }) as AsyncIterable<StreamEvent>) {
+          emitted = true;
+          // Never switch a model on someone silently: a paid pick the free plan cannot run says so, once, after the answer.
+          yield onFree && ev.type === "done" ? { ...ev, model: freeRun, ...(freeRun !== req.model && req.model ? { notice: `Your MIND plan is Explorer (free), so ${req.model} can't run. This answer came from ${freeRun}. Upgrade to use ${req.model}.` } : {}) } : ev;
+        }
         return;
       } catch (e) {
         // The plan lookup was wrong or stale (e.g. just downgraded), or the model is not in MIND's list: one retry on the free model, only if nothing reached the user.

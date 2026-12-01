@@ -2887,12 +2887,13 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       const plan = await planOf(me);
       const cat = await catalog.list(billingKeyOf(me), plan.free);
-      // The default for new threads, and where it comes from: a model picked here as the Daebot default, else the model chosen in the
-      // user's MIND account (when it is on their plan / own key), else Daebot's configured default. keySource says whose key serves calls.
+      // The default for new threads, and where it comes from: a model picked here as the Daebot default, else (own key only) that key's
+      // model from the MIND account, else Daebot's configured default. keySource says whose key serves calls.
       const picked = settings?.get().defaultModel;
       const key = billingKeyOf(me);
       const acct = auth?.credits && key ? await auth.credits.get(key, false).catch(() => undefined) : undefined;
-      const acctModel = acct?.accountModel && cat.models.some((m) => m.id === acct.accountModel && m.allowed) ? acct.accountModel : undefined;
+      // Only an own-key (byo) account's model counts: Daebot's model is never inherited from the model set on a MIND account.
+      const acctModel = acct?.keySource === "byo" && acct.accountModel && cat.models.some((m) => m.id === acct.accountModel && m.allowed) ? acct.accountModel : undefined;
       const defaultSource = picked ? "picked" : acctModel ? "account" : "default";
       return sendJson(res, 200, {
         models: cat.models, source: cat.source, plan: auth?.credits ? (plan.free ? "free" : "paid") : null,
