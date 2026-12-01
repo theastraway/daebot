@@ -215,6 +215,12 @@ test("models: GET /models proxies MIND's list with free/allowed flags; per-sessi
     await r.call(alice, "PATCH", `/sessions/${id}`, { model: null });
     await http(r.gw.url, "POST", `/sessions/${id}/send`, { headers: alice, body: { text: "three" } });
     assert.equal(r.provider.requests.at(-1)!.model, "m/default", "null = back to the default");
+    // Continue with MIND Free: the switch is saved into the thread as a notice (it survives a reload); a plain pick says nothing
+    assert.equal((await r.call(alice, "PATCH", `/sessions/${id}`, { model: "vendor/free-one:free", announce: "mind_free" })).status, 200);
+    const notes = (await r.call(alice, "GET", `/sessions/${id}/history`)).json.events.filter((e: any) => e.type === "notice").map((e: any) => e.text);
+    assert.ok(notes.includes("Switched to vendor/free-one:free. You're on MIND Free: free models are unlimited."), JSON.stringify(notes));
+    await r.call(alice, "PATCH", `/sessions/${id}`, { model: "vendor/small" });
+    assert.equal((await r.call(alice, "GET", `/sessions/${id}/history`)).json.events.filter((e: any) => e.type === "notice").length, notes.length);
 
     // errors
     assert.equal((await r.call(alice, "POST", "/sessions", { surface: "web", model: "not/in-the-list" })).status, 400);
