@@ -46,6 +46,10 @@ const ARTIFACT = /\b(calendar|roadmap|plan|goals?|kpis?|spec|checklist|stand-?up
 const META = /\b(approve or batch-?reject|review and resolve the \d+ (blocked|stalled) approval|re-?prompt|the \d+ stalled approval|(stalled|blocked) approval items)\b/i;
 const INTERNAL = /\b(split\b[^.]{0,40}\broutines?|narrower prompts|routines? into|triage sweep|post to company autopilot board|company autopilot board|verification step|measurement only|instrumented .{0,30}run|repo discovery|scope assessment|restore or re-?issue|re-?save|full-account json export|archive \d{4}|superseded|drafts? only|no send)\b/i;
 const OUTSIDE_TO = /@[a-z0-9_.]{2,}|\b(substack|contact form|via .{0,30}contact|linkedin dm|\.org\b|\.com\b)/i;
+// "To:" names only the company's own bots (its CTO, CEO, Dae, an engineer): a question between team members, not an owner decision
+// (Dec 1: EarthMind's desktop engineer asked its CTO which repo and CI to use, and it sat in the owner queue).
+const TEAM_TO = /\b(ceo|cto|cfo|coo|cmo|cpo|dae|chief [a-z]+ officer|director of [a-z]+|engineer|manager|analyst|team)\b/i;
+const OWNER_TO = /\b(owner|founder|anthony|andrew|castaldi|conti|you|human|board)\b/i;
 
 const MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 
@@ -97,6 +101,7 @@ export function triage(a: { action: string; to?: string; why?: string; draft?: s
   const prod = PRODUCTION.test(action);
   const outward = looksOutward(action) || OUTREACH.test(action) || social || OUTSIDE_TO.test(to);
   if (!money && !legal && !prod && !outward && INTERNAL.test(all)) return { kind: "internal", why: "internal work the team can do itself; no owner needed" };
+  if (!money && !legal && !prod && !outward && TEAM_TO.test(to) && !OWNER_TO.test(to)) return { kind: "internal", why: "addressed to the company's own team, not the owner; the team decides it itself" };
   if (!money && !legal && !prod && !outward && REVIEW.test(action) && ARTIFACT.test(action)) {
     return { kind: "ceo", why: "approved by the CEO as the working direction: an internal document, reversible, $0, nothing sent or posted. Any send, post, spend or legal step in it still comes to the owner on its own." };
   }
