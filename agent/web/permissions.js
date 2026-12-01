@@ -153,7 +153,7 @@ export function buildPermissionCard(it, { json, h, notify, onChange }) {
 // ---------------------------------------------------------------- Settings > Permissions
 
 export function initPermissions({ json, h, icon, notify, button }) {
-  let modal = null, snap = null, closeFn = null;
+  let modal = null, snap = null, closeFn = null, secret = null;
 
   function ruleRow(r) {
     const li = h("li", `perm-rule ${r.effect}`);
@@ -230,6 +230,23 @@ export function initPermissions({ json, h, icon, notify, button }) {
       card.append(ws);
     }
 
+    // God's Eye is a secret tool: hidden until you ask for it by name in a chat ("God's Eye ..."); "turn off God's Eye" hides it again.
+    if (secret) {
+      const gs = h("section", "apps-sec");
+      gs.append(h("h3", "", "God's Eye"));
+      gs.append(h("p", "apps-note", "Live world intel: flights, ships, satellites, earthquakes, fires, cameras and news on a 3D globe. It stays hidden until you say \"God's Eye\" in a chat, and it uses MIND credits. Turn this on to have it in every chat."));
+      const lab = h("label", "perm-mode");
+      const cb = document.createElement("input"); cb.type = "checkbox"; cb.id = "godseye-always"; cb.checked = secret.alwaysOn === true;
+      cb.addEventListener("change", async () => {
+        try { const r = await json("/settings/daebot/godseye", { method: "PUT", body: JSON.stringify({ alwaysOn: cb.checked }) }); secret = { alwaysOn: r.alwaysOn === true }; cb.checked = secret.alwaysOn; }
+        catch (e) { notify(`Could not change God's Eye: ${e.message}`); cb.checked = !cb.checked; }
+      });
+      const txt = h("span", "perm-mode-text"); txt.append(h("strong", "", "Always on"), h("span", "", "Offer God's Eye in every chat without asking."));
+      lab.append(cb, txt);
+      gs.append(lab);
+      card.append(gs);
+    }
+
     const rs = h("section", "apps-sec");
     rs.append(h("h3", "", `Your rules (${snap.rules.length})`));
     if (!snap.rules.length) rs.append(h("p", "apps-note", "No rules yet. Press Always allow or Always deny on a permission card and the rule shows up here."));
@@ -248,6 +265,7 @@ export function initPermissions({ json, h, icon, notify, button }) {
 
   async function load() {
     try { snap = await json("/permissions"); } catch { snap = null; }
+    try { secret = await json("/settings/daebot/godseye"); } catch { secret = null; }
     paint();
   }
 

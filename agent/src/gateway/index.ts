@@ -2880,6 +2880,19 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     return sendJson(res, 200, { ok: true, ...show() });
   }
 
+  // God's Eye is a secret tool (tools/secret-tools.ts): hidden until the user asks for it by name in a chat. This per-user toggle
+  // ("Always on", off by default) offers it in every chat instead. Only this authenticated route writes it.
+  async function godsEyeSettingApi(req: IncomingMessage, res: ServerResponse, method: string, me: Principal): Promise<void> {
+    const settings = manager.runtimeOf(me.id).settings;
+    if (!settings) return sendJson(res, 404, { error: "settings are not enabled on this deployment" });
+    if (method === "GET") return sendJson(res, 200, { alwaysOn: settings.get().godsEyeAlwaysOn === true });
+    if (method !== "PUT") return sendJson(res, 405, { error: "method not allowed" });
+    const b = await readJson(req);
+    if (typeof b.alwaysOn !== "boolean") return sendJson(res, 400, { error: "alwaysOn must be true or false" });
+    settings.set({ godsEyeAlwaysOn: b.alwaysOn });
+    return sendJson(res, 200, { ok: true, alwaysOn: settings.get().godsEyeAlwaysOn === true });
+  }
+
   async function modelsApi(req: IncomingMessage, res: ServerResponse, path: string, method: string, me: Principal): Promise<void> {
     if (!opts.cfg) return sendJson(res, 404, { error: "models are not available here" });
     const settings = manager.runtimeOf(me.id).settings;
@@ -3275,6 +3288,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (path === "/settings/daebot/instructions") return mainInstructionsApi(req, res, method, me);
     if (path === "/settings/daebot/guards") return guardsApi(req, res, method, me);
     if (path === "/settings/daebot/coder") return coderApi(req, res, method, me);
+    if (path === "/settings/daebot/godseye") return godsEyeSettingApi(req, res, method, me);
     if (path === "/bots" || path.startsWith("/bots/")) return botsApi(req, res, path, method, me);
     if (path.startsWith("/mcp/")) return mcpApi(req, res, path, method, me);
     if (path === "/models" || path.startsWith("/models/")) return modelsApi(req, res, path, method, me);
