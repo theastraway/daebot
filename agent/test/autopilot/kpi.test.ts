@@ -5,7 +5,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runCycle } from "../../src/autopilot/cycle.ts";
+import { KPI_DOC_RETRY, runCycle } from "../../src/autopilot/cycle.ts";
 import type { CycleDeps, TurnOut } from "../../src/autopilot/cycle.ts";
 import { AutopilotStore } from "../../src/autopilot/store.ts";
 import { approvalKey, classifyApproval, setupTopic, toBoardItem } from "../../src/autopilot/core.ts";
@@ -303,6 +303,46 @@ test("the measure step never breaks a cycle: every source failing still files a 
   assert.equal(r.summary.startsWith("error"), false, r.summary);
   assert.ok([...f.docs.values()].some((v) => v.tags.includes("kpi-snapshot")));
   assert.ok(r.kpiPriority, "the down site is today's priority");
+});
+
+test("a failed snapshot save is retried once; if it still fails the summary and the log say so (never silent)", async () => {
+  KPI_DOC_RETRY.ms = 1;
+  for (const failures of [1, 2]) {
+    const f = fake();
+    let left = failures;
+    const mind: CycleDeps["mind"] = async (tool, args) => {
+      if (tool === "remember" && args.type === "document" && ((args.tags ?? []) as string[]).includes("kpi-snapshot") && left > 0) { left--; throw new Error("MIND 502"); }
+      return f.mind(tool, args);
+    };
+    const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "kpi-")), "Co");
+    f.docs.set("goals", { title: "Company goals", content: MFS_GOALS, tags: [] });
+    store.set({ projectId: "board", goalsDocId: "goals", kpi: cleanSources({ sites: ["https://down.example.com"] }) });
+    for (const x of ["A", "B", "C"]) await f.mind("todos", { action: "create", project_id: "board", title: x, spec: { autopilot: { kind: "work", role: "co-cfo", value: 1, effort: 5 } } });
+    const cd: CycleDeps = {
+      company: "Co", tz: "America/New_York", store, mind, bots: () => BOTS, now: () => NOW, perCycle: 1, kpi: true,
+      fetchImpl: (async () => { throw new Error("boom"); }) as unknown as typeof fetch, resolve: async () => { throw new Error("dns down"); },
+      mindRest: async () => { throw new Error("MIND down"); },
+      async turn(): Promise<TurnOut> { return { ok: true, threadId: "t", finalText: "```autopilot\nRESULT: done\nSUMMARY: ok\n```" }; },
+    };
+    const r = await runCycle(cd, "cycle", new AbortController().signal);
+    assert.equal(r.summary.startsWith("error"), false, r.summary);
+    const snaps = [...f.docs].filter(([, v]) => v.tags.includes("kpi-snapshot"));
+    const log = f.entries.find((e) => e.title.startsWith("Company autopilot cycle Co"))!;
+    if (failures === 1) {
+      assert.equal(snaps.length, 1, "the retry files the snapshot");
+      assert.equal(r.kpiDocId, snaps[0][0]);
+      assert.equal(r.kpiDocError, undefined);
+      assert.doesNotMatch(r.summary, /NOT saved/);
+    } else {
+      assert.equal(snaps.length, 0);
+      assert.equal(r.kpiDocId, undefined);
+      assert.match(r.kpiDocError ?? "", /MIND 502/);
+      assert.match(r.summary, /KPI snapshot: \d KPIs? read, snapshot doc NOT saved/);
+      assert.match(log.content, /snapshot document not saved: MIND 502/);
+      assert.ok(r.kpiPriority, "the plan still runs on the measured values");
+    }
+  }
+  KPI_DOC_RETRY.ms = 3_000;
 });
 
 test("missing sources: an open analytics ask gets one note instead of a second ask; a stale remembered ask is queued fresh", async () => {
