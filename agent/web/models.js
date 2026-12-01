@@ -292,11 +292,11 @@ export function initModels({ json, store, notify, icon, getSessionId, onPicked, 
   }
 
   // One rule: the pick is used for this chat (when one is open) and for new chats. No second step, no "use for new sessions".
-  async function choose(r) {
+  async function choose(r, opts = {}) {
     const sid = getSessionId();
     let resp = null;
     if (sid) {
-      try { resp = await json(`/sessions/${encodeURIComponent(sid)}`, { method: "PATCH", body: JSON.stringify({ model: r.id }) }); }
+      try { resp = await json(`/sessions/${encodeURIComponent(sid)}`, { method: "PATCH", body: JSON.stringify({ model: r.id, ...(opts.announce ? { announce: opts.announce } : {}) }) }); }
       catch (e) { setOpen(false); notify(`Could not switch model: ${e.message}`); return false; }
       st.chosen.set(sid, r.id);
     }
@@ -364,11 +364,11 @@ export function initModels({ json, store, notify, icon, getSessionId, onPicked, 
     /** The model the badge shows right now (a bot's own model, the pending pick, the last answer, then the default). */
     current() { return currentId(); },
     /** Pick a model by id from elsewhere (the Connections panel's "Use" buttons): same rule as a click in the menu. False when it is not in the list or locked. */
-    async pick(id) {
+    async pick(id, opts = {}) {
       await load();
       const r = rowOf(id);
       if (!r || !r.allowed) { notify(r ? `${r.name} is not on your plan.` : `${prettyModel(id)} is not in the model list right now.`); return false; }
-      return choose(r);
+      return choose(r, opts);
     },
     close() { setOpen(false); },
   };

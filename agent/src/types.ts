@@ -364,6 +364,8 @@ export interface AgentSession {
   send(userMessage: string, opts?: { signal?: AbortSignal; origin?: "user" | "bot"; peerReceipt?: string; interactive?: boolean; photos?: PhotoRef[]; quote?: MessageQuote; capabilities?: string[]; device?: DeviceBridge; /** A delegating agent's tier for this piece (a handoff card): the router's floor for this turn. */ routeHint?: ModelTier }): AsyncIterable<AgentEvent>;
   /** Model for the next turn (per-session model). undefined = the configured default. */
   setModel?(model: string | undefined): void;
+  /** Saves a notice into this session's history (shown now and on every reload), outside a turn. */
+  note?(level: "info" | "warn", text: string): void;
   /** This chat's permission mode for the next call onward. undefined = the account default. The caller has already checked bypass against the waiver. */
   setPermMode?(mode: SessionPermMode | undefined): void;
   violations(): Violation[];

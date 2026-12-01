@@ -1299,6 +1299,10 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         violations: () => inner.violations(),
         exportState: () => inner.exportState!(),
         unlockedTools: () => inner.unlockedTools?.() ?? [],
+        note(level, text) {
+          entry.recorder.push({ type: "notice", level, text: String(text).slice(0, 400) });
+          persist(id);
+        },
         setModel(m) {
           const next = m && validModelId(m) ? m : undefined;
           curModel = next;

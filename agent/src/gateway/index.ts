@@ -3535,7 +3535,10 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         if (r.status !== 200) return sendJson(res, r.status, { ...r.body, message: `${(r.body as { message?: string }).message ?? "This session cannot run on a computer right now."} A local model (${model}) only runs on a computer.` });
         moved = { home: "local", env: r.body.env };
       }
-      return sendJson(res, manager.setModel(id, model || undefined) ? 200 : 409, { ok: true, model: model || null, ...(moved ?? {}) });
+      const okSet = manager.setModel(id, model || undefined);
+      // "Continue with MIND Free": the switch is said in the thread and saved with it, so it is still there after a reload.
+      if (okSet && model && b.announce === "mind_free") manager.note(id, "info", `Switched to ${model}. You're on MIND Free: free models are unlimited.`);
+      return sendJson(res, okSet ? 200 : 409, { ok: true, model: model || null, ...(moved ?? {}) });
     }
 
     if (!action) {

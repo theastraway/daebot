@@ -1967,7 +1967,8 @@ const mindFree = initMindFree({
   onContinueFree: async () => {
     await models.reload();
     const id = models.freeModel();
-    if (!id || !(await models.pick(id))) { notify("Could not switch to the free model. Pick a free model in the model menu."); return; }
+    // announce: the gateway saves the switch notice into the thread, so it survives the history refresh after the next turn.
+    if (!id || !(await models.pick(id, { announce: "mind_free" }))) { notify("Could not switch to the free model. Pick a free model in the model menu."); return; }
     notify(`Switched to ${models.labelOf(id)}. You're on MIND Free: free models are unlimited.`);
     const sid = state.currentId;
     if (!sid) return;
