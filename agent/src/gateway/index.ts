@@ -51,6 +51,7 @@ import { EMBEDDED_FILES } from "../embedded.generated.ts";
 import { hasEmbeddedSite } from "../embedded.ts";
 import { acceptWebSocket } from "./ws.ts";
 import { StudioBus, studioReasonFor } from "./studio-bus.ts";
+import { ActivityBook, withActivity } from "../studio/activity.ts";
 import { PresenceBook } from "./presence.ts";
 import { exchangePeople } from "../sync/people.ts";
 import { createVoiceHandler } from "./voice.ts";
@@ -565,9 +566,14 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   // ---- The Studio's live feed (GET /studio/events) and presence (POST /presence/beat): see studio-bus.ts and presence.ts.
   const studioBus = new StudioBus();
   const presence = new PresenceBook({ file: hosted ? join(opts.remoteDir ?? dataDir(), "presence.json") : undefined });
+  // What each working bot is doing right now (the desk bubbles): one line per running session, its bot resolved from the live session.
+  const activity = new ActivityBook(opts.cfg?.contextWindow ?? 128_000);
   runs.onEvent = (sid, ev) => {
     const r = studioReasonFor(ev.type, (ev as { tool?: string }).tool);
-    if (r) studioBus.notify(manager.ownerOf(sid), r);
+    const owner = manager.ownerOf(sid);
+    if (r) studioBus.notify(owner, r);
+    const live = manager.get(sid);
+    if (activity.note(sid, live && !live.peer ? { owner: live.owner, bot: live.bot ?? "main" } : undefined, ev as Parameters<ActivityBook["note"]>[2])) studioBus.notify(owner, "activity");
   };
   // A teammate came online, went away or left: every open Studio refetches presence (cheap: one small read per open page).
   /** Presence by MIND username: an account's principal id is derived from its username (auth/users.ts userIdFor). */
@@ -2998,7 +3004,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       // The Live room: helpers and loops of THIS user's runtime right now (agents/hub.ts). No board sync, so it can be polled every few seconds.
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       const rt = manager.runtimeOf(me.id);
-      return sendJson(res, 200, rt.studioLive?.() ?? { helpers: [], loops: [], running: 0 });
+      return sendJson(res, 200, { ...(rt.studioLive?.() ?? { helpers: [], loops: [], running: 0 }), activity: activity.forOwner(me.id) });
     }
     if (path === "/studio/rebuild") {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
@@ -3073,7 +3079,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (!rt.studio) return sendJson(res, 404, { error: "the studio is not available on this deployment" });
       try { await Promise.race([rt.boardSync?.(), new Promise((r) => setTimeout(r, 4000))]); } catch { /* the floor shows what it has */ }
       const exchanges = botsOn() && exchangeHub ? exchangeHub.list(me.id).map((x) => ({ id: x.id, a: x.a, b: x.b, updatedAt: x.updatedAt, count: x.count, ...(x.last ? { last: { from: x.last.from, text: x.last.text, at: x.last.at, kind: x.last.kind } } : {}) })) : [];
-      const view = await rt.studio({ exchanges });
+      const view = withActivity(await rt.studio({ exchanges }), activity.forOwner(me.id));
       // The company autopilot's MIND projects (Company Autopilot, the Launch checklist) join the Projects board.
       if (routines && botsOn() && view && Array.isArray((view as { projects?: unknown }).projects)) {
         const extra = await Promise.race([routines.autopilot.boardProjects(me.id).catch(() => []), new Promise<[]>((r) => setTimeout(() => r([]), 4000))]);
