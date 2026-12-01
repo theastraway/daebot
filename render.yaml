@@ -59,3 +59,5 @@ services:
         sync: false
       - key: DAEBOT_UNCAPPED_USERS   # MIND usernames (comma list) exempt from both USD caps but kept on the staff tier: the owner's own companies
         sync: false
+      - key: AUTOPILOT_KPI   # company autopilot measure step (read-only KPI snapshot before planning). Unset = ON; 0 turns it off
+        sync: false

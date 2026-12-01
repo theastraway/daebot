@@ -455,7 +455,7 @@ export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; p
   ].filter((x) => x !== "").join("\n");
 }
 
-export function planPrompt(c: PromptCompany, o: { board: BoardItem[]; roster: BotLite[]; cycle: string; want: number; lastCycle?: string }): string {
+export function planPrompt(c: PromptCompany, o: { board: BoardItem[]; roster: BotLite[]; cycle: string; want: number; lastCycle?: string; /** the KPI step's "Measured now" block */ measured?: string }): string {
   const open = o.board.filter(isOpenWork).map((i) => `- [${i.status}] ${i.title}`).slice(0, 25);
   const done = o.board.filter((i) => !isApproval(i) && i.status === "done").sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).map((i) => `- ${i.title}${i.auto.last ? ` -> ${i.auto.last}` : ""}`).slice(0, 12);
   const waiting = o.board.filter((i) => isApproval(i) && i.status !== "done").map((i) => `- ${i.title}`).slice(0, 10);
@@ -463,6 +463,7 @@ export function planPrompt(c: PromptCompany, o: { board: BoardItem[]; roster: Bo
   return [
     `[Company autopilot, cycle ${o.cycle}] You are the CEO of ${c.name}. Plan the next work for your team. Nobody is watching this thread.`,
     `Company goals${c.goalsProposed ? " (PROPOSED)" : ""}:\n${safeText(c.goals || "(none written yet)", 3000)}`,
+    o.measured ? safeText(o.measured, 2500) : "",
     `Open work on the board:\n${open.join("\n") || "(none)"}`,
     `Recently finished:\n${done.join("\n") || "(none)"}`,
     `Waiting on the owner's approval:\n${waiting.join("\n") || "(none)"}`,
@@ -471,6 +472,7 @@ export function planPrompt(c: PromptCompany, o: { board: BoardItem[]; roster: Bo
     "",
     `Propose the ${o.want} highest-value NEW items that move the goals forward and that your team can finish with internal work in one sitting (about 10 minutes of research, analysis or drafting each). You may check the company MIND (mind_query mind:"main", at most 3 searches) for what already exists. Do not fetch web pages, do not check the site, deploys or GitHub, and do not verify anything: this is planning, not reporting. Finish within 3 minutes. Do not repeat anything already on the board.`,
     "Good items produce a concrete deliverable: a researched plan, a draft, a price comparison, a checklist, a content calendar, a spec. Items that need a real person, money or a send are allowed only with outward:true (they go to the owner's approval queue).",
+    o.measured ? "Plan from the measured numbers above, not from prose: each item must move one measured KPI (or turn an UNKNOWN into a measured number with the team's own internal work). Start each description with \"KPI: <KPI name> = <the measured value> -> <the change this item aims for>\". Never invent a value for an UNKNOWN KPI." : "",
     "Reply with ONLY a fenced JSON array, no prose before or after it:",
     '```json\n[{"title":"<imperative, specific>","description":"<why it matters, what to use>","deliverable":"<definition of done: the exact deliverable>","role":"<cfo|coo|cmo|cto|dae|ceo or a team member slug>","value":1-5,"effort":1-5,"priority":"low|medium|high|urgent","outward":false}]\n```',
   ].filter((x) => x !== "").join("\n\n");
@@ -580,6 +582,13 @@ export interface CycleReport {
   ownerOpen?: number;
   setupOpen?: number;
   digestDocId?: string;
+  /** KPI step (AUTOPILOT_KPI): the "KPI snapshot" document, how many KPIs were measured / UNKNOWN, the measured block, and the plan built from it */
+  kpiDocId?: string;
+  kpiMeasured?: number;
+  kpiUnknown?: number;
+  kpiBlock?: string;
+  kpiPlan?: string[];
+  kpiError?: string;
   summary: string;
   logId?: string;
   reportDocId?: string;
@@ -589,6 +598,7 @@ export function summarize(r: CycleReport): string {
   if (r.skipped) return `skipped: ${r.skipped}`;
   const parts: string[] = [];
   if (r.goalsDrafted) parts.push("drafted the company goals (proposed)");
+  if (typeof r.kpiMeasured === "number") parts.push(`KPI snapshot: ${r.kpiMeasured} measured, ${r.kpiUnknown ?? 0} unknown${r.kpiDocId ? ` (doc ${r.kpiDocId})` : ""}`);
   if (r.created.length) parts.push(`added ${r.created.length} item${r.created.length === 1 ? "" : "s"} to the board`);
   const done = r.items.filter((i) => i.status === "done").length;
   if (r.items.length) parts.push(`delegated ${r.items.length} (${done} done, ${r.items.filter((i) => i.status === "partial").length} partial, ${r.items.filter((i) => i.status === "blocked" || i.status === "error").length} blocked)`);
@@ -607,6 +617,9 @@ export function cycleLog(company: string, r: CycleReport): string {
   const rows = r.items.map((i) => `- ${i.title} -> ${i.bot}: ${i.status.toUpperCase()}${typeof i.grade === "number" ? ` (grade ${i.grade}/10${i.gradeErrors ? `, ${i.gradeErrors} factual error${i.gradeErrors === 1 ? "" : "s"}` : ""}${i.gradeUnverified ? `, ${i.gradeUnverified} unverified` : ""}${i.revised ? ", revised once" : ""}${i.held ? ", HELD: not shipped" : ""})` : ""}. ${i.summary}${i.docId ? ` (deliverable doc ${i.docId})` : ""}`);
   return [
     `${company} company autopilot ran cycle ${r.key}. ${summarize(r)}.`,
+    r.kpiBlock ? r.kpiBlock : "",
+    r.kpiPlan?.length ? `KPI-driven plan:\n${r.kpiPlan.map((x) => `- ${x}`).join("\n")}` : "",
+    r.kpiError ? `KPI step: ${r.kpiError}` : "",
     r.created.length ? `New board items: ${r.created.join("; ")}.` : "",
     rows.length ? `Delegated work:\n${rows.join("\n")}` : "",
     r.queuedForApproval.length ? `Waiting on the owner (approval queue, project ${PROJECT_TITLE}): ${r.queuedForApproval.join("; ")}.` : "",

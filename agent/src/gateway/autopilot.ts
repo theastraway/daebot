@@ -9,6 +9,10 @@
 //   POST /autopilot/approvals/<todo>   {decision: "approve"|"reject", note?} records the owner's decision (the next cycle acts on it)
 //   GET  /autopilot/digest             the owner's decisions today: top 5 with a recommended pick, setup asks, the rest (?format=html:
 //                                      the same as a page with one-tap Approve / Reject buttons)
+//
+// Flags (env on the Daebot service):
+//   AUTOPILOT_KPI   the measure step (autopilot/kpi.ts): a read-only KPI snapshot of the company before planning, filed as a
+//                   "KPI snapshot" document, its "Measured now" block in the CEO's planning prompt. On unless set to 0/false/off.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Principal } from "../auth/users.ts";
 import { APPROVAL_PREFIX, BOARD_LIMIT, LAUNCH_PROJECT_TITLE, PROJECT_TITLE, cycleKey, findCeo, isApproval, parseApprovals, toBoardItem } from "../autopilot/core.ts";
@@ -17,6 +21,7 @@ import type { DigestEntry } from "../autopilot/decisions.ts";
 import type { BotLite, CycleReport } from "../autopilot/core.ts";
 import { queueApprovalTodo, runCycle } from "../autopilot/cycle.ts";
 import { AutopilotStore } from "../autopilot/store.ts";
+import { kpiEnabled } from "../autopilot/kpi.ts";
 import type { RoutineRunner, TurnResult } from "../routines/runner.ts";
 import { RoutineError } from "../routines/store.ts";
 import type { RoutineHub, Routine } from "../routines/store.ts";
@@ -42,6 +47,8 @@ export interface AutopilotDeps {
   turnTimeoutMs?: number;
   /** v3 quality gate on deliverables (default on). */
   gate?: boolean;
+  /** The KPI measure step (default: AUTOPILOT_KPI, on unless set to 0). */
+  kpi?: boolean;
 }
 
 const parse = (t: string): unknown => { try { return JSON.parse(t); } catch { return t; } };
@@ -64,7 +71,7 @@ export function createAutopilot(d: AutopilotDeps) {
       company: d.username(owner), tz, store: storeOf(owner), mind: mind(owner), now,
       bots: () => d.bots(owner) ?? [],
       turn: (botId, thread, text, sig) => d.runTurn({ owner, botId, thread, text, signal: sig, fresh: true }),
-      turnTimeoutMs: d.turnTimeoutMs, gate: d.gate ?? true,
+      turnTimeoutMs: d.turnTimeoutMs, gate: d.gate ?? true, kpi: d.kpi ?? kpiEnabled(),
     }, mode, signal, force);
   }
 
@@ -189,7 +196,7 @@ export function createAutopilot(d: AutopilotDeps) {
         const view = (r?: Routine) => r ? { id: r.id, name: r.name, enabled: r.enabled, expression: r.timing?.expression, tz: r.timing?.tz, nextRunAt: r.enabled ? r.nextDueAt ?? null : null, lastRunAt: r.lastRunAt ?? null, lastStatus: r.lastStatus ?? null, lastResult: r.lastResult ?? null } : null;
         return d.sendJson(res, 200, {
           enabled: !!rs.cycle?.enabled, ceo: ceo ?? null, cycle: view(rs.cycle), report: view(rs.report),
-          projectId: st.projectId ?? null, goalsDocId: st.goalsDocId ?? null, perCycle: st.perCycle ?? 3,
+          projectId: st.projectId ?? null, goalsDocId: st.goalsDocId ?? null, kpiDocId: st.kpiDocId ?? null, kpi: d.kpi ?? kpiEnabled(), perCycle: st.perCycle ?? 3,
           cycles: st.cycles.slice(-10).reverse(), approvals: await pendingApprovals(owner),
         }), true;
       }

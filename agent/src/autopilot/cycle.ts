@@ -5,6 +5,9 @@
 //   1. claim the cycle key (idempotent: the same hour never runs twice)
 //   2. find or make the board (one project "Company Autopilot" in the company's own MIND)
 //   3. read the "Company goals" document; when there is none, the CEO drafts it from the company's own knowledge, marked PROPOSED
+//   3b. measure (AUTOPILOT_KPI, on by default): a read-only KPI snapshot (kpi.ts), filed as a "KPI snapshot" document; its "Measured
+//       now" block goes into the planning prompt. With at least one KPI measured the CEO plans every cycle (one KPI-driven item when
+//       the board is already full). A failed or partial snapshot never stops a cycle: UNKNOWN, and the cycle runs as before.
 //   4. act on the owner's approval decisions (approved: handed back to the bot that asked; rejected: closed)
 //   5. top the board up when it runs low (the CEO proposes items as JSON; duplicates are dropped)
 //   6. pick the next items by value/effort/priority and hand each to the right bot by role, in its own thread, with a definition of done
@@ -22,6 +25,7 @@ import { THEME_LABEL, digestDoc, digestEntries, packetText, parsePicks, partialA
 import type { PacketChild, Theme } from "./decisions.ts";
 import { gradeNote, gradePrompt, parseGrade, passes, revisePrompt } from "./quality.ts";
 import type { Grade } from "./quality.ts";
+import { KPI_TITLE, emptySnapshot, kpiCited, measuredBlock, snapshotDoc, sourced, takeSnapshot } from "./kpi.ts";
 
 export interface TurnOut { ok: boolean; finalText: string; threadId: string; error?: string }
 
@@ -42,6 +46,10 @@ export interface CycleDeps {
   gate?: boolean;
   /** Grader turn limit (default 6 minutes). */
   gradeTimeoutMs?: number;
+  /** The measure step: a read-only KPI snapshot before planning (AUTOPILOT_KPI, on in the gateway). Off in old tests. */
+  kpi?: boolean;
+  /** One KPI source read may take this long (default 30 s). */
+  kpiSourceMs?: number;
 }
 
 const THREAD_MAX = 60;
@@ -87,6 +95,10 @@ export class Cycle {
   private launchId = "";
   /** Lowercased titles on the board (dedupes the fact-check items this cycle adds). */
   private titles = new Set<string>();
+  /** The company's personal workspace (found with the board). */
+  private workspaceId = "";
+  /** The KPI step's "Measured now" block, set only when a source read measured at least one KPI. */
+  private measured = "";
 
   constructor(d: CycleDeps, mode: "cycle" | "report") {
     this.d = d;
@@ -116,12 +128,17 @@ export class Cycle {
       }
       await this.loadGoals(ceo, signal);
       let board = await this.board(signal);
+      if (this.d.kpi) await this.measure(board, signal);
       if (await this.tidyApprovals(board, bots, signal)) board = await this.board(signal);
       await this.decideApprovals(board, bots, signal);
       board = await this.board(signal);
       if (board.filter(isOpenWork).length < MIN_OPEN) {
         await this.plan(ceo, board, bots, signal);
         board = await this.board(signal);
+      } else if (this.measured) {
+        // The board is full, but the numbers moved: one KPI-driven item. A failed planning turn here never stops the cycle.
+        try { await this.plan(ceo, board, bots, signal, 1); board = await this.board(signal); }
+        catch (e) { r.kpiError = `the KPI-driven plan failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`; }
       }
       const k = Math.max(1, Math.min(6, this.d.perCycle ?? this.d.store.data.perCycle ?? 3));
       const pick = (i: BoardItem) => pickBot(i.auto.role ?? "", `${i.title} ${i.description ?? ""}`, bots);
@@ -164,6 +181,7 @@ export class Cycle {
     const personal = ws.find((w) => String(w.workspace_id ?? "").startsWith("ws_personal_")) ?? ws[0];
     const wsId = personal ? String(personal.workspace_id ?? personal.id ?? "") : "";
     const ps = wsId ? listOf(await this.d.mind("projects", { action: "list", workspace_id: wsId }, signal), "projects") as Record<string, unknown>[] : [];
+    this.workspaceId = wsId;
     const launch = ps.find((p) => String(p.title ?? "").trim().toLowerCase() === LAUNCH_PROJECT_TITLE.toLowerCase());
     this.launchId = launch ? String(launch.project_id ?? launch.item_id ?? "") : "";
     if (st.data.projectId) {
@@ -216,6 +234,27 @@ export class Cycle {
     this.company.goals = text;
     this.company.goalsProposed = goalsProposed(text);
     this.report.goalsDocId ??= st.data.goalsDocId;
+  }
+
+  // ---------------------------------------------------------------- measure (KPI snapshot)
+  /** Never throws: the worst case is a snapshot of UNKNOWNs and a cycle that runs exactly as it did before this step. */
+  private async measure(board: BoardItem[], signal: AbortSignal): Promise<void> {
+    const r = this.report;
+    const st = this.d.store;
+    try {
+      const last = [...st.data.cycles].reverse().find((c) => c.key.startsWith("cycle:") && c.key !== r.key && c.status !== "running");
+      let snap;
+      try {
+        snap = await takeSnapshot({ company: this.d.company, now: this.d.now(), mind: this.d.mind, workspaceId: this.workspaceId || undefined, board, lastCycle: last, signal, sourceMs: this.d.kpiSourceMs });
+      } catch (e) { snap = emptySnapshot(this.d.company, this.d.now(), `the snapshot failed: ${String((e as Error)?.message ?? e)}`); }
+      r.kpiMeasured = snap.measured;
+      r.kpiUnknown = snap.unknown;
+      const z = zoned(this.d.now(), this.d.tz);
+      const id = await this.saveDoc(`${KPI_TITLE} ${cleanTitle(this.d.company)} ${z.date} ${String(z.hour).padStart(2, "0")}:${String(z.minute).padStart(2, "0")}`, snapshotDoc(snap, r.key), ["autopilot", "kpi"], signal).catch(() => undefined);
+      if (id) { st.set({ kpiDocId: id }); r.kpiDocId = id; }
+      r.kpiBlock = measuredBlock(snap, id);
+      if (sourced(snap) > 0) this.measured = r.kpiBlock;
+    } catch (e) { r.kpiError = `the measure step failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`; }
   }
 
   private async docText(id: string, signal: AbortSignal): Promise<string> {
@@ -438,14 +477,15 @@ export class Cycle {
   }
 
   // ---------------------------------------------------------------- planning
-  private async plan(ceo: BotLite, board: BoardItem[], bots: BotLite[], signal: AbortSignal): Promise<void> {
-    const want = Math.max(2, Math.min(5, MIN_OPEN + 1 - board.filter(isOpenWork).length));
-    const text = planPrompt(this.company, { board, roster: bots, cycle: this.report.key, want, lastCycle: this.d.store.lastDone("cycle")?.summary });
+  private async plan(ceo: BotLite, board: BoardItem[], bots: BotLite[], signal: AbortSignal, wantOverride?: number): Promise<void> {
+    const want = wantOverride ?? Math.max(2, Math.min(5, MIN_OPEN + 1 - board.filter(isOpenWork).length));
+    const text = planPrompt(this.company, { board, roster: bots, cycle: this.report.key, want, lastCycle: this.d.store.lastDone("cycle")?.summary, measured: this.measured || undefined });
     const out = await this.timedTurn(ceo.id, "Autopilot: planning", text, signal);
     if (!out.ok) throw new Error(`the CEO could not plan: ${out.error ?? "no reply"}`);
     const parsed = parsePlan(out.finalText, want);
     if (!parsed.length && !board.some(isOpenWork)) throw new Error(`the CEO's plan had no usable items: ${out.finalText.replace(/\s+/g, " ").slice(0, 160)}`);
     const items = dedupePlan(parsed, board);
+    if (this.measured) this.report.kpiPlan = parsed.map((p) => `${p.title} [${kpiCited(p.description) ? `KPI: ${kpiCited(p.description)}` : "no KPI cited"}]${items.includes(p) ? "" : " (already on the board)"}`);
     for (const p of items) await this.createItem(p, signal);
   }
 
