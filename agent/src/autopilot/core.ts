@@ -432,7 +432,10 @@ export function zoned(t: number, tz: string): { date: string; hour: number; minu
 }
 
 /** One key per mode and local hour: a second fire in the same hour (a retry, a restart, a double click on Run now) is the same cycle. */
-export function cycleKey(mode: "cycle" | "report", t: number, tz: string): string {
+/** What an autopilot routine runs: the CEO cycle, the end-of-day report, or (v4) the weekly KPI scorecard. */
+export type AutopilotMode = "cycle" | "report" | "scorecard";
+
+export function cycleKey(mode: AutopilotMode, t: number, tz: string): string {
   const z = zoned(t, tz);
   return `${mode}:${z.date}T${String(z.hour).padStart(2, "0")}`;
 }
@@ -724,7 +727,7 @@ export function factCheckItem(title: string, docId: string | undefined, flags: s
 }
 export interface CycleReport {
   key: string;
-  mode: "cycle" | "report";
+  mode: AutopilotMode;
   skipped?: string;
   goalsDocId?: string;
   goalsDrafted?: boolean;
@@ -743,6 +746,8 @@ export interface CycleReport {
   setupOpen?: number;
   /** v4: other companies' setup requests added to this company's owner-wide asks as notes this cycle */
   setupNoted?: number;
+  /** v4: the weekly KPI scorecard document */
+  scorecardDocId?: string;
   digestDocId?: string;
   /** measure step: the KPI snapshot document, how many KPIs were read, today's KPI priority and the board item planned for it */
   kpiDocId?: string;

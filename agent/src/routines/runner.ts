@@ -25,7 +25,7 @@ export interface RunnerDeps {
   /** Polled triggers: one look at the user's MIND for this routine's trigger. Absent = polled triggers never run. */
   poll?(owner: string, botId: string, trigger: NonNullable<Routine["trigger"]>, now: number, signal: AbortSignal): Promise<PollItem[]>;
   /** Company autopilot: runs an autopilot routine (a whole CEO cycle or the end-of-day report). Absent = such routines record an error. */
-  autopilot?(a: { owner: string; botId: string; mode: "cycle" | "report"; source: string; signal: AbortSignal }): Promise<{ ok: boolean; summary: string }>;
+  autopilot?(a: { owner: string; botId: string; mode: "cycle" | "report" | "scorecard"; source: string; signal: AbortSignal }): Promise<{ ok: boolean; summary: string }>;
   autopilotTimeoutMs?: number;   // default 90 min: a cycle is several bot turns, and each deliverable is graded (and may be revised once)
   /** The gateway runs on the user's own computer (the desktop app): app_opened and wake exist, and `local` is kept in step. */
   desktop?: boolean;

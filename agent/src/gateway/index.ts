@@ -4063,6 +4063,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   // (its first tick), then look again every few minutes (a resume refused because the routine was busy is retried).
   const autopilotResume = (): void => {
     try {
+      for (const r of routines?.autopilot.ensureScorecards() ?? []) process.stderr.write(`[daebot] autopilot weekly KPI scorecard routine for ${r.owner}: ${r.added ? "added (Monday 07:00)" : "could not be added"}\n`);
       for (const r of routines?.autopilot.resumeInterrupted() ?? []) process.stderr.write(`[daebot] autopilot ${r.mode} ${r.key} for ${r.owner}: ${r.started ? "resumed after a restart" : `not resumed (${r.why})`}\n`);
     } catch (e) { process.stderr.write(`[daebot] autopilot resume failed: ${String((e as Error)?.message ?? e).split("\n")[0]!.slice(0, 200)}\n`); }
   };

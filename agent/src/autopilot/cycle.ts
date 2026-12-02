@@ -17,7 +17,7 @@ import {
   isApproval, isOpenWork, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
   continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch,
 } from "./core.ts";
-import type { Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
+import type { AutopilotMode, Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
 import type { AutopilotStore } from "./store.ts";
 import type { OwnerGroups } from "./owner.ts";
 import { THEME_LABEL, digestDoc, digestEntries, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, triage } from "./decisions.ts";
@@ -26,6 +26,8 @@ import { gradeNote, gradePrompt, parseGrade, passes, quickGradePrompt, revisePro
 import type { Grade } from "./quality.ts";
 import { compareGoals, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc } from "./kpi.ts";
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
+import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
+import type { Snap } from "./scorecard.ts";
 
 export interface TurnOut { ok: boolean; finalText: string; threadId: string; error?: string }
 
@@ -60,6 +62,8 @@ export interface CycleDeps {
 
 /** The whole measure step (all reads side by side) gets this long; a slow source is a note in the snapshot, never a stuck cycle. */
 export const KPI_STEP_MS = 90_000;
+/** The weekly scorecard looks for KPI snapshots in at most this many pages of 100 documents (newest first). */
+export const SCORECARD_PAGES = 6;
 /** Wait before the one retry of a failed KPI snapshot save (a MIND blip or a deploy restart). */
 export const KPI_DOC_RETRY = { ms: 3_000 };
 /** A KPI priority item is planned at most once a day per priority (an unfinished one is never duplicated). */
@@ -117,7 +121,7 @@ export class Cycle {
   /** The measure step's brief for the planning CEO (empty when the step is off or failed). */
   private kpiText = "";
 
-  constructor(d: CycleDeps, mode: "cycle" | "report") {
+  constructor(d: CycleDeps, mode: AutopilotMode) {
     this.d = d;
     this.report = { key: cycleKey(mode, d.now(), d.tz), mode, created: [], queuedForApproval: [], items: [], handedBack: [], summary: "" };
     this.company.name = d.company;
@@ -134,6 +138,11 @@ export class Cycle {
       const ceo = findCeo(bots);
       if (!ceo) throw new Error("this account has no CEO bot (a bot whose slug is ceo or ends in -ceo)");
       this.projectId = await this.ensureProject(signal);
+      if (r.mode === "scorecard") {
+        await this.scorecard(signal, force);
+        this.d.store.finish(r.key, this.d.now(), "done", r.summary ?? "");
+        return r;
+      }
       if (r.mode === "report") {
         const board = await this.board(signal);
         const z = zoned(this.d.now(), this.d.tz);
@@ -250,6 +259,46 @@ export class Cycle {
     this.company.goals = text;
     this.company.goalsProposed = goalsProposed(text);
     this.report.goalsDocId ??= st.data.goalsDocId;
+  }
+
+  /**
+   * v4: the weekly KPI-movement scorecard (scorecard.ts), once per week (a forced run writes it again). Reads the company's KPI snapshot
+   * documents (read-only) and files "KPI scorecard <Company> week of <Monday>" in the company MIND.
+   */
+  private async scorecard(signal: AbortSignal, force: boolean): Promise<void> {
+    const r = this.report;
+    const st = this.d.store;
+    const company = cleanTitle(this.d.company);
+    const week = mondayOf(zoned(this.d.now(), this.d.tz).date);
+    if (st.data.scorecardWeek === week && st.data.scorecardDocId && !force) { r.summary = `weekly KPI scorecard for the week of ${week} already filed (doc ${st.data.scorecardDocId})`; return; }
+    const found: { id: string; at: string }[] = [];
+    for (let page = 1; page <= SCORECARD_PAGES; page++) {
+      let j: unknown;
+      try { j = await this.d.mind("documents", { action: "list", page, page_size: 100 }, signal); } catch { break; }
+      const docs = listOf(j, "documents") as Record<string, unknown>[];
+      for (const x of docs) { const at = snapStamp(String(x.title ?? ""), company); if (at) found.push({ id: String(x.id ?? x.document_id), at }); }
+      if (docs.length < 100) break;
+    }
+    // Only what the comparison needs: the newest few, and the ones around a week before the newest (plus the oldest, for a first week).
+    found.sort((a, b) => a.at.localeCompare(b.at));
+    const newest = found[found.length - 1];
+    const pick = new Map<string, { id: string; at: string }>();
+    if (newest) {
+      pick.set(newest.id, newest);
+      const weekAgo = new Date(Date.parse(`${newest.at.replace(" ", "T")}:00Z`) - WEEK_MIN_DAYS * 86_400_000).toISOString().slice(0, 16).replace("T", " ");
+      const older = found.filter((x) => x.at <= weekAgo);
+      const base = older.length ? older[older.length - 1] : found[0];
+      pick.set(base.id, base);
+    }
+    const snaps: Snap[] = [];
+    for (const x of pick.values()) snaps.push({ id: x.id, at: x.at, title: `KPI snapshot ${company} ${x.at}`, rows: parseSnapshot(await this.docText(x.id, signal)) });
+    const sc = buildScorecard(company, week, snaps);
+    if (!sc) { r.summary = "weekly KPI scorecard: no KPI snapshot found yet (the measure step files one every cycle)"; return; }
+    const docId = await this.saveDoc(scorecardTitle(company, week), scorecardDoc(sc), ["autopilot", "kpi-scorecard"], signal).catch(() => undefined);
+    if (docId) st.set({ scorecardWeek: week, scorecardDocId: docId });
+    const moved = sc.rows.filter((x) => x.direction === "up" || x.direction === "down");
+    r.scorecardDocId = docId;
+    r.summary = `weekly KPI scorecard${sc.firstWeek ? " (first week, baseline)" : ""}: ${moved.length} of ${sc.rows.length} KPIs moved (${sc.rows.filter((x) => x.reading === "better").length} better, ${sc.rows.filter((x) => x.reading === "worse").length} worse)${docId ? `, doc ${docId}` : ", doc NOT saved"}`;
   }
 
   private async docText(id: string, signal: AbortSignal): Promise<string> {
@@ -924,6 +973,6 @@ async function setupGuard(d: { mind: CycleDeps["mind"]; store: AutopilotStore; g
   return true;
 }
 
-export function runCycle(d: CycleDeps, mode: "cycle" | "report", signal: AbortSignal, force = false): Promise<CycleReport> {
+export function runCycle(d: CycleDeps, mode: AutopilotMode, signal: AbortSignal, force = false): Promise<CycleReport> {
   return new Cycle(d, mode).run(signal, force);
 }
