@@ -124,7 +124,8 @@ A separate Render web service built from this same repo serves "Daebot for Astra
 | `WIDGET_BRANDS` | no | JSON object keyed by embedding origin, one service for several sites. Each value: `org` (required), optional `name`, `blurb`, `subjects` (array), `greeting`, `placeholder`, `footer`, `color` (`#rrggbb`, dark; white text sits on it), `fallbackUrl`, `fallbackAsk`, `extraRules` (array). A branded origin is added to the allowlist automatically; its chat page can only be framed by its own site. Unset = Astra AI for everyone, unchanged. |
 | `WIDGET_RATE_LIMIT_MAX` / `WIDGET_RATE_LIMIT_WINDOW_MIN` | no | per-IP messages per window, default 20 per 10 min |
 | `WIDGET_DAILY_USD_CAP` | no | daily LLM spend cap (UTC day, in memory), default 5 |
-| `MIND_BASE_URL` | no | defaults to `https://m-i-n-d.ai/developer/v1` |
+| `MIND_BASE_URL` | no | defaults to `https://mindapp.onrender.com/developer/v1` (a `m-i-n-d.ai` value is migrated to it). Hosted daebot.live sets `http://mindapp:10000/developer/v1`, MINDapp's Render private-network address (same workspace and region, Oregon), so daebot-to-MIND traffic does not count against the team's Render bandwidth. Server-side only: when you set a private address, also set `MIND_OAUTH_BASE_URL`. |
+| `MIND_OAUTH_BASE_URL` | with a private `MIND_BASE_URL` | the browser-facing MIND origin for sign-in with MIND (`/oauth/mcp/*`). Defaults to the origin of `MIND_BASE_URL`, which a browser cannot reach when that is a private address. daebot.live sets `https://mindapp.onrender.com`. |
 | `PORT` | auto | set by Render |
 
 Limits: 2,000 characters per message, 12 turns of history per session, sessions expire after 30 minutes idle. Tools are an in-code allowlist (`WIDGET_TOOL_ALLOWLIST` in `src/widget/index.ts`): only `mind_query`.
