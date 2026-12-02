@@ -907,6 +907,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         pollMs: opts.engineer.pollMs,
         // Every signed-in desktop account polls with its own key (accounts.json), so a client account signed in here works its own projects too.
         getAccounts: () => opts.engineer?.accounts ? opts.engineer.accounts() : readDesktopAccounts(daebotHome(), { key: appsKeyFor(OWNER) }),
+        modelCheck: async (model) => { const bad = await modelProblem(OWNER, model); return bad ? String(bad.body.message ?? bad.body.error ?? "not available") : undefined; },
         threads: {
           ensure: async (existing, title) => {
             const rt = manager.runtimeOf(OWNER.id);
@@ -924,6 +925,16 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
             if (role === "agent") broadcast(id, { type: "text", delta: line });
           },
           turn: (id, text, signal) => wakeTurn(id, text, signal, "portal"),
+          // A to-do's chosen model (spec.model, or Settings > Model for MIND to-dos): pinned on the thread like a model pick. A local
+          // model (ollama/...) moves the thread onto this computer first, so the cloud never answers it on another model.
+          pinModel: async (id, model) => {
+            try { await manager.open({ surface: "desktop", resumeId: id, owner: OWNER.id }); } catch { return false; }
+            if (localModelNeedsThisComputer(model, { hosted: !!hosted, inCloud: runsInCloud(OWNER.id, { id }) })) {
+              const r = await setHomeApi(OWNER, id, "local", undefined);
+              if (r.status !== 200) return false;
+            }
+            return manager.setModel(id, model);
+          },
           card: async (id, task) => !!(await manager.runtimeOf(OWNER.id).boardPut?.(id, task)),
         },
       })
@@ -2374,7 +2385,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     onChange: async () => { catalog.invalidateLocal(); await opts.runtime.refreshLocal?.(); },
   });
 
-  // GET /settings/engineer -> the portal engineer's status; PUT {enabled} turns it on or off; POST /settings/engineer/stop stops the running job.
+  // GET /settings/engineer -> the portal engineer's status; PUT {enabled} turns it on or off, PUT {todoModel} sets the model for MIND to-dos; POST /settings/engineer/stop stops the running job.
   // Desktop owner only (the hosted gateway has no engineer and answers available:false).
   async function engineerApi(req: IncomingMessage, res: ServerResponse, path: string, method: string, me: Principal): Promise<void> {
     if (!engineer || me.id !== OWNER.id) {
@@ -2389,6 +2400,14 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (method === "PUT") {
       let b: Record<string, unknown>;
       try { b = await readJson(req); } catch { return sendJson(res, 400, { error: "bad json" }); }
+      // {todoModel}: Settings > Model for MIND to-dos ("" or null = the default model). Checked like a model pick.
+      if ("todoModel" in b) {
+        const m = typeof b.todoModel === "string" ? b.todoModel.trim() : "";
+        if (b.todoModel !== null && typeof b.todoModel !== "string") return sendJson(res, 400, { error: "todoModel must be a model id, \"\" or null" });
+        if (m) { const bad = await modelProblem(me, m); if (bad) return sendJson(res, bad.status === 402 ? 403 : bad.status, bad.body); }
+        if (!engineer.setTodoModel(m || undefined)) return sendJson(res, 400, { error: "bad_model", message: "that is not a valid model id" });
+        if (typeof b.enabled !== "boolean") return sendJson(res, 200, { available: true, ...engineer.status() });
+      }
       if (typeof b.enabled !== "boolean") return sendJson(res, 400, { error: "enabled must be true or false" });
       engineer.setEnabled(b.enabled);
       return sendJson(res, 200, { available: true, ...engineer.status() });

@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ELIGIBILITY_RECHECK_MS, IDLE_BACKOFF_MS, PortalEngineer, checkEligible, checkPreflight, childEnv, engineerAllowed, findClaude, incomingText, jobPlace, milestoneOf, promptFor, readDesktopAccounts, summaryOf } from "../../src/engineer/portal-engineer.ts";
+import { ELIGIBILITY_RECHECK_MS, IDLE_BACKOFF_MS, PortalEngineer, jobModel, pickJobModel, modelLine, checkEligible, checkPreflight, childEnv, engineerAllowed, findClaude, incomingText, jobPlace, milestoneOf, promptFor, readDesktopAccounts, summaryOf } from "../../src/engineer/portal-engineer.ts";
 import type { Dispatch, EngineerAccount, EngineerDeps } from "../../src/engineer/portal-engineer.ts";
 import { ClaudeJobs, createClaudeCodeTool } from "../../src/engineer/claude-code.ts";
 import { writeFileSync } from "node:fs";
@@ -26,13 +26,14 @@ function fakeFetch(answers: Array<{ status: number; body: unknown } | Error>, ca
   }) as unknown as typeof fetch;
 }
 
-function harness(o: { answers: Array<{ status: number; body: unknown } | Error>; key?: string | undefined; runOk?: boolean; accounts?: EngineerAccount[]; now?: () => number; wakeStartsClaude?: boolean; taskStatus?: string; gate?: Promise<void>; eligible?: () => Promise<{ ok: boolean; reason?: string }>; preflight?: () => Promise<{ ok: boolean; reason?: string }> }) {
+function harness(o: { answers: Array<{ status: number; body: unknown } | Error>; key?: string | undefined; runOk?: boolean; accounts?: EngineerAccount[]; now?: () => number; wakeStartsClaude?: boolean; taskStatus?: string; gate?: Promise<void>; eligible?: () => Promise<{ ok: boolean; reason?: string }>; preflight?: () => Promise<{ ok: boolean; reason?: string }>; modelCheck?: (m: string) => Promise<string | undefined>; pinOk?: boolean }) {
   const dir = mkdtempSync(join(tmpdir(), "eng-"));
   const calls: Call[] = [];
   const said: Array<{ id: string; role: string; text: string }> = [];
   const turns: Array<{ id: string; text: string }> = [];
   const cards: Array<{ id: string; task: Record<string, unknown> }> = [];
   const opened: string[] = [];
+  const pins: Array<{ id: string; model: string }> = [];
   const live = new Set<string>();
   let n = 0;
   const runs: Array<{ dir: string; env: NodeJS.ProcessEnv; prompt: string }> = [];
@@ -62,9 +63,11 @@ function harness(o: { answers: Array<{ status: number; body: unknown } | Error>;
         return { ok: true, finalText: text.startsWith("[Claude Code finished") ? "Live at https://example.com" : "Handed to Claude Code." };
       },
       card: async (id, task) => { cards.push({ id, task: task as Record<string, unknown> }); return true; },
+      pinModel: async (id, model) => { pins.push({ id, model }); return o.pinOk !== false; },
     },
+    ...(o.modelCheck ? { modelCheck: o.modelCheck } : {}),
   };
-  return { eng: new PortalEngineer(deps), dir, calls, said, opened, live, runs, turns, cards, jobs, milestones };
+  return { eng: new PortalEngineer(deps), dir, calls, said, opened, live, runs, turns, cards, jobs, milestones, pins };
 }
 
 test("engineerAllowed: never on the hosted gateway; DAEBOT_ENGINEER=off turns it off", () => {
@@ -453,4 +456,69 @@ test("checkEligible / checkPreflight: phones and missing or broken tools are ref
   assert.match(String((await checkPreflight({ find: () => "/x/claude", runs: async (bin) => bin !== "gh" })).reason), /gh/);
   assert.match(String((await checkPreflight({ find: () => "/x/claude", runs: async (bin) => bin !== "git" })).reason), /git is not installed/);
   assert.deepEqual(await checkPreflight({ find: () => "/x/claude", runs: yes }), { ok: true });
+});
+
+// ---- Model for MIND to-dos: the to-do's own spec.model, then the setting, then the default
+const withModel = (id: string, model: string): Dispatch => { const j = job(id); (j.payload!.todo as Record<string, unknown>).model = model; return j; };
+
+test("jobModel: the to-do's model field (spec.model on the MIND to-do); blank = none", () => {
+  assert.equal(jobModel(withModel("a", "ollama/ornith-1.5:122b")), "ollama/ornith-1.5:122b");
+  assert.equal(jobModel(job("b")), undefined);
+  assert.equal(jobModel(withModel("c", "   ")), undefined);
+});
+
+test("pickJobModel precedence: to-do beats setting beats default; a model this computer can't run is skipped with a note", async () => {
+  const check = async (m: string) => (m === "ollama/missing:1b" ? "not installed on this computer" : undefined);
+  assert.deepEqual(await pickJobModel({ todo: "ollama/ornith-1.5:122b", setting: "openai/gpt-5", check }), { model: "ollama/ornith-1.5:122b", source: "todo", notes: [] });
+  assert.deepEqual(await pickJobModel({ setting: "openai/gpt-5", check }), { model: "openai/gpt-5", source: "setting", notes: [] });
+  assert.deepEqual(await pickJobModel({ check }), { source: "default", notes: [] });
+  const fb = await pickJobModel({ todo: "ollama/missing:1b", setting: "openai/gpt-5", check });
+  assert.equal(fb.model, "openai/gpt-5"); assert.equal(fb.source, "setting");
+  assert.match(fb.notes[0], /The to-do asks for ollama\/missing:1b, but it can't run on this computer \(not installed on this computer\)/);
+  const bad = await pickJobModel({ todo: "not a model!!", check });
+  assert.equal(bad.source, "default"); assert.match(bad.notes[0], /not a model id/);
+  const threw = await pickJobModel({ todo: "openai/gpt-5", check: async () => { throw new Error("catalog down"); } });
+  assert.equal(threw.source, "default"); assert.match(threw.notes[0], /catalog down/);
+});
+
+test("modelLine says which model and why", () => {
+  assert.equal(modelLine("ollama/ornith-1.5:122b", "todo"), "Model: ollama/ornith-1.5:122b (from the to-do).");
+  assert.match(modelLine("openai/gpt-5", "setting"), /from Settings > Model for MIND to-dos/);
+  assert.match(modelLine(undefined, "default"), /default model/);
+});
+
+test("a to-do with its own model: the thread is pinned to it before the wake turn; thread line, card and status say so", async () => {
+  const h = harness({ answers: [{ status: 200, body: { dispatch: withModel("m1", "ollama/ornith-1.5:122b") } }, { status: 200, body: { ok: true } }], modelCheck: async () => undefined });
+  await h.eng.tick();
+  assert.deepEqual(h.pins, [{ id: "s1", model: "ollama/ornith-1.5:122b" }]);
+  assert.ok(h.said.some((x) => x.text === "Model: ollama/ornith-1.5:122b (from the to-do)."));
+  assert.equal(h.cards[0].task.progress, "Model: ollama/ornith-1.5:122b (from the to-do).");
+});
+
+test("no model on the to-do: the setting is used; setting cleared: the thread is left on the default (no pin)", async () => {
+  const h = harness({ answers: [{ status: 200, body: { dispatch: job("m2") } }, { status: 200, body: { ok: true } }] });
+  assert.equal(h.eng.setTodoModel("openai/gpt-5"), true);
+  assert.equal(h.eng.status().todoModel, "openai/gpt-5");
+  assert.equal(JSON.parse(readFileSync(join(h.dir, "state.json"), "utf8")).todoModel, "openai/gpt-5", "the setting is saved");
+  await h.eng.tick();
+  assert.deepEqual(h.pins, [{ id: "s1", model: "openai/gpt-5" }]);
+  assert.ok(h.said.some((x) => /from Settings > Model for MIND to-dos/.test(x.text)));
+  assert.equal(h.eng.setTodoModel("bad id!!"), false, "a malformed id is refused");
+  assert.equal(h.eng.setTodoModel(undefined), true);
+  assert.equal(h.eng.status().todoModel, undefined);
+  const h2 = harness({ answers: [{ status: 200, body: { dispatch: job("m3") } }, { status: 200, body: { ok: true } }] });
+  await h2.eng.tick();
+  assert.deepEqual(h2.pins, [], "default: the thread keeps its model");
+  assert.ok(h2.said.some((x) => /default model/.test(x.text)));
+});
+
+test("a to-do model this computer can't run falls back with one line in the thread; a failed pin is said too, and the job still runs", async () => {
+  const h = harness({ answers: [{ status: 200, body: { dispatch: withModel("m4", "ollama/missing:1b") } }, { status: 200, body: { ok: true } }], modelCheck: async (m) => (m.startsWith("ollama/") ? "not installed on this computer" : undefined) });
+  await h.eng.tick();
+  assert.deepEqual(h.pins, []);
+  assert.ok(h.said.some((x) => /The to-do asks for ollama\/missing:1b, but it can't run on this computer[\s\S]*default model/.test(x.text)));
+  assert.equal(h.turns.length, 2, "the job still ran");
+  const h2 = harness({ answers: [{ status: 200, body: { dispatch: withModel("m5", "openai/gpt-5") } }, { status: 200, body: { ok: true } }], pinOk: false });
+  await h2.eng.tick();
+  assert.ok(h2.said.some((x) => /Could not switch this thread to openai\/gpt-5[\s\S]*default model/.test(x.text)));
 });
