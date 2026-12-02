@@ -89,9 +89,12 @@ const TOOL_GROUP: Record<string, Group> = {
   code_map: "work", delegate: "work", loop: "work",
 };
 
-/** Always sent, whatever the message says. */
+/** Always sent, whatever the message says. decide + mind_decision_record ride with bot_talk: the "No blind jobs" gate refuses a
+ *  bot_talk request:true without a decision_receipt filed this turn, and a bot asked to act needs both to answer. Leaving them in the
+ *  "decision" group dead-ended any delegation not phrased with "decide" (2026-12-02: "brief Wren, Juno... with bot_talk" was refused). */
 export const CORE_TOOLS = new Set([
   "mind_query", "mind_remember", "web_search", "web_fetch", "read_file", "write_file", "edit_file", "glob", "grep", "bash", "process", "bot_talk", "bot_self", "advisor",
+  "decide", "mind_decision_record",
 ]);
 
 export function groupOfTool(name: string): Group | undefined { return TOOL_GROUP[name]; }
