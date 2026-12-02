@@ -27,7 +27,7 @@ Status: PROPOSED by the CEO bot.
 | /api/health + smoke checks passing | Last recorded ok on Nov 11 2026; today UNKNOWN | 100% of weekly checks pass |
 | Free accounts created | UNKNOWN (no funnel data) | baseline by Jan 15, then set with owner |
 | Revenue | UNKNOWN; checkout flags off per Nov 11 record | $0 while free-only stands |
-| Open decisions waiting on Andrew | 5+ known | ≤2 by Feb 27, each with a decision doc |
+| Open decisions waiting on Jordan | 5+ known | ≤2 by Feb 27, each with a decision doc |
 
 ## Constraints
 none`;
@@ -43,8 +43,8 @@ Measure: corpus refreshed every week`;
 
 // ------------------------------------------------------------------------------------------------ safety
 test("safeUrl takes only public https names; privateAddress catches every inside range", () => {
-  assert.equal(safeUrl("https://hookandhalf.com/api/health"), "https://hookandhalf.com/api/health");
-  for (const bad of ["http://hookandhalf.com", "https://127.0.0.1/", "https://[::1]/", "https://localhost/", "https://db.internal/x", "https://a.b:8443/", "https://u:p@hookandhalf.com/", "file:///etc/passwd", "ftp://x.com", 42, "https://intranet"]) {
+  assert.equal(safeUrl("https://initech.com/api/health"), "https://initech.com/api/health");
+  for (const bad of ["http://initech.com", "https://127.0.0.1/", "https://[::1]/", "https://localhost/", "https://db.internal/x", "https://a.b:8443/", "https://u:p@initech.com/", "file:///etc/passwd", "ftp://x.com", 42, "https://intranet"]) {
     assert.equal(safeUrl(bad), undefined, String(bad));
   }
   for (const ip of ["10.0.0.1", "127.0.0.1", "169.254.169.254", "172.16.5.4", "192.168.1.1", "100.64.0.1", "0.0.0.0", "::1", "fd00::1", "fe80::1", "::ffff:10.0.0.1"]) assert.equal(privateAddress(ip), true, ip);
@@ -52,8 +52,8 @@ test("safeUrl takes only public https names; privateAddress catches every inside
 });
 
 test("cleanSources drops unsafe URLs, bad repo names and unknown fields; caps the lists", () => {
-  const c = cleanSources({ sites: [{ label: "Site", url: "https://hookandhalf.com" }, "https://169.254.169.254/", "http://x.com", { url: "https://wickandedge.com" }], health: [{ url: "https://localhost/h" }], repos: ["theastraway/hook-and-half", "../etc", "a b/c"], evil: true, missing: ["signups", "", 3] });
-  assert.deepEqual(c, { sites: [{ label: "Site", url: "https://hookandhalf.com/" }, { label: "wickandedge.com", url: "https://wickandedge.com/" }], repos: ["theastraway/hook-and-half"], missing: ["signups"] });
+  const c = cleanSources({ sites: [{ label: "Site", url: "https://initech.com" }, "https://169.254.169.254/", "http://x.com", { url: "https://umbrellaedge.com" }], health: [{ url: "https://localhost/h" }], repos: ["theastraway/initech", "../etc", "a b/c"], evil: true, missing: ["signups", "", 3] });
+  assert.deepEqual(c, { sites: [{ label: "Site", url: "https://initech.com/" }, { label: "umbrellaedge.com", url: "https://umbrellaedge.com/" }], repos: ["theastraway/initech"], missing: ["signups"] });
   assert.deepEqual(cleanSources("nope"), {});
 });
 
@@ -78,7 +78,7 @@ test("commitCount reads total_count from a search reply cut off at 20 KB, and fa
 });
 
 test("the setup ask is classified setup, topic analytics (one per company in the digest, never an owner decision)", () => {
-  const a = setupAskAction("HookAndHalf", ["signups", "revenue"]);
+  const a = setupAskAction("Initech", ["signups", "revenue"]);
   assert.equal(classifyApproval({ action: a }), "setup");
   assert.equal(setupTopic(a), "analytics");
 });
@@ -123,9 +123,9 @@ test("measure: sites, health, flags and GitHub commits, read-only, plus the boar
   const d = deps({
     requests, commits: 4,
     pages: {
-      "https://hookandhalf.com/": { status: 200, body: "<html>" },
-      "https://hookandhalf.com/api/health": { status: 200, body: '{"status":"ok"}' },
-      "https://gokobe.ai/api/config": { status: 200, body: '{"demo":false,"auth_required":true,"inline_jobs":true,"early_access_open":true,"plan_ready":false,"platforms":[]}' },
+      "https://initech.com/": { status: 200, body: "<html>" },
+      "https://initech.com/api/health": { status: 200, body: '{"status":"ok"}' },
+      "https://hooli.example/api/config": { status: 200, body: '{"demo":false,"auth_required":true,"inline_jobs":true,"early_access_open":true,"plan_ready":false,"platforms":[]}' },
     },
   });
   const board = [
@@ -133,7 +133,7 @@ test("measure: sites, health, flags and GitHub commits, read-only, plus the boar
     item("b", { status: "blocked", spec: { autopilot: { kind: "work", grade: { score: 6.5, errors: 0, unverified: 1, reasons: [], attempt: 2, passed: false } } } }),
     ...["1", "2", "3", "4"].map((n) => item(`s${n}`, { status: "done", spec: { autopilot: { kind: "work" } } })),
   ];
-  const snap = await measure(d, "Co", cleanSources({ sites: ["https://hookandhalf.com"], health: ["https://hookandhalf.com/api/health"], flags: ["https://gokobe.ai/api/config"], repos: ["theastraway/hook-and-half"] }), board, new AbortController().signal);
+  const snap = await measure(d, "Co", cleanSources({ sites: ["https://initech.com"], health: ["https://initech.com/api/health"], flags: ["https://hooli.example/api/config"], repos: ["theastraway/initech"] }), board, new AbortController().signal);
   assert.ok(snap.values.length <= KPI_MAX);
   const by = Object.fromEntries(snap.values.map((v) => [v.key, v]));
   assert.equal(by.site.ok, true);
@@ -152,7 +152,7 @@ test("measure: sites, health, flags and GitHub commits, read-only, plus the boar
 test("measure: a public name that resolves inside is never fetched; a down site and no GitHub are notes, not errors", async () => {
   const requests: string[] = [];
   const d = deps({ requests, noGithub: true, dns: { "evil.example.com": ["10.0.0.5"] }, pages: {} });
-  const snap = await measure(d, "Co", cleanSources({ sites: ["https://evil.example.com", "https://wickandedge.com"], repos: ["theastraway/wick-and-edge"] }), [], new AbortController().signal);
+  const snap = await measure(d, "Co", cleanSources({ sites: ["https://evil.example.com", "https://umbrellaedge.com"], repos: ["theastraway/umbrella-edge"] }), [], new AbortController().signal);
   assert.ok(!requests.some((r) => r.includes("evil.example.com")), "never fetched");
   const site = snap.values.find((v) => v.key === "site")!;
   assert.equal(site.value, 0);
@@ -179,12 +179,12 @@ test("boardKpis: deliverables this week, average grade, owner decisions waiting 
 test("priority: a down site beats everything; else a goal with no source gets a baseline; the line says goal X is behind by Y, so Z", () => {
   const snap = (values: KpiSnapshot["values"]): KpiSnapshot => ({ at: NOW, company: "Co", values, errors: [] });
   const down = snap([
-    { key: "site", label: "Public site up", value: 0, display: "0 of 1 up", target: "all 1 up", ok: false, behindBy: "1 down: hookandhalf.com", source: "x" },
+    { key: "site", label: "Public site up", value: 0, display: "0 of 1 up", target: "all 1 up", ok: false, behindBy: "1 down: initech.com", source: "x" },
     { key: "decisions", label: "Owner decisions waiting", value: 9, display: "9", target: "5 or fewer", ok: false, behindBy: "4 over", source: "x" },
   ]);
   const p = priorityOf(down, compareGoals(down, HOOK_GOALS))!;
   assert.equal(p.key, "kpi:site");
-  assert.match(p.line, /^Goal "\/api\/health \+ smoke checks passing" is behind by 1 down: hookandhalf.com .*so today's priority is: Diagnose why a public site is down/);
+  assert.match(p.line, /^Goal "\/api\/health \+ smoke checks passing" is behind by 1 down: initech.com .*so today's priority is: Diagnose why a public site is down/);
   const fine = snap([{ key: "site", label: "Public site up", value: 1, display: "1 of 1 up", target: "all 1 up", ok: true, source: "x" }]);
   const checks = compareGoals(fine, HOOK_GOALS);
   const b = priorityOf(fine, checks)!;
@@ -241,11 +241,11 @@ test("a cycle with the measure step on: snapshot filed, one KPI priority item de
   const f = fake();
   const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "kpi-")), "Co");
   f.docs.set("goals", { title: "Company goals", content: HOOK_GOALS, tags: [] });
-  store.set({ projectId: "board", goalsDocId: "goals", kpi: cleanSources({ sites: ["https://hookandhalf.com"], health: ["https://hookandhalf.com/api/health"], repos: ["theastraway/hook-and-half"] }) });
+  store.set({ projectId: "board", goalsDocId: "goals", kpi: cleanSources({ sites: ["https://initech.com"], health: ["https://initech.com/api/health"], repos: ["theastraway/initech"] }) });
   // something already open so the CEO does not plan: the KPI item must still appear and be picked first
   for (const t of ["Draft a content calendar", "Write the FAQ", "Price sheet"]) await f.mind("todos", { action: "create", project_id: "board", title: t, spec: { autopilot: { kind: "work", role: "co-cfo", value: 3, effort: 3 } } });
   const turns: { botId: string; thread: string; text: string }[] = [];
-  const d = deps({ commits: 2, pages: { "https://hookandhalf.com/": { status: 200, body: "ok" }, "https://hookandhalf.com/api/health": { status: 503, body: '{"status":"down"}' } } });
+  const d = deps({ commits: 2, pages: { "https://initech.com/": { status: 200, body: "ok" }, "https://initech.com/api/health": { status: 503, body: '{"status":"down"}' } } });
   const cd: CycleDeps = {
     company: "Co", tz: "America/New_York", store, mind: f.mind, bots: () => BOTS, now: () => NOW, perCycle: 1, kpi: true,
     fetchImpl: d.fetch, resolve: d.resolve, mindRest: d.mindRest,

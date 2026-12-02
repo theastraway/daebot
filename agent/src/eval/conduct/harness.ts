@@ -13,7 +13,7 @@ import type { ConductScenario } from "./scenarios.ts";
 export function cloudTools(desktop: boolean): Tool[] {
   const client = {} as MindClient;
   const builtin = createBuiltinTools({ computer: false, app: false });
-  const hostedList = filterHostedTools([...builtin, ...createMindTools({ home: "main", roster: () => [], clientFor: () => client }, { user: "danielle" })]);
+  const hostedList = filterHostedTools([...builtin, ...createMindTools({ home: "main", roster: () => [], clientFor: () => client }, { user: "dana" })]);
   return desktop ? [...hostedList, ...createDesktopRelayTools([...builtin, createComputerTool(undefined, undefined, { platform: "darwin", native: false })])] : hostedList;
 }
 

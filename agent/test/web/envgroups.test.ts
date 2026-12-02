@@ -8,7 +8,7 @@ const ss: any = await import(new URL("../../web/sessionsettings.js", import.meta
 const src = (f: string) => readFileSync(new URL(`../../web/${f}`, import.meta.url), "utf8");
 
 const MAC = { id: "d_1", kind: "machine", name: "Anthonys MacBook Pro" };
-const PC = { id: "d_2", kind: "machine", name: "Atlas Windows PC" };
+const PC = { id: "d_2", kind: "machine", name: "Acme Windows PC" };
 const DROP = { id: "d_3", kind: "server", name: "droplet-45" };
 const ENVS = [{ ...MAC, online: true, current: true }, { id: "cloud", kind: "cloud", name: "MIND Cloud", online: true, current: false }, { ...PC, online: false, current: false }, { ...DROP, online: true, current: false }];
 
@@ -18,7 +18,7 @@ test("grouping: the current environment first, then online, then offline; rows k
     { id: "c", env: MAC, updatedAt: 3 }, { id: "d", env: DROP, updatedAt: 2 }, { id: "e", env: MAC, updatedAt: 1 },
   ];
   const g = eg.groupByEnv(rows, ENVS);
-  assert.deepEqual(g.groups.map((x: any) => x.env.name), ["Anthonys MacBook Pro", "droplet-45", "MIND Cloud", "Atlas Windows PC"], "current, then online (alphabetical), then offline");
+  assert.deepEqual(g.groups.map((x: any) => x.env.name), ["Anthonys MacBook Pro", "droplet-45", "MIND Cloud", "Acme Windows PC"], "current, then online (alphabetical), then offline");
   assert.deepEqual(g.groups[0].rows.map((r: any) => r.id), ["c", "e"]);
   assert.equal(g.groups.find((x: any) => x.env.id === "d_2").env.online, false);
   assert.deepEqual(eg.groupByEnv([], ENVS).groups, []);
@@ -58,9 +58,9 @@ test("menu: exactly Settings, Pin, Delete and the Run on a computer switch; Pin 
   assert.deepEqual(items.map((i: any) => i.label), ["Settings", "Pin", "Delete", "Run on a computer"]);
   assert.equal(items[3].type, "switch"); assert.equal(items[3].checked, false); assert.equal(items[3].disabled, false); assert.match(items[3].hint, /MIND Cloud/, "off means MIND Cloud, the standard");
   assert.equal(items[2].danger, true);
-  const p = rm.menuItems({ pinned: true, remote: { state: "on", where: "Atlas Windows PC" } });
+  const p = rm.menuItems({ pinned: true, remote: { state: "on", where: "Acme Windows PC" } });
   assert.equal(p[1].label, "Unpin");
-  assert.equal(p[3].checked, true); assert.match(p[3].hint, /Atlas Windows PC/);
+  assert.equal(p[3].checked, true); assert.match(p[3].hint, /Acme Windows PC/);
   const d = rm.menuItems({ pinned: false, remote: { state: "disabled", reason: "Bots only. No bot owns this chat." } });
   assert.equal(d[3].disabled, true); assert.match(d[3].hint, /No bot/);
   assert.equal(rm.menuItems({ pinned: false }).length, 4, "a missing remote spec is a disabled switch, never a missing item");
@@ -83,7 +83,7 @@ test("placement: right of the row when it fits, left or below when not, never ou
 });
 
 test("settings facts name the home environment", () => {
-  assert.deepEqual(ss.settingsFacts({ title: "Plan", pinnedAt: 5 }, { name: "Atlas Windows PC", kind: "machine", online: false }), { title: "Plan", where: "Atlas Windows PC", kind: "Computer", online: false, pinned: true });
+  assert.deepEqual(ss.settingsFacts({ title: "Plan", pinnedAt: 5 }, { name: "Acme Windows PC", kind: "machine", online: false }), { title: "Plan", where: "Acme Windows PC", kind: "Computer", online: false, pinned: true });
   assert.equal(ss.settingsFacts({}, undefined).where, "MIND Cloud");
 });
 

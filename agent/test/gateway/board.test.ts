@@ -71,11 +71,11 @@ const seedLife = (g: Awaited<ReturnType<typeof rig>>, user: string) => {
   const L = g.fake.life.get(user) ?? g.fake.life.set(user, { focuses: new Map(), items: new Map(), docs: new Map() }).get(user)!;
   L.focuses.set("f-astra", { focus_id: "f-astra", name: "Astra AI" });
   L.focuses.set("f-mind", { focus_id: "f-mind", name: "MIND" });
-  L.items.set("p-atlas", { item_id: "p-atlas", title: "Atlas Monitor", status: "active_mind", item_type: "project", focus_id: "f-astra", parent_id: null, is_completed: false });
+  L.items.set("p-acme", { item_id: "p-acme", title: "Acme Monitor", status: "active_mind", item_type: "project", focus_id: "f-astra", parent_id: null, is_completed: false });
   L.items.set("p-daebot", { item_id: "p-daebot", title: "Daebot", status: "active_mind", item_type: "project", focus_id: "f-mind", parent_id: null, is_completed: false });
   return L;
 };
-const P = "Atlas Monitor";
+const P = "Acme Monitor";
 const board = async (g: Awaited<ReturnType<typeof rig>>, jar: Jar) => JSON.parse((await get(g, jar, "/board")).body) as { tasks: any[]; stopped: number };
 
 test("task_board: tasks the model declares show on GET /board; a reply to the stopped one goes into THAT session and turns it yellow", async () => {
@@ -184,7 +184,7 @@ const del = async (g: Awaited<ReturnType<typeof rig>>, jar: Jar, path: string) =
 test("the whole loop on the live routes: declare with a project, decide, see scope + project + Decision on the card, LIFE item and decision doc in THAT user's MIND only", async () => {
   const decisionArgs = { task_id: "t1", subject: "Pick the host", outcomes: ["Ship Friday"], options: [1, 2, 3, 4].map((i) => ({ name: `Host ${i}`, consequences: `c${i}`, score: i === 2 ? 9 : 4 })), winner: "Host 2", mitigations: ["Back up first"], resolve: "Use Host 2. Dae builds.", cost: "$0, no spend" };
   const g = await rig([
-    { calls: [tc("c1", { action: "update", id: "t1", title: "Move the sync job", status: "in_progress", project: "Atlas Monitor" })] },
+    { calls: [tc("c1", { action: "update", id: "t1", title: "Move the sync job", status: "in_progress", project: "Acme Monitor" })] },
     { calls: [{ id: "c2", name: "task_decision", args: decisionArgs }] },
     { text: "Started." },
   ]);
@@ -199,12 +199,12 @@ test("the whole loop on the live routes: declare with a project, decide, see sco
     assert.equal((await post(g, jar, `/sessions/${sid}/send`, { text: "move the sync job off the old host" })).status, 200);
     const row = (await board(g, jar)).tasks.find((t) => t.id === "t1");
     assert.equal(row.scope, "astra");
-    assert.equal(row.project.name, "Atlas Monitor");
+    assert.equal(row.project.name, "Acme Monitor");
     assert.equal(row.decision.winner, "Host 2");
     assert.ok(row.lifeId && !row.sync, JSON.stringify(row));
     // alice's MIND has the LIFE task under her project, and the private decision document; bob's MIND has neither
     const life = L.items.get(row.lifeId);
-    assert.deepEqual([life.item_type, life.parent_id, life.status, life.title], ["outcome", "p-atlas", "active_mind", "Move the sync job"]);
+    assert.deepEqual([life.item_type, life.parent_id, life.status, life.title], ["outcome", "p-acme", "active_mind", "Move the sync job"]);
     assert.ok(L.docs.get(row.decision.id), "the decision document is in alice's MIND");
     assert.match(L.docs.get(row.decision.id).title, /^Decision - Pick the host - /);
     assert.ok(![...g.fake.life.get("bob")!.items.values()].some((i: any) => i.title === "Move the sync job"), "never bob's MIND");

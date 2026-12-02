@@ -4,7 +4,7 @@
 # never fails on a full disk again. The fix is the archive-first prune, run from the release Mac:
 #   agent/desktop/scripts/prune-downloads.sh        (publish-release.sh also runs it above 85%)
 # Config: /etc/download-guard.env (600) with MIND_API_KEY=... (scopes entries:write + life:write; its own key
-# "Download disk guard - droplet 45.55.204.209") and optional THRESHOLD, MIND_BASE, MIND_PROJECT_ID.
+# "Download disk guard - download droplet") and optional THRESHOLD, MIND_BASE, MIND_PROJECT_ID.
 set -euo pipefail
 [ -f /etc/download-guard.env ] && . /etc/download-guard.env
 THRESHOLD="${THRESHOLD:-85}"
@@ -24,7 +24,7 @@ TODAY="$(date -u +%F)"
 
 BIG="$(du -sh /var/www/evie/download/* 2>/dev/null | sort -h | tail -4 | tr '\n' ';')"
 TITLE="Download server disk at ${USED}% (${FREE} free), prune before the next release"
-BODY="download.m-i-n-d.ai (droplet 45.55.204.209) is ${USED}% full with ${FREE} free; the alert line is ${THRESHOLD}%. Largest: ${BIG} Fix from the release Mac: agent/desktop/scripts/prune-downloads.sh (archives to ~/Archive/daebot-releases, checks sha256, keeps the newest 5 and every feed file). publish-release.sh runs the same prune on its own above ${THRESHOLD}%."
+BODY="download.m-i-n-d.ai (download droplet) is ${USED}% full with ${FREE} free; the alert line is ${THRESHOLD}%. Largest: ${BIG} Fix from the release Mac: agent/desktop/scripts/prune-downloads.sh (archives to ~/Archive/daebot-releases, checks sha256, keeps the newest 5 and every feed file). publish-release.sh runs the same prune on its own above ${THRESHOLD}%."
 
 post() { curl -fsS -m 20 -A download-disk-guard/1.1 -X POST "$MIND_BASE$1" -H "X-API-Key: $MIND_API_KEY" -H "Content-Type: application/json" -d "$2" >/dev/null; }
 # content_b64: the body names script paths, which Render's WAF can 403 in a plain field.

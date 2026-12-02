@@ -17,13 +17,13 @@ test("parseSender reads the name the gateway puts in front of a guest's message,
 });
 
 test("a shared thread becomes an ordinary chat row, labelled with who shared it and what you may do", () => {
-  const t = { id: "s1", title: "Claims run", updatedAt: 5, busy: true, botName: "Sarah", owner: { username: "atlas_adjustments", label: "Atlas" }, role: "viewer" };
+  const t = { id: "s1", title: "Claims run", updatedAt: 5, busy: true, botName: "Sarah", owner: { username: "acme_adjusters", label: "Acme" }, role: "viewer" };
   const row = st.asRow(t);
   assert.equal(row.id, "s1");
   assert.equal(row.surface, "shared");
   assert.equal(row.shared.role, "viewer");
-  assert.equal(st.sharedMeta(t, () => "now"), "from Atlas · Sarah · now · view only");
-  assert.equal(st.sharedMeta({ ...t, role: "editor", botName: "" }, () => ""), "from Atlas");
+  assert.equal(st.sharedMeta(t, () => "now"), "from Acme · Sarah · now · view only");
+  assert.equal(st.sharedMeta({ ...t, role: "editor", botName: "" }, () => ""), "from Acme");
   assert.equal(st.roleLabel("editor"), "Can post");
   assert.equal(st.roleLabel("viewer"), "View only");
 });

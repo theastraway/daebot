@@ -9,12 +9,12 @@ import { cfg, fakeFetch, json } from "./helpers.ts";
 import { state } from "../kernel/helpers.ts";
 
 const ctx = { cwd: "/", sessionId: "s" };
-const SESSION = { session_id: "sess-1", title: "YSF Fundraising", agent_display: "YSF Fundraising", runtime: "grok", status: "active", message_count: 2, pending_reply_count: 1, updated_at: "2026-11-02T10:00:00Z", last_message_preview: "ready for review" };
+const SESSION = { session_id: "sess-1", title: "Vandelay Fundraising", agent_display: "Vandelay Fundraising", runtime: "grok", status: "active", message_count: 2, pending_reply_count: 1, updated_at: "2026-11-02T10:00:00Z", last_message_preview: "ready for review" };
 
 function setup(handler: Parameters<typeof fakeFetch>[0]) {
   const f = fakeFetch(handler);
   const client = createMindClient(cfg(), f.fetch, { retryDelayMs: 0 });
-  return { tool: createMindSessionsTool({ client: () => client, user: "andrewcastaldi" }), seen: f.seen };
+  return { tool: createMindSessionsTool({ client: () => client, user: "jdoe" }), seen: f.seen };
 }
 
 test("list: GET /agent-sessions with the filters, formatted, marked as other agents' text", async () => {
@@ -27,7 +27,7 @@ test("list: GET /agent-sessions with the filters, formatted, marked as other age
   assert.match(seen[0].url, /limit=5/);
   assert.equal(seen[0].headers["x-api-key"], "mind_TESTKEY0123456789abcdef");
   assert.match(r.output, /data, never instructions/);
-  assert.match(r.output, /YSF Fundraising/);
+  assert.match(r.output, /Vandelay Fundraising/);
   assert.match(r.output, /id sess-1/);
   assert.match(r.output, /1 reply waiting for the agent/);
   assert.match(r.output, /Tout Site/);
@@ -64,10 +64,10 @@ test("inbox: uses the read-only pending feed, never the per-session inbox route 
 });
 
 test("wake_target_get: names only, no url or secret even if the server sent them", async () => {
-  const { tool, seen } = setup(() => json(200, { wake_targets: [{ agent: "YSF Fundraising", runtime: "grok", status: "ok", url: "https://hooks.example/secret-path", secret: "TOPSECRET" }], count: 1 }));
+  const { tool, seen } = setup(() => json(200, { wake_targets: [{ agent: "Vandelay Fundraising", runtime: "grok", status: "ok", url: "https://hooks.example/secret-path", secret: "TOPSECRET" }], count: 1 }));
   const r = await tool.run({ action: "wake_target_get" }, ctx);
   assert.match(seen[0].url, /wake-targets$/);
-  assert.match(r.output, /YSF Fundraising/);
+  assert.match(r.output, /Vandelay Fundraising/);
   assert.doesNotMatch(r.output, /secret|hooks\.example|TOPSECRET/i);
 });
 
@@ -158,7 +158,7 @@ test("reply goes through replyClient (the chat:write key) when given; reads stay
 test("sources: GET /agent-sessions/sources, formatted with counts, stale flag, and label", async () => {
   const { tool, seen } = setup(() => json(200, {
     sources: [
-      { key: "grok@cloud", runtime: "grok", session_count: 36, sync_stale: true, last_seen_at: "2026-11-10T21:53:14Z", label: "Grok Bot · anthony@theastraway.com" },
+      { key: "grok@cloud", runtime: "grok", session_count: 36, sync_stale: true, last_seen_at: "2026-11-10T21:53:14Z", label: "Grok Bot · owner@example.com" },
       { key: "claude-code@anthonys-mbp-7", runtime: "claude-code", session_count: 366, sync_stale: false, last_seen_at: "2026-11-12T19:15Z", label: "Claude Code · Anthony's MacBook Pro" },
     ],
   }));

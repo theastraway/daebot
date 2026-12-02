@@ -8,7 +8,7 @@
 export const GRADE_MIN = 8;
 /**
  * How much of a deliverable the grader reads and the send-back carries. It was 14,000 characters, and the grader counted that cut as
- * "cut off mid-word" against the author (Nov 30 20:00 ET, WickAndEdge: a 15,000-character design system held at 5/10 for a cut the gate
+ * "cut off mid-word" against the author (Nov 30 20:00 ET, UmbrellaEdge: a 15,000-character design system held at 5/10 for a cut the gate
  * itself made). A draft is never cut below this; past it the marker says the gate cut it, which is not the author's fault.
  */
 export const BODY_MAX = 60_000;

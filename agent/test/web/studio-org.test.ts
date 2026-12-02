@@ -4,13 +4,13 @@ import assert from "node:assert/strict";
 import { commonPrefix, shortName, orgTree, teamSize, orgDepth } from "../../web/studio-org.js";
 
 test("the shared company prefix comes off desk names; a lone or minority prefix stays", () => {
-  const names = ["Wick & Edge CEO", "Wick & Edge CFO", "Wick & Edge Web Engineer", "Wick & Edge Legal and Compliance", "Scout"];
+  const names = ["Umbrella Edge CEO", "Umbrella Edge CFO", "Umbrella Edge Web Engineer", "Umbrella Edge Legal and Compliance", "Scout"];
   const p = commonPrefix(names);
-  assert.equal(p, "Wick & Edge");
-  assert.equal(shortName("Wick & Edge Web Engineer", p), "Web Engineer");
+  assert.equal(p, "Umbrella Edge");
+  assert.equal(shortName("Umbrella Edge Web Engineer", p), "Web Engineer");
   assert.equal(shortName("Scout", p), "Scout");
-  assert.equal(shortName("Wick & Edge", p), "Wick & Edge", "never empties a name");
-  assert.equal(shortName("Wick & Edge - Ops", p), "Ops");
+  assert.equal(shortName("Umbrella Edge", p), "Umbrella Edge", "never empties a name");
+  assert.equal(shortName("Umbrella Edge - Ops", p), "Ops");
   assert.equal(commonPrefix(["Scout", "Quill", "Forge", "Lens"]), "");
   assert.equal(commonPrefix(["Acme Sales", "Acme Ops"]), "", "two bots are too few to call it a company prefix");
   assert.equal(commonPrefix(["Acme Sales", "Acme Ops", "Lens", "Forge", "Quill"]), "", "under 60% keeps names whole");

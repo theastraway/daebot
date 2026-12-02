@@ -3,10 +3,10 @@
   "version": "0.3.82",
   "private": true,
   "description": "Daebot desktop app: menu bar item, global shortcut, native window around the Daebot gateway and web UI.",
-  "license": "MIT",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "main": "src/main.mjs",
-  "author": "Astra AI <anthony@theastraway.com>",
+  "author": "Astra AI <hello@m-i-n-d.ai>",
   "engines": {
     "node": ">=22.18"
   },

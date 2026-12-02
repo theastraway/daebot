@@ -1,10 +1,10 @@
 // Daebot Studio: the Org chart room. Who reports to whom (a bot's reportsTo, the main Daebot when unset), what each bot is doing now,
 // and who needs you, as a collapsible tree that stays readable at 40+ bots. Also the short-name helper the floor and cards use, so a
-// company that prefixes every bot with its own name ("Wick & Edge CEO", "Wick & Edge CFO", ...) reads as "CEO", "CFO".
+// company that prefixes every bot with its own name ("Umbrella Edge CEO", "Umbrella Edge CFO", ...) reads as "CEO", "CFO".
 // Hiring proposals hang under their would-be manager as dashed cards (studio-hire.js); "Hire a team" sits in the header.
 import { proposalsBy, proposedNodes } from "./studio-hire.js";
 
-/** The word prefix most bot names share (at least 3 bots and 60% of them), e.g. "Wick & Edge"; "" when there is none. */
+/** The word prefix most bot names share (at least 3 bots and 60% of them), e.g. "Umbrella Edge"; "" when there is none. */
 export function commonPrefix(names) {
   const words = (names || []).filter((n) => typeof n === "string" && n.trim()).map((n) => n.trim().split(/\s+/));
   if (words.length < 3) return "";

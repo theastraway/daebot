@@ -51,7 +51,7 @@ test("mistake log: key-only writes, type created then counted, admin-only pages"
     // no key, no session
     assert.equal((await http(r.gw.url, "POST", "/api/admin/mistakes", { headers: H, body: { type: "X", what: "y" } })).status, 401);
     assert.equal((await http(r.gw.url, "POST", "/api/admin/mistakes", { headers: { ...H, "x-daebot-log-key": "wrong" }, body: { type: "X", what: "y" } })).status, 401);
-    const a = await http(r.gw.url, "POST", "/api/admin/mistakes", { headers: W, body: { type: "Fixes built dark", what: "fix left dark", quote: "why", product: "Atlas", agent: "Dae", when: "2026-10-16T12:00:00Z", source_key: "t1" } });
+    const a = await http(r.gw.url, "POST", "/api/admin/mistakes", { headers: W, body: { type: "Fixes built dark", what: "fix left dark", quote: "why", product: "Acme", agent: "Dae", when: "2026-10-16T12:00:00Z", source_key: "t1" } });
     assert.equal(a.status, 200, a.body);
     const aj = JSON.parse(a.body);
     assert.equal(aj.created_type, true); assert.equal(aj.count, 1);
@@ -62,7 +62,7 @@ test("mistake log: key-only writes, type created then counted, admin-only pages"
     const boss = await r.cookie(r.keys.boss), alice = await r.cookie(r.keys.alice);
     const view = JSON.parse((await http(r.gw.url, "GET", "/api/admin/mistakes", { headers: boss })).body);
     assert.equal(view.summary.total, 2); assert.equal(view.types[0].count, 2); assert.equal(view.summary.top_repeat.name, "Fixes built dark");
-    assert.equal(JSON.parse((await http(r.gw.url, "GET", "/api/admin/mistakes?product=atlas", { headers: boss })).body).occurrences.length, 1);
+    assert.equal(JSON.parse((await http(r.gw.url, "GET", "/api/admin/mistakes?product=acme", { headers: boss })).body).occurrences.length, 1);
     assert.equal((await http(r.gw.url, "GET", "/api/admin/mistakes", { headers: alice })).status, 401);
     assert.equal((await http(r.gw.url, "GET", "/api/admin/mistakes", { headers: W })).status, 200);
     // pages
@@ -86,7 +86,7 @@ test("task KPIs: success rate, medians, stale open tasks, update by id", async (
     const boss = await r.cookie(r.keys.boss);
     const now = Date.now(), iso = (ms: number) => new Date(ms).toISOString();
     const post = async (body: unknown) => JSON.parse((await http(r.gw.url, "POST", "/api/admin/tasks", { headers: W, body })).body);
-    const t1 = await post({ title: "Fix intake sheet", product: "Atlas", requested_at: iso(now - 3600e3), status: "done-verified", completed_at: iso(now - 600e3), verified_on: "https://x/page", prompts_to_satisfaction: 1 });
+    const t1 = await post({ title: "Fix intake sheet", product: "Acme", requested_at: iso(now - 3600e3), status: "done-verified", completed_at: iso(now - 600e3), verified_on: "https://x/page", prompts_to_satisfaction: 1 });
     await post({ title: "Loss size required", product: "Sarah", requested_at: iso(now - 7200e3), status: "done-verified", completed_at: iso(now - 300e3), prompts_to_satisfaction: 4, repeats: 2, anger_flag: true });
     await post({ title: "Old open one", product: "MIND", requested_at: iso(now - 30 * 3600e3) });
     await post({ title: "Gave up", product: "MIND", status: "abandoned", requested_at: iso(now - 5 * 86400e3) });

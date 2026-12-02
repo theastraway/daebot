@@ -27,7 +27,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd)"       # agent/desktop/scripts -> repo root
 AGENT_DIR="$REPO_DIR/agent"
 
-HOST="root@45.55.204.209"
+HOST="${DAEBOT_RELEASE_HOST:?set DAEBOT_RELEASE_HOST=user@host (see RELEASE.md)}"
 SSH_KEY="${DAEBOT_SSH_KEY:-$HOME/.ssh/droplet_170_key}"
 SSH_OPTS=(-i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=10)
 REMOTE_DIR="/var/www/evie/download/daebot"
@@ -57,6 +57,9 @@ done
 
 [ -n "$DIR" ] && [ -n "$VERSION" ] || { echo "error: <artifactsDir> and <version> are required" >&2; usage 1; }
 [ -d "$DIR" ] || { echo "error: not a directory: $DIR" >&2; exit 1; }
+
+# Public-tree guard: no secrets, private hosts or client names ship in a public release.
+node "$SCRIPT_DIR/check-public.mjs" --strict || { echo "error: check-public failed; fix the findings above before publishing" >&2; exit 1; }
 if [ -z "$NOTES" ]; then
     echo "error: release notes are required — pass --notes \"...\" or set \$RELEASE_NOTES" >&2
     echo "       (the registry record is what the in-app update dialog and the download page show)" >&2

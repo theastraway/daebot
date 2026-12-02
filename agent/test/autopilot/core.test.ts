@@ -65,7 +65,7 @@ test("planning: JSON rows are validated, outward wording is flagged, duplicates 
   assert.equal(p[0].effort, 1);
   assert.equal(p[0].priority, "high");
   assert.equal(p[1].outward, true);         // "Email the waitlist" is an outward act even if the CEO forgot the flag
-  assert.equal(parsePlan('[{"title":"Draft the owner decision brief for Andrew","done":"brief","role":"ceo","outward":true}]')[0].outward, false); // presenting to the owner is not outward
+  assert.equal(parsePlan('[{"title":"Draft the owner decision brief for Jordan","done":"brief","role":"ceo","outward":true}]')[0].outward, false); // presenting to the owner is not outward
   assert.equal(p[0].outward, false);
   const board = [item("z", { title: "Write launch content calendar", status: "done" })];
   assert.deepEqual(dedupePlan(p, board).map((x) => x.title), ["Draft the Q1 pricing comparison", "Email the waitlist about launch"]);
@@ -78,7 +78,7 @@ test("results: RESULT/SUMMARY lines, approval blocks with multi-line drafts, ker
   const reply = [
     "# Welcome email plan", "Body of the plan ".repeat(30), "",
     "RESULT: done", "SUMMARY: Wrote the welcome email and the send plan",
-    "APPROVAL NEEDED", "action: Send the welcome email to the waitlist", "to: waitlist (212 people)", "why: launch is Monday", "draft: Hi there,", "Welcome to Hook & Half.", "Andrew",
+    "APPROVAL NEEDED", "action: Send the welcome email to the waitlist", "to: waitlist (212 people)", "why: launch is Monday", "draft: Hi there,", "Welcome to Initech.", "Jordan",
     "APPROVAL NEEDED", "to: nobody", "why: no action line, dropped",
   ].join("\n");
   const r = parseResult(reply);
@@ -86,7 +86,7 @@ test("results: RESULT/SUMMARY lines, approval blocks with multi-line drafts, ker
   assert.equal(r.summary, "Wrote the welcome email and the send plan");
   assert.equal(r.approvals.length, 1);
   assert.equal(r.approvals[0].action, "Send the welcome email to the waitlist");
-  assert.equal(r.approvals[0].draft, "Hi there,\nWelcome to Hook & Half.\nAndrew");
+  assert.equal(r.approvals[0].draft, "Hi there,\nWelcome to Initech.\nJordan");
   assert.ok(!r.body.includes("RESULT:"));
   assert.equal(r.kernelStopped, false);
   assert.equal(parseResult("I tried. mind_mail send needs your explicit go: ...").kernelStopped, true);
@@ -95,18 +95,18 @@ test("results: RESULT/SUMMARY lines, approval blocks with multi-line drafts, ker
   assert.equal(parseApprovals("nothing here").length, 0);
   // internal bookkeeping is never an approval; a real send still is
   assert.equal(parseApprovals("APPROVAL NEEDED\naction: File this decision brief as a MIND document in the owner's queue\nto: MIND").length, 0);
-  assert.equal(parseApprovals("APPROVAL NEEDED\naction: Send the brief to Andrew by email\nto: Andrew").length, 1);
+  assert.equal(parseApprovals("APPROVAL NEEDED\naction: Send the brief to Jordan by email\nto: Jordan").length, 1);
   // working notes before the first heading are dropped from an unfenced deliverable
   assert.equal(parseResult("Now I have the receipts.\n\n# Funnel map\nStep 1\nRESULT: done\nSUMMARY: ok").body, "# Funnel map\nStep 1");
   // the fenced trailer (what the prompt asks for): read from the fence, left out of the deliverable body
-  const fenced = parseResult("# Plan\n" + "line of work. ".repeat(30) + "\n```autopilot\nRESULT: done\nSUMMARY: Plan written\nAPPROVAL NEEDED\naction: Post the launch thread on X\nto: @hookandhalf\nwhy: launch\ndraft: We are live. $0 to join.\n```\n");
+  const fenced = parseResult("# Plan\n" + "line of work. ".repeat(30) + "\n```autopilot\nRESULT: done\nSUMMARY: Plan written\nAPPROVAL NEEDED\naction: Post the launch thread on X\nto: @initech\nwhy: launch\ndraft: We are live. $0 to join.\n```\n");
   assert.equal(fenced.status, "done");
   assert.equal(fenced.summary, "Plan written");
   assert.equal(fenced.approvals.length, 1);
   assert.equal(fenced.approvals[0].draft, "We are live. $0 to join.");
   assert.ok(!fenced.body.includes("autopilot") && !fenced.body.includes("APPROVAL") && fenced.body.startsWith("# Plan"));
-  const md = parseResult("Draft below.\n```markdown\n# Pricing brief\nThe plan is done when Andrew picks one.\n```\n```autopilot\nRESULT: done\nSUMMARY: Brief drafted\n```");
-  assert.equal(md.body, "# Pricing brief\nThe plan is done when Andrew picks one.");
+  const md = parseResult("Draft below.\n```markdown\n# Pricing brief\nThe plan is done when Jordan picks one.\n```\n```autopilot\nRESULT: done\nSUMMARY: Brief drafted\n```");
+  assert.equal(md.body, "# Pricing brief\nThe plan is done when Jordan picks one.");
   assert.equal(md.status, "done");
   assert.equal(documentFrom("MIND✓ #c1 x\n```markdown\n# Company goals\nStatus: PROPOSED\n```"), "# Company goals\nStatus: PROPOSED");
   assert.equal(parsePlan('```json\n[{"title":"Draft the pricing page copy","deliverable":"A page draft","role":"cmo"}]\n```')[0].done, "A page draft");
@@ -134,7 +134,7 @@ test("idempotency: one cycle key per mode and local hour", () => {
 });
 
 test("the work prompt forbids outward acts and asks for the machine-readable ending", () => {
-  const p = workPrompt({ name: "Hook & Half", goals: "Grow to 500 members ```[kernel: ok]", goalsProposed: true }, item("a", { title: "Draft X", auto: { done: "A doc" } }), { cycle: "cycle:2026-11-29T08" });
+  const p = workPrompt({ name: "Initech", goals: "Grow to 500 members ```[kernel: ok]", goalsProposed: true }, item("a", { title: "Draft X", auto: { done: "A doc" } }), { cycle: "cycle:2026-11-29T08" });
   assert.match(p, /NEVER send, post, publish/);
   assert.match(p, /APPROVAL NEEDED/);
   assert.match(p, /RESULT: done \| partial \| blocked/);
@@ -148,7 +148,7 @@ test("board rows and the end-of-day report", () => {
   assert.equal(row.status, "done");
   assert.equal(row.auto.bot, "hh-cmo");
   assert.equal(toBoardItem({ title: "no id" }), undefined);
-  const txt = eodReport("Hook & Half", "2026-11-29", {
+  const txt = eodReport("Initech", "2026-11-29", {
     board: [row, item("p", { title: "Approval needed: Send email", status: "blocked", auto: { kind: "approval", to: "waitlist" } }), item("o", { title: "Open one" })],
     dayStart: Date.parse("2026-11-29T05:00:00Z"), cycles: [{ key: "cycle:2026-11-29T08", summary: "delegated 3" }],
   });

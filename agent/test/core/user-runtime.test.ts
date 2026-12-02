@@ -96,7 +96,7 @@ test("per-user daily cost cap: stops that user only; admins exempt from both cap
 });
 
 test("DAEBOT_UNCAPPED_USERS: the named accounts (the owner's own companies) skip both caps but stay staff; everyone else stays capped", async () => {
-  const w = await world({ userCap: "0.001", uncapped: " acsquared , hookandhalf" });
+  const w = await world({ userCap: "0.001", uncapped: " acsquared , initech" });
   try {
     const co = w.principal("acsquared");
     assert.equal(co.tier, "staff", "uncapped is not admin");

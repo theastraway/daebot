@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { argSummary, oneLine, ARG_MAX, BREAK_MARK } from "../../web/toolargs.js";
 
 // A real one from the transcript: two lines, joined by the shell.
-const MULTILINE = `export PATH="$HOME/.local/bin:$HOME/.local/node/bin:$PATH"\ncd ~/code/ContentsCounter && npm test`;
+const MULTILINE = `export PATH="$HOME/.local/bin:$HOME/.local/node/bin:$PATH"\ncd ~/code/InventoryApp && npm test`;
 
 test("a newline in a value is shown as a break, never hidden as a space", () => {
   assert.equal(oneLine("a\nb"), `a${BREAK_MARK}b`);
@@ -16,7 +16,7 @@ test("the real two-line bash command keeps both lines readable", () => {
   const s = oneLine(MULTILINE);
   assert.ok(s.startsWith("export PATH="), "first line intact");
   assert.ok(s.includes("⏎"), "the break is marked");
-  assert.ok(s.includes("cd ~/code/ContentsCounter && npm test"), "second line intact and joined by &&");
+  assert.ok(s.includes("cd ~/code/InventoryApp && npm test"), "second line intact and joined by &&");
 });
 
 test("CRLF and lone CR count as one break each", () => {

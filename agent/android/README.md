@@ -19,6 +19,6 @@ Keystore and password live outside the repo (MIND runbook: "Daebot Android uploa
 
 ## Publish (sideload feed)
 Upload `Daebot-<ver>.apk`, `Daebot.apk` and `android-latest.json` to
-`root@45.55.204.209:/var/www/evie/download/daebot/` (temp name then `mv`), serving
+`$DAEBOT_RELEASE_HOST:/var/www/evie/download/daebot/` (temp name then `mv`), serving
 https://download.m-i-n-d.ai/download/daebot/android-latest.json:
 `{"version","versionCode","url","sha256","size","releasedAt","notes"}`.

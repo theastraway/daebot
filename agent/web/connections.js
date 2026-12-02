@@ -69,7 +69,7 @@ export function engineerLine(v) {
   return `Idle. Waiting for portal to-dos routed to your MIND account.${last}`;
 }
 
-/** One account per item: "anthonyjconti: engineer · atlas_adjustments: not an engineer". */
+/** One account per item: "anthonyjconti: engineer · acme_adjusters: not an engineer". */
 export function engineerAccountsLine(v) {
   const words = { engineer: "engineer", not_engineer: "not an engineer", rejected: "sign-in rejected", error: "cannot reach the portal", checking: "checking" };
   return (v && Array.isArray(v.accounts) ? v.accounts : []).map((a) => `${a.account}: ${words[a.state] || a.state}`).join(" · ");

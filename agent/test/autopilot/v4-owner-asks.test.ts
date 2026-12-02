@@ -62,7 +62,7 @@ test("provider topics: the 37 real Dec 2 setup asks fall into a handful of provi
     ["Connect a community reader (Discord, and a social reader for X/TikTok/Instagram comments) so the Reply drafts routine has anything to read", "community-channel"],
     ["** Connect a social scheduler / analytics source (Blotato, Buffer, or direct API access for X/Bluesky) so the engagement report can pull real reach", "community-channel"],
     ["Connect social platform APIs (LinkedIn, X) so engagement data comes through automatically instead of public scraping", "community-channel"],
-    ["Connect a read-only analytics data source for HookAndHalf so the autopilot can measure signups, audience, revenue (for example Vercel Web Analytics, PostHog or a restricted read-only Stripe key)", "analytics"],
+    ["Connect a read-only analytics data source for Initech so the autopilot can measure signups, audience, revenue (for example Vercel Web Analytics, PostHog or a restricted read-only Stripe key)", "analytics"],
     ["connect billing/payment source", "finance-data"],
     ["Restore the Stripe read (or supply a current Stripe aggregate export) so the paying-account count can be reported weekly instead of UNKNOWN", "finance-data"],
     ["Connect financial data sources so the daily revenue/spend snapshot can report actuals — Zeffy (account access or export), Aplos (export or credentials)", "finance-data"],
@@ -71,7 +71,7 @@ test("provider topics: the 37 real Dec 2 setup asks fall into a handful of provi
     ["Connect GitHub in MIND Apps and grant mobile build/store read access (EAS / App Store Connect / Google Play Console / Firebase Crashlytics)", "dev-monitoring"],
     ["** Set up CI visibility and uptime monitoring", "dev-monitoring"],
     ["Connect Vercel API + error tracker for build health observability", "dev-monitoring"],
-    ["connect a read-only Render status check and give the Build health routine Actions read access (or move CI checks to kobe-w-tests permanently)", "dev-monitoring"],
+    ["connect a read-only Render status check and give the Build health routine Actions read access (or move CI checks to hooli-w-tests permanently)", "dev-monitoring"],
   ];
   for (const [a, topic] of cases) assert.equal(setupTopic(a), topic, a);
   assert.equal(classifyApproval({ action: "connect billing/payment source" }), "setup", "a billing source is a setup ask, not an owner decision");
@@ -103,45 +103,45 @@ test("dedupe guard, owner group: the owner's second company notes the request on
   const root = mkdtempSync(join(tmpdir(), "ap-v4g-"));
   const reg = new OwnerGroups(root);
   const fa = fake("aa"), fb = fake("bb");
-  const sa = new AutopilotStore(root, "u_ac2"), sb = new AutopilotStore(root, "u_ysf");
-  const ga: GroupCtx = { reg, group: "andrew", owner: "u_ac2", company: "ACsquared", now: () => NOW };
-  const gb: GroupCtx = { reg, group: "andrew", owner: "u_ysf", company: "YSF", now: () => NOW };
+  const sa = new AutopilotStore(root, "u_ac2"), sb = new AutopilotStore(root, "u_vandelay");
+  const ga: GroupCtx = { reg, group: "jordan", owner: "u_ac2", company: "ACsquared", now: () => NOW };
+  const gb: GroupCtx = { reg, group: "jordan", owner: "u_vandelay", company: "Vandelay", now: () => NOW };
   const home = await queueApprovalTodo({ mind: fa.mind, store: sa, projectId: "board", group: ga }, { id: "kpi-measure", title: "the KPI measure step" }, BOTS[0], ask("Connect a read-only analytics data source for ACsquared so the autopilot can measure new leads"), "cycle:2026-12-02T12");
   assert.ok(home);
-  assert.equal(reg.ask("andrew", "analytics")?.todoId, home);
-  // YSF's measure step and its CFO want analytics too: nothing is filed on YSF's board
-  assert.equal(await queueApprovalTodo({ mind: fb.mind, store: sb, projectId: "board", group: gb }, { id: "kpi-measure", title: "the KPI measure step" }, BOTS[0], ask("Connect a read-only analytics data source for YSF so the autopilot can measure donations"), "cycle:2026-12-02T12"), undefined);
-  assert.equal(await queueApprovalTodo({ mind: fb.mind, store: sb, projectId: "board", group: gb }, { id: "kpi-measure", title: "the KPI measure step" }, BOTS[0], ask("Connect a read-only analytics data source for YSF so the autopilot can measure donations"), "cycle:2026-12-02T16"), undefined);
+  assert.equal(reg.ask("jordan", "analytics")?.todoId, home);
+  // Vandelay's measure step and its CFO want analytics too: nothing is filed on Vandelay's board
+  assert.equal(await queueApprovalTodo({ mind: fb.mind, store: sb, projectId: "board", group: gb }, { id: "kpi-measure", title: "the KPI measure step" }, BOTS[0], ask("Connect a read-only analytics data source for Vandelay so the autopilot can measure donations"), "cycle:2026-12-02T12"), undefined);
+  assert.equal(await queueApprovalTodo({ mind: fb.mind, store: sb, projectId: "board", group: gb }, { id: "kpi-measure", title: "the KPI measure step" }, BOTS[0], ask("Connect a read-only analytics data source for Vandelay so the autopilot can measure donations"), "cycle:2026-12-02T16"), undefined);
   assert.equal(setupTodos(fb).length, 0);
-  assert.equal(reg.ask("andrew", "analytics")?.notes.length, 1, "a repeat from the same company adds no second note");
-  // A different provider is its own ask (YSF files the mailbox ask and becomes that topic's home)
+  assert.equal(reg.ask("jordan", "analytics")?.notes.length, 1, "a repeat from the same company adds no second note");
+  // A different provider is its own ask (Vandelay files the mailbox ask and becomes that topic's home)
   const mail = await queueApprovalTodo({ mind: fb.mind, store: sb, projectId: "board", group: gb }, { id: "r", title: "routine" }, BOTS[2], ask("Connect the Microsoft 365 mailbox to MIND"), "cycle:2026-12-02T12");
   assert.ok(mail);
-  assert.equal(reg.ask("andrew", "support-mailbox")?.company, "YSF");
-  // ACsquared's next cycle adds YSF's request to its open ask as one comment; a pre-existing duplicate on its board closes into it
+  assert.equal(reg.ask("jordan", "support-mailbox")?.company, "Vandelay");
+  // ACsquared's next cycle adds Vandelay's request to its open ask as one comment; a pre-existing duplicate on its board closes into it
   fa.docs.set("goals", { title: "Company goals", content: "# Company goals\n## Mission\nSell.\n" + "detail ".repeat(60), tags: [] });
   sa.set({ projectId: "board", goalsDocId: "goals" });
-  const dup = await fa.mind("todos", { action: "create", project_id: "board", title: "Approval needed: Connect the AC2 support mailbox", spec: { autopilot: { kind: "approval", action: "Connect the AC2 support mailbox", to: "Andrew", bot: "co-support" } } }) as { todo_id: string };
+  const dup = await fa.mind("todos", { action: "create", project_id: "board", title: "Approval needed: Connect the AC2 support mailbox", spec: { autopilot: { kind: "approval", action: "Connect the AC2 support mailbox", to: "Jordan", bot: "co-support" } } }) as { todo_id: string };
   fa.todos.get(dup.todo_id)!.status = "blocked";
   const deps: CycleDeps = { company: "ACsquared", tz: "America/New_York", store: sa, mind: fa.mind, bots: () => BOTS, now: () => NOW, perCycle: 1, group: ga,
     async turn() { return { ok: true, threadId: "t", finalText: "nothing to do" }; } };
   const rep = await runCycle(deps, "cycle", new AbortController().signal);
   const c = (fa.comments.get(home!) ?? []).join("\n");
-  assert.match(c, /asked for by YSF/);
+  assert.match(c, /asked for by Vandelay/);
   assert.match(c, /measure donations/);
   assert.equal(rep.setupNoted, 1);
-  assert.equal(reg.ask("andrew", "analytics")?.notes.length, 0, "notes are added once");
+  assert.equal(reg.ask("jordan", "analytics")?.notes.length, 0, "notes are added once");
   const d2 = fa.todos.get(dup.todo_id)!;
   assert.equal(d2.status, "done");
   assert.equal(d2.spec.autopilot.dismissed, "duplicate");
-  assert.equal(d2.spec.autopilot.mergedInto, mail, "the AC2 mailbox ask merged into the owner's one mailbox ask (on YSF's board)");
+  assert.equal(d2.spec.autopilot.mergedInto, mail, "the AC2 mailbox ask merged into the owner's one mailbox ask (on Vandelay's board)");
   // the owner connects analytics (closes the home ask): the group forgets it, and the next company that needs it files a fresh ask
   fa.todos.get(home!)!.status = "done";
   await runCycle({ ...deps, now: () => NOW + 4 * 3_600_000 }, "cycle", new AbortController().signal);
-  assert.equal(reg.ask("andrew", "analytics"), undefined);
-  const fresh = await queueApprovalTodo({ mind: fb.mind, store: sb, projectId: "board", group: gb }, { id: "kpi-measure", title: "the KPI measure step" }, BOTS[0], ask("Connect a read-only analytics data source for YSF"), "cycle:2026-12-03T08");
+  assert.equal(reg.ask("jordan", "analytics"), undefined);
+  const fresh = await queueApprovalTodo({ mind: fb.mind, store: sb, projectId: "board", group: gb }, { id: "kpi-measure", title: "the KPI measure step" }, BOTS[0], ask("Connect a read-only analytics data source for Vandelay"), "cycle:2026-12-03T08");
   assert.ok(fresh);
-  assert.equal(reg.ask("andrew", "analytics")?.company, "YSF");
+  assert.equal(reg.ask("jordan", "analytics")?.company, "Vandelay");
 });
 
 test("dedupe guard: an ask the group knows but the approval key does not (an older or reclassified ask) still takes the note", async () => {

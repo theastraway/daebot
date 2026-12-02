@@ -10,7 +10,7 @@
 # The Nov 22 2026 and Dec 2 2026 manual prunes followed the same steps (MIND: "download droplet was full").
 set -euo pipefail
 
-HOST="root@45.55.204.209"
+HOST="${DAEBOT_RELEASE_HOST:?set DAEBOT_RELEASE_HOST=user@host (see RELEASE.md)}"
 SSH_KEY="${DAEBOT_SSH_KEY:-$HOME/.ssh/droplet_170_key}"
 SSH_OPTS=(-i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=10)
 REMOTE_DIR="/var/www/evie/download/daebot"

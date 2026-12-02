@@ -107,7 +107,7 @@ test("app: terminals, consoles and shells cannot be launched or targeted", () =>
     assert.equal(isTerminalProgram(exe), true, exe);
   }
   assert.equal(isTerminalProgram("notepad.exe"), false);
-  assert.equal(isTerminalProgram("C:\\Program Files\\Xactware\\Xactimate.exe"), false);
+  assert.equal(isTerminalProgram("C:\\Program Files\\Xactware\\EstimatorPro.exe"), false);
   // the generated script re-checks the target window and the launch name (defence in depth)
   const script = buildAppScript(steps({ action: "invoke", window: "x", name: "y" }));
   assert.match(script, /Guard-Window \$w/);

@@ -8,7 +8,7 @@ import type { MindClient } from "../../src/types.ts";
 
 /** An in-memory MIND: a few LIFE projects, items, and a log of every call. */
 function fakeMind(projects: ProjectLite[] = [
-  { id: "p-astra", name: "Atlas Monitor", focus: "Astra AI", scope: "astra" },
+  { id: "p-astra", name: "Acme Monitor", focus: "Astra AI", scope: "astra" },
   { id: "p-mind", name: "Daebot", focus: "MIND", scope: "mind" },
 ]) {
   const log: string[] = [];
@@ -39,7 +39,7 @@ test("a new task must name its MIND LIFE project: without one the call is refuse
   const { run, boards } = rig();
   const r = await run({ action: "update", id: "t1", title: "Fix the sync", status: "in_progress" });
   assert.equal(r.ok, false);
-  assert.match(r.output, /Atlas Monitor/);
+  assert.match(r.output, /Acme Monitor/);
   assert.match(r.output, /scope Astra AI/);
   assert.match(r.output, /Daebot/);
   assert.equal(boards.has("s1"), false, "nothing was declared");
@@ -48,11 +48,11 @@ test("a new task must name its MIND LIFE project: without one the call is refuse
 test("a task declared with a project is linked: scope comes from the project's Focus, a LIFE item is created, and the card carries both", async () => {
   const mind = fakeMind();
   const { run, boards } = rig(mind);
-  const r = await run({ action: "update", id: "t1", title: "Fix the sync", status: "in_progress", project: "atlas monitor" });
+  const r = await run({ action: "update", id: "t1", title: "Fix the sync", status: "in_progress", project: "acme monitor" });
   assert.equal(r.ok, true, r.output);
   const t = boards.get("s1")![0];
   assert.equal(t.scope, "astra");
-  assert.deepEqual(t.project, { id: "p-astra", name: "Atlas Monitor", focus: "Astra AI" });
+  assert.deepEqual(t.project, { id: "p-astra", name: "Acme Monitor", focus: "Astra AI" });
   assert.equal(t.lifeId, "L1");
   assert.equal(t.lifeStatus, "active_mind");
   assert.deepEqual(mind.log, ["create Fix the sync under p-astra"]);
@@ -142,8 +142,8 @@ test("a MIND outage never blocks the work: the task is declared with a plain 'No
 test("projects action lists the user's LIFE projects; set links new tasks and keeps linked tasks it leaves out", async () => {
   const { run, boards } = rig();
   const p = await run({ action: "projects" });
-  assert.match(p.output, /Atlas Monitor \[id p-astra\] scope Astra AI, focus Astra AI/);
-  const r = await run({ action: "set", tasks: [{ id: "a", title: "A", status: "in_progress", project: "Daebot" }, { id: "b", title: "B", status: "not_started", project: "Atlas Monitor" }] });
+  assert.match(p.output, /Acme Monitor \[id p-astra\] scope Astra AI, focus Astra AI/);
+  const r = await run({ action: "set", tasks: [{ id: "a", title: "A", status: "in_progress", project: "Daebot" }, { id: "b", title: "B", status: "not_started", project: "Acme Monitor" }] });
   assert.equal(r.ok, true, r.output);
   assert.deepEqual(boards.get("s1")!.map((t) => [t.id, t.scope]), [["a", "mind"], ["b", "astra"]]);
   const r2 = await run({ action: "set", tasks: [{ id: "a", title: "A", status: "ready_to_test" }] });
@@ -178,7 +178,7 @@ test("the MIND link survives a restart (loadTasks) and a reply that resumes a st
 test("scope is derived from the Focus or project name, and the client registry; status maps both ways", () => {
   assert.equal(scopeOfNames(["Astra AI", "Anything"]), "astra");
   assert.equal(scopeOfNames(["MIND", "Daebot"]), "mind");
-  assert.equal(scopeOfNames([undefined, "Atlas intake"], ["Atlas"]), "astra");
+  assert.equal(scopeOfNames([undefined, "Acme intake"], ["Acme"]), "astra");
   assert.equal(scopeOfNames([undefined, "Groceries"]), "mind");
   assert.deepEqual(["not_started", "in_progress", "stopped", "ready_to_test", "cancelled"].map((s) => lifeStatusOf(s as any)), ["ready", "active_mind", "action", "action", "thought"]);
   assert.deepEqual(["active_mind", "ready", "completed", "action", "thought"].map(boardStatusOf), ["in_progress", "not_started", "ready_to_test", undefined, undefined]);
@@ -241,7 +241,7 @@ test("checkDecision: needs four options, a winner that is one of them with the t
 test("task_decision files a PRIVATE document and attaches the receipt to the task; the card then shows the winner", async () => {
   const mind = fakeMind();
   const { run, boards, io } = rig(mind);
-  await run({ action: "update", id: "t1", title: "Pick a host", status: "in_progress", project: "Atlas Monitor" });
+  await run({ action: "update", id: "t1", title: "Pick a host", status: "in_progress", project: "Acme Monitor" });
   const dec = createTaskDecisionTool({ mind, board: io });
   const r = await dec.run({ ...decision(), task_id: "t1" }, { cwd: "/", sessionId: "s1" });
   assert.equal(r.ok, true, r.output);

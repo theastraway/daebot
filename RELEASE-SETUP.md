@@ -11,12 +11,12 @@ Dae's public key (already generated on the AJC M5 MAX, private half stays there)
 
 ## 1. The droplet (uploads to download.m-i-n-d.ai)
 
-That host is `root@45.55.204.209`; the downloads live in `/var/www/evie/download/`.
+That host is `$DAEBOT_RELEASE_HOST` (kept in the release kit, not in this repo); the downloads live in `/var/www/evie/download/`.
 
 **Best: run this FROM the Mac that already has ~/.ssh/droplet_170_key** (it can already
 reach the droplet). It appends Dae's key without touching the existing one:
 
-    ssh -i ~/.ssh/droplet_170_key root@45.55.204.209 \
+    ssh -i ~/.ssh/droplet_170_key "$DAEBOT_RELEASE_HOST" \
       'mkdir -p ~/.ssh && chmod 700 ~/.ssh && \
        grep -q "dae-daebot-release" ~/.ssh/authorized_keys 2>/dev/null || \
        echo "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKO7at+b8qLtVuHO0s7IS3Uu73l1cWPPLwFaiQnvpGN1 dae-daebot-release" >> ~/.ssh/authorized_keys && \

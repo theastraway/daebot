@@ -20,17 +20,17 @@ import { startFakeMind } from "../gateway/fake-mind.ts";
 
 const TOKEN = "portal-token-for-tests-0123456789abcdef";
 const ctx = { cwd: "/", sessionId: "s" };
-const CLIENTS = { clients: [{ id: "c-cast", company: "Castaldi Ventures", name: "Pat" }, { id: "c-acme", company: "Acme", name: "Bo" }] };
+const CLIENTS = { clients: [{ id: "c-cast", company: "Globex Ventures", name: "Pat" }, { id: "c-acme", company: "Acme", name: "Bo" }] };
 const TODO = {
   id: "t-1", status: "open", owner: "Dae", task: "Add export button", assumption_proof: true, project_id: "p-1",
-  repo: "theastraway/castaldi-portal", path: "src/ExportButton.jsx", service: "Render srv-1", working_location: "builder-7",
+  repo: "theastraway/globex-portal", path: "src/ExportButton.jsx", service: "Render srv-1", working_location: "builder-7",
   done_when: "Export downloads a CSV on the live Reports page", chief_aim: "Self-serve numbers", deliverable: "Live page",
   steps: [{ text: "build", done: true }, { text: "deploy", done: false }], notes: [{ author: "Daebot", text: "started" }],
 };
 const GOOD = {
-  action: "create", project_id: "p-1", task: "Add export button", repo: "theastraway/castaldi-portal", path: "src/ExportButton.jsx",
-  service: "Render srv-1 (castaldi-portal)", steps: ["Build it", "Deploy it"], done_when: "Export downloads a CSV on the live Reports page",
-  chief_aim: "Castaldi pulls its own numbers", deliverable: "Merged PR and the live page", owner: "Dae", working_location: "Daebot main session",
+  action: "create", project_id: "p-1", task: "Add export button", repo: "theastraway/globex-portal", path: "src/ExportButton.jsx",
+  service: "Render srv-1 (globex-portal)", steps: ["Build it", "Deploy it"], done_when: "Export downloads a CSV on the live Reports page",
+  chief_aim: "Globex pulls its own numbers", deliverable: "Merged PR and the live page", owner: "Dae", working_location: "Daebot main session",
 };
 
 function setup(handler: Parameters<typeof fakeFetch>[0], baseUrl?: string) {
@@ -45,17 +45,17 @@ test("list_clients: GET /clients with the Bearer token and actor; the token is n
   assert.equal(seen[0].url, "https://api.theastraway.com/api/portal/daebot/clients");
   assert.equal(seen[0].headers["authorization"], `Bearer ${TOKEN}`);
   assert.equal(seen[0].headers["x-daebot-actor"], "Daebot");
-  assert.match(r.output, /Castaldi Ventures \| id c-cast/);
+  assert.match(r.output, /Globex Ventures \| id c-cast/);
   assert.ok(!r.output.includes(TOKEN));
 });
 
 test("list: resolves the client by name, shows projects and to-dos, marks the text as data", async () => {
   const { tool, seen } = setup((req) => req.url.endsWith("/clients") ? json(200, CLIENTS)
     : json(200, { client: CLIENTS.clients[0], projects: [{ id: "p-1", title: "Portal", status: "in_progress", todos: [TODO, { id: "t-old", status: "open", owner: "Pat", text: "legacy", task: "legacy item", assumption_proof: false }] }] }));
-  const r = await tool.run({ action: "list", client: "castaldi" }, ctx);
+  const r = await tool.run({ action: "list", client: "globex" }, ctx);
   assert.equal(r.ok, true, r.output);
   assert.match(seen[1].url, /\/clients\/c-cast\/projects\?include_done=true$/);
-  assert.match(r.output, /Castaldi Ventures \(client id c-cast\)/);
+  assert.match(r.output, /Globex Ventures \(client id c-cast\)/);
   assert.match(r.output, /project_id p-1/);
   assert.match(r.output, /\[open\] id t-1 \| owner Dae/);
   assert.match(r.output, /legacy \(not assumption-proof\)/);
@@ -65,7 +65,7 @@ test("list: resolves the client by name, shows projects and to-dos, marks the te
 test("list: unknown and ambiguous client names are explained, not guessed", async () => {
   const none = await setup(() => json(200, CLIENTS)).tool.run({ action: "list", client: "zzz" }, ctx);
   assert.equal(none.ok, false); assert.match(none.output, /No client matches/);
-  const two = await setup(() => json(200, { clients: [{ id: "a", company: "Castaldi Ventures" }, { id: "b", company: "Castaldi Holdings" }] })).tool.run({ action: "list", client: "castaldi" }, ctx);
+  const two = await setup(() => json(200, { clients: [{ id: "a", company: "Globex Ventures" }, { id: "b", company: "Globex Holdings" }] })).tool.run({ action: "list", client: "globex" }, ctx);
   assert.equal(two.ok, false); assert.match(two.output, /matches 2 clients/);
   assert.equal((await setup(() => json(200, CLIENTS)).tool.run({ action: "list" }, ctx)).ok, false);
 });
@@ -148,7 +148,7 @@ test("update, note, close: right verbs and bodies; close done needs result and v
 
 test("create_project resolves the client; unknown actions are refused", async () => {
   const { tool, seen } = setup((req) => req.url.endsWith("/clients") ? json(200, CLIENTS) : json(200, { id: "p-9", title: "Reports" }));
-  const r = await tool.run({ action: "create_project", client: "Castaldi Ventures", title: "Reports" }, ctx);
+  const r = await tool.run({ action: "create_project", client: "Globex Ventures", title: "Reports" }, ctx);
   assert.equal(r.ok, true, r.output);
   assert.match(seen[1].url, /clients\/c-cast\/projects$/);
   assert.equal((await tool.run({ action: "delete" }, ctx)).ok, false);
@@ -199,7 +199,7 @@ test("hosted allowlist and config: astra_board is allowed on hosted; env fills t
 
 test("system prompt: the skill names the board, assumption-proof and every field, only when the tool is offered", () => {
   const on = composeSystemPrompt({ tier: "admin", bootContext: "", surface: "web", cwd: "/", model: "m", astraBoard: true });
-  for (const w of ["Astra AI projects board", "ASSUMPTION-PROOF", "task", "repo and path", "service", "steps", "done_when", "chief_aim", "deliverable", "owner", "working_location", "Castaldi Ventures"]) assert.ok(on.includes(w), w);
+  for (const w of ["Astra AI projects board", "ASSUMPTION-PROOF", "task", "repo and path", "service", "steps", "done_when", "chief_aim", "deliverable", "owner", "working_location", "Globex Ventures"]) assert.ok(on.includes(w), w);
   assert.ok(ASTRA_BOARD_PROMPT.join("\n").length > 500);
   const off = composeSystemPrompt({ tier: "admin", bootContext: "", surface: "web", cwd: "/", model: "m" });
   assert.ok(!off.includes("Astra AI projects board"));

@@ -2,7 +2,7 @@
 // (mindapp.onrender.com, Render's CDN) and the public site (m-i-n-d.ai, which proxies /developer/v1 to the same
 // service). Both edges run managed rules that answer an HTML 403 when a plain-text request body contains
 // SQL-, path-traversal- or shell-looking text (measured 2026-11-05: "' OR 1=1", "../../etc/passwd", "| bash").
-// An agent conversation quotes code and logs constantly, so on the Atlas account every turn died with
+// An agent conversation quotes code and logs constantly, so on the Acme account every turn died with
 // "MIND could not be reached (HTTP 403 from the web edge)". A gzip-compressed body passes both edges, and MIND
 // decompresses `Content-Encoding: gzip` (MINDapp PR 2978).
 //

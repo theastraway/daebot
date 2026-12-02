@@ -18,7 +18,7 @@ export const WEEK_MIN_DAYS = 6;
 /** KPIs where a smaller number is the better one. */
 const LOWER_IS_BETTER = /owner decisions|decisions waiting|errors?|incidents?|cost|latency|response time/i;
 
-/** "KPI snapshot HookAndHalf 2026-12-02 08:00" -> "2026-12-02 08:00" for that company, else undefined. */
+/** "KPI snapshot Initech 2026-12-02 08:00" -> "2026-12-02 08:00" for that company, else undefined. */
 export function snapStamp(title: string, company: string): string | undefined {
   const m = /^KPI snapshot (.+?) (\d{4}-\d{2}-\d{2}) (\d{2}:\d{2})$/.exec(title.trim());
   if (!m || m[1].trim().toLowerCase() !== company.trim().toLowerCase()) return undefined;

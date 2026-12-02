@@ -358,7 +358,7 @@ export function initBots(ctx) {
     if (ex) box.append(ex);
   }
 
-  /** "Runs on Atlas Laptop. Online now." / "Offline, last seen 3 h ago." for the place a bot runs. */
+  /** "Runs on Acme Laptop. Online now." / "Offline, last seen 3 h ago." for the place a bot runs. */
   function runsOnTitle(bot) {
     const devs = Array.isArray(bot.remoteDevices) ? bot.remoteDevices : [];
     const d = devs.find((x) => x.name === (bot.env && bot.env.name)) || devs[0];

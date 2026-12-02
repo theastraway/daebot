@@ -43,7 +43,7 @@ export interface Brand {
   key: string;            // the embedding origin this brand belongs to ("" for the built-in Astra AI default)
   name: string;           // persona name, e.g. "Daebot"
   org: string;            // who the site belongs to, e.g. "Young Scientist Foundation"
-  site: string;           // host shown to the model, e.g. "ysf.theastraway.com"
+  site: string;           // host shown to the model, e.g. "vandelay.theastraway.com"
   blurb: string;          // one sentence telling the model what the organisation is
   subjects: string[];     // what visitors may ask about; defaults to [org]
   greeting: string;

@@ -1,5 +1,5 @@
 // Autopilot v3.1: the "rework the lowest-graded deliverable" item and the cut-off drafts. The Nov 30 20:00 ET cycles held every rework
-// item (AstraHQ 4/10, EarthMind 4/10, WickAndEdge 5/10, MIND 6/10, ACsquared over the turn limit): the CEO got only the item's title,
+// item (AstraHQ 4/10, EarthMind 4/10, UmbrellaEdge 5/10, MIND 6/10, ACsquared over the turn limit): the CEO got only the item's title,
 // the deliverable parser stopped at the first inner code fence, and the grader counted its own 14,000-character cut against the author.
 import { test } from "node:test";
 import assert from "node:assert/strict";

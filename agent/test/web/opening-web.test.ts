@@ -43,12 +43,12 @@ test("paintOpening: greeting, the line, starters that send their prompt; a quiet
   o.paintOpening(box, null, { h, onStart: (p: string) => sent.push(p), loading: true, date: new Date(2026, 10, 27, 20) });
   assert.equal(box.kids[0].text, "Good evening.");
   assert.equal(box.kids[1].text, "Checking what needs you…"); assert.ok(box.cl.has("loading"));
-  o.paintOpening(box, { name: "Anthony", line: "Andrew is waiting on you.", starters: [{ label: "Reply to Andrew", prompt: "Draft my reply to Andrew." }] }, { h, onStart: (p: string) => sent.push(p), date: new Date(2026, 10, 27, 20) });
+  o.paintOpening(box, { name: "Anthony", line: "Jordan is waiting on you.", starters: [{ label: "Reply to Jordan", prompt: "Draft my reply to Jordan." }] }, { h, onStart: (p: string) => sent.push(p), date: new Date(2026, 10, 27, 20) });
   assert.equal(box.kids[0].text, "Good evening, Anthony.");
-  assert.equal(box.kids[1].text, "Andrew is waiting on you.");
+  assert.equal(box.kids[1].text, "Jordan is waiting on you.");
   const btn = box.kids[2].kids[0];
-  assert.equal(btn.text, "Reply to Andrew"); assert.equal(btn.title, "Draft my reply to Andrew.");
-  btn.on.click(); assert.deepEqual(sent, ["Draft my reply to Andrew."]);
+  assert.equal(btn.text, "Reply to Jordan"); assert.equal(btn.title, "Draft my reply to Jordan.");
+  btn.on.click(); assert.deepEqual(sent, ["Draft my reply to Jordan."]);
   assert.ok(!box.cl.has("loading"));
 });
 

@@ -29,11 +29,11 @@ function real(rounds: ConstructorParameters<typeof FakeProvider>[0], tools: Tool
 test("D7: unreceipted claim in tool-round narration is withheld, the call still runs through its own gates, the model is told", async () => {
   const t = fakeTool("read_file", "read", "file", "surface");
   const { session, provider } = real([
-    { text: "The contact is Andrew at andrew@ysf.org.", calls: [call("a", "read_file", { path: "x" })] },
+    { text: "The contact is Jordan at jordan@vandelay.org.", calls: [call("a", "read_file", { path: "x" })] },
     { text: "I read the file." },
   ], [t]);
   const ev = await collect(session.send("who is the contact?"));
-  assert.ok(!texts(ev).join("").includes("andrew@ysf.org"), "narration must not reach the user");
+  assert.ok(!texts(ev).join("").includes("jordan@vandelay.org"), "narration must not reach the user");
   assert.equal(t.calls.length, 1);
   const gate = ev.find((e) => e.type === "gate") as any;
   assert.equal(gate.verdict.gate, "receipt");
@@ -65,10 +65,10 @@ test("D7: narration on the confirm path is checked too", async () => {
 test("D7: shadow mode shows the narration and logs enforced:false", async () => {
   const t = fakeTool("read_file", "read", "f", "surface");
   const { session } = real([
-    { text: "Mail andrew@ysf.org.", calls: [call("a", "read_file", {})] }, { text: "ok" },
+    { text: "Mail jordan@vandelay.org.", calls: [call("a", "read_file", {})] }, { text: "ok" },
   ], [t], { cfg: { shadow: true }, kernel: createKernel({ shadow: true, enabled: true }) });
   const ev = await collect(session.send("who"));
-  assert.ok(texts(ev).join("").includes("andrew@ysf.org"));
+  assert.ok(texts(ev).join("").includes("jordan@vandelay.org"));
   assert.ok(ev.some((e) => e.type === "gate" && (e as any).enforced === false));
 });
 
@@ -95,7 +95,7 @@ test("loop survives a kernel without onUserMessage and records classFor in the c
 });
 test("a delete through a write tool needs an explicit go end to end", async () => {
   const t = { ...fakeTool("mind_tasks_write", "write", "ok"), classFor: (a: any) => (a.action === "delete" ? "irreversible" as const : "write" as const) };
-  const args = { action: "delete", task_id: "7", owner_check: "task belongs to Atlas; Anthony asked about Atlas; Atlas == Atlas" };
+  const args = { action: "delete", task_id: "7", owner_check: "task belongs to Acme; Anthony asked about Acme; Acme == Acme" };
   const { session } = real([{ calls: [call("a", "mind_tasks_write", args)] }, { calls: [call("b", "mind_tasks_write", args)] }, { text: "deleted it" }], [t]);
   const e1 = await collect(session.send("delete task 7"));
   assert.ok(e1.some((e) => e.type === "confirm"));
@@ -111,14 +111,14 @@ test("config: session key falls back to the main key, env wins, client names par
   const a = loadConfig({ MINDCLAW_CONFIG: none, MIND_API_KEY: "mk" });
   assert.equal(a.mindSessionApiKey, "mk");
   assert.deepEqual(a.clientNames, []);
-  const b = loadConfig({ MINDCLAW_CONFIG: none, MIND_API_KEY: "mk", MIND_SESSION_API_KEY: "sk", MINDCLAW_CLIENT_NAMES: "Atlas, Partner Claim Services ,," });
+  const b = loadConfig({ MINDCLAW_CONFIG: none, MIND_API_KEY: "mk", MIND_SESSION_API_KEY: "sk", MINDCLAW_CLIENT_NAMES: "Acme, Northside Claim Services ,," });
   assert.equal(b.mindSessionApiKey, "sk");
-  assert.deepEqual(b.clientNames, ["Atlas", "Partner Claim Services"]);
+  assert.deepEqual(b.clientNames, ["Acme", "Northside Claim Services"]);
   const f = join(mkdtempSync(join(tmpdir(), "mc-")), "config.json");
-  writeFileSync(f, JSON.stringify({ mindApiKey: "fk", mindSessionApiKey: "fsk", clientNames: ["Atlas"] }));
+  writeFileSync(f, JSON.stringify({ mindApiKey: "fk", mindSessionApiKey: "fsk", clientNames: ["Acme"] }));
   const c = loadConfig({ MINDCLAW_CONFIG: f });
   assert.equal(c.mindSessionApiKey, "fsk");
-  assert.deepEqual(c.clientNames, ["Atlas"]);
+  assert.deepEqual(c.clientNames, ["Acme"]);
   assert.equal(loadConfig({ MINDCLAW_CONFIG: f, MIND_SESSION_API_KEY: "esk" }).mindSessionApiKey, "esk");
 });
 
