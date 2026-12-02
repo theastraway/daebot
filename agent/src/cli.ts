@@ -5,6 +5,7 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import { loadConfig } from "./config.ts";
+import { installZdrFetch } from "./provider/zdr.ts";
 import { migrateHome } from "./home.ts";
 import { DailyCostCap, HostedConfigError, hostedPort, isHostedEnv, loadHostedOptions, parseDailyCap } from "./hosted.ts";
 import type { AuthContext } from "./auth/tenancy.ts";
@@ -228,6 +229,8 @@ export async function main(argv: string[]): Promise<number> {
   if (flags.has("--shadow")) process.env.MINDCLAW_SHADOW = "1";
   if (!isHostedEnv(process.env, argv)) migrateHome(); // a pre-rename ~/.mindclaw becomes ~/.daebot once, before anything reads config.json (hosted sets its paths explicitly and has nothing to move)
   const cfg = loadConfig();
+  // Zero Data Retention on every direct OpenRouter call in this process (Google Limited Use). Always on.
+  installZdrFetch(() => process.env.DAEBOT_ZDR_FALLBACK || cfg.models.default);
   const cmd = rest[0] ?? "chat";
   if (cmd === "run") {
     const prompt = rest.slice(1).join(" ").trim();

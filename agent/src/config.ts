@@ -19,7 +19,7 @@ const DEFAULTS = {
   // Explorer (free tier) model when DAEBOT_BILLING=mind. On MIND's free list (mindapp /llm-models, tier "free") and, per OpenRouter's
   // live model metadata (supported_parameters), one of the free models that supports tool calling, which the agent loop needs.
   // 262k context; the other free picks are smaller, vision/omni variants, or have no tool support.
-  freeModel: "nvidia/nemotron-3-super-120b-a12b:free",
+  freeModel: "openrouter/free", // MIND's "Free Auto": MIND pins it server-side to a ZDR model it pays for
   // The speech writer (voice/speech.ts): turns a written answer into what to SAY on a call, with the user waiting in silence. Measured live through
   // MIND on 2026-11-27 (same status answer, reasoning off): gemini-2.5-flash-lite 0.56-0.75 s and the best phrasing (dropped the build hash, kept
   // the question); llama-4-scout 0.84 s; qwen3.8-flash 2.4-12 s and spelled out a commit hash.

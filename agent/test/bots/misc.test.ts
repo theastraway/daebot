@@ -65,7 +65,7 @@ test("model catalog: caches per key, fails soft to the configured models", async
   const f = (async () => { hits++; return new Response(JSON.stringify({ models: [{ id: "a/b", name: "AB", tier: "premium" }, { id: "c/d:free", name: "CD" }, { nope: 1 }] }), { status: 200 }); }) as typeof fetch;
   const cat = createModelCatalog({ cfg: baseCfg({ mindBaseUrl: "https://mind.test/developer/v1" }), fetchImpl: f });
   const one = await cat.list("k1", true);
-  assert.deepEqual(one.models, [{ id: "a/b", name: "AB", free: false, allowed: false }, { id: "c/d:free", name: "CD", free: true, allowed: true }]);
+  assert.deepEqual(one.models, [{ id: "openrouter/free", name: "Free Auto — best free model", free: true, allowed: true }, { id: "a/b", name: "AB", free: false, allowed: false }, { id: "c/d:free", name: "CD", free: true, allowed: true }]);
   await cat.list("k1", false);
   assert.equal(hits, 1, "cached");
   await cat.list("k2", false);
@@ -73,7 +73,7 @@ test("model catalog: caches per key, fails soft to the configured models", async
   const down = createModelCatalog({ cfg: baseCfg({ freeModel: "z/free:free" }), fetchImpl: (async () => { throw new Error("net"); }) as typeof fetch });
   const d = await down.list("k", true);
   assert.equal(d.source, "config");
-  assert.deepEqual(d.models.filter((m) => m.allowed).map((m) => m.id), ["z/free:free"]);
+  assert.deepEqual(d.models.filter((m) => m.allowed).map((m) => m.id), ["openrouter/free", "z/free:free"]);
   const nokey = await down.list(undefined, false);
   assert.equal(nokey.source, "config");
 });
@@ -82,10 +82,10 @@ test("model catalog: when MIND's list has no free model, the deployment's free m
   const f = (async () => new Response(JSON.stringify({ models: [{ id: "a/b", name: "AB" }] }), { status: 200 })) as typeof fetch;
   const cat = createModelCatalog({ cfg: baseCfg({ mindBaseUrl: "https://mind.test/developer/v1", freeModel: "nvidia/x-ultra:free" }), fetchImpl: f });
   const one = await cat.list("k1", true);
-  assert.deepEqual(one.models.map((m) => [m.id, m.free, m.allowed]), [["a/b", false, false], ["nvidia/x-ultra:free", true, true]]);
+  assert.deepEqual(one.models.map((m) => [m.id, m.free, m.allowed]), [["openrouter/free", true, true], ["a/b", false, false], ["nvidia/x-ultra:free", true, true]]);
   const g = (async () => new Response(JSON.stringify({ models: [{ id: "a/b" }, { id: "c/d:free" }] }), { status: 200 })) as typeof fetch;
   const two = createModelCatalog({ cfg: baseCfg({ mindBaseUrl: "https://mind.test/developer/v1", freeModel: "nvidia/x-ultra:free" }), fetchImpl: g });
-  assert.deepEqual((await two.list("k", true)).models.map((m) => m.id), ["a/b", "c/d:free"], "a list with its own free model is left alone");
+  assert.deepEqual((await two.list("k", true)).models.map((m) => m.id), ["openrouter/free", "a/b", "c/d:free"], "a list with its own free model gets only Free Auto, first");
 });
 
 test("composeSystemPrompt: an ordinary session prompt is unchanged when there are no bots", () => {

@@ -195,6 +195,7 @@ test("models: GET /models proxies MIND's list with free/allowed flags; per-sessi
     assert.equal(m.status, 200);
     assert.equal(m.json.source, "mind");
     assert.deepEqual(m.json.models, [
+      { id: "openrouter/free", name: "Free Auto — best free model", free: true, allowed: true },
       { id: "vendor/big", name: "Big paid model", free: false, allowed: true },
       { id: "vendor/small", name: "Small paid model", free: false, allowed: true },
       { id: "vendor/free-one:free", name: "A free model", free: true, allowed: true },
@@ -264,7 +265,7 @@ test("free plan, free usage spent: only free models are allowed; anything else i
     const m = await r.call(alice, "GET", "/models");
     assert.equal(m.json.plan, "free");
     assert.equal(m.json.freeUsage.left, 0);
-    assert.deepEqual(m.json.models.map((x: any) => [x.id, x.allowed]), [["vendor/big", false], ["vendor/small", false], ["vendor/free-one:free", true]]);
+    assert.deepEqual(m.json.models.map((x: any) => [x.id, x.allowed]), [["openrouter/free", true], ["vendor/big", false], ["vendor/small", false], ["vendor/free-one:free", true]]);
     const bad = await r.call(alice, "POST", "/sessions", { surface: "web", model: "vendor/big" });
     assert.equal(bad.status, 402);
     assert.equal(bad.json.error, "model_not_in_plan");
@@ -286,7 +287,7 @@ test("MIND's model list unreachable: the catalog falls back to the configured mo
     const alice = await r.login(r.keys.alice);
     const m = await r.call(alice, "GET", "/models");
     assert.equal(m.json.source, "config");
-    assert.deepEqual(m.json.models.map((x: any) => x.id).sort(), ["m/cheap", "m/default", "m/fallback", "vendor/free-one:free"].sort());
+    assert.deepEqual(m.json.models.map((x: any) => x.id).sort(), ["openrouter/free", "m/cheap", "m/default", "m/fallback", "vendor/free-one:free"].sort());
     assert.equal(m.json.models.find((x: any) => x.id === "vendor/free-one:free").free, true);
   } finally { await r.close(); }
 });
