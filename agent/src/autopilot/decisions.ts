@@ -166,8 +166,10 @@ export function digestEntries(board: BoardItem[], now: number): DigestEntry[] {
   const out: DigestEntry[] = [];
   for (const i of board) {
     if (!isApproval(i) || i.status === "done" || i.auto.decided || i.auto.dismissed || i.auto.handled) continue;
+    // v4: a decision covered by the owner-wide decision of its theme (another company's board) is counted there, with its steps.
+    if (i.auto.coveredBy) continue;
     const theme = (i.auto.theme as Theme | "setup" | undefined) ?? "single";
-    const items = Array.isArray(i.auto.children) ? i.auto.children.length : 1;
+    const items = (Array.isArray(i.auto.children) ? i.auto.children.length : 1) + (i.auto.ownerWide?.steps ?? 0);
     const ageHours = Math.max(0, (now - (i.createdAt ?? now)) / 3_600_000);
     const rec = (i.auto.recommend as Recommendation | undefined) ?? { pick: "decide" as const, why: i.auto.why ?? "" };
     out.push({ id: i.id, title: i.title.replace(APPROVAL_PREFIX, ""), theme, items, recommend: rec, ageHours, score: digestScore(theme, items, ageHours) });

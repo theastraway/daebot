@@ -62,6 +62,8 @@ export interface CycleDeps {
 
 /** The whole measure step (all reads side by side) gets this long; a slow source is a note in the snapshot, never a stuck cycle. */
 export const KPI_STEP_MS = 90_000;
+/** Where the owner-wide part of a decision's description starts (v4): everything after it is rewritten each cycle. */
+const OWNER_WIDE_MARK = "\n\n## Owner-wide: the same theme in the owner's other companies";
 /** The weekly scorecard looks for KPI snapshots in at most this many pages of 100 documents (newest first). */
 export const SCORECARD_PAGES = 6;
 /** Wait before the one retry of a failed KPI snapshot save (a MIND blip or a deploy restart). */
@@ -335,6 +337,13 @@ export class Cycle {
       const decision = approvalDecision(a, comments);
       if (decision === "pending") continue;
       const by = a.auto.decidedBy ?? "owner";
+      // v4: the owner decided an owner-wide decision as a whole: the sibling companies apply the same decision to their own.
+      const g = this.d.group;
+      // (ownerWide is only ever set on the company's own owner-wide decision; the group entry may already be dropped as closed.)
+      if (g && by === "owner" && a.auto.theme && a.auto.ownerWide
+        && (decision === "rejected" || !(a.auto.packet && partialApproval(comments.filter((c) => !c.trim().startsWith(AUTO_TAG)))))) {
+        g.reg.decide(g.group, a.id, { decision, at: this.d.now(), company: g.company });
+      }
       let spec: AutoSpec = { ...a.auto, decided: decision, decidedBy: by, handled: true };
       if (decision === "approved" && a.auto.packet && Array.isArray(a.auto.children)) {
         // A merged decision: hand back every approved step (all, or the numbers in an "approve 1,3" comment), a few per cycle.
@@ -524,7 +533,76 @@ export class Cycle {
         this.report.merged = (this.report.merged ?? 0) + 1;
       }
     }
+    if (this.d.group) {
+      try { if (await this.ownerPackets(changed > 0 ? await this.board(signal) : board, signal)) changed++; } catch { /* the owner-wide view is extra */ }
+    }
     return changed > 0;
+  }
+
+  /**
+   * v4: ONE decision per theme per OWNER. The first company of the owner's group with an open decision of a theme holds the owner-wide
+   * decision; a sibling's decision of the same theme stays on its own board, marked "covered" (with a comment that links the owner-wide
+   * one), and its steps are listed on the owner-wide decision, so the owner reads and decides each theme once. When the owner decides
+   * the owner-wide decision as a whole (approve all, or reject), each sibling applies that same decision to its own on its next cycle;
+   * a sibling can still be decided on its own board. Nothing is closed or relabeled here; the steps keep their company, bot and draft.
+   */
+  private async ownerPackets(board: BoardItem[], signal: AbortSignal): Promise<boolean> {
+    const g = this.d.group!;
+    const open = board.filter((i) => isApproval(i) && i.status !== "done" && !i.auto.decided && !i.auto.dismissed && !i.auto.handled && !!i.auto.theme && i.auto.theme !== "setup");
+    const openIds = new Set(open.map((i) => i.id));
+    let changed = false;
+    const stepsOf = (i: BoardItem) => (i.auto.packet && Array.isArray(i.auto.children) ? i.auto.children : [{ action: i.auto.action ?? i.title.replace(APPROVAL_PREFIX, ""), to: i.auto.to }]).map((c) => ({ action: c.action, to: c.to || undefined }));
+    const save = async (i: BoardItem, auto: AutoSpec, extra: Record<string, unknown> = {}) => {
+      await this.d.mind("todos", { action: "update", todo_id: i.id, ...extra, spec: { ...i.spec, autopilot: auto } }, signal).catch(() => undefined);
+      i.auto = auto; i.spec = { ...i.spec, autopilot: auto };
+      changed = true;
+    };
+    for (const [theme, home] of g.reg.packetsOf(g.group, g.owner)) if (!openIds.has(home.todoId)) g.reg.dropPacket(g.group, theme, g.owner);
+    for (const [theme, m] of g.reg.memberOf(g.group, g.owner)) if (!openIds.has(m.todoId)) g.reg.uncover(g.group, theme, g.owner);
+    for (const i of open.sort((x, y) => (x.createdAt ?? 0) - (y.createdAt ?? 0))) {
+      const theme = i.auto.theme!;
+      if (i.auto.coveredBy) {
+        const dec = g.reg.decisionOf(g.group, i.auto.coveredBy.todoId);
+        if (dec) {
+          const why = `decided by the owner on the owner-wide decision in ${dec.company} (to-do ${i.auto.coveredBy.todoId})`;
+          await save(i, { ...i.auto, decided: dec.decision, decidedBy: "owner", decisionWhy: why });
+          await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} ${dec.decision === "approved" ? "Approved" : "Rejected"}: ${why}.` }, signal).catch(() => undefined);
+          g.reg.uncover(g.group, theme, g.owner);
+          continue;
+        }
+        const home = g.reg.packet(g.group, theme);
+        if (home && home.todoId === i.auto.coveredBy.todoId) { g.reg.cover(g.group, theme, g.owner, { company: g.company, todoId: i.id, steps: stepsOf(i) }, this.d.now()); continue; }
+        // The owner-wide decision closed without a decision for this one (e.g. its steps were re-triaged away): this one stands alone again.
+        const { coveredBy: _c, ...auto } = i.auto;
+        await save(i, auto);
+        g.reg.uncover(g.group, theme, g.owner);
+      }
+      const home = g.reg.registerPacket(g.group, theme, { owner: g.owner, company: g.company, todoId: i.id, at: this.d.now() });
+      if (home.owner === g.owner) continue;
+      await save(i, { ...i.auto, coveredBy: { company: home.company, todoId: home.todoId } });
+      g.reg.cover(g.group, theme, g.owner, { company: g.company, todoId: i.id, steps: stepsOf(i) }, this.d.now());
+      await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Covered by the owner-wide decision "${THEME_LABEL[theme as Theme] ?? theme}" in ${home.company} (to-do ${home.todoId}), which lists these steps beside the same theme from the owner's other companies. Approving or rejecting it there as a whole decides this one too; deciding it here still works. Nothing here was closed or changed.` }, signal).catch(() => undefined);
+      this.report.covered = (this.report.covered ?? 0) + 1;
+    }
+    // The owner-wide decisions this company holds: list every sibling's steps on them.
+    for (const i of open) {
+      const p = g.reg.packet(g.group, i.auto.theme!);
+      if (!p || p.owner !== g.owner || p.todoId !== i.id) continue;
+      const members = Object.values(p.members).filter((m) => m.steps.length);
+      const steps = members.reduce((n, m) => n + m.steps.length, 0);
+      const base = (i.description ?? "").split(OWNER_WIDE_MARK)[0].trimEnd();
+      const baseTitle = i.title.replace(/ \+ \d+ from \d+ other compan(y|ies)$/, "");
+      const section = members.length ? `${OWNER_WIDE_MARK}\nThis is the owner-wide decision for this theme: it also lists the same theme from ${members.map((m) => m.company).join(", ")}. Approve (mark done) or reject it as a whole, and each company applies the same decision to its own steps on its next cycle. To decide only some steps of another company, open that company's decision.\n${members.map((m) => `### ${m.company} (to-do ${m.todoId})\n${m.steps.map((s, n) => `${n + 1}. ${s.action.slice(0, 160)}${s.to ? ` → ${s.to.slice(0, 60)}` : ""}`).join("\n")}`).join("\n\n")}` : "";
+      const title = members.length ? cleanTitle(`${baseTitle} + ${steps} from ${members.length} other compan${members.length === 1 ? "y" : "ies"}`) : baseTitle;
+      const description = `${base}${section}`.slice(0, 12_000);
+      const ownerWide = members.length ? { companies: members.map((m) => m.company), steps } : undefined;
+      if (description === (i.description ?? "") && title === i.title && JSON.stringify(ownerWide) === JSON.stringify(i.auto.ownerWide)) continue;
+      const { ownerWide: _o, ...auto } = i.auto;
+      await save(i, ownerWide ? { ...auto, ownerWide } : auto, { title });
+      // The description separately: a long list must never cost the spec update that makes the owner-wide count right.
+      if (description !== (i.description ?? "")) await this.d.mind("todos", { action: "update", todo_id: i.id, description }, signal).catch(() => undefined);
+    }
+    return changed;
   }
 
   /**
