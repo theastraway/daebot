@@ -71,6 +71,14 @@ It uploads to `root@45.55.204.209:/var/www/evie/download/daebot` (public `https:
 four electron-updater feeds `latest-mac.yml`, `latest.yml`, `latest-arm64.yml`, `latest-linux.yml` and the `.blockmap` files (a feed that
 is not flipped never reaches an installed app), and registers each platform and arch in the MIND registry.
 
+**Disk room.** Each release is about 1.2 GB on the droplet (48 GB disk). Before uploading, the script runs
+`agent/desktop/scripts/prune-downloads.sh --if-above 85`: above 85% used it copies every Daebot desktop file older than the newest
+5 versions to `~/Archive/daebot-releases` on this Mac, checks each copy's sha256 against the server, and only then removes it
+from the droplet. Files a live feed names, the Android apk and the `_backup-*` folders are never touched. Run it by hand with
+`--dry-run` to see the list. On the droplet, `/etc/cron.d/download-disk-guard` runs `droplet/download-disk-guard.sh` hourly and
+logs a MIND entry plus one high-priority to-do (at most once a day) when the disk is above 85%; its MIND key lives in
+`/etc/download-guard.env` (600).
+
 ## 6. releases.json PR and verify
 ```
 node agent/scripts/release-manifest.mjs agent/desktop/dist <version>     # fills agent/web/download/releases.json
