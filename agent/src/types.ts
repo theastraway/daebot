@@ -447,6 +447,8 @@ export interface Runtime {
   /** The owner's verdict on a finished task (Deliverables shelf): approve marks it accepted (LIFE completed); send_back reopens it (in progress). Main and bot threads. */
   boardReview?(sessionId: string, taskId: string, verdict: "approve" | "send_back"): Promise<"ok" | "notask" | "nosession" | { error: string }>;
   /** Delete a task from the board and from MIND LIFE. "mind" = the LIFE item could not be deleted, so the card is still there. */
+  /** Studio's Today room: the owner marks a task done or trashes it (no review), or undoes that. */
+  boardClose?(sessionId: string, taskId: string, action: "done" | "trash" | "restore"): Promise<"ok" | "notask" | "nosession">;
   boardDelete?(sessionId: string, taskId: string): Promise<"ok" | "nosession" | { error: "notask" | "mind"; message?: string }>;
   /** Pulls LIFE status changes made in MIND back onto the cards. Returns how many cards changed. */
   boardSync?(): Promise<number>;

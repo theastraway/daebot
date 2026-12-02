@@ -20,7 +20,7 @@ export interface StudioSessionIn { id: string; title: string; updatedAt: number;
 /** A board row with the bot it belongs to (absent = a main session). */
 export type StudioRowIn = BoardRow & { bot?: string };
 export interface StudioPendingIn { id: string; sessionId: string; tool?: string }
-export interface StudioExchangeIn { a: string; b: string; updatedAt: number; count: number; id?: string; last?: { from: string; text: string; at: number; kind: "message" | "reply" } }
+export interface StudioExchangeIn { a: string; b: string; updatedAt: number; count: number; id?: string; hiddenAt?: number; last?: { from: string; text: string; at: number; kind: "message" | "reply" } }
 
 export interface StudioInput {
   main: { name: string; color?: string; face?: string };
@@ -47,13 +47,13 @@ export interface StudioHire { id: string; slug: string; name: string; purpose: s
 export interface StudioScheduled { id: string; name: string; bot: string; botName: string; department: string; nextDueAt: number }
 export interface StudioPipelineView { department: string; stage: number; of: number; done: number; current?: string; status: StageStatus; marks: StageStatus[]; stages: Pipeline["stages"]; log: Pipeline["log"]; updatedAt: number }
 
-export interface StudioTask { id: string; sessionId: string; sessionTitle: string; title: string; status: BoardStatus; question?: string; updatedAt: number; bot: string; botName: string; department: string; project?: string; peer?: boolean; inMind: boolean; /** The owner approved it on the Deliverables shelf. */ accepted?: boolean; /** Share of its session's plan that is done (ready to test), 0-100. */ progress: number }
+export interface StudioTask { id: string; sessionId: string; sessionTitle: string; title: string; status: BoardStatus; question?: string; updatedAt: number; bot: string; botName: string; department: string; project?: string; peer?: boolean; inMind: boolean; /** The owner approved it on the Deliverables shelf. */ accepted?: boolean; /** The owner marked it done in the Today room (no review). */ closed?: boolean; /** Share of its session's plan that is done (ready to test), 0-100. */ progress: number }
 export interface StudioNeed { kind: NeedKind; sessionId: string; title: string; question?: string; bot: string; botName: string; department: string; at: number; taskId?: string; pendingId?: string; /** kind "hire": the proposal. */ hire?: StudioHire }
 export interface StudioBot { id: string; slug: string; name: string; color: string; face?: string; department: string; purpose: string; status: BotStatus; needs: number; task?: { id: string; sessionId: string; title: string; status: BoardStatus }; lastSeen: number; sessions: number; /** The last human turn of this bot's newest session (what ran, verified or not, the model). */ proof?: TurnProof; counters?: Counter[]; /** Org chart: the id of the bot this one reports to (the main Daebot when unset; absent on the main Daebot). */ reportsTo?: string; /** What it is doing right now (activity.ts), added by the gateway from the live run events. */ activity?: import("./activity.ts").BotActivity }
 /** A Life project seen on the board, with how its tasks stand (the left panel's progress bars). */
 export interface StudioProject { id: string; name: string; total: number; done: number; working: number; waiting: number; next: number }
 /** A bot_talk exchange for the Meeting room: who, how many messages, the last line. */
-export interface StudioMeeting { id: string; a: string; b: string; aName: string; bName: string; updatedAt: number; count: number; last?: { from: string; fromName: string; text: string; at: number; kind: "message" | "reply" } }
+export interface StudioMeeting { id: string; a: string; b: string; aName: string; bName: string; updatedAt: number; count: number; /** The owner trashed it from the Today room at this time; a newer message brings it back. */ hiddenAt?: number; last?: { from: string; fromName: string; text: string; at: number; kind: "message" | "reply" } }
 export interface StudioDepartment { slug: string; name: string; color: string; /** Palette key of the island (layout.ts) and its place on the iso grid around the Brain. */ palette: string; slot: number; u: number; v: number; /** The two card stats the layout picked, with values. */ stats: { key: string; label: string; value: number }[]; source: string; bots: string[]; counts: { done: number; working: number; next: number; waiting: number }; needsYou: number; lead: string; /** The island's domain counters: the newest three its bots published. */ counters: Counter[]; /** Where its staged pipeline stands, when it has one. */ pipeline?: { stage: number; of: number; done: number; current?: string; status: StageStatus; marks: StageStatus[] } }
 export interface StudioLink { a: string; b: string; count: number; at: number }
 export interface StudioView {
@@ -157,7 +157,7 @@ const safeColor = (c: unknown): string => (typeof c === "string" && COLOR_RE.tes
 export function needsOfRows(rows: readonly StudioRowIn[], who: (bot: string | undefined) => { bot: string; botName: string; department: string }): StudioNeed[] {
   const out: StudioNeed[] = [];
   for (const r of rows) {
-    if (!r || r.status !== "stopped") continue;
+    if (!r || r.status !== "stopped" || r.closedAt) continue; // marked done (or trashed) in the Today room: nothing waits on the user
     const w = who(r.bot);
     out.push({ kind: r.peer ? "decision" : "question", sessionId: r.sessionId, title: oneLine(r.title, 140), ...(r.question ? { question: oneLine(r.question, 300) } : {}), bot: w.bot, botName: w.botName, department: w.department, at: r.updatedAt, taskId: r.id });
   }
@@ -170,7 +170,9 @@ export function portfolioSummary(v: Pick<StudioView, "bots" | "needsYou" | "toda
 }
 
 /** The whole floor from the runtime's facts. Pure; the same input always gives the same view. */
-export function assembleStudio(input: StudioInput): StudioView {
+export function assembleStudio(raw: StudioInput): StudioView {
+  // A task the owner trashed in the Today room is gone from the whole Studio (it stays on the session's board, closed).
+  const input: StudioInput = { ...raw, rows: raw.rows.filter((r) => !(r && r.closedAs === "trash")) };
   const now = input.now;
   const byBot = new Map<string, StudioBotIn>();
   for (const b of input.bots) byBot.set(b.id, b);
@@ -210,7 +212,7 @@ export function assembleStudio(input: StudioInput): StudioView {
     if (seen.has(key)) continue;
     seen.add(key);
     const w = who(r.bot);
-    tasks.push({ id: r.id, sessionId: r.sessionId, sessionTitle: oneLine(r.sessionTitle, 120), title: oneLine(r.title, 140), status: r.status, ...(r.question ? { question: oneLine(r.question, 300) } : {}), updatedAt: r.updatedAt || 0, bot: w.bot, botName: w.botName, department: w.department, ...(r.project?.name ? { project: oneLine(r.project.name, 120) } : {}), ...(r.peer ? { peer: true } : {}), ...(r.acceptedAt && r.status === "ready_to_test" ? { accepted: true } : {}), inMind: !!r.lifeId, progress: 0 });
+    tasks.push({ id: r.id, sessionId: r.sessionId, sessionTitle: oneLine(r.sessionTitle, 120), title: oneLine(r.title, 140), status: r.status, ...(r.question ? { question: oneLine(r.question, 300) } : {}), updatedAt: r.updatedAt || 0, bot: w.bot, botName: w.botName, department: w.department, ...(r.project?.name ? { project: oneLine(r.project.name, 120) } : {}), ...(r.peer ? { peer: true } : {}), ...(r.acceptedAt && r.status === "ready_to_test" ? { accepted: true } : {}), ...(r.closedAs === "done" ? { closed: true } : {}), inMind: !!r.lifeId, progress: 0 });
   }
   // Progress of a task: how much of its session's plan is ready to test.
   const plan = new Map<string, { n: number; done: number }>();
@@ -341,7 +343,7 @@ export function assembleStudio(input: StudioInput): StudioView {
   const nameOf = (p: string): string => who(p === MAIN_ID ? undefined : p).botName;
   const meetings: StudioMeeting[] = input.exchanges.filter((x) => x && typeof x.id === "string" && typeof x.a === "string" && typeof x.b === "string")
     .sort((p, q) => (q.updatedAt || 0) - (p.updatedAt || 0)).slice(0, MAX_MEETINGS)
-    .map((x) => ({ id: x.id!, a: x.a, b: x.b, aName: nameOf(x.a), bName: nameOf(x.b), updatedAt: x.updatedAt || 0, count: Math.max(0, x.count | 0),
+    .map((x) => ({ id: x.id!, a: x.a, b: x.b, aName: nameOf(x.a), bName: nameOf(x.b), updatedAt: x.updatedAt || 0, count: Math.max(0, x.count | 0), ...(x.hiddenAt && x.hiddenAt > 0 ? { hiddenAt: x.hiddenAt } : {}),
       ...(x.last ? { last: { from: x.last.from, fromName: nameOf(x.last.from), text: oneLine(x.last.text, 200), at: x.last.at || 0, kind: x.last.kind === "reply" ? "reply" as const : "message" as const } } : {}) }));
   // Projects: every Life project named on the board, with its tasks' standing.
   const projBy = new Map<string, StudioProject>();
@@ -355,7 +357,7 @@ export function assembleStudio(input: StudioInput): StudioView {
   }
   const projects = [...projBy.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)).slice(0, 20);
   const today = {
-    completed: tasks.filter((t) => t.status === "ready_to_test" && now - t.updatedAt <= DAY_MS).length,
+    completed: tasks.filter((t) => (t.status === "ready_to_test" || t.closed) && now - t.updatedAt <= DAY_MS).length,
     moved: [...sess.values()].filter((s) => now - (s.updatedAt || 0) <= DAY_MS).length,
   };
   return {
@@ -365,7 +367,7 @@ export function assembleStudio(input: StudioInput): StudioView {
     departments, bots,
     tasks: tasks.slice(0, MAX_TASKS),
     needsYou: needs.slice(0, MAX_NEEDS),
-    deliverables: tasks.filter((t) => t.status === "ready_to_test" && !t.accepted && !t.peer).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_DELIVERABLES),
+    deliverables: tasks.filter((t) => t.status === "ready_to_test" && !t.accepted && !t.closed && !t.peer).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_DELIVERABLES),
     links, projects, meetings, pipelines, today, scheduled, proposals,
     layout: { v: layout.v, renderer: layout.renderer, builtBy: layout.builtBy, builtAt: layout.builtAt, updatedAt: layout.updatedAt, rooms: [...layout.rooms] },
     brain: {

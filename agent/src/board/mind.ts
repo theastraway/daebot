@@ -15,8 +15,8 @@ const TO_LIFE: Record<BoardStatus, string> = {
   cancelled: "thought", // parked, and tagged "cancelled"
 };
 export const lifeStatusOf = (s: BoardStatus): string => TO_LIFE[s];
-/** A task's LIFE column: its status's, except a finished task the owner approved, which is completed. */
-export const lifeStatusOfTask = (t: Pick<BoardTask, "status" | "acceptedAt">): string => (t.status === "ready_to_test" && t.acceptedAt ? "completed" : TO_LIFE[t.status]);
+/** A task's LIFE column: its status's, except a finished task the owner approved or marked done in Studio, which is completed. */
+export const lifeStatusOfTask = (t: Pick<BoardTask, "status" | "acceptedAt" | "closedAs">): string => (t.closedAs === "done" || (t.status === "ready_to_test" && t.acceptedAt) ? "completed" : TO_LIFE[t.status]);
 
 /** LIFE column -> board status, for a change made in MIND. "action" and "thought" say nothing certain, so they change nothing. */
 export function boardStatusOf(life: string): BoardStatus | undefined {

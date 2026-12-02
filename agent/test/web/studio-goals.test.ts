@@ -51,3 +51,27 @@ test("Goals is a room every office has, under More on phones; DOM-only, theme to
   assert.ok(part.length > 1000);
   assert.ok(!/#[0-9a-f]{3,8}\b/i.test(part), "no hard-coded colours");
 });
+
+test("Today room: every deliverable and timeline row gets Done and Trash (Trash with Undo), and they go to the server, not a client-side hide", () => {
+  const goals = readFileSync(new URL("../../web/studio-goals.js", import.meta.url), "utf8");
+  const studio = readFileSync(new URL("../../web/studio.js", import.meta.url), "utf8");
+  assert.match(goals, /export function closeBtn\(kind, title\)/);
+  assert.match(goals, /`Mark \$\{title\} done` : `Trash \$\{title\}`/, "each icon button has its own accessible name");
+  assert.match(goals, /ctx\.done\(t\)[\s\S]*ctx\.trash\(t\)/);
+  assert.match(studio, /\/board\/tasks\/\$\{encodeURIComponent\(t\.sessionId\)\}\/\$\{encodeURIComponent\(t\.taskId \|\| t\.id\)\}\/\$\{action\}/);
+  assert.match(studio, /\/exchanges\/\$\{encodeURIComponent\(id\)\}\/\$\{hide \? "hide" : "unhide"\}/);
+  assert.match(studio, /offerUndo\(`Trashed[\s\S]*closeTask\(t, "restore"\)/, "Trash offers Undo, which restores on the server");
+  assert.match(studio, /deliverablesShelf\(\{[^\n]*done: doneTask, trash: trashTask \}\)/);
+});
+
+test("the room strip scrolls when it overflows: wheel, edge hover, ‹ › buttons, arrow keys, and the current room kept in view", () => {
+  const studio = readFileSync(new URL("../../web/studio.js", import.meta.url), "utf8");
+  assert.match(studio, /rooms\.addEventListener\("wheel", [\s\S]*?\{ passive: false \}\)/, "a vertical wheel scrolls it sideways");
+  assert.match(studio, /rooms\.addEventListener\("pointermove", [\s\S]*?e\.pointerType !== "mouse"/, "edge hover is mouse only (touch swipes natively)");
+  assert.match(studio, /rooms\.addEventListener\("keydown", [\s\S]*?"ArrowLeft", "ArrowRight", "Home", "End"/);
+  assert.match(studio, /nextRooms\.hidden = !right; prevRooms\.hidden = !left;/);
+  assert.match(studio, /function keepRoomInView\(smooth\)/);
+  assert.match(studio, /if \(st\.open\) requestAnimationFrame\(\(\) => \{ keepRoomInView\(false\); edgeRooms\(\); \}\)/, "on open, the current room's tab is brought into view");
+  const css = readFileSync(new URL("../../web/style.css", import.meta.url), "utf8");
+  assert.match(css, /@container ocbar \(max-width: 900px\)/, "a narrow bar shrinks the tools to icons so the rooms keep their space");
+});

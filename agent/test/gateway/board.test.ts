@@ -308,3 +308,46 @@ test("a MIND outage never blocks the work: the card appears with a plain note", 
     assert.equal(a.lifeId, undefined);
   } finally { await g.close(); }
 });
+
+test("Studio Today: done closes a task (LIFE completed, no approval), trash hides it and leaves MIND alone, restore undoes both; per user", async () => {
+  const g = await rig([
+    { calls: [tc("c1", { action: "set", tasks: [{ id: "fin", title: "Finish me", status: "in_progress", project: "Daebot" }, { id: "bin", title: "Bin me", status: "not_started", project: "Daebot" }] })] },
+    { text: "ok" },
+  ]);
+  try {
+    const jar = new Jar();
+    await signIn(g, jar, g.keys.alice);
+    const L = seedLife(g, "alice");
+    const bob = new Jar();
+    await signIn(g, bob, g.keys.bob);
+    seedLife(g, "bob");
+    const sid = JSON.parse((await post(g, jar, "/sessions", { surface: "web", title: "work" })).body).sessionId;
+    await post(g, jar, `/sessions/${sid}/send`, { text: "go" });
+    const rows = (await board(g, jar)).tasks;
+    const fin = rows.find((r) => r.id === "fin"), bin = rows.find((r) => r.id === "bin");
+
+    assert.equal((await post(g, bob, `/board/tasks/${sid}/fin/done`)).status, 404, "bob cannot close alice's task");
+    assert.equal((await get(g, jar, `/board/tasks/${sid}/fin/done`)).status, 405);
+    assert.equal((await post(g, jar, `/board/tasks/${sid}/nope/trash`)).status, 404);
+
+    assert.equal((await post(g, jar, `/board/tasks/${sid}/fin/done`)).status, 200);
+    assert.equal((await post(g, jar, `/board/tasks/${sid}/bin/trash`)).status, 200);
+    let after = (await board(g, jar)).tasks;
+    const f = after.find((r) => r.id === "fin"), b = after.find((r) => r.id === "bin");
+    assert.deepEqual([f.closedAs, f.acceptedAt, f.status], ["done", undefined, "in_progress"]);
+    assert.equal(b.closedAs, "trash");
+    assert.equal(L.items.get(fin.lifeId).status, "completed", "done moves the LIFE item to completed");
+    assert.equal(L.items.get(bin.lifeId).status, "ready", "trash leaves MIND as it was");
+
+    assert.equal((await post(g, jar, `/board/tasks/${sid}/fin/restore`)).status, 200);
+    assert.equal((await post(g, jar, `/board/tasks/${sid}/bin/restore`)).status, 200);
+    after = (await board(g, jar)).tasks;
+    assert.equal(after.find((r) => r.id === "fin").closedAs, undefined);
+    assert.equal(after.find((r) => r.id === "bin").closedAs, undefined);
+    assert.equal(L.items.get(fin.lifeId).status, "active_mind", "undoing done puts LIFE back");
+    // survives a restart: read back from disk
+    await post(g, jar, `/board/tasks/${sid}/bin/trash`);
+    await new Promise((r) => setTimeout(r, 100));
+    assert.equal(g.sessionStore.load(sid)!.board!.find((t: any) => t.id === "bin")!.closedAs, "trash");
+  } finally { await g.close(); }
+});

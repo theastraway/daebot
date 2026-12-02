@@ -19,7 +19,7 @@ import { roomPortfolio, portfolioBridge } from "./studio-portfolio.js";
 import { proofChips } from "./board.js";
 import { markFor } from "./apps-icons.js";
 import { initProjects } from "./projects.js";
-import { roomGoals, goalForm, sendBackForm, deliverablesShelf, sendBackText, mergeLinked } from "./studio-goals.js";
+import { roomGoals, goalForm, sendBackForm, deliverablesShelf, sendBackText, mergeLinked, closeBtn } from "./studio-goals.js";
 import { liveLayer, bubbleText, islandSpendRow, botSpend, sheetBits, finishedSince, playChime, unlockAudio } from "./studio-activity.js";
 import { createSheet, handoffPicker, botSheet, personSheet, needCard, addPersonForm, phoneOffice, avatarFor, mergePeople, mentionAt, mentionMatches, parseMentions, paletteItems, timeline, partOfDay, briefFor, STATUS_WORD, reactions, joinForm, QUICK_REPLIES, dropBrief, presenceText, byPresence } from "./studio-plus.js";
 
@@ -389,7 +389,7 @@ export function initStudio({ json, h, ago, app, els }) {
     rooms.append(b);
   }
   const tools = h("div", "oc-tools");
-  const rebuildBtn = h("button", "oc-tool", "Rebuild office"); rebuildBtn.type = "button"; rebuildBtn.title = "The Studio Builder plans your office again from your bots. Your own edits are kept.";
+  const rebuildBtn = h("button", "oc-tool rebuild", "Rebuild office"); rebuildBtn.type = "button"; rebuildBtn.title = "The Studio Builder plans your office again from your bots. Your own edits are kept.";
   rebuildBtn.addEventListener("click", rebuild);
   const themeBtn = h("button", "oc-tool icon"); themeBtn.type = "button";
   const paintThemeBtn = () => { const dark = els.section.dataset.office !== "light"; themeBtn.textContent = dark ? "☾" : "☀"; themeBtn.title = dark ? "Office lights on (light floor)" : "Office lights off (dark floor)"; themeBtn.setAttribute("aria-label", themeBtn.title); };
@@ -419,7 +419,17 @@ export function initStudio({ json, h, ago, app, els }) {
   const setEditing = (on) => { st.editing = !!on; editBtn.setAttribute("aria-pressed", String(st.editing)); editBtn.textContent = st.editing ? "Done editing" : "Edit office"; if (st.editing && st.room !== "overview") { st.room = "overview"; paintRooms(); } paintStage(); fit(); };
   editBtn.addEventListener("click", () => setEditing(!st.editing));
   tools.append(findBtn, bellBtn, editBtn, rebuildBtn, themeBtn);
-  bar.append(rooms, tools);
+  // The room strip scrolls sideways when the window is narrow: ‹ › buttons and edge fades show there is more, the pointer near an edge
+  // scrolls it, a vertical wheel scrolls it sideways, arrow keys move between rooms, and a phone swipes it natively.
+  const reduceMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const roomsWrap = h("div", "oc-rooms-wrap");
+  const roomStep = (dir) => { const go = () => rooms.scrollBy({ left: dir * Math.max(120, rooms.clientWidth * 0.7), behavior: reduceMotion() ? "auto" : "smooth" }); go(); };
+  const prevRooms = h("button", "oc-rooms-nav prev", "‹"); prevRooms.type = "button"; prevRooms.setAttribute("aria-label", "Earlier rooms"); prevRooms.tabIndex = -1; prevRooms.hidden = true;
+  const nextRooms = h("button", "oc-rooms-nav next", "›"); nextRooms.type = "button"; nextRooms.setAttribute("aria-label", "More rooms"); nextRooms.tabIndex = -1; nextRooms.hidden = true;
+  prevRooms.addEventListener("click", () => roomStep(-1));
+  nextRooms.addEventListener("click", () => roomStep(1));
+  roomsWrap.append(prevRooms, rooms, nextRooms);
+  bar.append(roomsWrap, tools);
   const note = h("p", "oc-note", ""); note.hidden = true; note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
   const body = h("div", "oc-body");
 
@@ -584,18 +594,65 @@ export function initStudio({ json, h, ago, app, els }) {
   }
   function edgeRooms() {
     const over = rooms.scrollWidth - rooms.clientWidth > 2;
-    rooms.classList.toggle("more-right", over && rooms.scrollLeft < rooms.scrollWidth - rooms.clientWidth - 2);
-    rooms.classList.toggle("more-left", over && rooms.scrollLeft > 2);
+    const right = over && rooms.scrollLeft < rooms.scrollWidth - rooms.clientWidth - 2, left = over && rooms.scrollLeft > 2;
+    rooms.classList.toggle("more-right", right);
+    rooms.classList.toggle("more-left", left);
+    nextRooms.hidden = !right; prevRooms.hidden = !left;
   }
   rooms.addEventListener("scroll", edgeRooms, { passive: true });
-  addEventListener("resize", edgeRooms, { passive: true });
+  addEventListener("resize", () => { edgeRooms(); keepRoomInView(false); }, { passive: true });
+  // A vertical wheel or trackpad swipe scrolls the strip sideways (a sideways swipe already does).
+  rooms.addEventListener("wheel", (e) => {
+    if (rooms.scrollWidth - rooms.clientWidth <= 2 || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) return;
+    e.preventDefault();
+    rooms.scrollLeft += e.deltaY * (e.deltaMode === 1 ? 32 : 1);
+  }, { passive: false });
+  // Edge hover: a mouse within 64px of an edge that has more rooms past it scrolls that way, faster nearer the edge.
+  let edgeDir = 0, edgeSpeed = 0, edgeRaf = 0;
+  const edgeTick = () => {
+    edgeRaf = 0;
+    if (!edgeDir) return;
+    const before = rooms.scrollLeft;
+    rooms.scrollLeft += edgeDir * edgeSpeed;
+    if (rooms.scrollLeft !== before) edgeRaf = requestAnimationFrame(edgeTick);
+  };
+  rooms.addEventListener("pointermove", (e) => {
+    if (e.pointerType !== "mouse" || rooms.scrollWidth - rooms.clientWidth <= 2) { edgeDir = 0; return; }
+    const r = rooms.getBoundingClientRect(), zone = Math.min(64, r.width / 4);
+    const fromR = r.right - e.clientX, fromL = e.clientX - r.left;
+    edgeDir = fromR < zone ? 1 : fromL < zone ? -1 : 0;
+    edgeSpeed = edgeDir ? 2 + 10 * (1 - Math.max(0, edgeDir > 0 ? fromR : fromL) / zone) : 0;
+    if (edgeDir && !edgeRaf) edgeRaf = requestAnimationFrame(edgeTick);
+  });
+  rooms.addEventListener("pointerleave", () => { edgeDir = 0; });
+  // Keyboard: arrow keys, Home and End move between the rooms you can see and open the one you land on.
+  rooms.addEventListener("keydown", (e) => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(e.key)) return;
+    const tabs = [...rooms.children].filter((b) => !b.hidden);
+    let i = tabs.indexOf(document.activeElement); if (i < 0) i = tabs.findIndex((b) => b.dataset.key === st.room);
+    const j = e.key === "Home" ? 0 : e.key === "End" ? tabs.length - 1 : Math.min(tabs.length - 1, Math.max(0, i + (e.key === "ArrowRight" ? 1 : -1)));
+    if (!tabs[j]) return;
+    e.preventDefault();
+    tabs[j].focus({ preventScroll: true });
+    tabs[j].click();
+  });
+  /** Scroll the current room's tab into view (past the ‹ › buttons), smoothly when asked. */
+  function keepRoomInView(smooth) {
+    const cur = [...rooms.children].find((b) => b.dataset.key === st.room && !b.hidden);
+    if (!cur || rooms.scrollWidth - rooms.clientWidth <= 2) return;
+    const pad = 36, l = cur.offsetLeft - rooms.offsetLeft, r = l + cur.offsetWidth;
+    let to = rooms.scrollLeft;
+    if (l - pad < rooms.scrollLeft) to = Math.max(0, l - pad);
+    else if (r + pad > rooms.scrollLeft + rooms.clientWidth) to = r + pad - rooms.clientWidth;
+    if (to !== rooms.scrollLeft) rooms.scrollTo({ left: to, behavior: smooth && !reduceMotion() ? "smooth" : "auto" });
+  }
   function paintRooms() {
     const allowed = st.view && st.view.layout && st.view.layout.rooms && st.view.layout.rooms.length ? st.view.layout.rooms : ROOMS.map((r) => r[0]);
     for (const t of tabbar.children) t.setAttribute("aria-current", String(t.dataset.key === st.room || (t.dataset.key === "more" && !TAB_ROOMS.includes(st.room))));
     for (const b of rooms.children) { b.hidden = (!allowed.includes(b.dataset.key) && !ALWAYS_ROOMS.includes(b.dataset.key)) || !roomHere(b.dataset.key); b.setAttribute("aria-selected", String(b.dataset.key === st.room)); }
     // A long room strip scrolls sideways: fade the edge that has more rooms past it, and keep the current room in view.
-    const cur = [...rooms.children].find((b) => b.dataset.key === st.room && !b.hidden);
-    if (cur && rooms.scrollWidth > rooms.clientWidth) { const l = cur.offsetLeft - rooms.offsetLeft, r = l + cur.offsetWidth; if (l < rooms.scrollLeft || r > rooms.scrollLeft + rooms.clientWidth) rooms.scrollLeft = Math.max(0, l - 24); }
+    for (const b of rooms.children) b.tabIndex = b.dataset.key === st.room ? 0 : -1; // one tab stop for the strip; arrows move inside it
+    keepRoomInView(true);
     edgeRooms();
     const n = liveSummary(st.view && st.view.live);
     const liveTab = [...rooms.children].find((b) => b.dataset.key === "live");
@@ -1568,6 +1625,26 @@ export function initStudio({ json, h, ago, app, els }) {
     try { await json(`/studio/goals/${encodeURIComponent(g.id)}`, { method: "DELETE" }); void load(); }
     catch (e) { note.textContent = `Could not remove the goal: ${(e && e.message) || e}`; note.hidden = false; }
   }
+  // ---- the Today room's Done / Trash: stored with the task (or the conversation), so it holds on every device; Trash offers Undo ----
+  const closeTask = (t, action) => json(`/board/tasks/${encodeURIComponent(t.sessionId)}/${encodeURIComponent(t.taskId || t.id)}/${action}`, { method: "POST", body: "{}" }).then(() => { void load(); });
+  const hideTalk = (id, hide) => json(`/exchanges/${encodeURIComponent(id)}/${hide ? "hide" : "unhide"}`, { method: "POST", body: "{}" }).then(() => { void load(); });
+  const undoBar = h("div", "sp-undo"); undoBar.hidden = true; undoBar.setAttribute("role", "status"); undoBar.setAttribute("aria-live", "polite");
+  els.section.append(undoBar);
+  let undoTimer = 0;
+  function offerUndo(text, restore) {
+    clearTimeout(undoTimer);
+    const btn = h("button", "sp-undo-btn", "Undo"); btn.type = "button";
+    btn.addEventListener("click", async () => {
+      clearTimeout(undoTimer); btn.disabled = true;
+      try { await restore(); undoBar.hidden = true; } catch (e) { undoBar.firstChild.textContent = `Could not undo: ${(e && e.message) || e}`; }
+    });
+    undoBar.replaceChildren(h("span", "", text), btn); undoBar.hidden = false;
+    btn.focus({ preventScroll: true });
+    undoTimer = setTimeout(() => { undoBar.hidden = true; }, 7000);
+  }
+  const doneTask = (t) => closeTask(t, "done");
+  const trashTask = (t) => closeTask(t, "trash").then(() => offerUndo(`Trashed “${t.title || t.text}”`, () => closeTask(t, "restore")));
+  const trashTalk = (r) => hideTalk(r.meeting, true).then(() => offerUndo("Conversation trashed", () => hideTalk(r.meeting, false)));
   const review = (t, verdict) => json(`/board/tasks/${encodeURIComponent(t.sessionId)}/${encodeURIComponent(t.id)}/${verdict}`, { method: "POST", body: "{}" }).then(() => { void load(); });
   function openSendBack(t) {
     sheet.open(`Send back to ${t.botName}`, [sendBackForm(h, t, async (text) => {
@@ -1586,7 +1663,7 @@ export function initStudio({ json, h, ago, app, els }) {
     sum.append(k(v.today.completed, "finished"), k(v.today.moved, "threads moved"), k(v.needsYou.length, "waiting on you"), k(v.meetings.length, "conversations"));
     head.append(sum);
     wrap.append(head);
-    wrap.append(deliverablesShelf({ h, ago, view: v, openSession: (sid) => app.openSession(sid), approve: (t) => review(t, "approve"), sendBack: openSendBack }));
+    wrap.append(deliverablesShelf({ h, ago, view: v, openSession: (sid) => app.openSession(sid), approve: (t) => review(t, "approve"), sendBack: openSendBack, done: doneTask, trash: trashTask }));
     const rows = timeline(v);
     if (!rows.length) { wrap.append(h("p", "sp-hint", "Nothing moved in the last day. Give the team a task and it shows up here as it happens.")); return wrap; }
     const list = h("ol", "sp-timeline");
@@ -1604,6 +1681,12 @@ export function initStudio({ json, h, ago, app, els }) {
       b.append(text);
       b.addEventListener("click", () => { if (r.sessionId) { const t = v.tasks.find((x) => x.sessionId === r.sessionId && x.title === r.text); if (t) openTask(t); else app.openSession(r.sessionId); } else if (r.meeting) { st.room = "meeting"; st.meeting = r.meeting; paintRooms(); paintStage(); } });
       li.append(b);
+      // Done (a task still open) and Trash (anything): on hover or focus with a mouse, always on a touch screen.
+      const acts = h("div", "sp-tl-acts");
+      const what = r.meeting ? "this conversation" : r.text;
+      if (r.taskId && !r.closed && r.kind !== "cancelled") { const dn = closeBtn("done", what); dn.addEventListener("click", () => { dn.disabled = true; doneTask(r).catch((e) => { dn.disabled = false; note.textContent = `Could not mark it done: ${(e && e.message) || e}`; note.hidden = false; }); }); acts.append(dn); }
+      if (r.taskId || r.meeting) { const tr = closeBtn("trash", what); tr.addEventListener("click", () => { tr.disabled = true; (r.meeting ? trashTalk(r) : trashTask(r)).catch((e) => { tr.disabled = false; note.textContent = `Could not trash it: ${(e && e.message) || e}`; note.hidden = false; }); }); acts.append(tr); }
+      if (acts.childElementCount) li.append(acts);
       list.append(li);
     }
     wrap.append(list);
@@ -1920,6 +2003,7 @@ export function initStudio({ json, h, ago, app, els }) {
     st.open = !!on;
     els.section.hidden = !st.open;
     document.body.classList.toggle("studio-on", st.open);
+    if (st.open) requestAnimationFrame(() => { keepRoomInView(false); edgeRooms(); }); // laid out now: bring the current room's tab into view
     clearInterval(st.timer); st.timer = 0; clearInterval(st.clockTimer); st.clockTimer = 0; clearInterval(st.liveTimer); st.liveTimer = 0;
     if (!st.open && projects) projects.show(false);
     if (!st.open) { sheet.close(); closeFeed(); }

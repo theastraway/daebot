@@ -31,7 +31,7 @@ function row(id: string, bot: string | undefined, session: string, sessionTitle:
 }
 
 /** Dev review state: tasks approved or sent back on the Deliverables shelf (key "sessionId/taskId"). */
-export interface FixtureReview { accepted: Set<string>; reopened: Set<string> }
+export interface FixtureReview { accepted: Set<string>; reopened: Set<string>; /** Today room: tasks marked done / trashed ("sessionId/taskId"), conversations trashed (exchange id). */ done?: Set<string>; trashed?: Set<string>; hidden?: Set<string> }
 
 /** Bots hired and proposals filed in the dev server (dev-fake-bots.ts), laid over the seeded office. */
 export interface StudioExtras { bots?: StudioInput["bots"]; proposals?: StudioInput["proposals"] }
@@ -57,6 +57,7 @@ export function studioFixtureInput(now = Date.now(), review?: FixtureReview, ext
     const key = `${r.sessionId}/${r.id}`;
     if (review?.reopened.has(key)) r.status = "in_progress";
     else if (review?.accepted.has(key) && r.status === "ready_to_test") r.acceptedAt = now;
+    if (review?.trashed?.has(key)) { r.closedAt = now; r.closedAs = "trash"; } else if (review?.done?.has(key)) { r.closedAt = now; r.closedAs = "done"; }
   }
   return {
     main: { name: "Dae", color: "#ffd25a" },
@@ -73,11 +74,11 @@ export function studioFixtureInput(now = Date.now(), review?: FixtureReview, ext
     ],
     rows,
     pending: [{ id: "perm-1", sessionId: "s-forge", tool: "bash: npm publish" }],
-    exchanges: [
+    exchanges: ([
       { id: "x1", a: "b-quill", b: "b-scout", updatedAt: now - 2 * MIN, count: 6, last: { from: "b-scout", text: "Top objection in the reviews is setup time; lead with the 5-minute start.", at: now - 2 * MIN, kind: "reply" } },
       { id: "x2", a: "b-forge", b: "b-lens", updatedAt: now - 4 * MIN, count: 4, last: { from: "b-lens", text: "Two nits on the pricing table; the public copy change needs your OK.", at: now - 4 * MIN, kind: "reply" } },
       { id: "x3", a: "main", b: "b-pixel", updatedAt: now - 9 * MIN, count: 3, last: { from: "main", text: "Use the warm yellow from the brand kit for the hero.", at: now - 9 * MIN, kind: "message" } },
-    ],
+    ] as StudioInput["exchanges"]).map((x) => (review?.hidden?.has(x.id ?? "") && x.last ? { ...x, hiddenAt: x.last.at } : x)),
     chip: { mode: "auto", model: "qwen/qwen3.8-flash", tier: "coder" },
     now,
     counters: { "b-scout": [{ name: "leads", value: 27, at: now - 3 * MIN }], "b-ledger": [{ name: "invoices sent", value: 5, at: now - 200 * MIN }] },

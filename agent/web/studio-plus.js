@@ -97,10 +97,11 @@ export function timeline(view, now = Date.now(), max = 60) {
   const color = new Map(((view && view.bots) || []).map((b) => [b.id, b.color]));
   for (const t of (view && view.tasks) || []) {
     if (!t || now - t.updatedAt > day) continue;
-    rows.push({ at: t.updatedAt, kind: t.status, who: t.botName, whoId: t.bot, color: color.get(t.bot), text: t.title, verb: t.status === "ready_to_test" ? "finished" : t.status === "in_progress" ? "is working on" : t.status === "stopped" ? "is waiting on you for" : t.status === "cancelled" ? "dropped" : "picked up", sessionId: t.sessionId, project: t.project });
+    rows.push({ at: t.updatedAt, kind: t.closed ? "ready_to_test" : t.status, who: t.botName, whoId: t.bot, color: color.get(t.bot), text: t.title, verb: t.closed ? "finished" : t.status === "ready_to_test" ? "finished" : t.status === "in_progress" ? "is working on" : t.status === "stopped" ? "is waiting on you for" : t.status === "cancelled" ? "dropped" : "picked up", sessionId: t.sessionId, taskId: t.id, project: t.project, ...(t.closed ? { closed: true } : {}) });
   }
   for (const m of (view && view.meetings) || []) {
     if (!m || !m.last || now - m.last.at > day) continue;
+    if (m.hiddenAt && m.last.at <= m.hiddenAt) continue; // trashed in the Today room (a newer message brings it back)
     const to = m.last.from === m.a ? m.bName : m.aName;
     rows.push({ at: m.last.at, kind: "talk", who: m.last.fromName, whoId: m.last.from, color: color.get(m.last.from), text: m.last.text, verb: `told ${to}`, meeting: m.id });
   }
