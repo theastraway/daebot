@@ -674,6 +674,11 @@ a.bd-chip.decision:hover { text-decoration: underline; }
 .sess-row:hover .row-del, .bot-head:hover .row-del, .row-del:focus-visible, .sess-row:focus-within .row-del, .bot-head:focus-within .row-del { opacity: 1; }
 .row-del:hover { color: var(--accent); background: var(--accent-soft); }
 .row-gear { right: 36px; }
+/* The main Daebot's row in the Bots list: no thread chevron, so it is indented to line up with the bot rows below it. */
+.bot-row-main .bot-head { position: relative; padding-left: 23px; }
+.bot-main-gear { right: 6px; }
+.bot-main-gear:hover { color: var(--ink); background: var(--surface-2); }
+.bot-row-main .bot-head:hover .bot-main-gear, .bot-row-main .bot-head:focus-within .bot-main-gear { opacity: 1; }
 .row-gear:hover { color: var(--ink); background: var(--surface-2); }
 .row-gear[aria-expanded="true"] { opacity: 1; color: var(--ink); }
 .sess-row:hover .row-gear, .bot-head:hover .row-gear, .row-gear:focus-visible, .bot-head:focus-within .row-gear { opacity: 1; }
