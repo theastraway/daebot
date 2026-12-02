@@ -1,7 +1,9 @@
 // MIND Free, in the app: the "Your free usage is up" screen (Upgrade or Continue with MIND Free) and the MIND Free explainer, which
 // sets up Database Only (your own AI key, MIND keeps your memory) through MIND's own setup (gateway /billing/mode*, MINDapp
 // pricing_mode_service: the key is verified live and stored encrypted by MIND).
-// Free Forever (your own key AND your own database) is not offered here yet: it could not be verified end to end on a test account.
+// Free Forever ($0: your own key AND MIND running on your own Mac or server) is offered with a server URL, the path verified end to end
+// on Dec 2 2026 (MIND for Mac's local engine behind a public https tunnel: MIND verified the key and the server, entitled the account,
+// refused the server once the tunnel closed, and turned off cleanly). The own-Postgres bridge option is not offered here.
 // Every price shown comes from MIND (GET /billing/mode storage_pricing); nothing here is a hard-coded claim. DOM is createElement only.
 
 /** "Free up to 512 MB of storage, then $9/month with 1 GB included, then $0.95 per GB-month." from MIND's live numbers. */
@@ -104,12 +106,18 @@ export function initMindFree({ json, h, notify, upgrade, canUpgrade, onContinueF
         "Your own AI key. MIND keeps your memory, so every app and agent on your MIND still shares it.",
         storageLine(v.storage) + (typeof v.storage.freeMb === "number" ? ` Database Only is not free past ${v.storage.freeMb} MB.` : ""),
       ], v.mode === "db_only" ? "" : "Set up Database Only", () => form("db-only")));
+      kids.push(option("Free Forever", [
+        "$0. Your own AI key, and MIND running on your own Mac (MIND for Mac in local mode) or your own server.",
+        "Your MIND server needs a public https address. MIND checks that it answers as a MIND server before Free Forever turns on.",
+      ], v.mode === "free_forever" ? "" : "Set up Free Forever", () => form("free-forever")));
       body.replaceChildren(...kids);
     }
 
     function form(which) {
       const f = h("div", "mf-form");
-      f.append(h("div", "up-name", "Database Only"));
+      const ff = which === "free-forever";
+      const name = ff ? "Free Forever" : "Database Only";
+      f.append(h("div", "up-name", name));
       const lab = (t, el) => { const l = h("label", "ss-lab", t); const id = `mf-${Math.random().toString(36).slice(2, 8)}`; el.id = id; l.htmlFor = id; f.append(l, el); return el; };
       const prov = lab("AI provider", h("select", "fld"));
       for (const p of view.providers) { const o = h("option", "", p.label); o.value = p.id; prov.append(o); }
@@ -117,17 +125,21 @@ export function initMindFree({ json, h, notify, upgrade, canUpgrade, onContinueF
       const model = lab("Model", h("input", "fld")); model.type = "text"; model.placeholder = "e.g. openai/gpt-5-mini";
       if (view.llm.model) model.value = view.llm.model;
       const baseUrl = lab("Base URL (custom provider only)", h("input", "fld")); baseUrl.type = "url"; baseUrl.placeholder = "https://…/v1";
+      const server = ff ? lab("Your MIND server address", h("input", "fld")) : null;
+      if (server) { server.type = "url"; server.placeholder = "https://your-server.example.com"; }
       const msg = h("p", "mf-line", "Your key is checked with the provider right now and stored encrypted in MIND. It is never shown again.");
       const row = h("div", "row");
-      const go = h("button", "btn-primary", "Turn on Database Only"); go.type = "button";
+      const go = h("button", "btn-primary", `Turn on ${name}`); go.type = "button";
       const backB = h("button", "btn-quiet", "Back"); backB.type = "button";
       backB.addEventListener("click", () => paint());
       go.addEventListener("click", async () => {
-        go.disabled = true; msg.textContent = "Checking your key…"; msg.className = "mf-line";
+        go.disabled = true; msg.textContent = ff ? "Checking your key and your server…" : "Checking your key…"; msg.className = "mf-line";
         try {
-          view = await json(`/billing/mode/${which}`, { method: "PUT", body: JSON.stringify({ provider: prov.value, apiKey: key.value, model: model.value.trim(), baseUrl: baseUrl.value.trim() }) });
+          const payload = { provider: prov.value, apiKey: key.value, model: model.value.trim(), baseUrl: baseUrl.value.trim() };
+          if (server) payload.serverUrl = server.value.trim();
+          view = await json(`/billing/mode/${which}`, { method: "PUT", body: JSON.stringify(payload) });
           key.value = "";
-          notify("Database Only is on. Daebot now runs on your own key.");
+          notify(`${name} is on. Daebot now runs on your own key.`);
           await onChanged?.();
           paint();
         } catch (e) { go.disabled = false; msg.textContent = e.message || "That did not work."; msg.className = "mf-line up-err"; }
