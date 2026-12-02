@@ -10,7 +10,7 @@ import { mindBillingUrl, MIND_BILLING_URL } from "../../src/mind-web.ts";
 import { STATIC_CSP } from "../../src/gateway/static.ts";
 import { MindCredits } from "../../src/provider/mind.ts";
 // @ts-expect-error plain browser module
-import { storageLine, isFreeUsageUp } from "../../web/mindfree.js";
+import { storageLine, isFreeUsageUp, refillLine } from "../../web/mindfree.js";
 // @ts-expect-error plain browser module
 import { freeUsageLine, normalizeModels, pickFreeModel } from "../../web/models.js";
 import { FREE_USAGE_UP_NOTICE } from "../../src/provider/mind.ts";
@@ -71,6 +71,11 @@ test("wiring: locked models, billing notices and the usage panel all open the in
 test("MIND Free: the storage price line is MIND's live numbers, and says Database Only is not free past the free amount", () => {
   assert.equal(storageLine({ freeMb: 512, basePriceUsd: 5, baseIncludedGb: 1, perGbMonthUsd: 0.85 }), "Free up to 512 MB of storage, then $5/month with 1 GB included, then $0.85 per GB-month.");
   assert.equal(storageLine({ freeMb: null }), "");
+  assert.equal(storageLine({ freeMb: 512, basePriceUsd: 9, baseIncludedGb: 1, perGbMonthUsd: 0.95 }), "Free up to 512 MB of storage, then $9/month with 1 GB included, then $0.95 per GB-month.");
+  const now = new Date("2026-12-02T12:00:00Z");
+  assert.match(refillLine("2026-12-09T12:00:00Z", now), /^Your free usage refills every week\. Next refill: .+\.$/);
+  assert.equal(refillLine("2026-12-01T12:00:00Z", now), "Your free usage refills the next time you use a premium model.");
+  assert.equal(refillLine(null, now), "");
   const src = read("mindfree.js");
   assert.match(src, /Database Only is not free past \$\{v\.storage\.freeMb\} MB\./);
   assert.doesNotMatch(src, /Set up Free Forever|free-forever/, "Free Forever is not offered until it is verified end to end");
@@ -81,7 +86,7 @@ test("free usage: the server's notice opens the screen; the picker shows what is
   assert.equal(isFreeUsageUp(FREE_USAGE_UP_NOTICE), true);
   assert.equal(isFreeUsageUp("Answered on the free model"), false);
   assert.equal(freeUsageLine({ left: 12.5, granted: 25 }), "Free usage: 50% left for premium models · free models unlimited");
-  assert.equal(freeUsageLine({ left: 0, granted: 25 }), "Free usage is up · free models stay unlimited");
+  assert.equal(freeUsageLine({ left: 0, granted: 25 }), "Free usage is up until the weekly refill · free models stay unlimited");
   assert.equal(freeUsageLine(null), "");
   const n = normalizeModels({ models: [{ id: "a/b", allowed: true }], freeUsage: { left: 3, granted: 25 }, freeModel: "nvidia/x:free" });
   assert.deepEqual(n.freeUsage, { left: 3, granted: 25 });

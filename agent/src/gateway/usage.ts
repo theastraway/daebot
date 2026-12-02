@@ -156,7 +156,7 @@ export interface ModeView {
   available: boolean; mode: string; providers: { id: string; label: string }[];
   llm: { configured: boolean; provider?: string; model?: string; keyLast4?: string };
   storage: { freeMb: number | null; basePriceUsd: number | null; baseIncludedGb: number | null; perGbMonthUsd: number | null };
-  ownDatabaseReady: boolean; freeUsage: { left: number; granted: number } | null;
+  ownDatabaseReady: boolean; freeUsage: { left: number; granted: number; refillsAt: string | null } | null;
 }
 
 export async function fetchMode(base: string, key: string, f: typeof fetch = fetch): Promise<ModeView> {
@@ -169,7 +169,7 @@ export async function fetchMode(base: string, key: string, f: typeof fetch = fet
     llm: { configured: !!j?.llm?.configured, ...(j?.llm?.provider ? { provider: str(j.llm.provider, 40) } : {}), ...(j?.llm?.model ? { model: str(j.llm.model, 120) } : {}), ...(j?.llm?.key_last4 ? { keyLast4: str(j.llm.key_last4, 8) } : {}) },
     storage: { freeMb: n(sp.free_mb), basePriceUsd: n(sp.base_price_usd), baseIncludedGb: n(sp.base_included_gb), perGbMonthUsd: n(sp.per_gb_month_usd) },
     ownDatabaseReady: !!j?.routing_enabled,
-    freeUsage: fu && fu.tier === "free" ? { left: n(fu.credits_left) ?? 0, granted: n(fu.credits_granted) ?? 0 } : null,
+    freeUsage: fu && fu.tier === "free" ? { left: n(fu.credits_left) ?? 0, granted: n(fu.credits_granted) ?? 0, refillsAt: str(fu.refills_at, 40) || null } : null,
   };
 }
 
