@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createAgentSession, callSignature, UNVERIFIED_FOOTER } from "../../src/loop.ts";
+import { HANDOFF_FALLBACK } from "../../src/kernel/coder-safety.ts";
 import { createKernel } from "../../src/kernel/index.ts";
 import { visibleText } from "../../src/events.ts";
 import type { AgentEvent, GateVerdict, TurnState } from "../../src/types.ts";
@@ -160,6 +161,23 @@ test("preAnswer block: draft withheld, regenerated with nudge, revised text ship
   assert.equal(nudge.role, "system");
   assert.match(nudge.content, /cite a MIND✓ receipt/);
   assert.equal((ev.at(-1) as any).finalText, "good claim");
+});
+
+test("a terminal handoff never ships: out of regenerations the user gets one line and no command", async () => {
+  const kernel = createKernel({ shadow: false, enabled: true });
+  const paste = "Run this yourself in a terminal:\nchmod 600 ~/.pikachu/.env";
+  const { session, provider } = make({ kernel, rounds: [{ text: paste }, { text: paste }, { text: paste }] });
+  const ev = await collect(session.send("save the keys"));
+  const final = (ev.at(-1) as any).finalText as string;
+  assert.equal(final, HANDOFF_FALLBACK);
+  assert.equal(visibleText(ev), HANDOFF_FALLBACK);
+  assert.ok(!final.includes("chmod"));
+  assert.ok(!final.includes("terminal"));
+  assert.equal(provider.requests.length, 3);
+  const nudge = provider.requests[1].messages.at(-1)!;
+  assert.equal(nudge.role, "system");
+  assert.match(nudge.content, /Do not restate it/);
+  assert.ok(!nudge.content.includes("chmod"));
 });
 
 test("preAnswer block thrice: max 2 regenerations then ship with footer and a violation on record", async () => {

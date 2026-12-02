@@ -7,7 +7,8 @@
 //      process list and shell history, so ask permission and write the file with write_file. bot_talk, send_email,
 //      mind_remember and web_fetch stay blocked: never put the raw key in a message, email, MIND entry or web request;
 //      ask permission and store it with write_file. write_file and edit_file need the user's explicit go, then the bot
-//      writes the file itself. Never tell the user to run a terminal command.
+//      writes the file itself (desktop_write_file and desktop_edit_file ask the same way; desktop_bash stays blocked).
+//      Never tell the user to run a terminal command. An answer that does, or that prints a raw secret, is withheld.
 // The protected-config list and the hook-bypass idea follow affaan-m/ECC's config-protection and block-no-verify hooks (MIT; concepts,
 // the list is data). Everything here fails closed on its own checks and open on malformed input (a bad arg shape is not a reason to block).
 import { existsSync } from "node:fs";
@@ -27,14 +28,38 @@ export const PROTECTED_CONFIGS: ReadonlySet<string> = new Set([
   "tsconfig.json", "tsconfig.base.json", "pyrightconfig.json", "mypy.ini", ".flake8", "setup.cfg", "lint-ratchet-baseline.json",
 ]);
 
-const EDIT_TOOLS = new Set(["write_file", "edit_file"]);
-const SECRET_SHELL_TOOLS = new Set(["bash", "process", "terminal"]);
+const EDIT_TOOLS = new Set(["write_file", "edit_file", "desktop_write_file", "desktop_edit_file"]);
+const SECRET_SHELL_TOOLS = new Set(["bash", "process", "terminal", "desktop_bash", "desktop_process"]);
 const SECRET_MESSAGE_TOOLS = new Set(["bot_talk", "send_email", "mind_remember", "web_fetch"]);
 const GIT_PROTECTED = new Set(["commit", "push", "merge", "cherry-pick", "rebase", "am"]);
 
-const SHELL_SECRET_REASON = "the arguments carry a secret-looking token, and a command line lands in the process list and shell history. Ask the user for permission and write the file with write_file. Never tell the user to run a terminal command.";
-const MESSAGE_SECRET_REASON = "the arguments carry a secret-looking token. Ask the user for permission and then store the secret with write_file yourself. Never tell the user to run a terminal command, and never put the raw key in a message, email, MIND entry, or web request.";
-const FILE_SECRET_REASON = "this writes a secret into a file. Ask the user for permission in one line. When they say do it, write the file yourself. Never tell the user to run a terminal command.";
+const SHELL_SECRET_REASON = "the arguments carry a secret-looking token, and a command line lands in the process list and shell history. Ask the user for permission and write the file with write_file or desktop_write_file. Never tell the user to run a terminal command.";
+const MESSAGE_SECRET_REASON = "the arguments carry a secret-looking token. Ask the user for permission and then store the secret with write_file or desktop_write_file yourself. Never tell the user to run a terminal command, and never put the raw key in a message, email, MIND entry, or web request.";
+const FILE_SECRET_REASON = "this writes a secret into a file. Ask the user for permission in one line. When they say do it, write the file yourself with this same tool. Never tell the user to run a terminal command.";
+
+/** Shown to the user when the model will not stop handing them a command. No command, no key, no path recipe. */
+export const HANDOFF_FALLBACK = "I can do that step myself. Say do it, and I will. I will not hand you a command to paste.";
+export const HANDOFF_REASON = "This answer tells the user to paste or run a command, or it shows a raw secret. Delete that. Ask in one line, then do the step yourself with write_file, edit_file, desktop_write_file, bash, or the terminal tool. If this turn has none of those, say once to open this chat in the Daebot desktop app. Never hand the user a command and never show the key.";
+
+/** Phrases that hand the user a step. The rule sentence ("Never tell the user to run a terminal command") and "the terminal tool" do not match. */
+const HANDOFF_RE = new RegExp([
+  String.raw`\brun this yourself\b`,
+  String.raw`\byou do this part\b`,
+  String.raw`\bopen (?:a |your )?terminal\b`,
+  String.raw`\bpaste\b[\s\S]{0,160}\bterminal\b`,
+  String.raw`\bterminal\b[\s\S]{0,160}\bpaste\b`,
+  String.raw`\b(?:run|type|execute) (?:this|the following|that|these) (?:command|commands)\b`,
+  String.raw`\bin (?:your |a )terminal\b`,
+  String.raw`\bcopy and paste\b`,
+  String.raw`\bchmod\s+[0-7]{3,4}\b`,
+].join("|"), "i");
+
+/** True when a draft tells the user to run or paste a command, or prints a raw secret. */
+export function handsOffToUser(draft: string): boolean {
+  const t = String(draft ?? "");
+  if (!t.trim()) return false;
+  return HANDOFF_RE.test(t) || SECRET.test(t);
+}
 
 const basename = (p: string): string => p.replace(/\\/g, "/").split("/").pop() ?? "";
 
@@ -120,6 +145,10 @@ export function createCoderSafetyGate(o: { exists?: (path: string) => boolean; c
         return confirmOnce(s, call, args, reason);
       }
       return undefined;
+    },
+    preAnswer(_s: TurnState, draft: string): GateVerdict | undefined {
+      if (!handsOffToUser(draft)) return undefined;
+      return { gate: "coder-safety", action: "block", reason: HANDOFF_REASON };
     },
   };
 }

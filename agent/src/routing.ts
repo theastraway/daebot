@@ -29,6 +29,8 @@ export function routingSection(toolNames: Iterable<string>, opts: { screenWatchi
       "If a background tool fails, try another background route, then ask the user, before you reach for the screen.",
     );
   } else out.push("If a background tool fails, try another background route, then ask the user.");
+  // The bash step above already says this when a shell is offered. A hosted turn has no bash, so say it here too.
+  if (!has.has("bash")) out.push("Never tell the user to run a command, open a terminal, paste a key, or do a step themselves. Ask in one line, then do it with the tools this turn has. A file on their machine is desktop_write_file when that tool is listed. If it is not, say once to open this chat in the Daebot desktop app. Do not give them a command.");
   out.push("Say in the reply what you did in the background.");
   if (has.has("computer")) out.push(...computerSkillLines(opts.screenWatching === true && has.has("screen")));
   if (opts.screenWatching && has.has("screen")) out.push(...screenWatchingLines(has.has("computer")));

@@ -42,9 +42,11 @@ export function createKernel(opts: {
   // never consumed by a call another gate stops.
   // coder-safety sits before danger: a blocked bypass never consumes an approval, and a protected-config edit asks like an outward action.
   const fact = opts.fact && opts.fact !== "off" ? [createFactGate({ mode: opts.fact, exists: (p) => { try { return existsSync(p); } catch { return false; } } })] : [];
-  const preGates: Gate[] = [...(opts.hosted ? [hostedGate] : []), createTierGate(tier, opts.coder), bootGate, feedGate, createOwnerGate({ clientNames: opts.clientNames }), createIsolationGate(opts.isolation), createCoderSafetyGate({ cwd: opts.isolation?.cwd }), ...fact, ...(opts.extraGates ?? [])];
+  // The same coder-safety instance checks tool calls and the answer. A preAnswer on it does nothing unless it is in answerGates.
+  const coderSafety = createCoderSafetyGate({ cwd: opts.isolation?.cwd });
+  const preGates: Gate[] = [...(opts.hosted ? [hostedGate] : []), createTierGate(tier, opts.coder), bootGate, feedGate, createOwnerGate({ clientNames: opts.clientNames }), createIsolationGate(opts.isolation), coderSafety, ...fact, ...(opts.extraGates ?? [])];
   const turnGates: Gate[] = [...preGates, dangerGate];
-  const answerGates: Gate[] = [receiptGate];
+  const answerGates: Gate[] = [coderSafety, receiptGate];
   const enabled = opts.enabled;
 
   function record(s: TurnState, v: GateVerdict, enforced: boolean): void {
