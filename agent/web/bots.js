@@ -375,13 +375,13 @@ export function initBots(ctx) {
     item.dataset.botId = "main";
     if (!app.currentBot() && st.view !== "sessions" && st.selected === "main") item.setAttribute("aria-current", "true");
     const text = h("span", "bot-text");
-    text.append(h("span", "bot-name", me.name), h("span", "bot-purpose", "Your main Daebot · Manager office"));
+    text.append(h("span", "bot-name", me.name), h("span", "bot-purpose", "Your main Daebot"));
     item.append(badge(me), text);
     item.title = `Start a new session with ${me.name}`;
     item.addEventListener("click", () => { if (app.openMain) app.openMain(); });
     head.append(item);
     if (app.mainSettings) {
-      const gear = h("button", "bot-upd side-icon", ""); gear.type = "button";
+      const gear = h("button", "row-del bot-main-gear", ""); gear.type = "button"; // shows on hover like the other rows' controls, never as an alert
       gear.setAttribute("aria-label", `${me.name} settings`); gear.title = `${me.name} settings`;
       gear.append(icon("i-gear"));
       gear.addEventListener("click", (e) => { e.stopPropagation(); app.mainSettings(); });
