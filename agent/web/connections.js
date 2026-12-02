@@ -320,7 +320,30 @@ export function initConnections({ json, h, notify, isHosted, onPick, currentMode
       const docs = h("a", "btn-quiet sm", "How to install"); docs.href = "https://docs.claude.com/en/docs/claude-code/setup"; docs.target = "_blank"; docs.rel = "noopener";
       fix.append(copy, docs);
     }
-    host.replaceChildren(line, fix, perLine, swRow, acts, fine("Every MIND account signed in on this computer is checked with its own sign-in. When a to-do in an Astra AI portal project is routed to your MIND account, Daebot opens that project's thread here and Claude Code on this computer builds, tests, merges and verifies it, then marks it Ready to test for a person. Your own Claude Code and GitHub logins are used."));
+    // "Model for MIND to-dos": the model a to-do's thread starts on when the to-do names none (a to-do's own spec.model always wins).
+    const pickRow = h("label", "conn-switch eng-model");
+    const sel = h("select", "eng-model-pick"); sel.setAttribute("aria-label", "Model for MIND to-dos");
+    sel.append(h("option", "", "Same as default"));
+    sel.firstChild.value = "";
+    pickRow.append(h("span", "", "Model for MIND to-dos"), sel);
+    void (async () => {
+      let rows = [];
+      try { const m = await json("/models"); rows = (m && Array.isArray(m.models) ? m.models : []).filter((r) => r && typeof r.id === "string" && r.allowed !== false); } catch { /* list stays "Same as default" */ }
+      if (my !== gens.eng) return;
+      const cur = typeof v.todoModel === "string" ? v.todoModel : "";
+      const ids = new Set();
+      for (const r of rows) { if (ids.has(r.id)) continue; ids.add(r.id); const o = h("option", "", r.name && r.name !== r.id ? `${r.name} (${r.id})` : r.id); o.value = r.id; sel.append(o); }
+      if (cur && !ids.has(cur)) { const o = h("option", "", `${cur} (not available here)`); o.value = cur; sel.append(o); }
+      sel.value = cur;
+    })();
+    sel.addEventListener("change", async () => {
+      sel.disabled = true; state.textContent = "Saving…";
+      try { await json("/settings/engineer", { method: "PUT", body: JSON.stringify({ todoModel: sel.value || null }) }); state.textContent = sel.value ? `New to-do threads start on ${sel.value}.` : "New to-do threads use your default model."; }
+      catch (e) { state.textContent = errText(e); }
+      sel.disabled = false;
+    });
+    const pickFine = fine("A to-do can name its own model (spec.model on the MIND to-do, e.g. ollama/ornith-1.5:122b); that wins over this setting.");
+    host.replaceChildren(line, fix, perLine, swRow, pickRow, pickFine, acts, fine("Every MIND account signed in on this computer is checked with its own sign-in. When a to-do in an Astra AI portal project is routed to your MIND account, Daebot opens that project's thread here and Claude Code on this computer builds, tests, merges and verifies it, then marks it Ready to test for a person. Your own Claude Code and GitHub logins are used."));
     sw.addEventListener("click", async () => {
       sw.disabled = true; state.textContent = "Saving…";
       try { await json("/settings/engineer", { method: "PUT", body: JSON.stringify({ enabled: sw.getAttribute("aria-checked") !== "true" }) }); await mountEng(host); }
