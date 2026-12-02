@@ -251,7 +251,7 @@ test("config: DAEBOT_BILLING defaults to openrouter; mind only on an explicit va
   const e = { MINDCLAW_CONFIG: "/nonexistent/none.json", HOME: "/nonexistent" };
   const d = loadConfig(e);
   assert.equal(d.billing, "openrouter");
-  assert.equal(d.freeModel, "nvidia/nemotron-3-super-120b-a12b:free");
+  assert.equal(d.freeModel, "openrouter/free");
   assert.equal(loadConfig({ ...e, DAEBOT_BILLING: " MIND " }).billing, "mind");
   assert.equal(loadConfig({ ...e, DAEBOT_BILLING: "bogus" }).billing, "openrouter");
   assert.equal(loadConfig({ ...e, DAEBOT_FREE_MODEL: "google/gemma-4-31b-it:free" }).freeModel, "google/gemma-4-31b-it:free");

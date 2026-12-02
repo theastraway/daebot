@@ -9,7 +9,7 @@ import { edgeFallbackFetch } from "./edge-fallback.ts";
 import { mindBillingUrl } from "../mind-web.ts";
 
 export const FREE_TIER = "free";
-export const DEFAULT_FREE_MODEL = "nvidia/nemotron-3-super-120b-a12b:free";
+export const DEFAULT_FREE_MODEL = "openrouter/free";
 export const CREDITS_TTL_MS = 5 * 60 * 1000;
 /** A model the MIND free plan may run: OpenRouter's ":free" ids and its free router. */
 const isFreeModel = (id: string | undefined): id is string => !!id && (id.endsWith(":free") || id === "openrouter/free");
