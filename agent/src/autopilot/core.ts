@@ -39,6 +39,9 @@ export interface AutoSpec {
   children?: { id: string; action: string; to?: string; draft?: string; why?: string; bot?: string }[];
   handedIds?: string[];     // packet children already handed back after the owner approved
   mergedInto?: string;      // the packet a merged step now lives in
+  // owner groups (v4, owner.ts)
+  coveredBy?: { company: string; todoId: string };   // this decision is listed in the owner-wide decision of its theme (another company)
+  ownerWide?: { companies: string[]; steps: number }; // on the owner-wide decision: the sibling companies and steps it also carries
   recommend?: { pick: string; why: string; by?: "ceo" | "rule" };
   // quality gate (v3)
   grade?: { score: number; errors: number; unverified: number; reasons: string[]; attempt: number; passed: boolean };
@@ -746,6 +749,8 @@ export interface CycleReport {
   setupOpen?: number;
   /** v4: other companies' setup requests added to this company's owner-wide asks as notes this cycle */
   setupNoted?: number;
+  /** v4: decisions marked covered by the owner-wide decision of their theme this cycle */
+  covered?: number;
   /** v4: the weekly KPI scorecard document */
   scorecardDocId?: string;
   digestDocId?: string;

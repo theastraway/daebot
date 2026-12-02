@@ -15,7 +15,13 @@ import { join } from "node:path";
 
 export interface GroupNote { company: string; text: string; at: number }
 export interface GroupAsk { owner: string; company: string; todoId: string; at: number; notes: GroupNote[]; noted?: string[] }
-interface GroupData { asks: Record<string, GroupAsk> }
+/** A sibling company's packet of the same theme, carried by the home packet (its steps, as the owner reads them). */
+export interface PacketMember { company: string; todoId: string; steps: { action: string; to?: string }[]; at: number }
+/** The owner-wide decision of one theme: the home company's packet, and the siblings' packets it covers. */
+export interface GroupPacket { owner: string; company: string; todoId: string; at: number; members: Record<string, PacketMember> }
+/** The owner's decision on an owner-wide packet (home to-do id -> decision), for the siblings to apply to their own packets. */
+export interface GroupDecision { decision: "approved" | "rejected"; at: number; company: string }
+interface GroupData { asks: Record<string, GroupAsk>; packets?: Record<string, GroupPacket>; decisions?: Record<string, GroupDecision> }
 interface FileData { v: 1; groups: Record<string, GroupData> }
 
 const NOTES_MAX = 20;
@@ -125,6 +131,83 @@ export class OwnerGroups {
     if (!g?.asks?.[topic] || g.asks[topic].owner !== owner) return;
     delete g.asks[topic];
     this.save();
+  }
+
+  // ---------------------------------------------------------------- owner-wide decision packets (one per theme per owner)
+  /** The group's owner-wide packet for a theme. */
+  packet(group: string, theme: string): GroupPacket | undefined {
+    this.load();
+    return this.data.groups[group]?.packets?.[theme];
+  }
+
+  /** The company's decision becomes the theme's owner-wide decision unless one is already registered (first one wins). */
+  registerPacket(group: string, theme: string, a: { owner: string; company: string; todoId: string; at: number }): GroupPacket {
+    this.load();
+    const g = this.group(group);
+    g.packets ??= {};
+    const have = g.packets[theme];
+    // An entry stays until its company drops it (the home cycle drops a closed one first), so the home never flips between two items.
+    if (have) return have;
+    g.packets[theme] = { ...a, members: {} };
+    this.save();
+    return g.packets[theme];
+  }
+
+  /** The themes whose owner-wide decision this company holds. */
+  packetsOf(group: string, owner: string): [string, GroupPacket][] {
+    this.load();
+    return Object.entries(this.data.groups[group]?.packets ?? {}).filter(([, p]) => p.owner === owner);
+  }
+
+  /** The themes where this company's decision is listed on another company's owner-wide decision. */
+  memberOf(group: string, owner: string): [string, PacketMember][] {
+    this.load();
+    return Object.entries(this.data.groups[group]?.packets ?? {}).filter(([, p]) => p.members?.[owner]).map(([t, p]) => [t, p.members[owner]]);
+  }
+
+  /** A sibling's packet is covered by the owner-wide one: its steps are listed there. Returns false when nothing changed. */
+  cover(group: string, theme: string, owner: string, m: Omit<PacketMember, "at">, at: number): boolean {
+    this.load();
+    const p = this.data.groups[group]?.packets?.[theme];
+    if (!p || p.owner === owner) return false;
+    const have = p.members[owner];
+    if (have && have.todoId === m.todoId && JSON.stringify(have.steps) === JSON.stringify(m.steps)) return false;
+    p.members[owner] = { ...m, steps: m.steps.slice(0, 40), at };
+    this.save();
+    return true;
+  }
+
+  /** A sibling's packet is closed or no longer covered. */
+  uncover(group: string, theme: string, owner: string): void {
+    this.load();
+    const p = this.data.groups[group]?.packets?.[theme];
+    if (!p?.members?.[owner]) return;
+    delete p.members[owner];
+    this.save();
+  }
+
+  /** The home packet was closed: the theme has no owner-wide packet until a company registers a new one. */
+  dropPacket(group: string, theme: string, owner: string): void {
+    this.load();
+    const g = this.data.groups[group];
+    if (!g?.packets?.[theme] || g.packets[theme].owner !== owner) return;
+    delete g.packets[theme];
+    this.save();
+  }
+
+  /** The owner decided the owner-wide packet (all its steps): the siblings apply it to their own packets. Kept 14 days. */
+  decide(group: string, homeTodoId: string, d: GroupDecision): void {
+    this.load();
+    const g = this.group(group);
+    g.decisions ??= {};
+    for (const [k, v] of Object.entries(g.decisions)) if (d.at - v.at > 14 * 86_400_000) delete g.decisions[k];
+    g.decisions[homeTodoId] = d;
+    this.save();
+  }
+
+  decisionOf(group: string, homeTodoId: string): GroupDecision | undefined {
+    this.load();
+    return this.data.groups[group]?.decisions?.[homeTodoId];
   }
 
   /** The whole group (GET /autopilot shows it). */

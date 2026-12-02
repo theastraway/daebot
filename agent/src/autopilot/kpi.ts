@@ -236,7 +236,7 @@ export function boardKpis(board: BoardItem[], now: number): KpiValue[] {
   const shipped = work.filter((i) => i.status === "done" && (i.updatedAt ?? 0) >= week && i.auto.kind === "work");
   const graded = work.filter((i) => i.auto.grade && typeof i.auto.grade.score === "number" && (i.updatedAt ?? 0) >= week);
   const avg = graded.length ? Math.round(graded.reduce((s, i) => s + i.auto.grade!.score, 0) / graded.length * 10) / 10 : null;
-  const waiting = board.filter((i) => isApproval(i) && i.status !== "done" && !i.auto.decided && !i.auto.dismissed && !i.auto.handled && i.auto.theme !== "setup");
+  const waiting = board.filter((i) => isApproval(i) && i.status !== "done" && !i.auto.decided && !i.auto.dismissed && !i.auto.handled && i.auto.theme !== "setup" && !i.auto.coveredBy);
   const out: KpiValue[] = [
     { key: "deliverables", label: "Deliverables shipped, last 7 days", value: shipped.length, display: String(shipped.length), target: `${BARS.deliverables7d}+ per week`, ok: shipped.length >= BARS.deliverables7d, behindBy: shipped.length < BARS.deliverables7d ? `${BARS.deliverables7d - shipped.length} short` : undefined, source: "Company Autopilot board" },
     avg === null
