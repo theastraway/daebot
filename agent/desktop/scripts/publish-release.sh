@@ -147,6 +147,18 @@ if ! node "$CHECK_FEEDS" --dir "$DIR" --feeds "$FEEDS_CSV" --expect-version "$VE
     exit 1
 fi
 
+# ---------------------------------------------------------------- 1c. room on the droplet
+# A full disk made the 0.3.59 and 0.3.80 uploads fail. Above 85% used, archive-first prune the oldest releases
+# (copies to ~/Archive/daebot-releases, sha256-checked, keeps the newest 5 and every feed file) before uploading.
+echo ""
+echo "==> Disk room on the download droplet"
+PRUNE_ARGS=(--if-above 85)
+[ "$DRY_RUN" = 1 ] && PRUNE_ARGS+=(--dry-run)
+if ! DAEBOT_SSH_KEY="$SSH_KEY" "$SCRIPT_DIR/prune-downloads.sh" "${PRUNE_ARGS[@]}"; then
+    echo "error: the archive-first prune failed; nothing was uploaded. Check the droplet with: ssh $HOST df -h /" >&2
+    exit 1
+fi
+
 # ---------------------------------------------------------------- 2. upload, atomically
 echo ""
 echo "==> Uploading to $HOST:$REMOTE_DIR"
