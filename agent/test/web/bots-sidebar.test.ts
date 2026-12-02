@@ -97,3 +97,13 @@ test("store: pin persists across a reload, unpin clears it, a pin does not touch
   assert.equal(s.get(a.id)?.pinnedAt, undefined);
   void mk;
 });
+
+test("the Bots list always shows the main Daebot first, even with no other bots, and it opens a plain session", () => {
+  const b = src("bots.js"), a = src("app.js");
+  const list = b.slice(b.indexOf("function renderList()"), b.indexOf("function runsOnTitle"));
+  assert.ok(list.includes("box.append(mainRow())"), "renderList draws the main row");
+  assert.ok(list.indexOf("box.append(mainRow())") < list.indexOf("if (!st.bots.length)"), "the main row comes before the empty state");
+  assert.match(b, /function mainRow\(\)[\s\S]*mainLook\(currentMain\(\)\)[\s\S]*app\.openMain\(\)/, "named and dressed from the main profile; a click opens it");
+  assert.match(a, /openMain: \(\) => \{ bots\.setView\("sessions", \{ silent: true \}\); newSession\(\); \}/);
+  assert.match(a, /initMainBot\(\{ json, onChange: \(\) => \{ bots\.sync\(\); bots\.renderList\(\); \} \}\)/, "a rename repaints the row");
+});

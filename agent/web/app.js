@@ -1991,6 +1991,7 @@ const bots = initBots({
     exchangeUnread: (id) => (xchg ? xchg.unreadFor(id) : 0),
     currentBot: () => state.curBot,
     mainSettings: () => $("acct-btn").click(),
+    openMain: () => { bots.setView("sessions", { silent: true }); newSession(); }, // the main Daebot's row in the Bots list
     currentId: () => state.currentId,
     refresh: () => refreshSessions(),
     newThread: (id) => newBotThread(id),
@@ -2126,7 +2127,7 @@ $("btn-apps").addEventListener("click", () => mcp.load());
 }
 
 // ---------- boot ----------
-const mainBot = initMainBot({ json, onChange: () => bots.sync() });
+const mainBot = initMainBot({ json, onChange: () => { bots.sync(); bots.renderList(); } });
 // Presence: while a Daebot page is open it tells the gateway about once a minute; `active` = visible and touched in the last 3 minutes.
 // Teammates see online, away or "last seen" in their Studio (hosted keeps two timestamps per account; a desktop forwards to daebot.live).
 const PRESENCE_BEAT_MS = 60_000;
