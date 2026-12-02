@@ -268,6 +268,14 @@ export class SessionManager {
     return true;
   }
 
+  /** Saves a notice into a live session's history (outside a turn). */
+  note(id: string, level: "info" | "warn", text: string): boolean {
+    const ls = this.live.get(id);
+    if (!ls || !ls.session.note) return false;
+    ls.session.note(level, text);
+    return true;
+  }
+
   /** Changes a live session's permission mode (undefined = the account default). The caller checked bypass against the waiver. */
   setPermMode(id: string, mode: SessionPermMode | undefined): boolean {
     const ls = this.live.get(id);

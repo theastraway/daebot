@@ -93,3 +93,18 @@ test("the user's own deny rule binds a helper too: a helper's denied call never 
     assert.match(toolMsg, /blocked by a permission rule you \(the user\) set/, toolMsg.slice(0, 300));
   } finally { await s.close(); await fake.close(); }
 });
+
+test("God's Eye in helpers follows the parent chat: hidden unless the parent unlocked it", async () => {
+  const off = await world([{ calls: [call("d1", "delegate", TASKS)] }, { text: "helper report" }, { text: "done" }]);
+  try {
+    await collect(off.s.send("use a helper in parallel to explore the codebase: where is the turn loop?"));
+    assert.ok(!off.provider.requests[0].tools.some((t) => t.name === "gods_eye"), "hidden in the parent by default");
+    assert.ok(!off.provider.requests[1].tools.some((t) => t.name === "gods_eye"), "hidden in the helper too");
+  } finally { await off.s.close(); await off.fake.close(); }
+  const on = await world([{ calls: [call("d1", "delegate", TASKS)] }, { text: "helper report" }, { text: "done" }]);
+  try {
+    await collect(on.s.send("turn on God's Eye, then use a helper in parallel to explore the codebase"));
+    assert.ok(on.provider.requests[0].tools.some((t) => t.name === "gods_eye"), "the parent unlocked it");
+    assert.ok(on.provider.requests[1].tools.some((t) => t.name === "gods_eye"), "the helper inherits it");
+  } finally { await on.s.close(); await on.fake.close(); }
+});

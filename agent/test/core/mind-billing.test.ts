@@ -137,16 +137,46 @@ test("404 from the LLM route (MIND flag off) gives a plain user message, no fall
   assert.equal(w.llm.length, 1);
 });
 
-test("free tier (Explorer) runs on DAEBOT_FREE_MODEL and never offers a paid fallback; paid tiers use the requested model", async () => {
-  const free = provider({ tiers: { mind_user_key: "free" } });
-  await ask(free.p, "m/default");
-  await ask(free.p, "m/cheap"); // even the compaction model is swapped
-  assert.deepEqual(free.llm.map((c) => c.model), ["m/free", "m/free"]);
+test("free tier with free usage left: the picked paid model runs, metered against that usage", async () => {
+  const w = provider({ tiers: { mind_user_key: "free" }, credits: { mind_user_key: 12 } });
+  await ask(w.p, "m/default");
+  assert.deepEqual(w.llm.map((c) => c.model), ["m/default"]);
+});
+
+test("free tier, free usage spent: a free model the user picked runs as picked", async () => {
+  const free = provider({ tiers: { mind_user_key: "free" }, credits: { mind_user_key: 0 } });
+  const ev = await ask(free.p, "google/gemma-4-31b-it:free");
+  assert.deepEqual(free.llm.map((c) => c.model), ["google/gemma-4-31b-it:free"]);
+  const done = ev.find((e: any) => e.type === "done") as any;
+  assert.equal(done?.model, "google/gemma-4-31b-it:free", "the badge shows the model the user picked");
+  assert.ok(!done?.notice, "no swap, no notice");
+});
+
+test("free tier, free usage spent: a paid pick is refused with free_usage_exhausted before any call (never a silent swap)", async () => {
+  const free = provider({ tiers: { mind_user_key: "free" }, credits: { mind_user_key: 0 } });
+  await assert.rejects(ask(free.p, "m/default"), (e: any) => e instanceof MindBillingError && e.code === "free_usage_exhausted" && /^Your free usage is up\./.test(e.userNotice) && /MIND Free/.test(e.userNotice));
+  assert.equal(free.llm.length, 0, "nothing was sent");
+  // Daebot's own side jobs (compaction on the cheap model) quietly use the free default
+  await ask(free.p, "m/cheap");
+  assert.deepEqual(free.llm.map((c) => c.model), ["m/free"]);
+});
+
+test("MIND answers 402 free_usage_exhausted (usage ran out mid-day): surfaced, never retried, and the cache drops to zero left", async () => {
+  const w = provider({ tiers: { mind_user_key: "free" }, credits: { mind_user_key: 3 }, script: () => new Response(JSON.stringify({ error: "free_usage_exhausted", tier: "free", credits_remaining: 0.4, upgrade_url: UPGRADE }), { status: 402 }) });
+  await assert.rejects(ask(w.p, "m/default"), (e: any) => e instanceof MindBillingError && e.code === "free_usage_exhausted");
+  assert.equal(w.llm.length, 1, "one call, no retry on another model");
+  assert.equal(w.credits.peek("mind_user_key")?.creditsRemaining, 0);
+});
+
+test("free tier (Explorer), usage spent, runs on DAEBOT_FREE_MODEL with no paid fallback; paid tiers use the requested model", async () => {
+  const free = provider({ tiers: { mind_user_key: "free" }, credits: { mind_user_key: 0 } });
+  await ask(free.p, "m/cheap"); // the compaction model is swapped
+  assert.deepEqual(free.llm.map((c) => c.model), ["m/free"]);
   assert.equal((await free.credits.get("mind_user_key"))?.tierName, "Explorer");
 
   // a free-tier stream error before output has no paid fallback to fall to
-  const dead = provider({ tiers: { mind_user_key: "free" }, script: () => errorChunk() });
-  await assert.rejects(ask(dead.p), /upstream said no/);
+  const dead = provider({ tiers: { mind_user_key: "free" }, credits: { mind_user_key: 0 }, script: () => errorChunk() });
+  await assert.rejects(ask(dead.p, "m/cheap"), /upstream said no/);
   assert.deepEqual(dead.llm.map((c) => c.model), ["m/free"]);
 
   const paid = provider({ tiers: { mind_user_key: "starter" } });
@@ -221,7 +251,7 @@ test("config: DAEBOT_BILLING defaults to openrouter; mind only on an explicit va
   const e = { MINDCLAW_CONFIG: "/nonexistent/none.json", HOME: "/nonexistent" };
   const d = loadConfig(e);
   assert.equal(d.billing, "openrouter");
-  assert.equal(d.freeModel, "nvidia/nemotron-3-super-120b-a12b:free");
+  assert.equal(d.freeModel, "openrouter/free");
   assert.equal(loadConfig({ ...e, DAEBOT_BILLING: " MIND " }).billing, "mind");
   assert.equal(loadConfig({ ...e, DAEBOT_BILLING: "bogus" }).billing, "openrouter");
   assert.equal(loadConfig({ ...e, DAEBOT_FREE_MODEL: "google/gemma-4-31b-it:free" }).freeModel, "google/gemma-4-31b-it:free");
@@ -300,11 +330,17 @@ test("a free-tier user's session runs on DAEBOT_FREE_MODEL end to end", async ()
   try {
     w.llm.llm.length = 0;
     // make alice free by pointing her key at the free plan in the credits cache
-    w.credits.note(w.keys.alice, { tier: "free", creditsRemaining: 50 });
-    const s = await w.auth.runtimeFor(w.principal("alice")).openSession({ surface: "web" });
+    w.credits.note(w.keys.alice, { tier: "free", creditsRemaining: 0 });
+    const s = await w.auth.runtimeFor(w.principal("alice")).openSession({ surface: "web", model: "m/free" });
     await collect(s.send("hello"));
     assert.equal(w.llm.llm[0].model, "m/free");
     assert.equal(w.llm.llm[0].key, w.keys.alice);
+    // no pick (Daebot's paid default) and free usage spent: the person is told, nothing is answered on a model they did not choose
+    w.llm.llm.length = 0;
+    const s2 = await w.auth.runtimeFor(w.principal("alice")).openSession({ surface: "web" });
+    const ev = await collect(s2.send("hello"));
+    assert.ok(ev.some((e: any) => e.type === "notice" && /^Your free usage is up\./.test(e.text)));
+    assert.equal(w.llm.llm.length, 0);
   } finally { await w.close(); }
 });
 
@@ -426,19 +462,19 @@ test("an account on its own key is NOT forced onto the free model even on the MI
   await own.credits.get("mind_user_key"); // cached (byo) state stands
   await ask(own.p, "m/default");
   assert.equal(own.llm[0].model, "m/default", "own key: the requested model runs");
-  const plat = provider({ tiers: { mind_user_key: "free" } }, "mind_user_key");
-  await ask(plat.p, "m/default");
-  assert.equal(plat.llm[0].model, "m/free", "platform free tier: the free model");
+  const plat = provider({ tiers: { mind_user_key: "free" }, credits: { mind_user_key: 0 } }, "mind_user_key");
+  await ask(plat.p, "m/cheap");
+  assert.equal(plat.llm[0].model, "m/free", "platform free tier with usage spent: the free model");
 });
 
-test("model precedence end to end: session pick > the MIND account's model > Daebot's configured default", async () => {
+test("model precedence end to end: session pick > Daebot's configured default; the MIND account's model is never inherited", async () => {
   const w = await world({ routing: (k) => ({ [k.alice]: { model: "acct/model-x", model_source: "account", key_source: "platform", provider: null } }) });
   try {
     const rt = w.auth.runtimeFor(w.principal("alice"));
-    // 1. never touched the picker: the MIND account's model
+    // 1. never touched the picker: Daebot's own default, NOT the model set on the MIND account
     w.llm.llm.length = 0;
     await collect((await rt.openSession({ surface: "web" })).send("hi"));
-    assert.equal(w.llm.llm[0].model, "acct/model-x");
+    assert.equal(w.llm.llm[0].model, w.cfg.models.default);
     // 2/3. a model picked for this very thread beats both
     w.llm.llm.length = 0;
     await collect((await rt.openSession({ surface: "web", model: "thread/pick-z" })).send("hi"));

@@ -56,7 +56,7 @@ test("write tool refuses without owner_check or without '==' and makes no reques
   let r = await t.run({ title: "t", content: "c" }, ctx);
   assert.equal(r.ok, false);
   assert.match(r.output, /owner_check required/);
-  r = await t.run({ title: "t", content: "c", owner_check: "Atlas SOP belongs to Atlas" }, ctx);
+  r = await t.run({ title: "t", content: "c", owner_check: "Acme SOP belongs to Acme" }, ctx);
   assert.equal(r.ok, false);
   assert.equal(seen.length, 0);
 });
@@ -181,7 +181,7 @@ test("mind_todos_write: owner gate in schema, route mapping per write action, no
   const params = t.spec.parameters as { required: string[]; properties: Record<string, any> };
   assert.ok(params.required.includes("owner_check"));
   const id = "b7ed3123-e5e7-4fd1-9deb-05f812ea1a5d";
-  const owner_check = "todo belongs to Atlas; Anthony asked about Atlas; Atlas == Atlas";
+  const owner_check = "todo belongs to Acme; Anthony asked about Acme; Acme == Acme";
   const cases: Array<[Record<string, unknown>, string, string, unknown]> = [
     [{ action: "update", todo_id: id, status: "in_progress", notes: "n" }, "PATCH", `/developer/v1/todos/${id}`, { status: "in_progress", notes: "n" }],
     [{ action: "start", todo_id: id }, "POST", `/developer/v1/todos/${id}/start`, {}],

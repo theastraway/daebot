@@ -11,22 +11,22 @@ test("owner: write without owner_check blocks", () => {
   assert.match(v!.reason, /^owner check failed/);
 });
 test("owner: matching entities pass", () => {
-  assert.equal(run("mind_remember", { owner_check: "SOP doc belongs to Atlas; Anthony asked about Atlas; Atlas == Atlas" }), undefined);
+  assert.equal(run("mind_remember", { owner_check: "SOP doc belongs to Acme; Anthony asked about Acme; Acme == Acme" }), undefined);
 });
 test("owner: normalization ignores case and punctuation", () => {
   assert.equal(run("mind_folders", { action: "create", owner_check: "x belongs to Astra AI; Anthony asked about astra-ai; Astra AI == astra-ai" }), undefined);
 });
 test("owner: mismatched entities block", () => {
-  const v = run("mind_remember", { owner_check: "claims SOP belongs to Atlas; Anthony asked about Astra AI; Atlas == Astra AI" });
+  const v = run("mind_remember", { owner_check: "claims SOP belongs to Acme; Anthony asked about Astra AI; Acme == Astra AI" });
   assert.equal(v?.action, "block");
 });
 test("owner: simple A == B form", () => {
-  assert.equal(run("mind_crm", { action: "create", owner_check: "Atlas == Atlas" }), undefined);
-  assert.equal(run("mind_crm", { action: "create", owner_check: "Atlas == Mike" })?.action, "block");
+  assert.equal(run("mind_crm", { action: "create", owner_check: "Acme == Acme" }), undefined);
+  assert.equal(run("mind_crm", { action: "create", owner_check: "Acme == Mike" })?.action, "block");
 });
 test("owner: empty side blocks", () => {
-  assert.equal(run("mind_life", { action: "create", owner_check: "Atlas ==" })?.action, "block");
-  assert.equal(run("mind_life", { action: "create", owner_check: "== Atlas" })?.action, "block");
+  assert.equal(run("mind_life", { action: "create", owner_check: "Acme ==" })?.action, "block");
+  assert.equal(run("mind_life", { action: "create", owner_check: "== Acme" })?.action, "block");
   assert.equal(run("mind_life", { action: "create", owner_check: "no equals sign" })?.action, "block");
 });
 test("owner: non-string owner_check blocks", () => {

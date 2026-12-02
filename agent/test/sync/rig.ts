@@ -43,12 +43,18 @@ export async function hostedRig(o: { script?: ConstructorParameters<typeof FakeP
     const target = new URL(gw.url);
     const payload = init?.body ? String(init.body) : undefined;
     const req = request({ host: target.hostname, port: target.port, method: init?.method ?? "GET", path: u.pathname + u.search, headers: { ...headers, ...(payload ? { "content-length": String(Buffer.byteLength(payload)) } : {}) } }, (res) => {
-      let body = "";
-      res.setEncoding("utf8");
-      res.on("data", (c: string) => (body += c));
-      // the hosted answer's own headers come through (x-daebot-wire tells the device it may envelope its bodies)
+      // Streamed like a real network: an event-stream answer (a cloud turn) reaches the device chunk by chunk, not when the turn ends.
+      // The hosted answer's own headers come through (x-daebot-wire tells the device it may envelope its bodies).
+      const body = new ReadableStream<Uint8Array>({
+        start(ctl) {
+          res.on("data", (c: Buffer) => ctl.enqueue(new Uint8Array(c)));
+          res.on("end", () => { try { ctl.close(); } catch { /* closed */ } });
+          res.on("error", (e) => { try { ctl.error(e); } catch { /* closed */ } });
+        },
+        cancel() { res.destroy(); },
+      });
       const keep = Object.fromEntries(Object.entries(res.headers).filter(([k, v]) => typeof v === "string" && !["content-length", "transfer-encoding", "connection", "content-type"].includes(k))) as Record<string, string>;
-      res.on("end", () => resolve(new Response(body, { status: res.statusCode ?? 0, headers: { ...keep, "content-type": "application/json" } })));
+      resolve(new Response(body, { status: res.statusCode ?? 0, headers: { ...keep, "content-type": String(res.headers["content-type"] ?? "application/json") } }));
     });
     req.on("error", reject);
     const sig = init?.signal;

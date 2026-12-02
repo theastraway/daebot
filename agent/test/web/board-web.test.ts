@@ -33,7 +33,7 @@ test("Enter submits the reply, Shift+Enter is a newline, and an IME composition 
 
 test("filters: by scope and by project; the project list follows the chosen scope", () => {
   const rows = [
-    { sessionId: "a", id: "1", title: "x", status: "in_progress", scope: "astra", project: { id: "p1", name: "Atlas Monitor" } },
+    { sessionId: "a", id: "1", title: "x", status: "in_progress", scope: "astra", project: { id: "p1", name: "Acme Monitor" } },
     { sessionId: "a", id: "2", title: "y", status: "in_progress", scope: "mind", project: { id: "p2", name: "Daebot" } },
     { sessionId: "b", id: "3", title: "z", status: "cancelled", scope: "astra", project: { id: "p3", name: "Reframe" } },
     { sessionId: "b", id: "4", title: "no link", status: "in_progress" },
@@ -41,8 +41,8 @@ test("filters: by scope and by project; the project list follows the chosen scop
   assert.equal(filterRows(rows, { scope: "all", project: "all" }).length, 4);
   assert.deepEqual(filterRows(rows, { scope: "astra", project: "all" }).map((r: any) => r.id), ["1", "3"]);
   assert.deepEqual(filterRows(rows, { scope: "all", project: "p2" }).map((r: any) => r.id), ["2"]);
-  assert.deepEqual(projectsOf(rows, "astra").map((p: any) => p.name), ["Atlas Monitor", "Reframe"]);
-  assert.deepEqual(projectsOf(rows, "all").map((p: any) => p.name), ["Atlas Monitor", "Daebot", "Reframe"]);
+  assert.deepEqual(projectsOf(rows, "astra").map((p: any) => p.name), ["Acme Monitor", "Reframe"]);
+  assert.deepEqual(projectsOf(rows, "all").map((p: any) => p.name), ["Acme Monitor", "Daebot", "Reframe"]);
   assert.equal(light("cancelled").label, "Cancelled");
   assert.equal(stoppedCount(rows), 0, "a cancelled task never counts as waiting on you");
 });

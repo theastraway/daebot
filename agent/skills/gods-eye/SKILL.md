@@ -5,7 +5,7 @@ triggers: \b(?:god'?s ?eye|flying over|flights? (?:over|near|above)|planes? (?:o
 tools: gods_eye
 needs: gods_eye
 priority: 40
-license: MIT
+license: FSL-1.1-ALv2
 source: daebot (own text)
 ---
 # God's Eye

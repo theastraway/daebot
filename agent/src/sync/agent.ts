@@ -296,6 +296,11 @@ export class SyncAgent {
     }, signal);
   }
 
+  /** Answers a desktop_* device call of a MIND Cloud turn this computer sent: the result of this computer's own tool. */
+  async deviceResult(sessionId: string, id: string, reply: { ok: true; result: unknown } | { ok: false; error: string }): Promise<void> {
+    await this.http.json("POST", "/api/agent/device-result", { sessionId, id, ...reply });
+  }
+
   /** Stops a turn of this session that is running in MIND Cloud. */
   async abortCloud(id: string): Promise<void> {
     await this.http.json("POST", `/api/sync/sessions/${encodeURIComponent(id)}/abort`, {}).catch(() => {});

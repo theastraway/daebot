@@ -5,7 +5,7 @@
 // Why this is its own module: a bash command is routinely multi-line —
 //
 //   export PATH="$HOME/.local/bin:$PATH"
-//   cd ~/code/ContentsCounter && npm test
+//   cd ~/code/InventoryApp && npm test
 //
 // Flattening a newline to a plain space rendered that as one impossible command
 // (`export PATH="..." cd ~/code/...`), which reads as the bot having typed garbage.

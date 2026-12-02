@@ -177,7 +177,7 @@ test("internal writers tag origin:tool exactly once", async () => {
     remember: async (a) => { fed.push(a); return `saved ${a.type ?? "entry"} id${fed.length}`; },
     call: async () => "ok",
   }, () => ledger, () => {});
-  await feed.onMistake(ledger.logMistake({ type: "Fixes built dark", what: "w1", product: "Atlas" }));
+  await feed.onMistake(ledger.logMistake({ type: "Fixes built dark", what: "w1", product: "Acme" }));
   const opened = ledger.upsertTask({ title: "Ship the label", status: "open" });
   await feed.onTask("Opened", opened.task!);
   await feed.snapshot();

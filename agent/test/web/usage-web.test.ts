@@ -128,7 +128,7 @@ test("markup: the usage line sits under the name, the switch is an accessible sw
   assert.match(html, /id="usage-switch"[^>]*role="switch"[^>]*aria-checked="false"/);
   assert.match(html, /id="usage-head"[^>]*aria-expanded="false"[^>]*aria-controls="usage-detail"/);
   assert.doesNotMatch(html, /id="plan-text"|class="side-plan"|id="plan-name"/);
-  assert.match(read("app.js"), /initUsage\(\{ json, notify \}\)/);
+  assert.match(read("app.js"), /initUsage\(\{ json, notify, onUpgrade: \(\) => upgrade\.open\(\), canUpgrade: \(\) => upgradeAllowed\(\) \}\)/);
   assert.match(read("account.js"), /if \(onOpen\) onOpen\(\)/, "opening the menu re-reads usage");
   assert.match(read("style.css"), /@media \(min-width: 561px\) and \(max-height: 760px\) \{\s*\.acct-menu \{ max-height: calc\(100dvh - 90px\); overflow-y: auto/, "a short window scrolls the menu instead of clipping the usage line off the top");
   const ids = [...html.matchAll(/\sid="([^"]+)"/g)].map((m) => m[1]);

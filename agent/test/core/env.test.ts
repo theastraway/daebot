@@ -9,7 +9,7 @@ test("detectEnv: hosted is MIND Cloud; a computer is a machine named by its host
   assert.deepEqual(detectEnv({ hosted: true }), CLOUD_ENV);
   const mac = detectEnv({ hostname: "Anthonys-MacBook-Pro.local", platform: "darwin", env: {}, deviceId: "d_" + "a".repeat(16) });
   assert.deepEqual(mac, { id: "d_" + "a".repeat(16), kind: "machine", name: "Anthonys MacBook Pro" });
-  const win = detectEnv({ hostname: "ATLAS-PC", platform: "win32", env: {} });
+  const win = detectEnv({ hostname: "ACME-PC", platform: "win32", env: {} });
   assert.equal(win.kind, "machine");
   assert.match(win.id, /^d_[0-9a-f]{16}$/);
   const drop = detectEnv({ hostname: "ubuntu-s-2vcpu-nyc3", platform: "linux", env: {} });
@@ -22,7 +22,7 @@ test("detectEnv: hosted is MIND Cloud; a computer is a machine named by its host
 });
 
 test("prettyHost + normalizeEnv: only well-formed tags get through", () => {
-  assert.equal(prettyHost("Atlas-Windows-PC.lan"), "Atlas Windows PC");
+  assert.equal(prettyHost("Acme-Windows-PC.lan"), "Acme Windows PC");
   assert.equal(prettyHost(""), "This computer");
   assert.deepEqual(normalizeEnv({ id: "cloud", kind: "cloud", name: "MIND Cloud" }), CLOUD_ENV);
   assert.equal(normalizeEnv({ id: "d_1", kind: "planet", name: "x" }), undefined);
@@ -85,7 +85,7 @@ test("detectEnv: the name the person gave the computer (macOS Computer Name, Win
   assert.equal(e.name, "Anthonys MacBook Pro");
   assert.equal(e.kind, "machine");
   assert.equal(detectEnv({ hostname: "x", platform: "linux", env: {}, computerName: "ignored on a server" }).kind, "server");
-  assert.equal(readComputerName("win32", { COMPUTERNAME: "ATLAS-PC-3" }), "ATLAS-PC-3");
+  assert.equal(readComputerName("win32", { COMPUTERNAME: "ACME-PC-3" }), "ACME-PC-3");
   assert.equal(readComputerName("linux", {}), undefined);
 });
 

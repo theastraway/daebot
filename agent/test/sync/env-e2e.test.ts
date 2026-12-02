@@ -87,7 +87,7 @@ test("pin: PATCH {pinned} saves with the session, syncs both ways, unpin clears 
 
 test("a bot with Remote on runs on the computer that carries it; its env and runsOn come from the poll; Remote toggles over PATCH", async () => {
   const hosted = await hostedRig();
-  const desk = await deskRig(hosted, hosted.keys.alice, { deviceName: "Atlas Windows PC" });
+  const desk = await deskRig(hosted, hosted.keys.alice, { deviceName: "Acme Windows PC" });
   try {
     const as = await hosted.as(hosted.keys.alice);
     const made = JSON.parse((await as("POST", "/bots", { name: "Quinn", purpose: "tests" })).body).bot;
@@ -97,9 +97,9 @@ test("a bot with Remote on runs on the computer that carries it; its env and run
     assert.equal(db.runsOn, undefined);
     assert.equal((await desk.api("PATCH", `/bots/${db.id}`, { remote: true })).status, 200);
     const on = await until(async () => { const b = JSON.parse((await as("GET", "/bots")).body).bots.find((x: any) => x.slug === made.slug); return b && b.remote && b.runsOn ? b : null; }, 12000);
-    assert.equal(on.env.name, "Atlas Windows PC"); assert.equal(on.env.kind, "machine");
+    assert.equal(on.env.name, "Acme Windows PC"); assert.equal(on.env.kind, "machine");
     const list = JSON.parse((await as("GET", "/bots")).body);
-    assert.ok(list.envs.some((e: any) => e.name === "Atlas Windows PC" && e.online));
+    assert.ok(list.envs.some((e: any) => e.name === "Acme Windows PC" && e.online));
     assert.equal((await as("PATCH", `/bots/${made.id}`, { remote: false })).status, 200);
     const off = JSON.parse((await as("GET", "/bots")).body).bots.find((x: any) => x.slug === made.slug);
     assert.equal(off.remote, false); assert.equal(off.env.id, "cloud");

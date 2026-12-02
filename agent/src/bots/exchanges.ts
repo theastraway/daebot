@@ -42,6 +42,8 @@ export interface ExchangeRecord {
   seenAt: number;
   /** Messages delivered since the user last spoke (loop guard). */
   sinceUser: number;
+  /** The owner trashed this conversation from Studio's Today room at this time (0/absent = shown). A newer message brings it back. */
+  hiddenAt?: number;
 }
 export interface ExchangeSummary {
   id: string;
@@ -51,6 +53,7 @@ export interface ExchangeSummary {
   count: number;
   unread: number;
   last?: { from: Party; text: string; at: number; kind: "message" | "reply" };
+  hiddenAt?: number;
 }
 
 export const MAX_EXCHANGE_MESSAGES = 500;
@@ -137,7 +140,9 @@ export class ExchangeHub {
   append(owner: string, x: Party, y: Party, m: { from: Party; text: string; kind: "message" | "reply"; tools?: ExTool[]; decisions?: ExDecision[] }): ExchangeMessageResult {
     const rec = this.ensure(owner, x, y);
     const last = rec.messages[rec.messages.length - 1];
-    const at = Math.max(this.now(), (last?.at ?? 0) + 1);
+    // Past seenAt too: a new exchange starts with seenAt = its creation time, and a first message written in the same
+    // millisecond (a fast machine, a loaded test run) must still count as unread (Dec 2 2026 flaky "unread" tests).
+    const at = Math.max(this.now(), Math.max(last?.at ?? 0, rec.seenAt) + 1);
     const text = m.text.length > MAX_MESSAGE_CHARS ? `${m.text.slice(0, MAX_MESSAGE_CHARS)}\n[truncated ${m.text.length - MAX_MESSAGE_CHARS} chars]` : m.text;
     const msg: ExMessage = {
       id: "m_" + createHash("sha256").update(`${rec.id}|${at}|${rec.messages.length}`).digest("hex").slice(0, 12),
@@ -169,11 +174,21 @@ export class ExchangeHub {
     return true;
   }
 
+  /** Studio's Today room: hide this conversation up to its newest message (hide), or show it again (unhide). */
+  setHidden(owner: string, id: string, hide: boolean): boolean {
+    const rec = this.get(owner, id);
+    if (!rec) return false;
+    const t = hide ? rec.messages[rec.messages.length - 1]?.at ?? this.now() : 0;
+    if ((rec.hiddenAt ?? 0) !== t) { if (t) rec.hiddenAt = t; else delete rec.hiddenAt; this.save(rec); }
+    return true;
+  }
+
   summary(rec: ExchangeRecord): ExchangeSummary {
     const last = rec.messages[rec.messages.length - 1];
     return {
       id: rec.id, a: rec.a, b: rec.b, updatedAt: rec.updatedAt, count: rec.messages.length,
       unread: rec.messages.filter((x) => x.at > rec.seenAt).length,
+      ...(typeof rec.hiddenAt === "number" && rec.hiddenAt > 0 ? { hiddenAt: rec.hiddenAt } : {}),
       ...(last ? { last: { from: last.from, text: last.text.slice(0, 200), at: last.at, kind: last.kind } } : {}),
     };
   }

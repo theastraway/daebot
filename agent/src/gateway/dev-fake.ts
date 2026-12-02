@@ -8,11 +8,17 @@ import { PhotoStore } from "../photos.ts";
 import { createServer, request as httpRequest } from "node:http";
 import { startGateway } from "./index.ts";
 import { createBotsFake } from "./dev-fake-bots.ts";
-import { studioFixture, teamFixture, seedPeople, exchangeFixture } from "./dev-fake-studio.ts";
+import { studioFixture, teamFixture, seedPeople, seedGoals, exchangeFixture, fakeMindRest, activityFixture, spendCapsFixture, auditFixture, seedOutside, layoutBots } from "./dev-fake-studio.ts";
+import type { FixtureReview, StudioExtras } from "./dev-fake-studio.ts";
 import { StudioStore } from "../studio/store.ts";
+import { StudioBuilder } from "../studio/builder.ts";
+import { AuditLog } from "../studio/audit.ts";
+import { OutsideDesks } from "../studio/outside.ts";
 import { PermissionService } from "../permissions/index.ts";
 import type { SessionPermMode } from "../permissions/index.ts";
 import { mkdtempSync } from "node:fs";
+/** The dev review state, for the front server's fixture-only routes (the Today room hiding a conversation). */
+let devReview: FixtureReview | undefined;
 import { tmpdir } from "node:os";
 
 const sleep = (ms: number, signal?: AbortSignal) =>
@@ -45,7 +51,7 @@ const SEED_HISTORY: HistoryEvent[] = [
   { type: "done", finalText: "" },
 ];
 
-export function createFakeRuntime(opts: { speed?: number } = {}): Runtime {
+export function createFakeRuntime(opts: { speed?: number; extras?: () => StudioExtras } = {}): Runtime {
   const speed = opts.speed ?? 1;
   const sessions = new Map<string, { id: string; surface: string; title: string; updatedAt: number; permMode?: string }>();
   // Permissions (modes, waiver, per-chat mode) are real; only the model is fake.
@@ -55,6 +61,13 @@ export function createFakeRuntime(opts: { speed?: number } = {}): Runtime {
   // Studio 7 people: a real store in a temp dir, seeded with three teammates.
   const studioStore = new StudioStore({ dir: mkdtempSync(join(tmpdir(), "dev-fake-studio-")), owner: "owner" });
   seedPeople(studioStore);
+  // The office layout is real too (Edit office writes it through the same builder), and the Audit room reads a real log seeded with a day of rows.
+  const builder = new StudioBuilder({ store: studioStore, bots: async () => layoutBots() });
+  const audit = new AuditLog({ dir: mkdtempSync(join(tmpdir(), "dev-fake-audit-")), owner: "owner" });
+  audit.append(auditFixture());
+  seedGoals(studioStore);
+  const review: FixtureReview = { accepted: new Set(), reopened: new Set(), done: new Set(), trashed: new Set(), hidden: new Set() };
+  devReview = review;
   const recorders = new Map<string, HistoryRecorder>();
   const recorderFor = (id: string) => { let r = recorders.get(id); if (!r) recorders.set(id, (r = new HistoryRecorder())); return r; };
   let n = 0;
@@ -151,7 +164,34 @@ export function createFakeRuntime(opts: { speed?: number } = {}): Runtime {
     permissions,
     photos,
     // The seeded office (dev-fake-studio.ts): the Studio opens with a real floor on a laptop or a phone, no MIND account needed.
-    async studio() { return studioFixture(); },
+    async studio() { return studioFixture(Date.now(), { review, store: studioStore, extra: opts.extras?.(), layout: await builder.current() }); }, // extras: hires, team installs and proposals (dev-fake-bots.ts)
+    // The Deliverables shelf in dev: approve / send back change the fixture (the thread message goes through the normal send path).
+    async boardReview(sid, tid, verdict) {
+      const key = `${sid}/${tid}`;
+      if (!studioFixture(Date.now(), { review }).tasks.some((t) => t.sessionId === sid && t.id === tid)) return "notask";
+      if (verdict === "approve") review.accepted.add(key); else { review.reopened.add(key); review.accepted.delete(key); }
+      return "ok";
+    },
+    // The Today room in dev: mark done / trash / restore change the fixture.
+    async boardClose(sid, tid, action) {
+      const key = `${sid}/${tid}`;
+      if (!studioFixture(Date.now(), { review }).tasks.some((t) => t.sessionId === sid && t.id === tid) && !review.done!.has(key) && !review.trashed!.has(key)) return "notask";
+      review.done!.delete(key); review.trashed!.delete(key);
+      if (action === "done") review.done!.add(key); else if (action === "trash") review.trashed!.add(key);
+      return "ok";
+    },
+    studioGoals(change) {
+      if (change && "save" in change) return studioStore.saveGoal(change.save);
+      if (change && "remove" in change) return studioStore.removeGoal(change.remove);
+      if (change && "link" in change) return studioStore.linkProject(change.link.goal, change.link.project);
+      return studioStore.goals();
+    },
+    studioGoalsWire() { return studioStore.wireGoals(); },
+    studioGoalsMerge(rows) { return studioStore.mergeGoals(rows); },
+    // The Projects room in dev: a fake MIND with the fixture's three projects and a few to-dos (no account needed).
+    mindRest: fakeMindRest() as unknown as Runtime["mindRest"],
+    studioAudit(q) { return audit.list(q); },
+    async studioEdit(e) { const l = await builder.edit(e); return { islands: l.islands.length, updatedAt: l.updatedAt }; },
     team() { return teamFixture(); },
     studioPeople(change) {
       if (change && "add" in change && change.add) return studioStore.addPerson(change.add);
@@ -171,7 +211,8 @@ export function createFakeRuntime(opts: { speed?: number } = {}): Runtime {
 }
 
 if (import.meta.url === `file://${process.argv[1]}`) {
-  const runtime = createFakeRuntime();
+  let extras: () => StudioExtras = () => ({});
+  const runtime = createFakeRuntime({ extras: () => extras() });
   // seed one older, non-live session so resume can be tried
   void runtime.openSession({ surface: "web", title: "Earlier: claims triage", resumeId: "seed-claims" }).then((s) => s.close());
   void runtime.openSession({ surface: "web", title: "Earlier: 15 actions", resumeId: "seed-many" }).then((s) => s.close());
@@ -180,9 +221,11 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     port: 0, // the real gateway sits behind the bots/models fake below (a pass-through proxy), on a private port
     host: "127.0.0.1",
     tokenPath: join(daebotHome(), "dev-fake-token"), // dev-only token, separate from the real gateway token
+    outsideDesks: (() => { const b = new OutsideDesks(); seedOutside(b); return b; })(), // a Claude Code desk working now and a quiet Grok desk
   });
   const backendPort = Number(new URL(gw.url).port);
   const fake = createBotsFake({ token: gw.token, backendPort, botLimit: Number(process.env.BOT_LIMIT ?? 3) });
+  extras = fake.studioExtras;
   for (const t of fake.seedThreads) void runtime.openSession({ surface: "web", title: t.title, resumeId: t.id }).then((s) => s.close());
   const port = Number(process.env.PORT ?? 7788);
   const host = process.env.HOST ?? "127.0.0.1";
@@ -194,7 +237,20 @@ if (import.meta.url === `file://${process.argv[1]}`) {
       res.end(JSON.stringify({ presence: { "maya.ortiz": { state: "online", lastSeen: now - 20_000 }, "sam.lee": { state: "away", lastSeen: now - 6 * 60_000 }, "jordan.k": { state: "offline", lastSeen: now - 3 * 3_600_000 } }, source: "dev" }));
       return;
     }
+    // Dev only: the desk bubbles (GET /studio/live's activity) and the bots' spend caps as MIND would answer them (no MIND account here).
+    if ((req.url ?? "").startsWith("/studio/live") && req.method === "GET") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ helpers: [], loops: [], running: 0, activity: activityFixture() }));
+      return;
+    }
+    if (/^\/spend-caps(\?|$)/.test(req.url ?? "") && req.method === "GET") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(spendCapsFixture()));
+      return;
+    }
     // Dev only: the Meeting room's transcripts (the fake runtime has no bot bus, so the real /exchanges route has nothing to read).
+    const xh = /^\/exchanges\/(x[0-9])\/(hide|unhide)(?:\?|$)/.exec(req.url ?? "");
+    if (xh && req.method === "POST" && devReview) { if (xh[2] === "hide") devReview.hidden!.add(xh[1]); else devReview.hidden!.delete(xh[1]); res.writeHead(200, { "content-type": "application/json" }); res.end('{"ok":true}'); return; }
     const xm = /^\/exchanges\/(x[0-9])(?:\?|$)/.exec(req.url ?? "");
     if (xm && req.method === "GET") { const ex = exchangeFixture(xm[1]); res.writeHead(ex ? 200 : 404, { "content-type": "application/json" }); res.end(JSON.stringify(ex ? { exchange: ex } : { error: "not_found" })); return; }
     try {

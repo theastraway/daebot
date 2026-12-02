@@ -20,6 +20,11 @@ export interface AutopilotData {
   approvals: Record<string, string>;   // approval key -> to-do id
   /** read-only KPI sources of the measure step (kpi.ts), set with PUT /autopilot/config {kpi} */
   kpi?: KpiSources;
+  /** v4: the owner group this company belongs to (owner.ts): one setup ask per topic across all the owner's companies */
+  ownerGroup?: string;
+  /** v4: the last weekly KPI scorecard: its ISO week (YYYY-Www) and MIND document */
+  scorecardWeek?: string;
+  scorecardDocId?: string;
   /** the last KPI snapshot: when, its MIND document, the values (for the "was" column) */
   kpiLast?: { at: number; docId?: string; values: { key: string; value: number | null }[]; priority?: string };
 }
@@ -50,6 +55,9 @@ export class AutopilotStore {
       const j = JSON.parse(readFileSync(this.file, "utf8"));
       if (j && j.v === 1) this.data = { v: 1, projectId: typeof j.projectId === "string" ? j.projectId : undefined, goalsDocId: typeof j.goalsDocId === "string" ? j.goalsDocId : undefined, perCycle: Number(j.perCycle) > 0 ? Number(j.perCycle) : undefined, digestDate: typeof j.digestDate === "string" ? j.digestDate : undefined, digestDocId: typeof j.digestDocId === "string" ? j.digestDocId : undefined, cycles: Array.isArray(j.cycles) ? j.cycles : [], approvals: j.approvals && typeof j.approvals === "object" ? j.approvals : {} };
       if (j && j.v === 1 && j.kpi && typeof j.kpi === "object") { const k = cleanSources(j.kpi); if (Object.keys(k).length) this.data.kpi = k; }
+      if (j && j.v === 1 && typeof j.ownerGroup === "string") this.data.ownerGroup = j.ownerGroup;
+      if (j && j.v === 1 && typeof j.scorecardWeek === "string") this.data.scorecardWeek = j.scorecardWeek;
+      if (j && j.v === 1 && typeof j.scorecardDocId === "string") this.data.scorecardDocId = j.scorecardDocId;
       if (j && j.v === 1 && j.kpiLast && typeof j.kpiLast === "object" && Number.isFinite(j.kpiLast.at) && Array.isArray(j.kpiLast.values)) this.data.kpiLast = j.kpiLast;
     } catch { /* absent or torn: start empty */ }
   }
@@ -112,7 +120,7 @@ export class AutopilotStore {
     this.save();
   }
 
-  lastDone(mode: "cycle" | "report"): CycleRecord | undefined {
+  lastDone(mode: "cycle" | "report" | "scorecard"): CycleRecord | undefined {
     return [...this.data.cycles].reverse().find((c) => c.status === "done" && c.key.startsWith(`${mode}:`));
   }
 
@@ -130,8 +138,12 @@ export class AutopilotStore {
     return true;
   }
   hasApproval(key: string): boolean { return !!this.data.approvals[key]; }
+  /** The to-do a queued-approval key points at. */
+  approvalTodo(key: string): string | undefined { return this.data.approvals[key]; }
+  /** Drops a queued-approval key whose to-do is gone or closed, so the same ask can be queued again. */
+  forgetApproval(key: string): void { if (this.data.approvals[key]) { delete this.data.approvals[key]; this.save(); } }
 
-  set(p: { projectId?: string; goalsDocId?: string; perCycle?: number; digestDate?: string; digestDocId?: string; kpi?: KpiSources; kpiLast?: AutopilotData["kpiLast"] }): void {
+  set(p: { projectId?: string; goalsDocId?: string; perCycle?: number; digestDate?: string; digestDocId?: string; kpi?: KpiSources; kpiLast?: AutopilotData["kpiLast"]; ownerGroup?: string; scorecardWeek?: string; scorecardDocId?: string }): void {
     if (p.projectId !== undefined) this.data.projectId = p.projectId || undefined;
     if (p.goalsDocId !== undefined) this.data.goalsDocId = p.goalsDocId || undefined;
     if (p.perCycle !== undefined) this.data.perCycle = p.perCycle > 0 ? Math.min(6, Math.round(p.perCycle)) : undefined;
@@ -139,6 +151,9 @@ export class AutopilotStore {
     if (p.digestDocId !== undefined) this.data.digestDocId = p.digestDocId || undefined;
     if (p.kpi !== undefined) this.data.kpi = Object.keys(p.kpi).length ? p.kpi : undefined;
     if (p.kpiLast !== undefined) this.data.kpiLast = p.kpiLast;
+    if (p.ownerGroup !== undefined) this.data.ownerGroup = p.ownerGroup || undefined;
+    if (p.scorecardWeek !== undefined) this.data.scorecardWeek = p.scorecardWeek || undefined;
+    if (p.scorecardDocId !== undefined) this.data.scorecardDocId = p.scorecardDocId || undefined;
     this.save();
   }
 }

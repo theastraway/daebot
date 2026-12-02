@@ -6,7 +6,7 @@ triggers: \b(?:research|deep ?dive|investigate|investigation|due diligence|compe
 tools: web_search, web_fetch
 needs: web_search, web_fetch
 priority: 30
-license: MIT
+license: FSL-1.1-ALv2
 source: daebot (own text; the sub-question, multi-source and citation shape follows affaan-m/ECC skills/deep-research as a concept)
 ---
 # Research

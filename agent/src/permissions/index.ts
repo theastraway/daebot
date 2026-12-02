@@ -6,7 +6,7 @@
 import { randomUUID } from "node:crypto";
 import { LEARN_ALLOW_AFTER, LEARN_DENY_AFTER, MODES, PermissionStore, WAIVER_TEXT, WAIVER_VERSION, isMode } from "./store.ts";
 import type { PermissionMode, SessionPermMode } from "./store.ts";
-import { describeCall, evaluate, oneLineLabel, patternOf, previewArgs, scopeOptions } from "./rules.ts";
+import { creditCost, describeCall, evaluate, oneLineLabel, patternOf, previewArgs, scopeOptions } from "./rules.ts";
 import type { CallFacts, Effect, Evaluation, PermissionRule, ScopeOption } from "./rules.ts";
 import type { AgentEvent, PermissionOption } from "../types.ts";
 import { parseGuards } from "./guards.ts";
@@ -97,6 +97,8 @@ export class PermissionService {
   needsPrompt(f: CallFacts, override?: SessionPermMode): boolean {
     const m = override ?? this.store.mode();
     if (m === "bypass") return false; // the loop checks bypassActive() first; a bypass that is not honored never reaches here
+    // Spending the user's MIND credits (God's Eye) always asks first, in every mode, until "Always allow".
+    if (creditCost(f)) return true;
     switch (m) {
       case "writes": return f.cls !== "read";
       case "everything": return !quietRead(f);

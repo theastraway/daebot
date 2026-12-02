@@ -1,7 +1,7 @@
 // Per-user "coder" grant: a staff user (read + local write) who may ALSO run a short list of GitHub write tools, but only against repositories
 // that match that user's own globs. Configured by the operator (env DAEBOT_CODERS), never by the user or the model.
 //
-//   DAEBOT_CODERS='{"andrewcastaldi":{"repos":["theastraway/castaldi-*","theastraway/ysf-*"]}}'
+//   DAEBOT_CODERS='{"jdoe":{"repos":["theastraway/globex-*","theastraway/vandelay-*"]}}'
 //
 // Unset, empty or invalid = nobody is a coder = exactly today's behaviour. Every rule here fails closed.
 import type { Tool } from "../types.ts";

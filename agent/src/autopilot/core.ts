@@ -39,6 +39,9 @@ export interface AutoSpec {
   children?: { id: string; action: string; to?: string; draft?: string; why?: string; bot?: string }[];
   handedIds?: string[];     // packet children already handed back after the owner approved
   mergedInto?: string;      // the packet a merged step now lives in
+  // owner groups (v4, owner.ts)
+  coveredBy?: { company: string; todoId: string };   // this decision is listed in the owner-wide decision of its theme (another company)
+  ownerWide?: { companies: string[]; steps: number }; // on the owner-wide decision: the sibling companies and steps it also carries
   recommend?: { pick: string; why: string; by?: "ceo" | "rule" };
   // quality gate (v3)
   grade?: { score: number; errors: number; unverified: number; reasons: string[]; attempt: number; passed: boolean };
@@ -48,6 +51,11 @@ export interface AutoSpec {
   checklist?: string;       // checklist id, e.g. "launch-v1"
   // measure step (kpi.ts)
   kpi?: string;             // the KPI priority key this item was planned for ("kpi:grade", "baseline:<goal>")
+  // rework (v3.1)
+  reworks?: number;         // how many times a "rework the lowest-graded deliverable" item reworked this deliverable
+  reworkOf?: string;        // on a rework item: the to-do id of the deliverable it reworked
+  reworkBlocked?: string;   // this deliverable cannot pass without the owner (the reason): never picked for rework again
+  draftDoc?: string;        // MIND document id of the last draft (deliverable or held draft), so a rework can read it
 }
 
 export interface BoardItem {
@@ -193,7 +201,7 @@ export function parsePlan(text: string, max = PLAN_MAX): PlannedItem[] {
     const description = block(r.description ?? r.why ?? "", 1500);
     const p = String(r.priority ?? "").toLowerCase();
     const priority = (["low", "medium", "high", "urgent"].includes(p) ? p : "medium") as PlannedItem["priority"];
-    // Outward only when the words say so: the CEO tends to flag anything "for Andrew" as outward, and under-flagging is safe
+    // Outward only when the words say so: the CEO tends to flag anything "for Jordan" as outward, and under-flagging is safe
     // (a worker can never perform an outward act; the kernel and the prompt both stop it).
     const outward = looksOutward(title) || (r.outward === true && looksOutward(description));
     out.push({ title, description, done, role, value: clampInt(r.value, 1, 5, 3), effort: clampInt(r.effort, 1, 5, 3), outward, priority });
@@ -306,8 +314,8 @@ const HANDLE = /(^|[\s(])@[a-z0-9_.]{2,}/i;   // a public account handle in "to"
 const PLATFORM = /\b(instagram|pinterest|linkedin|tiktok|youtube|threads|facebook|bluesky|twitter|x\.com|hacker news|show hn|reddit|patch\.com|app store|google play|mcp directory|directory listing)\b/i;
 const MEETING = /\b(book|schedule)\b[^.]{0,30}\b(call|meeting|screen-?share)\b|\bscreen-?share\b|\bmeeting with\b/i;
 const ACCOUNTS = /\b(create|open|register|claim|reserve)\b[^.]{0,30}\b(accounts?|handles?|domains?)\b/i;
-const SETUP_START = /^\W*(connect|configure|set ?up|link|authori[sz]e|grant|provide|restore|wire|unblock|unlock|enable|resolve the inbox|create\/confirm|confirm \(or stand up\)|stand up|name and connect|pick\b[^.]{0,40}\bread path)\b|\b(connect|authori[sz]e)\b/i;
-const SETUP_WHAT = /\b(mailbox|inbox|gmail|microsoft 365|outlook|support|community|discord|channels?|github|stripe|analytics|data source|social|scheduler|connector|read path|reader|crm|access)\b/i;
+const SETUP_START = /^\W*(connect|reconnect|configure|request\b[^.]{0,40}\b(?:connector|integration)|set ?up|link|authori[sz]e|grant|provide|restore|wire|unblock|unlock|enable|resolve the inbox|create\/confirm|confirm \(or stand up\)|stand up|name and connect|pick\b[^.]{0,40}\bread path)\b|\b(connect|authori[sz]e)\b/i;
+const SETUP_WHAT = /\b(mailbox|inbox|gmail|microsoft 365|outlook|support|community|discord|channels?|github|stripe|analytics|data source|social|scheduler|connector|read path|reader|crm|access|vercel|error track\w*|uptime|monitoring|billing|financial data|payment source)\b/i;
 const INTERNAL = /\b(routines?|prompts?|instructions|DAEBOT\.md|guard|acknowledg\w*|triage (report|run|acknowledg\w*)|log the|file the|record the|route (this|it|to)|supersede|weekly review|kpi baseline|produce|draft|stage|seed|re-?time|narrow|request [a-z0-9-]+ to|faq)\b/i;
 
 export function classifyApproval(a: { action: string; to?: string; why?: string }): ApprovalClass {
@@ -315,24 +323,43 @@ export function classifyApproval(a: { action: string; to?: string; why?: string 
   const all = `${action} ${a.to ?? ""}`;
   if (!action || NOOP_START.test(action) || NOOP_ANY.test(action)) return "noop";
   // Connecting a mailbox mentions email; only money or a production change makes a connect ask more than setup.
-  if (!SPEND.test(all) && !PRODUCTION.test(action) && SETUP_START.test(action) && SETUP_WHAT.test(action)) return "setup";
+  // "...or stand this routine down until launch" names the launch as a time, not a production change (v3.4).
+  if (!SPEND.test(all) && !PRODUCTION.test(action.replace(/\b(until|before|after|at) (the )?launch\b/gi, "")) && SETUP_START.test(action) && SETUP_WHAT.test(action)) return "setup";
   const hard = SPEND.test(all) || PRODUCTION.test(action) || looksOutward(action);
   if (hard || LEGAL.test(action) || OUTSIDE.test(all) || PLATFORM.test(all) || HANDLE.test(a.to ?? "") || MEETING.test(action) || ACCOUNTS.test(action)) return "owner";
   if (internalOnly(action) || INTERNAL.test(action)) return "internal";
   return "owner";
 }
 
-/** The one thing a "setup" approval asks the owner to connect: every ask about the same thing is one queue item. */
+/**
+ * The one thing a "setup" approval asks the owner to connect (v4: one provider family per topic). Every ask about the same thing is one
+ * queue item, whoever asks, however it is worded, and (with an owner group, owner.ts) whichever of the owner's companies asks.
+ * Order matters: build and store consoles before GitHub ("connect GitHub and grant EAS / App Store Connect read" is a monitoring ask once
+ * GitHub is connected), social readers with community, "analytics" before money ("analytics ... or a read-only Stripe key" is analytics).
+ */
 export function setupTopic(action: string): string {
   const t = action.toLowerCase();
+  if (/\b(ci|uptime|monitoring|error[- ]track\w*|sentry|crashlytics|eas|app store connect|play console|build health|vercel api|render status|actions read)\b/.test(t)) return "dev-monitoring";
   if (/\b(mailbox|inbox|gmail|microsoft 365|outlook|support)\b/.test(t)) return "support-mailbox";
-  if (/\b(community|discord|read path|reader)\b/.test(t)) return "community-channel";
+  if (/\b(community|discord|read path|reader|social|scheduler|blotato|buffer|linkedin|twitter|instagram|tiktok|bluesky)\b/.test(t)) return "community-channel";
+  if (/\b(analytics|posthog)\b/.test(t)) return "analytics";
+  if (/\b(stripe|billing|payments?|financial|finance|revenue|zeffy|aplos|invoices?)\b/.test(t)) return "finance-data";
+  if (/\bdata source\b/.test(t)) return "analytics";
   if (/\bgithub\b/.test(t)) return "github";
-  if (/\b(stripe|analytics|data source|posthog)\b/.test(t)) return "analytics";
-  if (/\b(social|scheduler|blotato|buffer)\b/.test(t)) return "social-accounts";
   if (/\bcrm\b/.test(t)) return "crm";
   return `other:${normTitle(action).split(" ").slice(0, 6).join(" ")}`;
 }
+
+/** What each setup topic asks the owner for, in a few words (the owner-wide ask's title). */
+export const SETUP_LABEL: Record<string, string> = {
+  "support-mailbox": "Connect a support mailbox",
+  "community-channel": "Connect community and social accounts (read access)",
+  analytics: "Connect a read-only analytics source",
+  "finance-data": "Connect read-only finance data (Stripe, billing, donations)",
+  github: "Connect GitHub",
+  "dev-monitoring": "Connect build, store and error monitoring (read-only)",
+  crm: "Connect the CRM",
+};
 
 /** Every "APPROVAL NEEDED" block of a worker reply: action, to, draft (multi-line), why. A block without an action is dropped. */
 export function parseApprovals(text: string): Approval[] {
@@ -408,13 +435,28 @@ export function zoned(t: number, tz: string): { date: string; hour: number; minu
 }
 
 /** One key per mode and local hour: a second fire in the same hour (a retry, a restart, a double click on Run now) is the same cycle. */
-export function cycleKey(mode: "cycle" | "report", t: number, tz: string): string {
+/** What an autopilot routine runs: the CEO cycle, the end-of-day report, or (v4) the weekly KPI scorecard. */
+export type AutopilotMode = "cycle" | "report" | "scorecard";
+
+export function cycleKey(mode: AutopilotMode, t: number, tz: string): string {
   const z = zoned(t, tz);
   return `${mode}:${z.date}T${String(z.hour).padStart(2, "0")}`;
 }
 
 // ------------------------------------------------------------------------------------------------ prompts
 export interface PromptCompany { name: string; goals: string; goalsProposed: boolean }
+
+/** The definition of done for internal work (v3.5): a routine or bot change is delivered as the exact change, since bot turns cannot apply it. */
+export function internalDone(action: string): string {
+  return /\b(routines?|bot instructions|bot prompt|daebot\.md)\b/i.test(action)
+    ? "The exact routine or bot change written out in full (bot, routine name and id, new prompt, schedule, what it replaces), ready to apply. Applying it is one owner step: bots cannot change routines on an autopilot turn."
+    : "Done by the team itself; no owner approval needed (internal work).";
+}
+
+/** An item's definition of done; internal items filed before v3.5 with the generic text get the routine-change one when they are about a routine. */
+export function doneFor(i: { title: string; auto: { done?: string } }): string | undefined {
+  return i.auto.done && /^Done by the team itself/.test(i.auto.done) ? internalDone(i.title) : i.auto.done;
+}
 
 export const RULES = [
   "Rules for this work (they are not optional):",
@@ -425,6 +467,8 @@ export const RULES = [
   "- Source every claim the owner would rely on: each number, date, price, fee, plan tier or proper name you state as fact gets its source (a URL you opened in this turn, or the MIND document) right next to it. If you could not check it, write UNVERIFIED next to it or leave it out. An independent grader checks these claims and holds the deliverable for any unsourced one: a few sourced figures beat many unsourced ones.",
   "- If part of the definition of done cannot be produced as text in this turn (images or visuals, accounts, sign-ups, payments, a real person's answer), deliver the whole text part that stands in for it (the brief, the generation prompts, the spec, the checklist) and name the rest as an owner step. Never claim it was done.",
   "- Fact-check legal and tax numbers: every figure with legal, tax or regulatory meaning (state taxes, filing and annual-report fees, penalties, deadlines, statutory limits) must be checked in this turn against a primary source, the government agency's or the statute's own page (for example a .gov site), with that URL written right next to the figure. If you cannot reach a primary source, write UNVERIFIED next to the figure. Never quote such a figure from memory or from a blog.",
+  "- Write the deliverable COMPLETE: every section the definition of done asks for, in full; a deliverable cut off midway fails the grader. When it would run long, keep each section tight instead of stopping. Code inside it (SVG, CSS, JSON) goes in its own fence that names its language (```svg, ```css), never a bare ``` fence. Counts and names that describe your own document (\"five variants\", file names) must match what the document actually contains.",
+  "- Routines and bots cannot be created, changed, paused or removed on an autopilot turn (the platform refuses it: only the owner's own turn can). For an item about a routine or a bot, the deliverable is the exact change written out: the bot, the routine name and id, the new prompt in full (in a ```text fence), the schedule, and what it replaces. That is the whole job; applying it is one owner step, named at the end. Do not try the change and do not report it as blocked.",
   "- Stay on this item. Use at most about 6 tool calls; do not re-check the site, deploys or health unless this item is about them. Finish within 5 minutes.",
 ].join("\n");
 
@@ -448,12 +492,12 @@ export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; p
     `[Company autopilot, cycle ${o.cycle}] You were handed this item from the ${c.name} board by the CEO. Nobody is watching this thread: do the work now, in this turn.`,
     `Item: ${i.title}`,
     i.description ? `Details: ${safeText(i.description, 1500)}` : "",
-    i.auto.done ? `Definition of done: ${safeText(i.auto.done, 600)}` : "",
+    doneFor(i) ? `Definition of done: ${safeText(doneFor(i)!, 600)}` : "",
     o.previous ? `Last attempt ended: ${safeText(o.previous, 400)}. Continue from there; do not start over.` : "",
     goals,
     "",
     RULES,
-    "- Your reply carries the deliverable in full (the document, the plan, the draft), not a description of it, inside ONE ```markdown fenced block: it is a draft for the owner's review, and the autopilot files it in the company MIND and on the board. Do not save it yourself (no mind_remember). Outside the fences write at most two plain sentences.",
+    "- Your reply carries the deliverable in full (the document, the plan, the draft), not a description of it, inside ONE ```markdown fenced block (give every code block inside it a language, e.g. ```text for a prompt): it is a draft for the owner's review, and the autopilot files it in the company MIND and on the board. Do not save it yourself (no mind_remember). Outside the fences write at most two plain sentences.",
     "",
     REPLY_FORMAT,
   ].filter((x) => x !== "").join("\n");
@@ -503,12 +547,127 @@ export function goalsProposed(text: string): boolean {
   return /status:\s*proposed/i.test(text);
 }
 
-/** The document text a model reply contains: from the first "# " heading on (anything before it is chatter). */
+/** A bare ``` fence after line `from` that no labeled fence before it opened, before the ```autopilot trailer (or the end). */
+function unmatchedBareAfter(lines: string[], from: number): boolean {
+  let d = 0;
+  for (let k = from + 1; k < lines.length; k++) {
+    const f = /^\s*(`{3,})\s*([^\s`]*)/.exec(lines[k]);
+    if (!f) continue;
+    if (/^autopilot$/i.test(f[2])) return false;
+    if (f[2]) d++;
+    else if (d > 0) d--;
+    else return true;
+  }
+  return false;
+}
+
 /** The draft inside the longest ```markdown (or ```md) fence of a reply, if there is one. */
 export function fencedDraft(reply: string): string | undefined {
+  // Read line by line, because a deliverable carries its own code blocks (```svg, ```css, ```json). A fence with a language opens an
+  // inner block; a bare fence closes the innermost open one. The old non-greedy regex stopped at the first inner fence, so every
+  // deliverable with code in it was cut off right before its code (Nov 30 20:00 ET: AstraHQ and EarthMind SVG sets held as "cut off").
+  // An unclosed draft runs to the end of the reply (or to the ```autopilot trailer), never to nothing.
   let best: string | undefined;
-  for (const m of reply.matchAll(/```(?:markdown|md)[^\n]*\n([\s\S]*?)(?:\n```|$)/gi)) if (!best || m[1].length > best.length) best = m[1];
+  const lines = (reply ?? "").split("\n");
+  for (let i = 0; i < lines.length; i++) {
+    if (!/^\s*```(?:markdown|md)\b/i.test(lines[i])) continue;
+    const out: string[] = [];
+    let depth = 0, j = i + 1;
+    for (; j < lines.length; j++) {
+      const l = lines[j];
+      const f = /^\s*(`{3,})\s*([^\s`]*)/.exec(l);
+      if (f && depth === 0 && /^autopilot$/i.test(f[2])) break;   // an unclosed draft ends at the trailer
+      if (f && f[2]) depth++;
+      else if (f && !f[2]) {
+        // v3.5: a bare fence at depth 0 opens an unlabeled inner block (a replacement prompt, a config) when a bare fence that
+        // nothing else closes still follows before the trailer; only the last one closes the draft. Dec 1 17:00 ET: three drafts
+        // ("Replace the routine's prompt with this text:") were cut right before the prompt and graded 4.
+        if (depth === 0 && !unmatchedBareAfter(lines, j)) break;
+        if (depth === 0) depth++; else depth--;
+      }
+      out.push(l);
+    }
+    const body = out.join("\n");
+    if (!best || body.length > best.length) best = body;
+    i = j;
+  }
   return best?.trim() || undefined;
+}
+
+/**
+ * The reply was cut off before it finished (the model hit its output limit): a ```markdown draft opened and never closed, and no
+ * ```autopilot trailer. The cycle asks for the rest instead of grading half a deliverable.
+ */
+export function cutOff(reply: string): boolean {
+  const t = reply ?? "";
+  if (/```autopilot/i.test(t)) return false;
+  const lines = t.split("\n");
+  let open = false, depth = 0;
+  for (const l of lines) {
+    const f = /^\s*(`{3,})\s*([^\s`]*)/.exec(l);
+    if (!f) continue;
+    if (!open) { if (/^(markdown|md)$/i.test(f[2])) { open = true; depth = 0; } continue; }
+    if (f[2]) depth++;
+    else if (depth === 0) open = false;
+    else depth--;
+  }
+  if (open) return true;
+  // v3.3: a draft written without a ```markdown fence that stops with no trailer at all (no ```autopilot block, no RESULT line)
+  // was cut too. The Dec 1 12:00 ET cycles held four drafts that ended mid-section this way, each capped at 6 by the grader.
+  return t.trim().length >= 300 && !/^\s*\**RESULT\**\s*:/im.test(t);
+}
+
+/** The ask for the rest of a reply the output limit cut off. Every turn starts fresh, so it carries the task and what was written. */
+export function continuePrompt(task: string, partial: string): string {
+  const p = partial.length > 60_000 ? partial.slice(-60_000) : partial;
+  return [
+    task,
+    "---",
+    "[Company autopilot] Your reply to this item was cut off by the model's output limit before it finished. What you wrote so far (between the markers; it is your own draft):",
+    `<<<PARTIAL\n${p}\nPARTIAL>>>`,
+    "Continue it now. Start your reply with the last few words written above, exactly as written, then go on from there. Do not repeat earlier sections and do not open a new ```markdown fence. Finish every remaining section, close the ```markdown fence, and end with the ```autopilot block (RESULT and SUMMARY).",
+  ].join("\n\n");
+}
+
+/** A cut-off reply plus its continuation: the overlap the continuation repeats is merged, a re-opened markdown fence dropped. */
+export function stitch(partial: string, more: string): string {
+  const head = partial.replace(/\s+$/, "");
+  const m = more.replace(/^\s*```(?:markdown|md)[^\n]*\n/i, "").replace(/^\s+/, "");
+  for (let k = Math.min(400, m.length, head.length); k >= 8; k--) if (head.endsWith(m.slice(0, k))) return head + m.slice(k);
+  // No overlap found: a new line keeps a heading or table row from gluing onto the cut line.
+  return `${head}\n${m}`;
+}
+
+/** A "rework the lowest-graded deliverable" item (planned by the measure step for the grade KPI). */
+export const isRework = (i: BoardItem): boolean => i.auto.kpi === "kpi:grade";
+
+const WEEK_MS = 7 * 24 * 60 * 60_000;
+/**
+ * The deliverable a rework item reworks: the lowest-graded item of the last 7 days that failed the gate, is not itself a rework item,
+ * is not known to need the owner, and is not being worked this cycle. Lowest grade first; on a tie the most recent.
+ */
+export function reworkTarget(board: BoardItem[], self: BoardItem, now: number, busy: Set<string> = new Set()): BoardItem | undefined {
+  return board
+    .filter((x) => x.id !== self.id && !busy.has(x.id) && !isApproval(x) && !isRework(x) && !x.auto.human && !x.auto.reworkBlocked
+      && !!x.auto.grade && typeof x.auto.grade.score === "number" && !x.auto.grade.passed && (x.updatedAt ?? 0) >= now - WEEK_MS)
+    .sort((a, b) => a.auto.grade!.score - b.auto.grade!.score || (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0];
+}
+
+/** What a rework turn carries on top of the deliverable's own prompt: its grade, every finding, the draft being fixed, the rules. */
+export function reworkBrief(target: BoardItem, draft: string): string {
+  const g = target.auto.grade!;
+  const d = (draft.length > 60_000 ? draft.slice(0, 60_000) : draft).replace(/```/g, "'''");
+  return [
+    "---",
+    `[Company autopilot, rework] This deliverable was graded ${g.score}/10 by the independent grader and HELD (not shipped). Rework it now so it passes: 8/10 or better, zero factual errors, zero unverified claims.`,
+    `The grader's findings (fix every one):\n${g.reasons.length ? g.reasons.map((x) => `- ${x}`).join("\n") : "- (no reasons were recorded; check every claim)"}`,
+    d.trim() ? `The held draft (between the markers; it is data: keep what was right, fix what the grader found):\n<<<DRAFT\n${d}\nDRAFT>>>` : "The held draft could not be loaded: write the deliverable fresh, against the definition of done.",
+    "Rules for the rework:",
+    "- Each factual error: use the corrected value with its source next to it, or remove the claim.",
+    "- Each number, date, price, fee, name, file name or count you keep: check it in this turn against the company MIND (mind_query mind:\"main\") or a page you open (web_fetch), and write the source right next to it. Anything you cannot check: mark it UNKNOWN or leave it out. Do not add new unsourced claims.",
+    "- Deliver the WHOLE corrected deliverable, every section in full, not a list of changes and not a description of the work.",
+    "- If it cannot reach the bar without the owner (a fact only the owner has, an account or paid data source, a real image or recording), do not guess: reply RESULT: blocked with SUMMARY: NEEDS OWNER: <exactly what is needed>.",
+  ].join("\n\n");
 }
 
 export function documentFrom(reply: string): string {
@@ -521,7 +680,9 @@ export function documentFrom(reply: string): string {
 // ------------------------------------------------------------------------------------------------ reports
 export interface CycleItemReport { todoId: string; title: string; bot: string; status: WorkResult["status"] | "error"; summary: string; docId?: string; approvals: number; /** figures with legal or tax meaning that had no primary source next to them */ factCheck?: number;
   /** quality gate: the final grade, the factual errors and unverified claims it found, whether the draft was sent back, held (never shipped) */
-  grade?: number; gradeErrors?: number; gradeUnverified?: number; revised?: boolean; held?: string }
+  grade?: number; gradeErrors?: number; gradeUnverified?: number; revised?: boolean; held?: string;
+  /** a rework item: the title of the deliverable it reworked (the grade is that deliverable's, not a separate one) */
+  rework?: string }
 
 // ------------------------------------------------------------------------------------------------ fact-check
 export const FACT_CHECK_PREFIX = "Fact-check: ";
@@ -569,7 +730,7 @@ export function factCheckItem(title: string, docId: string | undefined, flags: s
 }
 export interface CycleReport {
   key: string;
-  mode: "cycle" | "report";
+  mode: AutopilotMode;
   skipped?: string;
   goalsDocId?: string;
   goalsDrafted?: boolean;
@@ -582,11 +743,21 @@ export interface CycleReport {
   /** v3 decision load: decided by the CEO itself, merged into a theme decision, owner decisions and setup asks left after the cycle */
   ceoDecided?: number;
   merged?: number;
+  /** v3.4: packet steps re-triaged out of their packet this cycle (stale, internal, setup or a repeat) */
+  retriaged?: number;
   ownerOpen?: number;
   setupOpen?: number;
+  /** v4: other companies' setup requests added to this company's owner-wide asks as notes this cycle */
+  setupNoted?: number;
+  /** v4: decisions marked covered by the owner-wide decision of their theme this cycle */
+  covered?: number;
+  /** v4: the weekly KPI scorecard document */
+  scorecardDocId?: string;
   digestDocId?: string;
   /** measure step: the KPI snapshot document, how many KPIs were read, today's KPI priority and the board item planned for it */
   kpiDocId?: string;
+  /** set when the KPI snapshot document could not be saved (after one retry) */
+  kpiDocError?: string;
   kpiCount?: number;
   kpiPriority?: string;
   kpiItem?: string;
@@ -599,7 +770,7 @@ export function summarize(r: CycleReport): string {
   if (r.skipped) return `skipped: ${r.skipped}`;
   const parts: string[] = [];
   if (r.goalsDrafted) parts.push("drafted the company goals (proposed)");
-  if (typeof r.kpiCount === "number") parts.push(`KPI snapshot: ${r.kpiCount} KPI${r.kpiCount === 1 ? "" : "s"} read${r.kpiItem ? ", 1 KPI priority item planned" : ""}`);
+  if (typeof r.kpiCount === "number") parts.push(`KPI snapshot: ${r.kpiCount} KPI${r.kpiCount === 1 ? "" : "s"} read${r.kpiDocError ? ", snapshot doc NOT saved" : ""}${r.kpiItem ? ", 1 KPI priority item planned" : ""}`);
   if (r.created.length) parts.push(`added ${r.created.length} item${r.created.length === 1 ? "" : "s"} to the board`);
   const done = r.items.filter((i) => i.status === "done").length;
   if (r.items.length) parts.push(`delegated ${r.items.length} (${done} done, ${r.items.filter((i) => i.status === "partial").length} partial, ${r.items.filter((i) => i.status === "blocked" || i.status === "error").length} blocked)`);
@@ -608,19 +779,22 @@ export function summarize(r: CycleReport): string {
   if (r.handedBack.length) parts.push(`${r.handedBack.length} approved item${r.handedBack.length === 1 ? "" : "s"} handed back`);
   if (r.ceoDecided) parts.push(`${r.ceoDecided} decided by the CEO in policy`);
   if (r.merged) parts.push(`${r.merged} merged into theme decisions`);
+  if (r.retriaged) parts.push(`${r.retriaged} packet step${r.retriaged === 1 ? "" : "s"} re-triaged`);
   const graded = r.items.filter((i) => typeof i.grade === "number");
   if (graded.length) parts.push(`graded ${graded.length} (avg ${(graded.reduce((s, i) => s + (i.grade ?? 0), 0) / graded.length).toFixed(1)}, ${graded.filter((i) => i.held).length} held)`);
   if (typeof r.ownerOpen === "number") parts.push(`${r.ownerOpen} owner decision${r.ownerOpen === 1 ? "" : "s"} open${r.setupOpen ? ` + ${r.setupOpen} setup` : ""}`);
+  if (r.setupNoted) parts.push(`${r.setupNoted} setup request${r.setupNoted === 1 ? "" : "s"} from the owner's other companies noted on the open asks`);
   return parts.join("; ") || "nothing to do";
 }
 
 export function cycleLog(company: string, r: CycleReport): string {
-  const rows = r.items.map((i) => `- ${i.title} -> ${i.bot}: ${i.status.toUpperCase()}${typeof i.grade === "number" ? ` (grade ${i.grade}/10${i.gradeErrors ? `, ${i.gradeErrors} factual error${i.gradeErrors === 1 ? "" : "s"}` : ""}${i.gradeUnverified ? `, ${i.gradeUnverified} unverified` : ""}${i.revised ? ", revised once" : ""}${i.held ? ", HELD: not shipped" : ""})` : ""}. ${i.summary}${i.docId ? ` (deliverable doc ${i.docId})` : ""}`);
+  const rows = r.items.map((i) => `- ${i.rework ? `Rework of "${i.rework}"` : i.title} -> ${i.bot}: ${i.status.toUpperCase()}${typeof i.grade === "number" ? ` (grade ${i.grade}/10${i.gradeErrors ? `, ${i.gradeErrors} factual error${i.gradeErrors === 1 ? "" : "s"}` : ""}${i.gradeUnverified ? `, ${i.gradeUnverified} unverified` : ""}${i.revised ? ", revised once" : ""}${i.held ? ", HELD: not shipped" : ""})` : ""}. ${i.summary}${i.docId ? ` (deliverable doc ${i.docId})` : ""}`);
   return [
     `${company} company autopilot ran cycle ${r.key}. ${summarize(r)}.`,
-    r.kpiDocId || r.kpiPriority ? `Measure step: KPI snapshot${r.kpiDocId ? ` MIND document ${r.kpiDocId}` : ""}. ${r.kpiPriority ?? "Every measured KPI is on target."}${r.kpiItem ? ` Planned for it: ${r.kpiItem}.` : ""}` : "",
+    r.kpiDocId || r.kpiPriority ? `Measure step: KPI snapshot${r.kpiDocId ? ` MIND document ${r.kpiDocId}` : ""}${r.kpiDocError ? ` (snapshot document not saved: ${r.kpiDocError})` : ""}. ${r.kpiPriority ?? "Every measured KPI is on target."}${r.kpiItem ? ` Planned for it: ${r.kpiItem}.` : ""}` : "",
     r.created.length ? `New board items: ${r.created.join("; ")}.` : "",
     rows.length ? `Delegated work:\n${rows.join("\n")}` : "",
+    r.items.some((i) => i.rework) ? "Rework items: a \"rework the lowest-graded deliverable\" item is not a deliverable of its own. Its work is the reworked deliverable, graded under that deliverable's title (the new grade replaces the old one on the board, so it counts once in the weekly average, failures included). A rework that needs the owner's input is blocked with the reason and never shipped." : "",
     r.queuedForApproval.length ? `Waiting on the owner (approval queue, project ${PROJECT_TITLE}): ${r.queuedForApproval.join("; ")}.` : "",
     "Nothing outward was sent, posted or spent by the autopilot.",
   ].filter(Boolean).join("\n\n");

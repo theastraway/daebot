@@ -27,7 +27,7 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_DIR="$(cd "$SCRIPT_DIR/../../.." && pwd)"       # agent/desktop/scripts -> repo root
 AGENT_DIR="$REPO_DIR/agent"
 
-HOST="root@45.55.204.209"
+HOST="${DAEBOT_RELEASE_HOST:?set DAEBOT_RELEASE_HOST=user@host (see RELEASE.md)}"
 SSH_KEY="${DAEBOT_SSH_KEY:-$HOME/.ssh/droplet_170_key}"
 SSH_OPTS=(-i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=10)
 REMOTE_DIR="/var/www/evie/download/daebot"
@@ -57,6 +57,9 @@ done
 
 [ -n "$DIR" ] && [ -n "$VERSION" ] || { echo "error: <artifactsDir> and <version> are required" >&2; usage 1; }
 [ -d "$DIR" ] || { echo "error: not a directory: $DIR" >&2; exit 1; }
+
+# Public-tree guard: no secrets, private hosts or client names ship in a public release.
+node "$SCRIPT_DIR/check-public.mjs" --strict || { echo "error: check-public failed; fix the findings above before publishing" >&2; exit 1; }
 if [ -z "$NOTES" ]; then
     echo "error: release notes are required — pass --notes \"...\" or set \$RELEASE_NOTES" >&2
     echo "       (the registry record is what the in-app update dialog and the download page show)" >&2
@@ -144,6 +147,18 @@ echo "==> Feed integrity (local): every file named by $FEEDS_CSV matches its sha
 if ! node "$CHECK_FEEDS" --dir "$DIR" --feeds "$FEEDS_CSV" --expect-version "$VERSION"; then
     echo "error: a feed in $DIR does not match the installers next to it; nothing was uploaded." >&2
     echo "       Windows: node scripts/write-win-feeds.mjs $DIR $VERSION rewrites latest.yml and latest-arm64.yml from the final exes." >&2
+    exit 1
+fi
+
+# ---------------------------------------------------------------- 1c. room on the droplet
+# A full disk made the 0.3.59 and 0.3.80 uploads fail. Above 85% used, archive-first prune the oldest releases
+# (copies to ~/Archive/daebot-releases, sha256-checked, keeps the newest 5 and every feed file) before uploading.
+echo ""
+echo "==> Disk room on the download droplet"
+PRUNE_ARGS=(--if-above 85)
+[ "$DRY_RUN" = 1 ] && PRUNE_ARGS+=(--dry-run)
+if ! DAEBOT_SSH_KEY="$SSH_KEY" "$SCRIPT_DIR/prune-downloads.sh" "${PRUNE_ARGS[@]}"; then
+    echo "error: the archive-first prune failed; nothing was uploaded. Check the droplet with: ssh $HOST df -h /" >&2
     exit 1
 fi
 

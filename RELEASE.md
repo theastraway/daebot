@@ -6,7 +6,7 @@ The values live in the MIND document titled **"Daebot release signing kit"** (qu
 ## 1. Prerequisites (once per machine)
 - Node 22.18+, `bun` (`curl -fsSL https://bun.sh/install | bash`), `gh` logged in with push rights to `theastraway/daebot`.
 - Mac builds: a Mac with Xcode command line tools (`xcode-select --install`).
-- Publishing: the droplet SSH key at `~/.ssh/droplet_170_key` (chmod 600) or `DAEBOT_SSH_KEY=<path>`, reaching `root@45.55.204.209`.
+- Publishing: the droplet SSH key at `~/.ssh/droplet_170_key` (chmod 600) or `DAEBOT_SSH_KEY=<path>`, reaching the host in `DAEBOT_RELEASE_HOST` (set in the release kit `env.sh`).
 - `cd agent && bun install && cd desktop && npm install`
 
 ## 2. Environment variables (set the ones for the platform you build)
@@ -16,6 +16,9 @@ The values live in the MIND document titled **"Daebot release signing kit"** (qu
 | Mac notarization (first that is complete wins) | `APPLE_API_KEY` (path to `AuthKey_XXXX.p8`) or `APPLE_API_KEY_BASE64`, plus `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | then `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`, then the `MINDNotarize` keychain profile. Add `DAEBOT_NOTARIZE_STRICT=1` for a release so a failed notarization fails the build. |
 | Windows | none | Unsigned by default, builds everywhere (also cross-built from a Mac). `DAEBOT_WIN_SIGN=azure` + 7 Azure vars is opt-in only (`agent/DEPLOY.md`). |
 | Linux | none | AppImage + deb, unsigned. |
+| Private skills | `DAEBOT_PRIVATE_SKILLS_DIR` | The `skills/` folder of a checkout of the private `theastraway/daebot-skills-private` repo (client-specific skills). `scripts/build-bin.mjs` embeds them; preflight fails without it. |
+| Public guard | `DAEBOT_PUBLIC_DENYLIST` (optional) | `agent/desktop/scripts/check-public.mjs` runs in preflight and at the top of `publish-release.sh`; it fails on live secrets, gitleaks hits outside tests, and any line matching the private denylist (default `~/code/daebot-skills-private/public-denylist.txt`). |
+| Release host | `DAEBOT_RELEASE_HOST` | `user@host` of the download droplet. Kept in the release kit `env.sh`, never in this repo. |
 | Publish | `DAEBOT_SSH_KEY` (optional), `MIND_API_KEY` (or `~/.daebot/mind-key`) | MIND registry needs an admin `mind_` key. |
 
 ### Fresh machine from the kit
@@ -49,6 +52,11 @@ npm run dist:linux                                          # AppImage + deb
 Output is `agent/desktop/dist/`. Bump `version` in `agent/package.json` and `agent/desktop/package.json` first.
 Check a Mac build before publishing: `spctl -a -vv dist/mac-universal/Daebot.app` must say `accepted`, `source=Notarized Developer ID`;
 `xcrun stapler validate dist/mac-universal/Daebot.app` must pass. An `adhoc` signature means signing did not run: do not publish it.
+The disk image is notarized and stapled too: `dist:mac` ends with `node scripts/notarize-dmg.mjs dist`, which submits the signed DMG
+to Apple, staples it and re-hashes the DMG entry in `latest-mac.yml` (stapling changes its bytes). Check it before publishing:
+`xcrun stapler validate dist/Daebot-<v>-mac-universal.dmg` must pass and `spctl -a -t open --context context:primary-signature -vv dist/Daebot-<v>-mac-universal.dmg`
+must say `accepted`, `source=Notarized Developer ID`. Releases up to 0.3.80 shipped a notarized app inside an unstapled DMG.
+After the `--prepackaged` recovery below, run `DAEBOT_SIGN=1 node scripts/notarize-dmg.mjs dist` yourself.
 
 **If the build dies at the DMG step after notarization succeeded** (for example `codesign: no identity found`), do not re-notarize. The app in `dist/mac-universal/Daebot.app` is already notarized and stapled, so re-package from it (point at the `.app`, not the folder):
 ```
@@ -62,9 +70,17 @@ agent/desktop/scripts/publish-release.sh agent/desktop/dist <version> --notes ".
 ```
 `latest.yml` names ONLY `Daebot-Setup-<v>-x64.exe` and `latest-arm64.yml` ONLY `Daebot-Setup-<v>-arm64.exe` (the combined installer is no longer built or referenced); `dist:win` writes both from the final exes via `scripts/write-win-feeds.mjs`. Never hand-edit or copy one feed over another. The script uploads the exes, their blockmaps and the feeds. Re-running it with `--force` is needed to overwrite the previous version's feeds.
 The script runs the feed integrity check twice and stops on a mismatch: before uploading (`check-feeds.mjs --dir <dist>`) and after uploading (`check-feeds.mjs` against the live URL).
-It uploads to `root@45.55.204.209:/var/www/evie/download/daebot` (public `https://download.m-i-n-d.ai/download/daebot/`), including the
+It uploads to `$DAEBOT_RELEASE_HOST:/var/www/evie/download/daebot` (public `https://download.m-i-n-d.ai/download/daebot/`), including the
 four electron-updater feeds `latest-mac.yml`, `latest.yml`, `latest-arm64.yml`, `latest-linux.yml` and the `.blockmap` files (a feed that
 is not flipped never reaches an installed app), and registers each platform and arch in the MIND registry.
+
+**Disk room.** Each release is about 1.2 GB on the droplet (48 GB disk). Before uploading, the script runs
+`agent/desktop/scripts/prune-downloads.sh --if-above 85`: above 85% used it copies every Daebot desktop file older than the newest
+5 versions to `~/Archive/daebot-releases` on this Mac, checks each copy's sha256 against the server, and only then removes it
+from the droplet. Files a live feed names, the Android apk and the `_backup-*` folders are never touched. Run it by hand with
+`--dry-run` to see the list. On the droplet, `/etc/cron.d/download-disk-guard` runs `droplet/download-disk-guard.sh` hourly and
+logs a MIND entry plus one high-priority to-do (at most once a day) when the disk is above 85%; its MIND key lives in
+`/etc/download-guard.env` (600).
 
 ## 6. releases.json PR and verify
 ```

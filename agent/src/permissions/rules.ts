@@ -5,6 +5,14 @@ import { isAbsolute, resolve as resolvePath, dirname, posix } from "node:path";
 import { callSignature } from "../kernel/util.ts";
 import { browserLive } from "../browser/live.ts";
 import type { ToolClass } from "../types.ts";
+import { godsEyeBalance, godsEyeCost } from "../tools/gods-eye-cost.ts";
+
+/** Calls that spend the user's MIND credits on something other than the chat itself. They get a card in every mode
+ *  except bypass, until the user picks "Always allow". Today: God's Eye live layers and photoreal 3D links. */
+export function creditCost(f: Pick<CallFacts, "tool" | "action">, args: Record<string, unknown> = {}): string | undefined {
+  if (f.tool === "gods_eye" && (f.action === "layer" || f.action === "view")) return godsEyeCost({ ...args, action: f.action });
+  return undefined;
+}
 
 export type Effect = "allow" | "deny";
 export type MatcherKind = "any" | "exact" | "prefix" | "glob" | "domain" | "recipient" | "recipients" | "cwd" | "readonly" | "action";
@@ -301,6 +309,9 @@ export function scopeOptions(f: CallFacts, effect: Effect): ScopeOption[] {
   } else if (f.tool === "apple_calendar") {
     add("Only this exact call (same arguments)", f.tool, { kind: "exact", value: exactValue(f) });
     add(effect === "allow" ? "Adding and changing events in Apple Calendar, any details (deleting still asks)" : "Everything in Apple Calendar", f.tool, { kind: "any" }, true);
+  } else if (f.tool === "gods_eye") {
+    add("Only this exact request (same place and layer)", f.tool, { kind: "exact", value: exactValue(f) });
+    add(effect === "allow" ? "God's Eye, any request (credits are charged as it is used)" : "Everything in God's Eye", f.tool, { kind: "any" }, true);
   } else if (f.tool === "mind_calendar") {
     add("Only this exact call (same arguments)", f.tool, { kind: "exact", value: exactValue(f) });
     add(effect === "allow" ? "Adding events to the MIND calendar, any details" : "Everything in the MIND calendar", f.tool, { kind: "any" }, true);
@@ -434,6 +445,15 @@ export function describeCall(f: CallFacts, args: Record<string, unknown>): { tit
       rows.push({ label: "Message id", value: text(args.message_id, 80) }, { label: "Draft", value: clip(String(args.body_text ?? "").replace(/[ \t]+/g, " ").trim(), 400) });
     }
   }
+  else if (f.tool === "gods_eye") {
+    const op = typeof args.action === "string" ? args.action : "";
+    const where = typeof args.place === "string" && args.place.trim() ? clip(oneLine(args.place), 80)
+      : typeof args.lat === "number" && typeof args.lng === "number" ? `${args.lat.toFixed(3)}, ${args.lng.toFixed(3)}` : "";
+    title = op === "view" ? "Open God's Eye in 3D (uses MIND credits)" : op === "layer" ? "Read a God's Eye live layer (uses MIND credits)" : "Use God's Eye";
+    if (op === "layer" && typeof args.layer === "string") rows.push({ label: "Layer", value: clip(args.layer, 40) });
+    if (op === "view" && Array.isArray(args.layers)) rows.push({ label: "Layers", value: clip(args.layers.map(String).join(", "), 120) });
+    if (where) rows.push({ label: "Where", value: where });
+  }
   else if (f.connector) {
     title = `Use ${f.tool.slice(f.tool.indexOf("__") + 2)} in ${f.connector}`;
     rows.push({ label: "Connector", value: f.connector });
@@ -442,6 +462,12 @@ export function describeCall(f: CallFacts, args: Record<string, unknown>): { tit
   else title = `Use ${f.tool}`;
   const effect = f.cls === "outward" ? "This reaches someone outside Daebot." : f.cls === "irreversible" ? "This cannot be undone." : f.cls === "public" ? "This posts publicly." : f.cls === "write" ? "This changes something." : "";
   if (effect) rows.push({ label: "Effect", value: effect });
+  const cost = creditCost(f, args);
+  if (cost) {
+    rows.push({ label: "Cost", value: cost });
+    const bal = godsEyeBalance();
+    if (bal !== undefined) rows.push({ label: "Balance", value: `${Math.round(bal * 100) / 100} MIND credits` });
+  }
   const act = typeof args.action === "string" ? args.action : "";
   if (act) rows.push({ label: "Action", value: clip(argStr(act), 80) });
   return { title, detail: rows };

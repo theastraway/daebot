@@ -327,7 +327,7 @@ async function restRig() {
   return { gw, fake, keys, provider, credits, dir, sessionStore, who, call2, close: async () => { await gw.close(); await fake.close(); } };
 }
 
-test("F-12: a model that is no longer allowed (downgrade) is replaced by the free model, with a notice, before the next turn and on resume; same for the user default", async () => {
+test("F-12: after a downgrade to MIND Free with free usage spent, nothing is switched silently: the pick and the default stay, and the person chooses", async () => {
   const r = await restRig();
   try {
     r.credits.note(r.keys.alice, { tier: "starter", creditsRemaining: 50 });
@@ -338,23 +338,18 @@ test("F-12: a model that is no longer allowed (downgrade) is replaced by the fre
     const send = (text: string) => http(r.gw.url, "POST", `/sessions/${id}/send`, { headers: r.who, body: { text } });
     let ev = parseSse((await send("one")).body);
     assert.equal(r.provider.requests.at(-1)!.model, "vendor/big", "allowed while on the paid plan");
-    assert.ok(!ev.some((e) => e.type === "notice" && /free model/.test((e as any).text)));
-    // downgrade: the cached plan now says free (the catalog cache is per key; force it to refresh by new rows)
-    r.credits.note(r.keys.alice, { tier: "free" });
+    // downgrade to MIND Free with no free usage left
+    r.credits.note(r.keys.alice, { tier: "free", creditsRemaining: 0 });
     ev = parseSse((await send("two")).body);
-    const note = ev.find((e) => e.type === "notice" && /free model/.test((e as any).text)) as any;
-    assert.ok(note, JSON.stringify(ev.map((e) => e.type)));
-    assert.match(note.text, /vendor\/big/);
-    assert.equal(r.provider.requests.at(-1)!.model, "vendor/free-one:free", "this very turn already ran on the free model");
-    // the user default was cleared too, and a resume of an old paid-model session is corrected as well
-    assert.equal((await r.call2("GET", "/models")).json.default, "m/default");
-    r.credits.note(r.keys.alice, { tier: "starter" });
-    const old = await r.call2("POST", "/sessions", { surface: "web", model: "vendor/big" });
-    r.credits.note(r.keys.alice, { tier: "free" });
-    const back = await r.call2("POST", "/sessions", { surface: "web", resumeId: old.json.sessionId });
+    assert.ok(!ev.some((e) => e.type === "notice" && /Switched to the free model|not on your plan/.test((e as any).text)), "no silent or automatic switch");
+    assert.equal(r.provider.requests.at(-1)!.model, "vendor/big", "the person's pick goes to the MIND provider, which answers free_usage_exhausted (the app then offers Upgrade or Continue with MIND Free)");
+    assert.equal((await r.call2("GET", "/models")).json.default, "vendor/big", "the default is not cleared behind their back");
+    const back = await r.call2("POST", "/sessions", { surface: "web", resumeId: id });
     assert.equal(back.status, 200);
-    assert.match(back.json.notice, /Switched to the free model/);
-    await http(r.gw.url, "POST", `/sessions/${old.json.sessionId}/send`, { headers: r.who, body: { text: "x" } });
+    assert.ok(!back.json.notice, "resume does not switch either");
+    // Continue with MIND Free: an explicit pick of the free model
+    assert.equal((await r.call2("PATCH", `/sessions/${id}`, { model: "vendor/free-one:free" })).status, 200);
+    await send("three");
     assert.equal(r.provider.requests.at(-1)!.model, "vendor/free-one:free");
   } finally { await r.close(); }
 });

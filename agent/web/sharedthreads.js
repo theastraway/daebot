@@ -16,7 +16,7 @@ export function parseSender(text) {
 export const roleLabel = (role) => (role === "viewer" ? "View only" : "Can post");
 export const roleHint = (role) => (role === "viewer" ? "You can read this thread." : "You can read and post in this thread.");
 
-/** What a row in the sidebar reads under the title: "from alice · Atlas bot · 5 min ago". */
+/** What a row in the sidebar reads under the title: "from alice · Acme bot · 5 min ago". */
 export function sharedMeta(t, ago) {
   const who = t.owner && (t.owner.label || t.owner.username);
   return [who ? `from ${who}` : "", t.botName || "", typeof ago === "function" && t.updatedAt ? ago(t.updatedAt) : "", t.role === "viewer" ? "view only" : ""].filter(Boolean).join(" · ");

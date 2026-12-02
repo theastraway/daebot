@@ -18,7 +18,7 @@ const NOOP = [
 const SETUP = [
   "Connect a mailbox so inbox triage can read support messages",
   "Connect a support mailbox (Google or Microsoft 365) in MIND Apps and tell me its address",
-  "Connect the Hook & Half support mailbox (Apps window → Google Gmail or Microsoft 365) so hourly triage can read it",
+  "Connect the Initech support mailbox (Apps window → Google Gmail or Microsoft 365) so hourly triage can read it",
   "Connect at least one community channel to enable this bot's reply-drafting and summary routines",
   "Connect the GitHub app in the MIND Apps window for the account that owns theastraway/earthmind.",
   "Connect a Stripe or analytics data source",
@@ -27,7 +27,7 @@ const SETUP = [
 const INTERNAL = [
   "update routine \"Nightly smoke test\" (id r_ce8ef9a06fee) to a bounded 8-minute pass: public pages + API/health",
   "Request hh-mgr-ops to add a routine that fetches GitHub Actions CI workflow status via API on a schedule",
-  "Produce first KPI baseline for Hook & Half",
+  "Produce first KPI baseline for Initech",
   "Patch every worker bot's DAEBOT.md — add \"scope of work\" rule",
   "Submit triage acknowledgment",
   "Log the triage lesson and fact in the Support Lead MIND",
@@ -37,17 +37,17 @@ const INTERNAL = [
   "Draft two new FAQ Q&A entries for the help center page",
 ];
 const OWNER: { action: string; to?: string }[] = [
-  { action: "Post Instagram carousel (Week 4 item 27)", to: "Instagram @hookandhalf" },
-  { action: "Stage for Threads", to: "@wickandedge (Threads)" },
-  { action: "Send the privacy policy draft (placeholders in) to legal counsel for review", to: "legal counsel, via Andrew" },
+  { action: "Post Instagram carousel (Week 4 item 27)", to: "Instagram @initech" },
+  { action: "Stage for Threads", to: "@umbrellaedge (Threads)" },
+  { action: "Send the privacy policy draft (placeholders in) to legal counsel for review", to: "legal counsel, via Jordan" },
   { action: "Sign the launch gate sheet and, only if all gates read YES, set NEXT_PUBLIC_NOINDEX=0 to make the site public" },
-  { action: "Decide the storage tier — Professional (1 GB, $199/mo) or stay Starter with a monthly purge routine", to: "Andrew (spend decision)" },
-  { action: "Approve registering the domain gokobe.app for Kobe AI" },
-  { action: "Set KOBE_PORTAL=1 in the Render environment, redeploy, smoke" },
-  { action: "Batch review and merge/close the 3 ALE Pro Everest PRs" },
+  { action: "Decide the storage tier — Professional (1 GB, $199/mo) or stay Starter with a monthly purge routine", to: "Jordan (spend decision)" },
+  { action: "Approve registering the domain hooli.app for Hooli AI" },
+  { action: "Set HOOLI_PORTAL=1 in the Render environment, redeploy, smoke" },
+  { action: "Batch review and merge/close the 3 Beta Pro Everest PRs" },
   { action: "File Articles of Organization with NY Department of State for EarthMind LLC ($200 fee)" },
-  { action: "Create this defect to-do in the Ilyven workspace of the Astra AI Client Portal (client-visible write)" },
-  { action: "Book a 30-minute screen-share with Andrew Castaldi to confirm the Goal 1 Baseline Sheet numbers" },
+  { action: "Create this defect to-do in the Strata workspace of the Astra AI Client Portal (client-visible write)" },
+  { action: "Book a 30-minute screen-share with Jordan Doe to confirm the Goal 1 Baseline Sheet numbers" },
   { action: "Ask Afternic/owner of earthmind.com for an acquisition price (no purchase, inquiry only)" },
   { action: "Approve first MCP directory listing submissions" },
   { action: "Run the live USPTO clearance search at https://tmsearch.uspto.gov (or instruct counsel to)" },
@@ -120,7 +120,7 @@ test("queueApprovalTodo: one mailbox ask per company however it is worded; inter
   const src = { id: "routine:Inbox triage", title: "routine" };
   const mk = (action: string, to = "Owner") => ({ action, to, draft: "", why: "" });
   assert.ok(await queueApprovalTodo(d, src, BOTS[1], mk(SETUP[0]), "routine:x"));
-  assert.equal(await queueApprovalTodo(d, { id: "routine:other", title: "r" }, BOTS[1], mk(SETUP[1], "Andrew"), "routine:x"), undefined, "a reworded mailbox ask from another routine is the same item");
+  assert.equal(await queueApprovalTodo(d, { id: "routine:other", title: "r" }, BOTS[1], mk(SETUP[1], "Jordan"), "routine:x"), undefined, "a reworded mailbox ask from another routine is the same item");
   assert.equal(await queueApprovalTodo(d, src, BOTS[1], mk(INTERNAL[0]), "routine:x"), undefined, "internal work is not an approval");
   assert.equal(await queueApprovalTodo(d, src, BOTS[1], mk(INTERNAL[0]), "routine:x"), undefined);
   assert.equal(await queueApprovalTodo(d, src, BOTS[1], mk(NOOP[0]), "routine:x"), undefined);

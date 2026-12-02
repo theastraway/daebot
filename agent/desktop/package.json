@@ -1,12 +1,12 @@
 {
   "name": "daebot-desktop",
-  "version": "0.3.71",
+  "version": "0.3.82",
   "private": true,
   "description": "Daebot desktop app: menu bar item, global shortcut, native window around the Daebot gateway and web UI.",
-  "license": "MIT",
+  "license": "FSL-1.1-ALv2",
   "type": "module",
   "main": "src/main.mjs",
-  "author": "Astra AI <anthony@theastraway.com>",
+  "author": "Astra AI <hello@m-i-n-d.ai>",
   "engines": {
     "node": ">=22.18"
   },
@@ -17,7 +17,7 @@
     "icons": "node scripts/make-brand-icons.mjs",
     "stage:bin": "node scripts/stage-bin.mjs host",
     "pack": "node scripts/stage-bin.mjs host && electron-builder --config electron-builder.config.mjs --dir",
-    "dist:mac": "node scripts/stage-bin.mjs mac && electron-builder --config electron-builder.config.mjs --mac --universal --publish never",
+    "dist:mac": "node scripts/stage-bin.mjs mac && electron-builder --config electron-builder.config.mjs --mac --universal --publish never && node scripts/notarize-dmg.mjs dist",
     "dist:win": "node scripts/stage-bin.mjs win && electron-builder --config electron-builder.config.mjs --win --x64 --publish never && DAEBOT_FEED_CHANNEL=latest-arm64 electron-builder --config electron-builder.config.mjs --win --arm64 --publish never && node scripts/write-win-feeds.mjs dist",
     "check:feeds": "node scripts/check-feeds.mjs",
     "dist:linux": "node scripts/stage-bin.mjs linux && electron-builder --config electron-builder.config.mjs --linux --x64 --publish never",

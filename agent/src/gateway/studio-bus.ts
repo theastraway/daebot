@@ -6,7 +6,8 @@ import type { ServerResponse } from "node:http";
 
 export const DEBOUNCE_MS = 350;
 export const PING_MS = 25_000;
-export const STUDIO_REASONS = ["board", "permission", "exchange", "turn", "people", "presence", "sync"] as const;
+// "agents": an outside agent beat or left (outside.ts). "activity": a working bot's bubble line changed (activity.ts); the page refetches only GET /studio/live, not the whole floor.
+export const STUDIO_REASONS = ["board", "permission", "exchange", "turn", "people", "presence", "sync", "activity", "agents"] as const;
 export type StudioReason = (typeof STUDIO_REASONS)[number];
 
 export class StudioBus {

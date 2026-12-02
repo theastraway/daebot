@@ -7,6 +7,11 @@ import { AGENT_INPUT_MS, BROWSER_PARTITION, clampPaneWidth, defaultPaneWidth, do
 
 let seq = 0;
 
+/** True when two {x, y, width, height} rects are the same (null never matches). */
+export function sameRect(a, b) {
+  return !!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
 /**
  * @param {{ WebContentsView: new (opts: object) => { webContents: any, setBounds: Function },
  *   session: { fromPartition: Function }, userData: string, log?: Function,
@@ -63,14 +68,21 @@ export function createBrowserPane(deps) {
     }
   }
 
+  // Idempotent: the active tab that is already on screen only gets new bounds. Removing and re-adding the view on
+  // every state push dropped the user's clicks mid-press and took keyboard focus away (the "Take over" bug, Dec 2026).
   function attachActive() {
-    detachAll();
     const tab = activeId ? tabs.get(activeId) : null;
-    if (!paneOpen || !viewport || !tab) return;
+    const want = paneOpen && viewport && tab ? tab : null;
+    for (const t of tabs.values()) {
+      if (!t.attached || t === want) continue;
+      try { deps.contentView.removeChildView(t.view); } catch { /* already gone */ }
+      t.attached = false;
+    }
+    if (!want) return;
+    const b = { x: viewport.x, y: viewport.y, width: viewport.width, height: viewport.height };
     try {
-      deps.contentView.addChildView(tab.view);
-      tab.view.setBounds({ x: viewport.x, y: viewport.y, width: viewport.width, height: viewport.height });
-      tab.attached = true;
+      if (!want.attached) { deps.contentView.addChildView(want.view); want.attached = true; want.bounds = null; }
+      if (!sameRect(want.bounds, b)) { want.view.setBounds(b); want.bounds = b; }
     } catch (e) { log("browser attach:", String(e?.message ?? e)); }
   }
 
@@ -218,10 +230,11 @@ export function createBrowserPane(deps) {
     activeWebContents() { return activeId ? tabs.get(activeId)?.wc ?? null : null; },
     setViewport(rect) {
       if (!rect || typeof rect !== "object") {
+        const was = paneOpen || !!viewport;
         viewport = null;
         paneOpen = false;
         attachActive();
-        emit();
+        if (was) emit();
         return true;
       }
       const x = Number(rect.x), y = Number(rect.y), width = Number(rect.width), height = Number(rect.height);
@@ -233,15 +246,20 @@ export function createBrowserPane(deps) {
       const vy = Math.max(0, Math.min(maxH - 1, Math.round(y)));
       // Match the hole the page reported. The 420–760 limit is the side pane's drag range, not this view:
       // a narrow window turns the pane into a bottom sheet, and the view has to follow that rect.
-      viewport = {
+      const next = {
         x: vx,
         y: vy,
         width: Math.max(1, Math.min(maxW - vx, Math.round(width))),
         height: Math.max(1, Math.min(maxH - vy, Math.round(height))),
       };
+      // The web UI reports the hole on every state paint. Only a real change moves the view, and only opening the pane
+      // is news for the gateway: emitting here fed state -> paint -> viewport -> emit in a loop.
+      const opened = !paneOpen;
+      if (!opened && sameRect(viewport, next)) return true;
+      viewport = next;
       paneOpen = true;
       attachActive();
-      emit();
+      if (opened) emit();
       return true;
     },
     async flush() {
@@ -273,7 +291,12 @@ export function createBrowserPane(deps) {
       if (op === "setControl") {
         const id = String(a.tabId || activeId || "");
         const tab = tabs.get(id);
-        if (tab && (a.control === "user" || a.control === "agent")) { tab.control = a.control; emit(); }
+        if (tab && (a.control === "user" || a.control === "agent")) {
+          tab.control = a.control;
+          // Taking over hands the page the keyboard, so typing goes straight to it.
+          if (a.control === "user" && tab.id === activeId) { try { tab.wc.focus?.(); } catch { /* not focusable yet */ } }
+          emit();
+        }
         return snapshot();
       }
       if (op === "pane") {

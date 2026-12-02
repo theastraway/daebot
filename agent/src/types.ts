@@ -301,7 +301,8 @@ export type AgentEvent =
   | { type: "text"; delta: string }                                   // streaming assistant text
   | { type: "toolStart"; receiptId: string; tool: string; args: Record<string, unknown> }
   | { type: "toolEnd"; receiptId: string; tool: string; ok: boolean; preview: string; /** mind_decision_record: the receipt id it filed */ decisionId?: string }
-  | { type: "gate"; verdict: GateVerdict; enforced: boolean }         // kernel intervened (or would have)
+  // kernel intervened (or would have). tool/args: the call a pre-tool gate refused or held (the Studio audit trail reads them).
+  | { type: "gate"; verdict: GateVerdict; enforced: boolean; tool?: string; args?: Record<string, unknown> }
   | { type: "confirm"; id: string; tool: string; args: Record<string, unknown>; reason: string } // needs a new user message
   // A tool call is waiting for the user's click (Allow once / Always allow / Deny / Always deny). The turn is paused until
   // POST /permissions/<id>/decide answers it (or it expires). Surfaces without a UI never get this: they keep the typed `confirm`.
@@ -363,15 +364,19 @@ export interface AgentSession {
   send(userMessage: string, opts?: { signal?: AbortSignal; origin?: "user" | "bot"; peerReceipt?: string; interactive?: boolean; photos?: PhotoRef[]; quote?: MessageQuote; capabilities?: string[]; device?: DeviceBridge; /** A delegating agent's tier for this piece (a handoff card): the router's floor for this turn. */ routeHint?: ModelTier }): AsyncIterable<AgentEvent>;
   /** Model for the next turn (per-session model). undefined = the configured default. */
   setModel?(model: string | undefined): void;
+  /** Saves a notice into this session's history (shown now and on every reload), outside a turn. */
+  note?(level: "info" | "warn", text: string): void;
   /** This chat's permission mode for the next call onward. undefined = the account default. The caller has already checked bypass against the waiver. */
   setPermMode?(mode: SessionPermMode | undefined): void;
   violations(): Violation[];
   close(summary?: string): Promise<void>;
   // Model-facing history (without the system prompt) so a session can be persisted and resumed.
   exportState?(): SessionState;
+  /** Secret tools (gods_eye) on in this chat right now. */
+  unlockedTools?(): string[];
 }
 
-export interface SessionState { messages: Message[]; receiptCounter: number; totalCostUsd: number; userMessageIndex: number }
+export interface SessionState { messages: Message[]; receiptCounter: number; totalCostUsd: number; userMessageIndex: number; /** Secret tools (gods_eye) the user turned on in this chat. */ unlockedTools?: string[] }
 
 export interface Runtime {
   // boot: runs mind_context before returning; throws only if tools are unreachable.
@@ -380,7 +385,13 @@ export interface Runtime {
   listSessions(): { id: string; surface: string; title: string; updatedAt: number; bot?: string; peer?: string; model?: string; permMode?: string; unread?: boolean; archived?: boolean; env?: import("./env.ts").EnvTag; envBy?: import("./env.ts").EnvBy; pinnedAt?: number }[];
   /** Bots of this runtime's owner (absent on runtimes built without a bots context). */
   bots?: BotsApi;
+  /** Hiring proposals of this owner (bots/hiring.ts): new bots a bot asked for, waiting for the owner's Approve or Decline. */
+  hiring?: import("./bots/hiring.ts").HiringStore;
+  /** bot_manage as the owner's own request (origin "user", the main chat's toolkit): the Studio's Approve and "Hire a team" run through it. */
+  botManage?(args: Record<string, unknown>): Promise<ToolResult>;
   /** Bot / peer / model of a live or persisted session of this owner. */
+  /** Desktop gateway: run one of this machine's tools for a MIND Cloud turn this desktop sent (tools/desktop-relay.ts). */
+  runDesktopTool?(name: string, args: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolResult>;
   sessionInfo?(id: string): { bot?: string; peer?: string; model?: string; permMode?: string; env?: import("./env.ts").EnvTag } | undefined;
   /** Deletes every saved session of a deleted bot: its own threads and the DM threads where it is the peer or the recipient. */
   purgeBotSessions?(botId: string): Promise<number>;
@@ -433,7 +444,11 @@ export interface Runtime {
   /** Runtime-owned card write (the portal engineer): creates or updates one card with the portal link and progress the model cannot set. false = no such session. */
   boardPut?(sessionId: string, task: { id: string; title?: string; status?: import("./board/board.ts").BoardStatus; question?: string; portal?: import("./board/board.ts").BoardPortal; progress?: string | null }): Promise<boolean>;
   boardCancel?(sessionId: string, taskId: string): Promise<"ok" | "notask" | "nosession">;
+  /** The owner's verdict on a finished task (Deliverables shelf): approve marks it accepted (LIFE completed); send_back reopens it (in progress). Main and bot threads. */
+  boardReview?(sessionId: string, taskId: string, verdict: "approve" | "send_back"): Promise<"ok" | "notask" | "nosession" | { error: string }>;
   /** Delete a task from the board and from MIND LIFE. "mind" = the LIFE item could not be deleted, so the card is still there. */
+  /** Studio's Today room: the owner marks a task done or trashes it (no review), or undoes that. */
+  boardClose?(sessionId: string, taskId: string, action: "done" | "trash" | "restore"): Promise<"ok" | "notask" | "nosession">;
   boardDelete?(sessionId: string, taskId: string): Promise<"ok" | "nosession" | { error: "notask" | "mind"; message?: string }>;
   /** Pulls LIFE status changes made in MIND back onto the cards. Returns how many cards changed. */
   boardSync?(): Promise<number>;
@@ -454,6 +469,15 @@ export interface Runtime {
   /** Studio teammates as they travel between devices (stamps and tombstones included), and the merge of another device's rows (true = changed here). */
   studioPeopleWire?(): import("./studio/store.ts").WirePerson[];
   studioPeopleMerge?(rows: unknown): boolean;
+  /** The Studio's Audit room: a page of the account's outward-action audit trail (studio/audit.ts), newest first. */
+  studioAudit?(q: import("./studio/audit.ts").AuditQuery): import("./studio/audit.ts").AuditPage;
+  /** "Edit office": one layout edit by the user's hand (rename, recolour, move an island, move a bot). Throws LayoutEditError on a bad edit. */
+  studioEdit?(e: import("./studio/layout.ts").LayoutEdit): Promise<{ islands: number; updatedAt: number }>;
+  /** The Goals room: the owner's company goals. change: save (add or edit), remove, or link a project to a goal (goal null unlinks). Returns the live goals. */
+  studioGoals?(change?: { save: { id?: string; title?: string; target?: string; measure?: string } } | { remove: string } | { link: { goal: string | null; project: { id: string; name: string } } }): import("./studio/goals.ts").WireGoal[];
+  /** Goals as they travel between devices with the teammates (/api/sync/people), and the merge of another device's rows (true = changed here). */
+  studioGoalsWire?(): import("./studio/goals.ts").WireGoal[];
+  studioGoalsMerge?(rows: unknown): boolean;
   /** "Rebuild office": a fresh layout plan from the account's bots (the model's when one is offered), keeping the user's edits. */
   studioRebuild?(): Promise<{ builtBy: string; islands: number; note?: string }>;
   /** The token team (Studio): the route log's bill per tier today, all time and for one session, with the all-frontier counterfactual, plus the rules in play. */

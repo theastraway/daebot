@@ -102,7 +102,7 @@ test("normalizeModels: drops bad rows, defaults allowed to true, lists locked mo
   assert.equal(n.rows[2].allowed, false);
   assert.equal(n.def, "b");
   assert.deepEqual(models.normalizeModels(undefined), { rows: [], def: "" });
-  assert.equal(models.LOCKED_NOTE, "Plus and up");
+  assert.equal(models.LOCKED_NOTE, "Plus and up · Upgrade");
 });
 
 test("providerOf/shortName/groupModels: groups by LLM company from the name prefix or the id prefix, curated order, Other last", () => {

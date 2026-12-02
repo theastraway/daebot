@@ -12,7 +12,8 @@ import { COOKIE_NAME, hostnameOf, isLocalHost, isLocalOrigin, loadOrCreateToken,
 import { HostedConfigError, LoginLimiter, MIN_TOKEN_LEN, SESSION_TTL_MS, issueSession, parseSession } from "../hosted.ts";
 import type { HostedOptions } from "../hosted.ts";
 import { RunRegistry } from "./runs.ts";
-import { DEVICE_CAPABILITIES, DeviceRelay, cloudCapabilities, parseCapabilities } from "./device-relay.ts";
+import { DEVICE_CAPABILITIES, DeviceRelay, cloudCapabilities, pageCapabilities } from "./device-relay.ts";
+import { DESKTOP_CAPABILITY, DESKTOP_DEVICE_TOOL, fitForRelay } from "../tools/desktop-relay.ts";
 import type { Run } from "./runs.ts";
 import { BusyError, ForbiddenError, NotFoundError, SessionManager } from "./sessions.ts";
 import type { LiveSession } from "./sessions.ts";
@@ -27,7 +28,7 @@ import { AppHandoff, appRedirect, isValidChallenge } from "../auth/app-handoff.t
 import { ENTER_PATH, PROVISION_PATH, bearerOf, provisionTokenOk } from "../auth/provision.ts";
 import { AGENT_BOTS_PATH, AGENT_SURFACE_RE, AGENT_TURN_PATH, KeyIdentityCache, TurnRateLimiter } from "./agent-api.ts";
 import { userIdFor } from "../auth/users.ts";
-import { FREE_TIER, usageLeftPct, usesOwnKey } from "../provider/mind.ts";
+import { FREE_TIER, usageLeftPct, usesOwnKey, freeModelsOnly } from "../provider/mind.ts";
 import { createBotBus } from "../bots/bus.ts";
 import { ExchangeHub, MAIN as EX_MAIN } from "../bots/exchanges.ts";
 import { createRoutineGateway, isRoutineThreadId } from "./routines.ts";
@@ -51,8 +52,12 @@ import { EMBEDDED_FILES } from "../embedded.generated.ts";
 import { hasEmbeddedSite } from "../embedded.ts";
 import { acceptWebSocket } from "./ws.ts";
 import { StudioBus, studioReasonFor } from "./studio-bus.ts";
+import { hiringApi } from "./hiring-api.ts";
+import { portfolioSummary } from "../studio/index.ts";
+import { ActivityBook, withActivity } from "../studio/activity.ts";
 import { PresenceBook } from "./presence.ts";
 import { exchangePeople } from "../sync/people.ts";
+import type { PeopleSide } from "../sync/people.ts";
 import { createVoiceHandler } from "./voice.ts";
 import { spokenOpener } from "../home/brief.ts";
 import { createVoiceAgent, TOOL_PATH as VOICE_TOOL_PATH } from "./voiceagent.ts";
@@ -66,7 +71,7 @@ import { AdminLedger } from "./mistakes.ts";
 import { AngerLedger } from "./anger.ts";
 import { MindFeed } from "./mind-feed.ts";
 import { createWorkApi } from "./work.ts";
-import { fetchUsage, setAdditional, UsageError } from "./usage.ts";
+import { fetchUsage, setAdditional, UsageError, fetchPlans, startCheckout, checkoutStatus, fetchMode, setMode } from "./usage.ts";
 import { loadSkills } from "../skills/index.ts";
 import { fetchSpendCaps, putSpendCaps, SpendCapsError, toMindBody, validBotId } from "./spendcaps.ts";
 import { createMindClient } from "../mind/client.ts";
@@ -120,6 +125,9 @@ import type { EngineerAccount } from "../engineer/portal-engineer.ts";
 import { claudeJobs as sharedClaudeJobs } from "../engineer/claude-code.ts";
 import type { ClaudeJobs } from "../engineer/claude-code.ts";
 import { ENVELOPE_ENC, EnvelopeError, WIRE_HEADER, decodeEnvelope, isEnvelope } from "../sync/envelope.ts";
+import { OutsideDesks, OutsideError, outsideView } from "../studio/outside.ts";
+import { LayoutEditError, PALETTE } from "../studio/layout.ts";
+import type { LayoutEdit } from "../studio/layout.ts";
 
 // ---------- inbound webhooks (channel adapters register here) ----------
 export interface WebhookRequest {
@@ -205,6 +213,8 @@ export interface GatewayOptions {
   apps?: Partial<AppsOptions>;
   /** POST /api/agent/turn per-user limit (turns per minute). Default DAEBOT_AGENT_API_RPM or 30. */
   agentApiPerMinute?: number;
+  /** Outside agents shown as desks in the Studio (studio/outside.ts). Default: a fresh in-memory book; the dev fixture passes a seeded one. */
+  outsideDesks?: OutsideDesks;
   /** Bots: the late-bound bus holder shared with the runtimes. startGateway sets bus.current to the in-process bot bus. */
   bots?: BotsContext;
   /** Feature flag override (default: env DAEBOT_BOTS_ENABLED, read per request). */
@@ -329,6 +339,12 @@ function sendJsonTagged(req: IncomingMessage, res: ServerResponse, body: unknown
     ...BASE_HEADERS,
   });
   res.end(data);
+}
+
+/** A runtime's teammates and goals as one sync side (sync/people.ts), or undefined when it has no studio. */
+function peopleSide(rt: Runtime): PeopleSide | undefined {
+  if (!rt.studioPeopleWire || !rt.studioPeopleMerge) return undefined;
+  return { wire: () => rt.studioPeopleWire!(), merge: (rows) => rt.studioPeopleMerge!(rows), ...(rt.studioGoalsWire && rt.studioGoalsMerge ? { wireGoals: () => rt.studioGoalsWire!(), mergeGoals: (rows: unknown) => rt.studioGoalsMerge!(rows) } : {}) };
 }
 
 function optStr(v: unknown, max: number): string | undefined {
@@ -570,10 +586,16 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   const runs = new RunRegistry(); // server-owned turns: they outlive the request that started them
   // ---- The Studio's live feed (GET /studio/events) and presence (POST /presence/beat): see studio-bus.ts and presence.ts.
   const studioBus = new StudioBus();
+  const outside = opts.outsideDesks ?? new OutsideDesks();
   const presence = new PresenceBook({ file: hosted ? join(opts.remoteDir ?? dataDir(), "presence.json") : undefined });
+  // What each working bot is doing right now (the desk bubbles): one line per running session, its bot resolved from the live session.
+  const activity = new ActivityBook(opts.cfg?.contextWindow ?? 128_000);
   runs.onEvent = (sid, ev) => {
     const r = studioReasonFor(ev.type, (ev as { tool?: string }).tool);
-    if (r) studioBus.notify(manager.ownerOf(sid), r);
+    const owner = manager.ownerOf(sid);
+    if (r) studioBus.notify(owner, r);
+    const live = manager.get(sid);
+    if (activity.note(sid, live && !live.peer ? { owner: live.owner, bot: live.bot ?? "main" } : undefined, ev as Parameters<ActivityBook["note"]>[2])) studioBus.notify(owner, "activity");
   };
   // A teammate came online, went away or left: every open Studio refetches presence (cheap: one small read per open page).
   /** Presence by MIND username: an account's principal id is derived from its username (auth/users.ts userIdFor). */
@@ -655,7 +677,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         photos: () => manager.runtimeOf(OWNER.id).photos,
         settings: () => manager.runtimeOf(OWNER.id).settings,
         botEveryMs: opts.sync?.botEveryMs,
-        people: () => { const rt = manager.runtimeOf(OWNER.id); return rt.studioPeopleWire && rt.studioPeopleMerge ? { wire: () => rt.studioPeopleWire!(), merge: (rows: unknown) => rt.studioPeopleMerge!(rows) } : undefined; },
+        people: () => peopleSide(manager.runtimeOf(OWNER.id)),
         onPeopleChanged: () => studioBus.notify(OWNER.id, "people"),
         tombstones: new TombstoneBook({ file: opts.sync?.stateFile ?? join(dataDir(), "sync-state.json") }),
         routines: () => opts.bots?.routines,
@@ -891,6 +913,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         pollMs: opts.engineer.pollMs,
         // Every signed-in desktop account polls with its own key (accounts.json), so a client account signed in here works its own projects too.
         getAccounts: () => opts.engineer?.accounts ? opts.engineer.accounts() : readDesktopAccounts(daebotHome(), { key: appsKeyFor(OWNER) }),
+        modelCheck: async (model) => { const bad = await modelProblem(OWNER, model); return bad ? String(bad.body.message ?? bad.body.error ?? "not available") : undefined; },
         threads: {
           ensure: async (existing, title) => {
             const rt = manager.runtimeOf(OWNER.id);
@@ -908,6 +931,16 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
             if (role === "agent") broadcast(id, { type: "text", delta: line });
           },
           turn: (id, text, signal) => wakeTurn(id, text, signal, "portal"),
+          // A to-do's chosen model (spec.model, or Settings > Model for MIND to-dos): pinned on the thread like a model pick. A local
+          // model (ollama/...) moves the thread onto this computer first, so the cloud never answers it on another model.
+          pinModel: async (id, model) => {
+            try { await manager.open({ surface: "desktop", resumeId: id, owner: OWNER.id }); } catch { return false; }
+            if (localModelNeedsThisComputer(model, { hosted: !!hosted, inCloud: runsInCloud(OWNER.id, { id }) })) {
+              const r = await setHomeApi(OWNER, id, "local", undefined);
+              if (r.status !== 200) return false;
+            }
+            return manager.setModel(id, model);
+          },
           card: async (id, task) => !!(await manager.runtimeOf(OWNER.id).boardPut?.(id, task)),
         },
       })
@@ -1385,7 +1418,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
 
   // The user behind an X-MIND-Key request (sync + remote-device channel): same checks as /api/agent/turn (host allowlist, no browser Origin,
   // https, key validated live against MIND, per-IP failure limiter), then a per-user rate limit. undefined = a response was already sent.
-  async function keyPrincipal(req: IncomingMessage, res: ServerResponse): Promise<Principal | undefined> {
+  async function keyPrincipal(req: IncomingMessage, res: ServerResponse, o: { syncLimit?: boolean } = {}): Promise<Principal | undefined> {
     if (!auth?.store.enabled) { sendJson(res, 404, { error: "not enabled on this deployment" }); return undefined; }
     if (!hostOk(req)) { sendJson(res, 403, { error: "forbidden host" }); return undefined; }
     if (req.headers.origin !== undefined) { sendJson(res, 403, { error: "browser origins are not allowed on this API" }); return undefined; }
@@ -1409,7 +1442,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
     if (!mayUse(name)) { sendJson(res, 403, { error: "That MIND account is not enabled for Daebot." }); return undefined; }
     const uid = userIdFor(name);
-    const retry = syncLimiter.take(uid);
+    // A device answer (desktop_* relay) is bounded by the relay itself (a known pending id, at most 8 per session), so it never spends the sync budget.
+    const retry = o.syncLimit === false ? 0 : syncLimiter.take(uid);
     if (retry > 0) { res.setHeader("retry-after", String(retry)); sendJson(res, 429, { error: "too many requests; slow down" }); return undefined; }
     const have = auth.store.creds(uid);
     if (!have || (have.kind === "key" && have.mindKey !== key)) {
@@ -1420,6 +1454,20 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     const principal = auth.store.principal(uid);
     if (!principal) { sendJson(res, 500, { error: "could not load the user" }); return undefined; }
     return principal;
+  }
+
+  // POST /studio/agents/beat (cookie or gateway token) and, hosted, /api/studio/agents/beat (X-MIND-Key): an outside agent registers or
+  // refreshes its desk in the owner's Studio. The answer never echoes a credential.
+  async function outsideBeat(req: IncomingMessage, res: ServerResponse, me: Principal): Promise<void> {
+    if (req.method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+    try {
+      const desk = outside.beat(me.id, await readJson(req));
+      studioBus.notify(me.id, "agents");
+      return sendJson(res, 200, { ok: true, agent: desk, staleAfterMs: 5 * 60_000 });
+    } catch (e) {
+      if (e instanceof OutsideError) return sendJson(res, 400, { error: e.message });
+      throw e;
+    }
   }
 
   // POST /api/sync/device/poll {deviceId, name, bots:[{slug,remote,at}], wait}: a desktop checks in, trades Remote flags (last writer wins), and waits for work.
@@ -1552,7 +1600,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (ls.bot) { const b = rt.bots?.get(ls.bot); return !!b && (!b.remote || (!!b.remoteDevice && !pinnedHereOf(owner, b))); }
     return rt.sessionInfo?.(ls.id)?.env?.kind === "cloud";
   }
-  async function routeCloud(res: ServerResponse, me: Principal, ls: { id: string; bot?: string; surface: string; title: string }, text: string, quote: MessageQuote | undefined, photos: unknown, capabilities: string[] = []): Promise<void> {
+  async function routeCloud(res: ServerResponse, me: Principal, ls: { id: string; bot?: string; surface: string; title: string }, text: string, quote: MessageQuote | undefined, photos: unknown, capabilities: string[] = [], lendDesktop = false): Promise<void> {
     const agent = syncAgent!;
     const slug = ls.bot ? manager.runtimeOf(me.id).bots?.get(ls.bot)?.slug : undefined;
     const run = runs.start(ls.id, text, undefined);
@@ -1564,7 +1612,20 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     void (async () => {
       try {
         await agent.pushSession(ls.id); // the thread as it is on this computer
-        await agent.cloudTurn({ sessionId: ls.id, text, surface: ls.surface, title: ls.title, ...(slug ? { botSlug: slug } : {}), ...(quote ? { quote } : {}), ...(Array.isArray(photos) && photos.length ? { photos: photos as { name: string; dataUrl: string }[] } : {}), ...(capabilities.length ? { capabilities } : {}) }, (ev) => { run.publish(ev); broadcast(ls.id, ev); }, ctl.signal);
+        // This computer lends its machine tools to the cloud turn: "desktop" makes MIND Cloud offer desktop_* tools, and their device calls are run
+        // here, by this computer's own tools, and answered back. They are never shown to the page (the page answers only apple_calendar).
+        const rt = manager.runtimeOf(me.id);
+        const caps = lendDesktop && rt.runDesktopTool ? [...new Set([...capabilities, DESKTOP_CAPABILITY])] : capabilities;
+        await agent.cloudTurn({ sessionId: ls.id, text, surface: ls.surface, title: ls.title, ...(slug ? { botSlug: slug } : {}), ...(quote ? { quote } : {}), ...(Array.isArray(photos) && photos.length ? { photos: photos as { name: string; dataUrl: string }[] } : {}), ...(caps.length ? { capabilities: caps } : {}) }, (ev) => {
+          if (ev.type === "device_call" && ev.tool === DESKTOP_DEVICE_TOOL) {
+            void (async () => {
+              const r = rt.runDesktopTool ? await rt.runDesktopTool(ev.op, ev.args, ls.id, ctl.signal) : { ok: false, output: "this computer cannot run machine tools" };
+              await agent.deviceResult(ls.id, ev.id, { ok: true, result: fitForRelay(r) }).catch(() => { /* the cloud turn's own timeout tells the model */ });
+            })();
+            return;
+          }
+          run.publish(ev); broadcast(ls.id, ev);
+        }, ctl.signal);
       } catch (e) {
         if (!ctl.signal.aborted) {
           const why = e instanceof SyncHttpError && e.status >= 400 && e.status < 500 ? e.message : "MIND Cloud could not be reached";
@@ -1717,10 +1778,9 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     // removals are tombstones) and answers with every row this account has; the owner's open Studios repaint.
     if (path === "/api/sync/people" && method === "POST") {
       const rt = manager.runtimeOf(me.id);
-      const side = rt.studioPeopleWire && rt.studioPeopleMerge ? { wire: () => rt.studioPeopleWire!(), merge: (rows: unknown) => rt.studioPeopleMerge!(rows) } : undefined;
-      const out = exchangePeople(side, parseJsonObject(await readBody(req, 512 * 1024)));
+      const out = exchangePeople(peopleSide(rt), parseJsonObject(await readBody(req, 512 * 1024)));
       if (out.changed) studioBus.notify(me.id, "people");
-      return sendJson(res, 200, { people: out.people });
+      return sendJson(res, 200, { people: out.people, ...(out.goals ? { goals: out.goals } : {}) });
     }
     // /api/sync/presence?u=a,b (a desktop asks for its teammates) and POST /api/sync/presence/beat {active} (a desktop's own user is here).
     if (path === "/api/sync/presence" && method === "GET") {
@@ -1738,6 +1798,14 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (method === "GET") return sendJson(res, 200, await botSync.exchange(me.id, {}));
       if (method === "POST") return sendJson(res, 200, await botSync.exchange(me.id, parseJsonObject(await readBody(req, 4 * 1024 * 1024), 4 * 1024 * 1024)));
       return sendJson(res, 405, { error: "method not allowed" });
+    }
+    // GET /api/sync/portfolio: the desktop's Portfolio asks each saved account, with that account's own key, how its office stands (counts only).
+    if (path === "/api/sync/portfolio") {
+      if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
+      const rt = manager.runtimeOf(me.id);
+      if (!rt.studio) return sendJson(res, 404, { error: "the studio is not available on this deployment" });
+      const exchanges = botsOn() && exchangeHub ? exchangeHub.list(me.id).map((x) => ({ id: x.id, a: x.a, b: x.b, updatedAt: x.updatedAt, count: x.count })) : [];
+      return sendJson(res, 200, { name: me.username, ...portfolioSummary(await rt.studio({ exchanges })), at: Date.now() });
     }
     // POST /api/sync/sessions/:id/abort: a desktop stops a MIND Cloud turn it started (the key is the only credential it has here).
     const am = /^\/api\/sync\/sessions\/([^/]+)\/abort$/.exec(path);
@@ -2020,8 +2088,22 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     if (hosted && path === AGENT_TURN_PATH) return agentTurn(req, res);
+    // The desktop app's answer to a desktop_* device call of a MIND Cloud turn it sent (tools/desktop-relay.ts). Same X-MIND-Key as the turn; the
+    // relay accepts only the principal that owns that call, a known unanswered id and a bounded body.
+    if (hosted && path === "/api/agent/device-result") {
+      if (req.method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+      const p = await keyPrincipal(req, res, { syncLimit: false });
+      if (!p) return;
+      const b = await readJson(req);
+      const sid = typeof b.sessionId === "string" ? b.sessionId : "";
+      if (!sid) return sendJson(res, 400, { error: "sessionId required" });
+      const out = deviceRelay.answer({ sessionId: sid, owner: p.id, body: b });
+      return out.ok ? sendJson(res, 200, { ok: true }) : sendJson(res, out.status, { error: out.error });
+    }
     if (hosted && path === AGENT_BOTS_PATH) return agentBots(req, res);
     if (hosted && path.startsWith("/api/sync/")) return syncApi(req, res, path, query);
+    // An outside agent's beat on daebot.live: the owner's own MIND key in X-MIND-Key (keyPrincipal), never a cookie.
+    if (hosted && path === "/api/studio/agents/beat") { const p = await keyPrincipal(req, res); if (p) await outsideBeat(req, res, p); return; }
     if (hosted && path.startsWith("/api/shared/")) return sharedKeyApi(req, res, path, query);
     if (hosted && path === PROVISION_PATH) return provisionApi(req, res);
 
@@ -2128,7 +2210,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     // ---- API surface: everything below needs the token (except opted-out webhooks)
-    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/envs/rename" || path.startsWith("/work/");
+    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/audit" || path === "/studio/layout" || path === "/studio/agents" || path.startsWith("/studio/agents/") || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/envs/rename" || path.startsWith("/work/");
     if (isApi) {
       if (!openHook && !authorized(req, query, false)) {
         res.setHeader("www-authenticate", "Bearer");
@@ -2255,6 +2337,49 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
   }
 
+  // ---------- in-app upgrade (the Upgrade plan modal): plan cards, Stripe Embedded Checkout, completion. Always the signed-in user's
+  // own MIND key, so a request can only ever buy or change that user's own plan. After a finished checkout or plan change the cached
+  // plan is re-read at once, so paid models unlock in the picker without a reload.
+  async function billingApi(req: IncomingMessage, res: ServerResponse, path: string, method: string, me: Principal): Promise<void> {
+    const isMode = path.startsWith("/billing/mode");
+    const want = path === "/billing/checkout" ? ["POST"] : path === "/billing/mode" ? ["GET", "DELETE"] : isMode ? ["PUT"] : ["GET"];
+    if (!want.includes(method)) return sendJson(res, 405, { error: "method not allowed" });
+    let key: string | undefined;
+    if (hosted) {
+      if (me.owner) return sendJson(res, 409, { error: "This sign-in uses the server's own MIND. Sign in with your MIND account to change a plan." });
+      key = billingKeyOf(me);
+    } else {
+      key = opts.cfg?.billing === "mind" ? opts.cfg.mindApiKey || undefined : undefined;
+    }
+    if (!key) return sendJson(res, 409, { error: "Daebot is running on your own AI key, so there is no MIND plan to change here." });
+    const base = auth?.mindBaseUrl ?? opts.cfg?.mindBaseUrl ?? "https://m-i-n-d.ai/developer/v1";
+    const f = opts.fetchImpl ?? auth?.fetchImpl;
+    const replan = async () => { try { await auth?.credits?.get(key!, true); } catch { /* the next turn re-reads it */ } };
+    try {
+      if (path === "/billing/plans") return sendJson(res, 200, await fetchPlans(base, key, f));
+      if (isMode) {
+        if (method === "GET") return sendJson(res, 200, await fetchMode(base, key, f));
+        const which = method === "DELETE" ? "off" : path.endsWith("/db-only") ? "db-only" : "free-forever";
+        const out = await setMode(base, key, which, which === "off" ? {} : await readJson(req), f);
+        await replan(); // an own key changes which models run and how they are billed
+        return sendJson(res, 200, out);
+      }
+      if (path === "/billing/checkout") {
+        const b = await readJson(req);
+        const out = await startCheckout(base, key, typeof b.tier === "string" ? b.tier.trim().toLowerCase() : "", f);
+        if (out.status === "changed") await replan();
+        return sendJson(res, 200, out);
+      }
+      const sid = decodeURIComponent(path.slice("/billing/checkout/".length));
+      const st = await checkoutStatus(base, key, sid, f);
+      if (st.status === "complete") await replan();
+      return sendJson(res, 200, st);
+    } catch (e) {
+      if (e instanceof UsageError) return sendJson(res, e.status, { error: e.message });
+      return sendJson(res, 502, { error: "Could not reach MIND." });
+    }
+  }
+
   // ---------- spend caps: the account cap and each bot's cap, read and set in MIND (which enforces them in its LLM proxy).
   // Always the signed-in user's own MIND key, so a user can only ever read or change their own caps.
   // Connections: the user's own AI key and own database live in MIND (one setting for MIND and Daebot); the local model server lives here.
@@ -2268,7 +2393,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     onChange: async () => { catalog.invalidateLocal(); await opts.runtime.refreshLocal?.(); },
   });
 
-  // GET /settings/engineer -> the portal engineer's status; PUT {enabled} turns it on or off; POST /settings/engineer/stop stops the running job.
+  // GET /settings/engineer -> the portal engineer's status; PUT {enabled} turns it on or off, PUT {todoModel} sets the model for MIND to-dos; POST /settings/engineer/stop stops the running job.
   // Desktop owner only (the hosted gateway has no engineer and answers available:false).
   async function engineerApi(req: IncomingMessage, res: ServerResponse, path: string, method: string, me: Principal): Promise<void> {
     if (!engineer || me.id !== OWNER.id) {
@@ -2283,6 +2408,14 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (method === "PUT") {
       let b: Record<string, unknown>;
       try { b = await readJson(req); } catch { return sendJson(res, 400, { error: "bad json" }); }
+      // {todoModel}: Settings > Model for MIND to-dos ("" or null = the default model). Checked like a model pick.
+      if ("todoModel" in b) {
+        const m = typeof b.todoModel === "string" ? b.todoModel.trim() : "";
+        if (b.todoModel !== null && typeof b.todoModel !== "string") return sendJson(res, 400, { error: "todoModel must be a model id, \"\" or null" });
+        if (m) { const bad = await modelProblem(me, m); if (bad) return sendJson(res, bad.status === 402 ? 403 : bad.status, bad.body); }
+        if (!engineer.setTodoModel(m || undefined)) return sendJson(res, 400, { error: "bad_model", message: "that is not a valid model id" });
+        if (typeof b.enabled !== "boolean") return sendJson(res, 200, { available: true, ...engineer.status() });
+      }
       if (typeof b.enabled !== "boolean") return sendJson(res, 400, { error: "enabled must be true or false" });
       engineer.setEnabled(b.enabled);
       return sendJson(res, 200, { available: true, ...engineer.status() });
@@ -2439,7 +2572,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   }
 
   // ---------- bots + models REST (same cookie auth and origin rules as /sessions; one owner's bots are invisible to everyone else) ----------
-  const botView = (b: BotRecord) => ({ id: b.id, slug: b.slug, name: b.name, purpose: b.purpose, color: b.color, face: b.face ?? null, department: b.department ?? null, model: b.model ?? null, voice: b.voice ?? null, pinned: !!b.pinnedAt, pinnedAt: b.pinnedAt ?? null, remote: !!b.remote, remoteAt: b.remoteAt ?? null, remotePin: b.remote && b.remoteDevice ? b.remoteDevice : null, remoteLog: (b.remoteLog ?? []).slice(-5), createdAt: b.createdAt, updatedAt: b.updatedAt, ...versionInfo(b) });
+  const botView = (b: BotRecord) => ({ id: b.id, slug: b.slug, name: b.name, purpose: b.purpose, color: b.color, face: b.face ?? null, department: b.department ?? null, reportsTo: b.reportsTo ?? null, model: b.model ?? null, voice: b.voice ?? null, pinned: !!b.pinnedAt, pinnedAt: b.pinnedAt ?? null, remote: !!b.remote, remoteAt: b.remoteAt ?? null, remotePin: b.remote && b.remoteDevice ? b.remoteDevice : null, remoteLog: (b.remoteLog ?? []).slice(-5), createdAt: b.createdAt, updatedAt: b.updatedAt, ...versionInfo(b) });
 
   /** The computers and servers of an owner with duplicate registrations merged, renames applied (hosted: the Remote hub; a desktop: what daebot.live last sent). */
   function envState(owner: string): { groups: readonly EnvGroup[]; cloudName?: string } {
@@ -2529,7 +2662,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       const list = exchangeHub.list(me.id).map((s) => ({ ...s, a: party(s.a), b: party(s.b) }));
       return sendJson(res, 200, { exchanges: list, unread: list.reduce((n, x) => n + (x.unread ? 1 : 0), 0) });
     }
-    const m = /^\/exchanges\/([^/]+)(?:\/(seen))?$/.exec(path);
+    const m = /^\/exchanges\/([^/]+)(?:\/(seen|hide|unhide))?$/.exec(path);
     if (!m) return sendJson(res, 404, { error: "not found" });
     let id: string;
     try { id = decodeURIComponent(m[1]); } catch { return sendJson(res, 400, { error: "bad exchange id" }); }
@@ -2540,6 +2673,13 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       exchangeHub.markSeen(me.id, id);
       return sendJson(res, 200, { ok: true });
     }
+    if (m[2] === "hide" || m[2] === "unhide") {
+      // Studio's Today room: trash a bot conversation (it comes back when a newer message arrives), or undo that.
+      if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+      exchangeHub.setHidden(me.id, id, m[2] === "hide");
+      studioBus.notify(me.id, "exchange");
+      return sendJson(res, 200, { ok: true });
+    }
     if (method !== "GET") return sendJson(res, 405, { error: "method not allowed", message: "exchanges are read-only" });
     return sendJson(res, 200, { exchange: { id: rec.id, a: party(rec.a), b: party(rec.b), createdAt: rec.createdAt, updatedAt: rec.updatedAt, seenAt: rec.seenAt, messages: rec.messages, readOnly: true } });
   }
@@ -2547,6 +2687,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   async function botsApi(req: IncomingMessage, res: ServerResponse, path: string, method: string, me: Principal): Promise<void> {
     const bots = manager.runtimeOf(me.id).bots;
     if (!botsOn() || !bots) return sendJson(res, 404, { error: "bots are not enabled on this deployment" });
+    // Hiring proposals and ready-made teams (hiring-api.ts): Approve and "Hire a team" run bot_manage as the owner's own request.
+    if (await hiringApi(manager.runtimeOf(me.id), req, res, path, method, { readJson: (r) => readJson(r), sendJson, changed: () => { remoteAgent?.kick(); syncAgent?.noteBotsChanged(); studioBus.notify(me.id, "board"); } })) return;
     try {
       if (path === "/bots") {
         if (method === "GET") { const rows = (await bots.list()).map((b) => ({ ...botView(b), ...manager.botState(me.id, b.id), ...remoteView(me.id, b) })); return sendJson(res, 200, { bots: rows, envs: envsFor(me.id, rows.map((b) => b.env)) }); }
@@ -2612,8 +2754,9 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         if (b.deviceId !== undefined && (typeof b.deviceId !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(b.deviceId))) return sendJson(res, 400, { error: "bad_device", message: "deviceId is not a computer id" });
         if (b.voice !== undefined && b.voice !== null && (typeof b.voice !== "object" || Array.isArray(b.voice))) return sendJson(res, 400, { error: "bad_voice", message: "voice must be an object of voice settings, or null to clear it" });
         if (b.department !== undefined && b.department !== null && typeof b.department !== "string") return sendJson(res, 400, { error: "bad_department", message: "department must be a short name, or null to clear it" });
+        if (b.reportsTo !== undefined && b.reportsTo !== null && typeof b.reportsTo !== "string") return sendJson(res, 400, { error: "bad_reports_to", message: "reportsTo must be a bot slug, \"main\", or null to clear it" });
         syncAgent?.noteBotsChanged();
-        let upd = bots.update(id, { name: optStr(b.name, 120), purpose: optStr(b.purpose, 1000), color: optStr(b.color, 20), face: b.face, model, voice: b.voice, pinned: b.pinned, remote: b.remote, ...(b.department !== undefined ? { department: b.department === null ? null : optStr(b.department, 80) ?? "" } : {}) });
+        let upd = bots.update(id, { name: optStr(b.name, 120), purpose: optStr(b.purpose, 1000), color: optStr(b.color, 20), face: b.face, model, voice: b.voice, pinned: b.pinned, remote: b.remote, ...(b.department !== undefined ? { department: b.department === null ? null : optStr(b.department, 80) ?? "" } : {}), ...(b.reportsTo !== undefined ? { reportsTo: b.reportsTo as string | null } : {}) });
         // Run on a computer pins the bot to ONE computer: the one it was turned on from (a desktop: this computer; daebot.live: the computer named, else the first that carries the bot).
         // "Move to this computer" (moveHere, or a deviceId on daebot.live) re-pins it. Turning it off clears the pin (the store does that).
         if (upd.remote && bots.setRemote && (b.remote === true || b.moveHere === true)) {
@@ -2654,7 +2797,11 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (!opts.cfg || !free) return undefined;
     const rt = manager.runtimeOf(me.id);
     let notice: string | undefined;
-    const dflt = rt.settings?.get().defaultModel;
+    // MIND Free with its free usage spent: the chat's own pick and the default are left as they are. The turn answers
+    // free_usage_exhausted and the person chooses Upgrade or "Continue with MIND Free" (no silent switch). A bot's paid model is
+    // still cleared below, with a notice, because a bot thread's model is not changed from the chat.
+    const spentFree = (await planOf(me)).free;
+    const dflt = spentFree ? undefined : rt.settings?.get().defaultModel;
     if (dflt && (await modelProblem(me, dflt))?.status === 402) {
       rt.settings?.set({ defaultModel: null });
       notice = `Your default model (${dflt}) is not on your plan. Using the free model.`;
@@ -2666,7 +2813,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       rt.bots!.update(botId, { model: null });
       notice = `This bot's model (${bm}) is not on your plan. Its threads use the normal model again.`;
     }
-    const cur = rt.sessionInfo?.(id)?.model;
+    const cur = spentFree ? undefined : rt.sessionInfo?.(id)?.model;
     if (cur && cur !== free && (await modelProblem(me, cur))?.status === 402) {
       manager.setModel(id, free);
       notice = `The model for this chat (${cur}) is not on your plan. Switched to the free model.`;
@@ -2678,12 +2825,17 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     return auth ? auth.billingKey(p) : opts.cfg?.mindApiKey || undefined;
   }
 
-  async function planOf(p: Principal): Promise<{ free: boolean; upgradeUrl?: string }> {
+  /** free: only free models may run (MIND Free with its weekly free usage spent). freeUsage: a MIND Free account's free usage left. */
+  async function planOf(p: Principal): Promise<{ free: boolean; upgradeUrl?: string; freeUsage?: { left: number; granted: number | null } }> {
     const key = billingKeyOf(p);
     if (!auth?.credits || !key) return { free: false };
     try {
       const b = await auth.credits.get(key, false);
-      return { free: b?.tier === FREE_TIER && !usesOwnKey(b), upgradeUrl: b?.upgradeUrl };
+      const onMindFree = b?.tier === FREE_TIER && !usesOwnKey(b);
+      return {
+        free: freeModelsOnly(b), upgradeUrl: b?.upgradeUrl,
+        ...(onMindFree ? { freeUsage: { left: Math.max(0, b?.creditsRemaining ?? 0), granted: b?.creditsLimit ?? null } } : {}),
+      };
     } catch {
       return { free: false };
     }
@@ -2841,6 +2993,19 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     return sendJson(res, 200, { ok: true, ...show() });
   }
 
+  // God's Eye is a secret tool (tools/secret-tools.ts): hidden until the user asks for it by name in a chat. This per-user toggle
+  // ("Always on", off by default) offers it in every chat instead. Only this authenticated route writes it.
+  async function godsEyeSettingApi(req: IncomingMessage, res: ServerResponse, method: string, me: Principal): Promise<void> {
+    const settings = manager.runtimeOf(me.id).settings;
+    if (!settings) return sendJson(res, 404, { error: "settings are not enabled on this deployment" });
+    if (method === "GET") return sendJson(res, 200, { alwaysOn: settings.get().godsEyeAlwaysOn === true });
+    if (method !== "PUT") return sendJson(res, 405, { error: "method not allowed" });
+    const b = await readJson(req);
+    if (typeof b.alwaysOn !== "boolean") return sendJson(res, 400, { error: "alwaysOn must be true or false" });
+    settings.set({ godsEyeAlwaysOn: b.alwaysOn });
+    return sendJson(res, 200, { ok: true, alwaysOn: settings.get().godsEyeAlwaysOn === true });
+  }
+
   async function modelsApi(req: IncomingMessage, res: ServerResponse, path: string, method: string, me: Principal): Promise<void> {
     if (!opts.cfg) return sendJson(res, 404, { error: "models are not available here" });
     const settings = manager.runtimeOf(me.id).settings;
@@ -2848,15 +3013,17 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       const plan = await planOf(me);
       const cat = await catalog.list(billingKeyOf(me), plan.free);
-      // The default for new threads, and where it comes from: a model picked here as the Daebot default, else the model chosen in the
-      // user's MIND account (when it is on their plan / own key), else Daebot's configured default. keySource says whose key serves calls.
+      // The default for new threads, and where it comes from: a model picked here as the Daebot default, else (own key only) that key's
+      // model from the MIND account, else Daebot's configured default. keySource says whose key serves calls.
       const picked = settings?.get().defaultModel;
       const key = billingKeyOf(me);
       const acct = auth?.credits && key ? await auth.credits.get(key, false).catch(() => undefined) : undefined;
-      const acctModel = acct?.accountModel && cat.models.some((m) => m.id === acct.accountModel && m.allowed) ? acct.accountModel : undefined;
+      // Only an own-key (byo) account's model counts: Daebot's model is never inherited from the model set on a MIND account.
+      const acctModel = acct?.keySource === "byo" && acct.accountModel && cat.models.some((m) => m.id === acct.accountModel && m.allowed) ? acct.accountModel : undefined;
       const defaultSource = picked ? "picked" : acctModel ? "account" : "default";
       return sendJson(res, 200, {
-        models: cat.models, source: cat.source, plan: auth?.credits ? (plan.free ? "free" : "paid") : null,
+        models: cat.models, source: cat.source, plan: auth?.credits ? (plan.free ? "free" : plan.freeUsage ? "free_usage" : "paid") : null,
+        ...(plan.freeUsage ? { freeUsage: plan.freeUsage } : {}),
         default: picked ?? acctModel ?? opts.cfg.models.default, defaultSource,
         keySource: acct?.keySource ?? null, keyProvider: acct?.provider ?? null, freeModel: opts.cfg.freeModel ?? null,
       });
@@ -2989,6 +3156,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       return sendJson(res, 200, b ?? { name: "", line: "", starters: [], source: "empty", at: Date.now() });
     }
     if (path === "/usage" || path === "/usage/additional") return usageApi(req, res, path, method, me);
+    if (path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever") return billingApi(req, res, path, method, me);
     if (path === "/spend-caps") return spendCapsApi(req, res, method, me, new URLSearchParams((req.url ?? "").includes("?") ? req.url!.slice(req.url!.indexOf("?") + 1) : ""));
     if (path === "/routing") {
       // The model router's mode and policy table (read-only; the operator changes it with env or DAEBOT_ROUTING_POLICY).
@@ -3005,7 +3173,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       // The Live room: helpers and loops of THIS user's runtime right now (agents/hub.ts). No board sync, so it can be polled every few seconds.
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
       const rt = manager.runtimeOf(me.id);
-      return sendJson(res, 200, rt.studioLive?.() ?? { helpers: [], loops: [], running: 0 });
+      return sendJson(res, 200, { ...(rt.studioLive?.() ?? { helpers: [], loops: [], running: 0 }), activity: activity.forOwner(me.id) });
     }
     if (path === "/studio/rebuild") {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
@@ -3065,6 +3233,70 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         return sendJson(res, code === "no_person" ? 404 : code ? 400 : 500, { error: String((e as Error)?.message ?? e).slice(0, 200) });
       }
     }
+    if (path === "/studio/audit") {
+      // The Audit room: this account's outward actions, newest first, by bot and outcome, a page at a time (studio/audit.ts).
+      if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
+      const rt = manager.runtimeOf(me.id);
+      if (!rt.studioAudit) return sendJson(res, 404, { error: "the studio is not available on this deployment" });
+      const bot = (_query.get("bot") ?? "").trim(), outcome = (_query.get("outcome") ?? "").trim(), before = (_query.get("before") ?? "").trim();
+      return sendJson(res, 200, rt.studioAudit({
+        ...(/^[A-Za-z0-9_.:-]{1,64}$/.test(bot) ? { bot } : {}), ...(/^[a-z]{1,16}$/.test(outcome) ? { outcome } : {}),
+        ...(/^[A-Za-z0-9_-]{1,40}$/.test(before) ? { before } : {}), limit: Number(_query.get("limit")) || undefined,
+      }));
+    }
+    if (path === "/studio/layout") {
+      // "Edit office": one edit by the user's hand through the same layout ops Dae's studio_edit uses. Only the hand edits are taken here.
+      if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+      const rt = manager.runtimeOf(me.id);
+      if (!rt.studioEdit) return sendJson(res, 404, { error: "the studio is not available on this deployment" });
+      const b = await readJson(req);
+      const str = (v: unknown, n: number) => (typeof v === "string" && v.length <= n ? v : undefined);
+      let e: LayoutEdit | undefined;
+      if (b.op === "rename" && str(b.island, 60) && str(b.name, 60) !== undefined) e = { op: "rename", island: b.island as string, name: b.name as string };
+      else if (b.op === "color" && str(b.island, 60) && (PALETTE as readonly string[]).includes(String(b.color))) e = { op: "color", island: b.island as string, color: String(b.color) };
+      else if (b.op === "move" && str(b.island, 60) && (b.to === "brain" || b.to === "outer" || (typeof b.to === "number" && Number.isInteger(b.to)))) e = { op: "move", island: b.island as string, to: b.to as "brain" | "outer" | number };
+      else if (b.op === "move_bot" && str(b.bot, 64) && str(b.island, 60)) e = { op: "move_bot", bot: b.bot as string, island: b.island as string };
+      if (!e) return sendJson(res, 400, { error: "send {op: rename|color|move|move_bot, ...}" });
+      try { const r = await rt.studioEdit(e); studioBus.notify(me.id, "board"); return sendJson(res, 200, { ok: true, ...r }); }
+      catch (x) { return sendJson(res, x instanceof LayoutEditError ? 400 : 500, { error: String((x as Error)?.message ?? x).slice(0, 200) }); }
+    }
+    if (path === "/studio/agents" || path.startsWith("/studio/agents/")) {
+      // Outside agents as desks (studio/outside.ts): GET lists this owner's, POST /beat registers or refreshes one, DELETE /:id removes one.
+      if (path === "/studio/agents") return method === "GET" ? sendJson(res, 200, { agents: outside.list(me.id), auth: hosted ? "mind-key" : "token", beat: hosted ? "/api/studio/agents/beat" : "/studio/agents/beat" }) : sendJson(res, 405, { error: "method not allowed" });
+      if (path === "/studio/agents/beat") return method === "POST" ? outsideBeat(req, res, me) : sendJson(res, 405, { error: "method not allowed" });
+      const id = /^\/studio\/agents\/([a-z0-9-]{1,40})$/.exec(path)?.[1];
+      if (!id) return sendJson(res, 404, { error: "not found" });
+      if (method !== "DELETE") return sendJson(res, 405, { error: "method not allowed" });
+      const gone = outside.remove(me.id, id);
+      if (gone) studioBus.notify(me.id, "agents");
+      return sendJson(res, gone ? 200 : 404, gone ? { ok: true } : { error: "no such agent" });
+    }
+    if (path === "/studio/goals" || path.startsWith("/studio/goals/")) {
+      // The Goals room (studio/goals.ts): the owner's company goals in the studio store, synced with the teammates. GET lists them; POST saves one
+      // ({id?, title, target?, measure?}); POST /studio/goals/link {goal|null, project:{id,name}} links a Projects-room project; DELETE /studio/goals/:id.
+      const rt = manager.runtimeOf(me.id);
+      if (!rt.studioGoals) return sendJson(res, 404, { error: "the studio is not available on this deployment" });
+      try {
+        const changed = (goals: unknown) => { studioBus.notify(me.id, "board"); syncAgent?.notePeopleChanged(); return sendJson(res, 200, { goals }); };
+        if (path === "/studio/goals" && method === "GET") return sendJson(res, 200, { goals: rt.studioGoals() });
+        if (path === "/studio/goals" && method === "POST") {
+          const b = await readJson(req);
+          const str = (v: unknown) => (v === undefined || v === null ? undefined : String(v));
+          return changed(rt.studioGoals({ save: { ...(str(b.id) ? { id: str(b.id) } : {}), ...(b.title !== undefined ? { title: str(b.title) } : {}), ...(b.target !== undefined ? { target: str(b.target) ?? "" } : {}), ...(b.measure !== undefined ? { measure: str(b.measure) ?? "" } : {}) } }));
+        }
+        if (path === "/studio/goals/link" && method === "POST") {
+          const b = await readJson(req);
+          const p = (b.project && typeof b.project === "object" ? b.project : {}) as Record<string, unknown>;
+          return changed(rt.studioGoals({ link: { goal: b.goal ? String(b.goal) : null, project: { id: String(p.id ?? ""), name: String(p.name ?? "") } } }));
+        }
+        const gm = /^\/studio\/goals\/(g_[a-z0-9]{6,24})$/.exec(path);
+        if (gm && method === "DELETE") return changed(rt.studioGoals({ remove: gm[1] }));
+        return sendJson(res, 405, { error: "method not allowed" });
+      } catch (e) {
+        const code = (e as { code?: string }).code;
+        return sendJson(res, code === "no_goal" ? 404 : code ? 400 : 500, { error: String((e as Error)?.message ?? e).slice(0, 200) });
+      }
+    }
     if (path === "/studio/team") {
       // The token team: the route log's bill per tier (today, all time, one session) with the all-frontier counterfactual, and the rules in play.
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
@@ -3079,15 +3311,17 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       const rt = manager.runtimeOf(me.id);
       if (!rt.studio) return sendJson(res, 404, { error: "the studio is not available on this deployment" });
       try { await Promise.race([rt.boardSync?.(), new Promise((r) => setTimeout(r, 4000))]); } catch { /* the floor shows what it has */ }
-      const exchanges = botsOn() && exchangeHub ? exchangeHub.list(me.id).map((x) => ({ id: x.id, a: x.a, b: x.b, updatedAt: x.updatedAt, count: x.count, ...(x.last ? { last: { from: x.last.from, text: x.last.text, at: x.last.at, kind: x.last.kind } } : {}) })) : [];
-      const view = await rt.studio({ exchanges });
+      const exchanges = botsOn() && exchangeHub ? exchangeHub.list(me.id).map((x) => ({ id: x.id, a: x.a, b: x.b, updatedAt: x.updatedAt, count: x.count, ...(x.hiddenAt ? { hiddenAt: x.hiddenAt } : {}), ...(x.last ? { last: { from: x.last.from, text: x.last.text, at: x.last.at, kind: x.last.kind } } : {}) })) : [];
+      const view = withActivity(await rt.studio({ exchanges }), activity.forOwner(me.id));
       // The company autopilot's MIND projects (Company Autopilot, the Launch checklist) join the Projects board.
       if (routines && botsOn() && view && Array.isArray((view as { projects?: unknown }).projects)) {
         const extra = await Promise.race([routines.autopilot.boardProjects(me.id).catch(() => []), new Promise<[]>((r) => setTimeout(() => r([]), 4000))]);
         const v = view as { projects: { id: string }[] };
         for (const p of extra) if (!v.projects.some((x) => x.id === p.id)) v.projects.push(p);
       }
-      return sendJson(res, 200, view);
+      // Outside agents (a Claude Code or Grok session, a script) sit on their own island, in a slot the layout leaves free.
+      const ov = outsideView(outside.list(me.id), ((view as { departments?: { slot: number }[] }).departments ?? []).map((d) => d.slot));
+      return sendJson(res, 200, ov ? { ...view, outside: ov } : view);
     }
     if (path.startsWith("/work/")) {
       // The Studio Projects board: Workspace > Project > To-do on this user's own MIND (gateway/work.ts), the rows the Astra AI portal shows.
@@ -3124,10 +3358,30 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         res.writeHead(doc ? 200 : 404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'", ...BASE_HEADERS });
         return void res.end(page);
       }
-      // POST /board/tasks/:sessionId/:taskId/cancel | DELETE /board/tasks/:sessionId/:taskId
-      const tm = /^\/board\/tasks\/([^/]+)\/([^/]+?)(?:\/(cancel))?$/.exec(path);
+      // POST /board/tasks/:sessionId/:taskId/cancel | approve | send-back | done | trash | restore  ·  DELETE /board/tasks/:sessionId/:taskId
+      const tm = /^\/board\/tasks\/([^/]+)\/([^/]+?)(?:\/(cancel|approve|send-back|done|trash|restore))?$/.exec(path);
       if (tm) {
         const sid = decodeURIComponent(tm[1]), tid = decodeURIComponent(tm[2]);
+        if (tm[3] === "done" || tm[3] === "trash" || tm[3] === "restore") {
+          // Studio's Today room: close a task without a review (done), dismiss it (trash), or undo either. Stored with the session's board.
+          if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+          const r = await rt.boardClose?.(sid, tid, tm[3]) ?? "nosession";
+          if (r === "nosession") return sendJson(res, 404, { error: "no such session" });
+          if (r === "notask") return sendJson(res, 404, { error: "no such task" });
+          studioBus.notify(me.id, "board");
+          return sendJson(res, 200, { ok: true });
+        }
+        if (tm[3] === "approve" || tm[3] === "send-back") {
+          // The Deliverables shelf: the owner's verdict on a finished task (main or bot thread). A send-back's note goes to the thread as a
+          // normal message from the page (POST /sessions/:id/send), so the bot picks the work up again in its own context.
+          if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+          const r = await rt.boardReview?.(sid, tid, tm[3] === "approve" ? "approve" : "send_back") ?? "nosession";
+          if (r === "nosession") return sendJson(res, 404, { error: "no such session" });
+          if (r === "notask") return sendJson(res, 404, { error: "no such task" });
+          if (r !== "ok") return sendJson(res, 409, { error: r.error });
+          studioBus.notify(me.id, "board");
+          return sendJson(res, 200, { ok: true });
+        }
         if (tm[3] === "cancel") {
           if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
           const r = await rt.boardCancel?.(sid, tid) ?? "nosession";
@@ -3158,6 +3412,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (path === "/settings/daebot/instructions") return mainInstructionsApi(req, res, method, me);
     if (path === "/settings/daebot/guards") return guardsApi(req, res, method, me);
     if (path === "/settings/daebot/coder") return coderApi(req, res, method, me);
+    if (path === "/settings/daebot/godseye") return godsEyeSettingApi(req, res, method, me);
     if (path === "/bots" || path.startsWith("/bots/")) return botsApi(req, res, path, method, me);
     if (path.startsWith("/mcp/")) return mcpApi(req, res, path, method, me);
     if (path === "/models" || path.startsWith("/models/")) return modelsApi(req, res, path, method, me);
@@ -3323,7 +3578,10 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         if (r.status !== 200) return sendJson(res, r.status, { ...r.body, message: `${(r.body as { message?: string }).message ?? "This session cannot run on a computer right now."} A local model (${model}) only runs on a computer.` });
         moved = { home: "local", env: r.body.env };
       }
-      return sendJson(res, manager.setModel(id, model || undefined) ? 200 : 409, { ok: true, model: model || null, ...(moved ?? {}) });
+      const okSet = manager.setModel(id, model || undefined);
+      // "Continue with MIND Free": the switch is said in the thread and saved with it, so it is still there after a reload.
+      if (okSet && model && b.announce === "mind_free") manager.note(id, "info", `Switched to ${model}. You're on MIND Free: free models are unlimited.`);
+      return sendJson(res, okSet ? 200 : 409, { ok: true, model: model || null, ...(moved ?? {}) });
     }
 
     if (!action) {
@@ -3419,7 +3677,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         let q0: MessageQuote | undefined;
         if (qb0 && typeof qb0 === "object" && !Array.isArray(qb0)) { const qt = (optStr((qb0 as any).text, 600) ?? "").trim(); const qi = optStr((qb0 as any).id, 80); if (qt) q0 = { ...(qi ? { id: qi } : {}), text: qt }; }
         // The turn-shaping capabilities ride along ("craft": the Craft switch, "spoken"); a device capability cannot (no relay back to this window).
-        return routeCloud(res, me, ls, text, q0, b.photos, viewer ? [] : cloudCapabilities(b.capabilities));
+        // A guest's turn never borrows the owner's computer: only the owner's own send lends this desktop's machine tools.
+        return routeCloud(res, me, ls, text, q0, b.photos, viewer ? [] : cloudCapabilities(b.capabilities).filter((c) => c !== DESKTOP_CAPABILITY), !viewer);
       }
       let refs: PhotoRef[] | undefined;
       if (check.photos.length) {
@@ -3443,7 +3702,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       }
       if (remoteHub && (await routeRemote(res, me, id, homePlanOf(me.id, id, ls.bot), ls.surface, ls.title, text, quote, refs, { interactive: !viewer }))) return;
       // The web/desktop/mobile UI can answer a permission card. A guest's turn runs on the owner's account: no card goes to the guest's screen and no device of theirs is lent to it.
-      return streamTurn(res, id, text, movedFrom ? { "x-daebot-session": id } : {}, movedFrom ? { type: "session", sessionId: id, movedFrom } : refs ? { type: "photos", photos: refs } : undefined, me, !viewer, refs, viewer ? [] : parseCapabilities(b.capabilities), quote);
+      return streamTurn(res, id, text, movedFrom ? { "x-daebot-session": id } : {}, movedFrom ? { type: "session", sessionId: id, movedFrom } : refs ? { type: "photos", photos: refs } : undefined, me, !viewer, refs, viewer ? [] : pageCapabilities(b.capabilities), quote);
     } finally {
       if (big) photoBodies--;
     }
@@ -3847,6 +4106,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   // (its first tick), then look again every few minutes (a resume refused because the routine was busy is retried).
   const autopilotResume = (): void => {
     try {
+      for (const r of routines?.autopilot.ensureScorecards() ?? []) process.stderr.write(`[daebot] autopilot weekly KPI scorecard routine for ${r.owner}: ${r.added ? "added (Monday 07:00)" : "could not be added"}\n`);
       for (const r of routines?.autopilot.resumeInterrupted() ?? []) process.stderr.write(`[daebot] autopilot ${r.mode} ${r.key} for ${r.owner}: ${r.started ? "resumed after a restart" : `not resumed (${r.why})`}\n`);
     } catch (e) { process.stderr.write(`[daebot] autopilot resume failed: ${String((e as Error)?.message ?? e).split("\n")[0]!.slice(0, 200)}\n`); }
   };

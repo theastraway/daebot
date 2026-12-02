@@ -15,15 +15,19 @@ import {
   APPROVAL_PREFIX, AUTO_TAG, BOARD_LIMIT, GOALS_TITLE, classifyApproval, normTitle, sameWork, setupTopic, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
   FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
   isApproval, isOpenWork, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
+  continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch,
 } from "./core.ts";
-import type { Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
+import type { AutopilotMode, Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
 import type { AutopilotStore } from "./store.ts";
+import type { OwnerGroups } from "./owner.ts";
 import { THEME_LABEL, digestDoc, digestEntries, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, triage } from "./decisions.ts";
-import type { PacketChild, Theme } from "./decisions.ts";
+import type { PacketChild, Theme, Triage } from "./decisions.ts";
 import { gradeNote, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt } from "./quality.ts";
 import type { Grade } from "./quality.ts";
 import { compareGoals, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc } from "./kpi.ts";
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
+import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
+import type { Snap } from "./scorecard.ts";
 
 export interface TurnOut { ok: boolean; finalText: string; threadId: string; error?: string }
 
@@ -52,10 +56,18 @@ export interface CycleDeps {
   mindRest?: KpiDeps["mindRest"];
   /** DNS for the KPI step's public-host check (tests pass a fake). */
   resolve?: KpiDeps["resolve"];
+  /** v4: the owner group (one setup ask per topic across the owner's companies). Absent: setup asks are deduped per company only. */
+  group?: GroupCtx;
 }
 
 /** The whole measure step (all reads side by side) gets this long; a slow source is a note in the snapshot, never a stuck cycle. */
 export const KPI_STEP_MS = 90_000;
+/** Where the owner-wide part of a decision's description starts (v4): everything after it is rewritten each cycle. */
+const OWNER_WIDE_MARK = "\n\n## Owner-wide: the same theme in the owner's other companies";
+/** The weekly scorecard looks for KPI snapshots in at most this many pages of 100 documents (newest first). */
+export const SCORECARD_PAGES = 6;
+/** Wait before the one retry of a failed KPI snapshot save (a MIND blip or a deploy restart). */
+export const KPI_DOC_RETRY = { ms: 3_000 };
 /** A KPI priority item is planned at most once a day per priority (an unfinished one is never duplicated). */
 const KPI_ITEM_EVERY_MS = 20 * 60 * 60_000;
 
@@ -77,6 +89,12 @@ const HANDBACK_MS = 5 * 60_000;
 export const WORK_TURN_MS = 15 * 60_000;
 export const GRADE_TURN_MS = 9 * 60_000;
 export const GRADE_RETRY_MS = 5 * 60_000;
+/**
+ * A continuation turn after the model's output limit cut a reply off: one per draft, 5 minutes (it only writes the rest). Worst case
+ * with one on both the draft and the revision: the 77 minutes above plus 10, still inside the 90-minute cycle limit.
+ */
+export const CONTINUE_TURN_MS = 5 * 60_000;
+const CONTINUE_MAX = 2;   // v3.4: a long draft can need two (Dec 1 16:00 ET: three drafts were still cut after one)
 const threadFor = (title: string): string => `Autopilot: ${title}`.replace(/\s+/g, " ").slice(0, THREAD_MAX);
 /** MIND titles: no slash, parentheses or em dash. */
 export const cleanTitle = (s: string): string => s.replace(/[\\/()—–[\]]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
@@ -105,7 +123,7 @@ export class Cycle {
   /** The measure step's brief for the planning CEO (empty when the step is off or failed). */
   private kpiText = "";
 
-  constructor(d: CycleDeps, mode: "cycle" | "report") {
+  constructor(d: CycleDeps, mode: AutopilotMode) {
     this.d = d;
     this.report = { key: cycleKey(mode, d.now(), d.tz), mode, created: [], queuedForApproval: [], items: [], handedBack: [], summary: "" };
     this.company.name = d.company;
@@ -122,6 +140,11 @@ export class Cycle {
       const ceo = findCeo(bots);
       if (!ceo) throw new Error("this account has no CEO bot (a bot whose slug is ceo or ends in -ceo)");
       this.projectId = await this.ensureProject(signal);
+      if (r.mode === "scorecard") {
+        await this.scorecard(signal, force);
+        this.d.store.finish(r.key, this.d.now(), "done", r.summary ?? "");
+        return r;
+      }
       if (r.mode === "report") {
         const board = await this.board(signal);
         const z = zoned(this.d.now(), this.d.tz);
@@ -148,7 +171,8 @@ export class Cycle {
       const pick = (i: BoardItem) => pickBot(i.auto.role ?? "", `${i.title} ${i.description ?? ""}`, bots);
       this.titles = new Set(board.map((i) => i.title.trim().toLowerCase()));
       const chosen = selectNext(board, k, (i) => pick(i)?.id);
-      const results = await Promise.allSettled(chosen.map((i) => this.work(i, pick(i)!, signal)));
+      const busy = new Set(chosen.map((i) => i.id));
+      const results = await Promise.allSettled(chosen.map((i) => isRework(i) ? this.rework(i, board, bots, busy, signal) : this.work(i, pick(i)!, signal)));
       results.forEach((x, n) => { if (x.status === "rejected") r.items.push({ todoId: chosen[n].id, title: chosen[n].title, bot: pick(chosen[n])?.slug ?? "?", status: "error", summary: String((x.reason as Error)?.message ?? x.reason).slice(0, 200), approvals: 0 }); });
       // The steps this cycle's work queued join the theme decisions too, so the owner never sees a raw queue; then the daily digest.
       try {
@@ -239,6 +263,46 @@ export class Cycle {
     this.report.goalsDocId ??= st.data.goalsDocId;
   }
 
+  /**
+   * v4: the weekly KPI-movement scorecard (scorecard.ts), once per week (a forced run writes it again). Reads the company's KPI snapshot
+   * documents (read-only) and files "KPI scorecard <Company> week of <Monday>" in the company MIND.
+   */
+  private async scorecard(signal: AbortSignal, force: boolean): Promise<void> {
+    const r = this.report;
+    const st = this.d.store;
+    const company = cleanTitle(this.d.company);
+    const week = mondayOf(zoned(this.d.now(), this.d.tz).date);
+    if (st.data.scorecardWeek === week && st.data.scorecardDocId && !force) { r.summary = `weekly KPI scorecard for the week of ${week} already filed (doc ${st.data.scorecardDocId})`; return; }
+    const found: { id: string; at: string }[] = [];
+    for (let page = 1; page <= SCORECARD_PAGES; page++) {
+      let j: unknown;
+      try { j = await this.d.mind("documents", { action: "list", page, page_size: 100 }, signal); } catch { break; }
+      const docs = listOf(j, "documents") as Record<string, unknown>[];
+      for (const x of docs) { const at = snapStamp(String(x.title ?? ""), company); if (at) found.push({ id: String(x.id ?? x.document_id), at }); }
+      if (docs.length < 100) break;
+    }
+    // Only what the comparison needs: the newest few, and the ones around a week before the newest (plus the oldest, for a first week).
+    found.sort((a, b) => a.at.localeCompare(b.at));
+    const newest = found[found.length - 1];
+    const pick = new Map<string, { id: string; at: string }>();
+    if (newest) {
+      pick.set(newest.id, newest);
+      const weekAgo = new Date(Date.parse(`${newest.at.replace(" ", "T")}:00Z`) - WEEK_MIN_DAYS * 86_400_000).toISOString().slice(0, 16).replace("T", " ");
+      const older = found.filter((x) => x.at <= weekAgo);
+      const base = older.length ? older[older.length - 1] : found[0];
+      pick.set(base.id, base);
+    }
+    const snaps: Snap[] = [];
+    for (const x of pick.values()) snaps.push({ id: x.id, at: x.at, title: `KPI snapshot ${company} ${x.at}`, rows: parseSnapshot(await this.docText(x.id, signal)) });
+    const sc = buildScorecard(company, week, snaps);
+    if (!sc) { r.summary = "weekly KPI scorecard: no KPI snapshot found yet (the measure step files one every cycle)"; return; }
+    const docId = await this.saveDoc(scorecardTitle(company, week), scorecardDoc(sc), ["autopilot", "kpi-scorecard"], signal).catch(() => undefined);
+    if (docId) st.set({ scorecardWeek: week, scorecardDocId: docId });
+    const moved = sc.rows.filter((x) => x.direction === "up" || x.direction === "down");
+    r.scorecardDocId = docId;
+    r.summary = `weekly KPI scorecard${sc.firstWeek ? " (first week, baseline)" : ""}: ${moved.length} of ${sc.rows.length} KPIs moved (${sc.rows.filter((x) => x.reading === "better").length} better, ${sc.rows.filter((x) => x.reading === "worse").length} worse)${docId ? `, doc ${docId}` : ", doc NOT saved"}`;
+  }
+
   private async docText(id: string, signal: AbortSignal): Promise<string> {
     try {
       const j = await this.d.mind("documents", { action: "get", doc_id: id, include_content: "true" }, signal) as Record<string, unknown>;
@@ -273,6 +337,13 @@ export class Cycle {
       const decision = approvalDecision(a, comments);
       if (decision === "pending") continue;
       const by = a.auto.decidedBy ?? "owner";
+      // v4: the owner decided an owner-wide decision as a whole: the sibling companies apply the same decision to their own.
+      const g = this.d.group;
+      // (ownerWide is only ever set on the company's own owner-wide decision; the group entry may already be dropped as closed.)
+      if (g && by === "owner" && a.auto.theme && a.auto.ownerWide
+        && (decision === "rejected" || !(a.auto.packet && partialApproval(comments.filter((c) => !c.trim().startsWith(AUTO_TAG)))))) {
+        g.reg.decide(g.group, a.id, { decision, at: this.d.now(), company: g.company });
+      }
       let spec: AutoSpec = { ...a.auto, decided: decision, decidedBy: by, handled: true };
       if (decision === "approved" && a.auto.packet && Array.isArray(a.auto.children)) {
         // A merged decision: hand back every approved step (all, or the numbers in an "approve 1,3" comment), a few per cycle.
@@ -343,17 +414,58 @@ export class Cycle {
       this.report.tidied = (this.report.tidied ?? 0) + 1;
       changed++;
     };
+    const triageOf = (action: string, to?: string, why?: string, draft?: string): Triage | { kind: "noop" } => {
+      const cls = classifyApproval({ action, to, why });
+      if (cls === "noop") return { kind: "noop" };
+      return cls === "internal" ? { kind: "internal", why: "" } : triage({ action, to, why, draft }, { setupTopic: cls === "setup" ? setupTopic(action) : undefined, today });
+    };
+    // v3.4: a packet's steps are re-triaged every cycle with today's rules. Steps merged before a rule existed (a post whose date has
+    // passed, an ask addressed to the team's own bots, a reconnect that is a setup ask) leave the packet: stale ones are dropped, the
+    // rest are reopened and go through the triage below like any new step. Repeats inside a packet collapse into one step.
+    // (Dec 1 16:00 ET: 14 such steps sat in 8 companies' packets, e.g. Nov 29-30 posts still waiting on the owner.)
+    const byId = new Map(board.map((i) => [i.id, i]));
+    await this.groupAsks(byId, signal);
+    for (const [theme, p] of [...packets]) {
+      const kids = Array.isArray(p.auto.children) ? p.auto.children : [];
+      const keep: PacketChild[] = [];
+      let out = 0;
+      for (const k of kids) {
+        if (keep.some((x) => sameDecision({ action: x.action, to: x.to }, { action: k.action, to: k.to }))) { out++; continue; }
+        const t = triageOf(k.action, k.to, k.why, k.draft);
+        if (t.kind === "owner") { keep.push(k); continue; }
+        if (t.kind === "noop" || t.kind === "meta" || t.kind === "expired") { out++; continue; }
+        const src = byId.get(k.id);
+        if (!src) { keep.push(k); continue; }   // the step's own to-do is not on the board: it stays with the owner (the safe side)
+        const { dismissed: _d, handled: _h, mergedInto: _m, ...auto } = src.auto;
+        const spec = { ...src.spec, autopilot: auto };
+        await this.d.mind("todos", { action: "update", todo_id: src.id, status: "blocked", spec }, signal).catch(() => undefined);
+        pending.push({ ...src, status: "blocked", auto, spec });
+        out++;
+      }
+      if (!out) continue;
+      this.report.retriaged = (this.report.retriaged ?? 0) + out;
+      if (!keep.length) {
+        await close(p, "merged", `every step it carried was re-triaged (no longer needed the owner, or its date passed)`);
+        packets.delete(theme);
+        continue;
+      }
+      const txt = packetText(this.d.company, theme as Theme, keep);
+      const auto = { ...p.auto, children: keep, recommend: txt.recommend };
+      await this.d.mind("todos", { action: "update", todo_id: p.id, title: cleanTitle(txt.title), description: txt.description, spec: { ...p.spec, autopilot: auto } }, signal).catch(() => undefined);
+      p.auto = auto;
+      p.spec = { ...p.spec, autopilot: auto };
+      changed++;
+    }
     for (const a of pending) {
       if (changed >= TIDY_MAX) break;
       if (a.auto.packet) continue;
       const action = a.auto.action ?? a.title.replace(APPROVAL_PREFIX, "");
-      const cls = classifyApproval({ action, to: a.auto.to, why: a.auto.why });
-      if (cls === "noop") { await close(a, "noop", "not a decision (the bot had nothing to ask)"); continue; }
-      const t = cls === "internal" ? { kind: "internal" as const, why: "" } : triage({ action, to: a.auto.to, why: a.auto.why, draft: a.auto.draft }, { setupTopic: cls === "setup" ? setupTopic(action) : undefined, today });
+      const t = triageOf(action, a.auto.to, a.auto.why, a.auto.draft);
+      if (t.kind === "noop") { await close(a, "noop", "not a decision (the bot had nothing to ask)"); continue; }
       if (t.kind === "internal") {
         if (!titles.some((x) => sameWork(x, action))) {
           const bot = bots.find((b) => b.slug === a.auto.bot);
-          await this.createItem({ title: action, description: [a.auto.why ? `Why: ${a.auto.why}` : "", a.auto.draft ? `Draft from the bot:\n${a.auto.draft}` : ""].filter(Boolean).join("\n\n") || `Asked by ${a.auto.bot ?? "a bot"}.`, done: "Done by the team itself; no owner approval needed (internal work).", role: bot?.slug ?? a.auto.bot ?? "ceo", value: 3, effort: 2, priority: "medium", outward: false }, signal).catch(() => undefined);
+          await this.createItem({ title: action, description: [a.auto.why ? `Why: ${a.auto.why}` : "", a.auto.draft ? `Draft from the bot:\n${a.auto.draft}` : ""].filter(Boolean).join("\n\n") || `Asked by ${a.auto.bot ?? "a bot"}.`, done: internalDone(action), role: bot?.slug ?? a.auto.bot ?? "ceo", value: 3, effort: 2, priority: "medium", outward: false }, signal).catch(() => undefined);
           titles.push(action);
         }
         await close(a, "internal", "internal work, no owner needed: moved to the board as ordinary work");
@@ -373,6 +485,17 @@ export class Cycle {
         const k = `setup:${t.topic}`;
         const first = kept.get(k);
         if (first) { await close(a, "duplicate", `same ask as "${first.title}" (to-do ${first.id}), which stays in the queue`); continue; }
+        // v4: one setup ask per topic per OWNER. Another company of the owner's group holds the open ask: this one becomes a note on it.
+        const g = this.d.group;
+        if (g) {
+          const home = g.reg.ask(g.group, t.topic);
+          if (home && home.owner !== g.owner) {
+            g.reg.note(g.group, t.topic, g.company, `${a.auto.bot ? `${a.auto.bot}: ` : ""}${action}`, this.d.now());
+            await close(a, "duplicate", `same connection as the owner-wide ask in ${home.company} (to-do ${home.todoId}), which stays in the owner's queue; this request was added to it as a note`, { mergedInto: home.todoId });
+            continue;
+          }
+          g.reg.register(g.group, t.topic, { owner: g.owner, company: g.company, todoId: a.id, at: this.d.now() });
+        }
         kept.set(k, a);
         if (a.auto.theme !== "setup") {
           await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: { ...a.auto, theme: "setup", recommend: { pick: "decide", why: "only the account owner can connect this (a sign-in); until then the team works without it" } } } }, signal).catch(() => undefined);
@@ -410,7 +533,94 @@ export class Cycle {
         this.report.merged = (this.report.merged ?? 0) + 1;
       }
     }
+    if (this.d.group) {
+      try { if (await this.ownerPackets(changed > 0 ? await this.board(signal) : board, signal)) changed++; } catch { /* the owner-wide view is extra */ }
+    }
     return changed > 0;
+  }
+
+  /**
+   * v4: ONE decision per theme per OWNER. The first company of the owner's group with an open decision of a theme holds the owner-wide
+   * decision; a sibling's decision of the same theme stays on its own board, marked "covered" (with a comment that links the owner-wide
+   * one), and its steps are listed on the owner-wide decision, so the owner reads and decides each theme once. When the owner decides
+   * the owner-wide decision as a whole (approve all, or reject), each sibling applies that same decision to its own on its next cycle;
+   * a sibling can still be decided on its own board. Nothing is closed or relabeled here; the steps keep their company, bot and draft.
+   */
+  private async ownerPackets(board: BoardItem[], signal: AbortSignal): Promise<boolean> {
+    const g = this.d.group!;
+    const open = board.filter((i) => isApproval(i) && i.status !== "done" && !i.auto.decided && !i.auto.dismissed && !i.auto.handled && !!i.auto.theme && i.auto.theme !== "setup");
+    const openIds = new Set(open.map((i) => i.id));
+    let changed = false;
+    const stepsOf = (i: BoardItem) => (i.auto.packet && Array.isArray(i.auto.children) ? i.auto.children : [{ action: i.auto.action ?? i.title.replace(APPROVAL_PREFIX, ""), to: i.auto.to }]).map((c) => ({ action: c.action, to: c.to || undefined }));
+    const save = async (i: BoardItem, auto: AutoSpec, extra: Record<string, unknown> = {}) => {
+      await this.d.mind("todos", { action: "update", todo_id: i.id, ...extra, spec: { ...i.spec, autopilot: auto } }, signal).catch(() => undefined);
+      i.auto = auto; i.spec = { ...i.spec, autopilot: auto };
+      changed = true;
+    };
+    for (const [theme, home] of g.reg.packetsOf(g.group, g.owner)) if (!openIds.has(home.todoId)) g.reg.dropPacket(g.group, theme, g.owner);
+    for (const [theme, m] of g.reg.memberOf(g.group, g.owner)) if (!openIds.has(m.todoId)) g.reg.uncover(g.group, theme, g.owner);
+    for (const i of open.sort((x, y) => (x.createdAt ?? 0) - (y.createdAt ?? 0))) {
+      const theme = i.auto.theme!;
+      if (i.auto.coveredBy) {
+        const dec = g.reg.decisionOf(g.group, i.auto.coveredBy.todoId);
+        if (dec) {
+          const why = `decided by the owner on the owner-wide decision in ${dec.company} (to-do ${i.auto.coveredBy.todoId})`;
+          await save(i, { ...i.auto, decided: dec.decision, decidedBy: "owner", decisionWhy: why });
+          await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} ${dec.decision === "approved" ? "Approved" : "Rejected"}: ${why}.` }, signal).catch(() => undefined);
+          g.reg.uncover(g.group, theme, g.owner);
+          continue;
+        }
+        const home = g.reg.packet(g.group, theme);
+        if (home && home.todoId === i.auto.coveredBy.todoId) { g.reg.cover(g.group, theme, g.owner, { company: g.company, todoId: i.id, steps: stepsOf(i) }, this.d.now()); continue; }
+        // The owner-wide decision closed without a decision for this one (e.g. its steps were re-triaged away): this one stands alone again.
+        const { coveredBy: _c, ...auto } = i.auto;
+        await save(i, auto);
+        g.reg.uncover(g.group, theme, g.owner);
+      }
+      const home = g.reg.registerPacket(g.group, theme, { owner: g.owner, company: g.company, todoId: i.id, at: this.d.now() });
+      if (home.owner === g.owner) continue;
+      await save(i, { ...i.auto, coveredBy: { company: home.company, todoId: home.todoId } });
+      g.reg.cover(g.group, theme, g.owner, { company: g.company, todoId: i.id, steps: stepsOf(i) }, this.d.now());
+      await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Covered by the owner-wide decision "${THEME_LABEL[theme as Theme] ?? theme}" in ${home.company} (to-do ${home.todoId}), which lists these steps beside the same theme from the owner's other companies. Approving or rejecting it there as a whole decides this one too; deciding it here still works. Nothing here was closed or changed.` }, signal).catch(() => undefined);
+      this.report.covered = (this.report.covered ?? 0) + 1;
+    }
+    // The owner-wide decisions this company holds: list every sibling's steps on them.
+    for (const i of open) {
+      const p = g.reg.packet(g.group, i.auto.theme!);
+      if (!p || p.owner !== g.owner || p.todoId !== i.id) continue;
+      const members = Object.values(p.members).filter((m) => m.steps.length);
+      const steps = members.reduce((n, m) => n + m.steps.length, 0);
+      const base = (i.description ?? "").split(OWNER_WIDE_MARK)[0].trimEnd();
+      const baseTitle = i.title.replace(/ \+ \d+ from \d+ other compan(y|ies)$/, "");
+      const section = members.length ? `${OWNER_WIDE_MARK}\nThis is the owner-wide decision for this theme: it also lists the same theme from ${members.map((m) => m.company).join(", ")}. Approve (mark done) or reject it as a whole, and each company applies the same decision to its own steps on its next cycle. To decide only some steps of another company, open that company's decision.\n${members.map((m) => `### ${m.company} (to-do ${m.todoId})\n${m.steps.map((s, n) => `${n + 1}. ${s.action.slice(0, 160)}${s.to ? ` → ${s.to.slice(0, 60)}` : ""}`).join("\n")}`).join("\n\n")}` : "";
+      const title = members.length ? cleanTitle(`${baseTitle} + ${steps} from ${members.length} other compan${members.length === 1 ? "y" : "ies"}`) : baseTitle;
+      const description = `${base}${section}`.slice(0, 12_000);
+      const ownerWide = members.length ? { companies: members.map((m) => m.company), steps } : undefined;
+      if (description === (i.description ?? "") && title === i.title && JSON.stringify(ownerWide) === JSON.stringify(i.auto.ownerWide)) continue;
+      const { ownerWide: _o, ...auto } = i.auto;
+      await save(i, ownerWide ? { ...auto, ownerWide } : auto, { title });
+      // The description separately: a long list must never cost the spec update that makes the owner-wide count right.
+      if (description !== (i.description ?? "")) await this.d.mind("todos", { action: "update", todo_id: i.id, description }, signal).catch(() => undefined);
+    }
+    return changed;
+  }
+
+  /**
+   * v4: the owner-wide setup asks this company is home to. A closed one (connected, rejected, merged) leaves the group, so the next company
+   * that needs the connection files a fresh ask; an open one gets the other companies' requests as one comment.
+   */
+  private async groupAsks(byId: Map<string, BoardItem>, signal: AbortSignal): Promise<void> {
+    const g = this.d.group;
+    if (!g) return;
+    for (const [topic, ask] of g.reg.homeOf(g.group, g.owner)) {
+      const i = byId.get(ask.todoId);
+      if (!i || i.status === "done" || i.auto.decided || i.auto.dismissed || i.auto.handled) { g.reg.drop(g.group, topic, g.owner); continue; }
+      const notes = g.reg.takeNotes(g.group, topic, g.owner);
+      if (!notes.length) continue;
+      const body = `${AUTO_TAG} The same connection was asked for by ${[...new Set(notes.map((n) => n.company))].join(", ")} (one ask per owner covers them all):\n${notes.map((n) => `- ${n.company}: ${n.text}`).join("\n")}`;
+      await this.d.mind("todos", { action: "comment", todo_id: i.id, body: body.slice(0, 4000) }, signal).catch(() => undefined);
+      this.report.setupNoted = (this.report.setupNoted ?? 0) + notes.length;
+    }
   }
 
   private child(a: BoardItem): PacketChild {
@@ -453,7 +663,7 @@ export class Cycle {
   }
 
   private async queueApproval(source: BoardItem, bot: BotLite, a: Approval, signal: AbortSignal): Promise<boolean> {
-    const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId }, { id: source.id, title: source.title }, bot, a, this.report.key, signal);
+    const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId, group: this.d.group }, { id: source.id, title: source.title }, bot, a, this.report.key, signal);
     if (id) this.report.queuedForApproval.push(a.action);
     return !!id;
   }
@@ -481,7 +691,17 @@ export class Cycle {
     const missing = missingOf(src, checks);
     const z = zoned(this.d.now(), this.d.tz);
     const stamp = `${z.date} ${String(z.hour).padStart(2, "0")}:${String(z.minute).padStart(2, "0")}`;
-    const docId = await this.saveDoc(`KPI snapshot ${cleanTitle(this.d.company)} ${stamp}`, snapshotDoc(snap, `${stamp} ${this.d.tz}`, checks, pri, missing, st.data.kpiLast), ["autopilot", "kpi-snapshot"], signal).catch(() => undefined);
+    // The snapshot doc is best-effort (the plan still runs on the values), but a lost doc must not be silent: retry once, then say so in the summary.
+    const snapTitle = `KPI snapshot ${cleanTitle(this.d.company)} ${stamp}`;
+    const snapBody = snapshotDoc(snap, `${stamp} ${this.d.tz}`, checks, pri, missing, st.data.kpiLast);
+    let docErr = "";
+    let docId: string | undefined;
+    for (let attempt = 0; attempt < 2 && !docId && !signal.aborted; attempt++) {
+      if (attempt) await new Promise((res) => setTimeout(res, KPI_DOC_RETRY.ms));
+      docId = await this.saveDoc(snapTitle, snapBody, ["autopilot", "kpi-snapshot"], signal).catch((e) => { docErr = String((e as Error)?.message ?? e).slice(0, 120); return undefined; });
+      if (!docId && !docErr) docErr = "MIND returned no document id";
+    }
+    if (!docId) r.kpiDocError = docErr || "not saved";
     st.set({ kpiLast: { at: snap.at, docId, values: snap.values.map((v) => ({ key: v.key, value: v.value })), priority: pri?.line } });
     r.kpiDocId = docId;
     r.kpiCount = snap.values.length;
@@ -491,9 +711,22 @@ export class Cycle {
     const ceo = findCeo(bots);
     // Missing business sources: one setup ask (topic "analytics"), deduped for good by the approval key. Never a blocker.
     if (missing.length && ceo && this.projectId) {
-      const id = await queueApprovalTodo({ mind: this.d.mind, store: st, projectId: this.projectId }, { id: "kpi-measure", title: "the KPI measure step" }, ceo,
-        { action: setupAskAction(this.d.company, missing), to: "", draft: "", why: `The company goals need ${missing.join(", ")}, and no read-only source for them is connected, so the autopilot cannot check those goals against reality. Until then it measures what it can (see the KPI snapshot).` }, r.key, signal).catch(() => undefined);
-      if (id) { r.queuedForApproval.push(setupAskAction(this.d.company, missing)); changed = true; }
+      const ask = { action: setupAskAction(this.d.company, missing), to: "", draft: "", why: `The company goals need ${missing.join(", ")}, and no read-only source for them is connected, so the autopilot cannot check those goals against reality. Until then it measures what it can (see the KPI snapshot).` };
+      // An analytics setup ask may already be open (worded by a bot, e.g. "Connect a Stripe or analytics data source"): the KPI needs go
+      // on it as one note instead of a second ask. If the remembered ask was closed, the key is dropped and the ask is queued fresh.
+      const open = board.find((i) => isApproval(i) && i.status !== "done" && !i.auto.decided && !i.auto.dismissed && !i.auto.handled && classifyApproval({ action: i.auto.action ?? i.title.replace(APPROVAL_PREFIX, "") }) === "setup" && setupTopic(i.auto.action ?? i.title.replace(APPROVAL_PREFIX, "")) === "analytics");
+      if (open) {
+        const noteKey = approvalKey({ action: `kpi-note:${missing.join(",")}`, to: "", draft: "", why: "" }, `kpi:${open.id}`);
+        if (!st.hasApproval(noteKey)) {
+          await this.d.mind("todos", { action: "comment", todo_id: open.id, body: `${AUTO_TAG} The KPI measure step needs this connection too: the company goals ask for ${missing.join(", ")}, and no read-only source for them is connected yet. A read-only source (for example Vercel Web Analytics, PostHog or a restricted read-only Stripe key) lets every cycle check those goals against reality.` }, signal).catch(() => undefined);
+          st.noteApproval(noteKey, open.id);
+        }
+      } else {
+        const setupKey = approvalKey({ action: "setup:analytics", to: "", draft: "", why: "" }, "setup");
+        if (st.hasApproval(setupKey)) st.forgetApproval(setupKey);
+        const id = await queueApprovalTodo({ mind: this.d.mind, store: st, projectId: this.projectId, group: this.d.group }, { id: "kpi-measure", title: "the KPI measure step" }, ceo, ask, r.key, signal).catch(() => undefined);
+        if (id) { r.queuedForApproval.push(ask.action); changed = true; }
+      }
     }
     if (pri && await this.planForKpi(pri, board, docId, signal)) changed = true;
     return changed;
@@ -540,14 +773,16 @@ export class Cycle {
   }
 
   // ---------------------------------------------------------------- one delegated item
-  private async work(i: BoardItem, bot: BotLite, signal: AbortSignal): Promise<void> {
+  private async work(i: BoardItem, bot: BotLite, signal: AbortSignal, o: { rework?: BoardItem; extra?: string } = {}): Promise<CycleItemReport> {
     const r = this.report;
-    if (i.status === "open") await this.d.mind("todos", { action: "start", todo_id: i.id }, signal).catch(() => undefined);
-    await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Delegated to ${bot.name} (${bot.slug}) in cycle ${r.key}.` }, signal).catch(() => undefined);
-    const text = workPrompt(this.company, i, { cycle: r.key, previous: i.auto.last }) + (i.auto.outward ? "\n\nThis item ends in an outward step: prepare everything (the full draft, the recipient) and put that step in an APPROVAL NEEDED block. Do not perform it." : "");
-    let out = await this.timedTurn(bot.id, threadFor(i.title), text, signal);
+    if (i.status === "open" || o.rework) await this.d.mind("todos", { action: "start", todo_id: i.id }, signal).catch(() => undefined);
+    await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} ${o.rework ? `Rework (board item ${o.rework.id}, the KPI grade priority): sent back to` : "Delegated to"} ${bot.name} (${bot.slug}) in cycle ${r.key}${o.rework ? " with the held draft and every grader finding" : ""}.` }, signal).catch(() => undefined);
+    const text = workPrompt(this.company, i, { cycle: r.key, previous: o.rework ? undefined : i.auto.last }) + (i.auto.outward ? "\n\nThis item ends in an outward step: prepare everything (the full draft, the recipient) and put that step in an APPROVAL NEEDED block. Do not perform it." : "") + (o.extra ? `\n\n${o.extra}` : "");
+    let out = await this.finishCut(bot.id, threadFor(i.title), text, await this.timedTurn(bot.id, threadFor(i.title), text, signal), signal);
     let res: WorkResult = out.ok ? parseResult(out.finalText) : { status: "blocked", summary: `the turn failed: ${(out.error ?? "no reply").slice(0, 200)}`, body: "", approvals: [], kernelStopped: false };
-    const row: CycleItemReport = { todoId: i.id, title: i.title, bot: bot.slug, status: res.status, summary: res.summary, approvals: 0 };
+    const row: CycleItemReport = { todoId: i.id, title: i.title, bot: bot.slug, status: res.status, summary: res.summary, approvals: 0, ...(o.rework ? { rework: i.title } : {}) };
+    // A rework the author says needs the owner (NEEDS OWNER: ...) is blocked with that reason: never graded, never shipped.
+    const needsOwner = o.rework && res.status === "blocked" && /NEEDS OWNER/i.test(`${res.summary}\n${out.finalText}`) ? (/NEEDS OWNER:?\s*(.+)/i.exec(`${res.summary}\n${out.finalText}`)?.[1] ?? res.summary).trim().slice(0, 300) : "";
     // Deliverable review, fact-check: figures with legal or tax meaning need a primary source beside them.
     let flags = res.status !== "blocked" ? factCheckFlags(res.body) : [];
     // v3 quality gate: a grader checks the draft (sources for every number, date, price, name; the rubric) before it may ship.
@@ -561,7 +796,8 @@ export class Cycle {
         await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Quality gate, attempt 1: ${gradeNote(grade)}\nSent back to ${bot.name} once with these reasons.`.slice(0, 4000) }, signal).catch(() => undefined);
         row.revised = true;
         // Every turn starts fresh: the send-back carries the item's own prompt and the draft being fixed.
-        const again = await this.timedTurn(bot.id, threadFor(i.title), revisePrompt(grade, { task: text, draft: res.body }), signal);
+        const rp = revisePrompt(grade, { task: text, draft: res.body });
+        const again = await this.finishCut(bot.id, threadFor(i.title), rp, await this.timedTurn(bot.id, threadFor(i.title), rp, signal), signal);
         const r2 = again.ok ? parseResult(again.finalText) : undefined;
         if (r2 && r2.status !== "blocked" && r2.body.length >= 300) {
           out = again;
@@ -579,8 +815,9 @@ export class Cycle {
     const gradeLine = grade ? `Quality gate: ${grade.score}/10${row.revised ? " after one revision" : ""}${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ", 0 factual errors"}${grade.unverified.length ? `, ${grade.unverified.length} unverified` : ""}.\n\n` : "";
     // The deliverable goes into the company MIND (the bot's own writes land in its bot MIND; the company needs it in main).
     // A held draft is kept as a held draft (tagged, titled so), never as a deliverable.
+    let draftDoc: string | undefined;
     if (held && res.body.length >= 300) {
-      await this.saveDoc(`Held draft ${cleanTitle(i.title)}`, `# Held draft: ${cleanTitle(i.title)}\n\nNOT SHIPPED. ${this.d.company} - written by ${bot.name}, cycle ${r.key}, board to-do ${i.id}. The quality gate held it: ${held}.\n\n${grade ? `${gradeNote(grade)}\n\n` : ""}---\n\n${res.body}`, ["autopilot", "held-draft", bot.slug], signal).catch(() => undefined);
+      draftDoc = await this.saveDoc(`Held draft ${cleanTitle(i.title)}`, `# Held draft: ${cleanTitle(i.title)}\n\nNOT SHIPPED. ${this.d.company} - written by ${bot.name}, cycle ${r.key}, board to-do ${i.id}. The quality gate held it: ${held}.\n\n${grade ? `${gradeNote(grade)}\n\n` : ""}---\n\n${res.body}`, ["autopilot", "held-draft", bot.slug], signal).catch(() => undefined);
     } else if (res.status !== "blocked" && res.body.length >= 300) {
       row.docId = await this.saveDoc(cleanTitle(i.title), `# ${cleanTitle(i.title)}\n\n${this.d.company} - produced by ${bot.name} for the company autopilot, cycle ${r.key}. Board to-do ${i.id}.\n\n${gradeLine}${flagNote}${res.body}`, ["autopilot", "deliverable", bot.slug, ...(grade ? ["graded"] : []), ...(flags.length ? ["fact-check-needed"] : [])], signal).catch(() => undefined);
     }
@@ -597,7 +834,9 @@ export class Cycle {
       if (await this.queueApproval(i, bot, { action: `Outward step held by the kernel in ${bot.name}'s thread`, to: "", draft: "", why: `${res.summary}. Open the thread "${threadFor(i.title)}" to see it and answer there.` }, signal).catch(() => false)) row.approvals++;
     }
     const attempts = (i.auto.attempts ?? 0) + 1;
+    draftDoc ??= row.docId;
     const spec: AutoSpec = { ...i.auto, kind: "work", attempts, bot: bot.slug, last: `${res.status}: ${res.summary}`.slice(0, 300),
+      ...(draftDoc ? { draftDoc } : {}), ...(needsOwner ? { reworkBlocked: needsOwner } : {}),
       ...(grade ? { grade: { score: grade.score, errors: grade.errors.length, unverified: grade.unverified.length, reasons: [...grade.errors.map((e) => `error: ${e.claim}${e.correct ? ` -> ${e.correct}` : ""}`), ...grade.unverified.map((u) => `unverified: ${u.claim}`), ...grade.reasons].slice(0, 12).map((x) => x.slice(0, 300)), attempt: row.revised ? 2 : 1, passed: passes(grade) } } : {}) };
     await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: spec } }, signal).catch(() => undefined);
     const note = `${AUTO_TAG} ${bot.name}: ${res.status.toUpperCase()}. ${res.summary}${grade ? `\n${gradeNote(grade)}${row.revised ? "\n(after one revision)" : ""}\n` : ""}${row.docId ? ` Deliverable: MIND document ${row.docId}.` : ""}${row.approvals ? ` ${row.approvals} step${row.approvals === 1 ? "" : "s"} queued for the owner's approval.` : ""}${flags.length ? ` Fact-check flag: ${flags.length} legal or tax figure${flags.length === 1 ? "" : "s"} without a primary source; a fact-check item is on the board.` : ""}`;
@@ -607,17 +846,83 @@ export class Cycle {
       else await this.d.mind("todos", { action: "complete", todo_id: i.id, notes: res.summary }, signal).catch(() => undefined);
     } else if (held) {
       await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: `Held by the quality gate, not shipped: ${held}. The grade and reasons are in the comments.` }, signal).catch(() => undefined);
-    } else if (res.status === "blocked" && attempts >= 2) {
+    } else if (needsOwner) {
+      await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: `Needs the owner before it can pass the quality gate: ${needsOwner}` }, signal).catch(() => undefined);
+    } else if (res.status === "blocked" && (attempts >= 2 || o.rework)) {
       await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked" }, signal).catch(() => undefined);
     }
     r.items.push(row);
+    return row;
+  }
+
+  /**
+   * A "rework the lowest-graded deliverable" item (the measure step plans it when the weekly grade is behind). Nov 30 20:00 ET: it was
+   * handed to the CEO with only its title, so the CEO rewrote a deliverable it had never seen, from memory, and every one failed the
+   * grader (factual errors, cut off). Now it is not a deliverable of its own: it picks the actual lowest-graded held deliverable, sends
+   * it back to the bot that wrote it with the held draft and every grader finding, and the result is graded as THAT deliverable (its
+   * grade replaces the old one on the board). A deliverable already reworked once, or one that needs the owner, is blocked with the
+   * reason instead of being reworked again.
+   */
+  private async rework(i: BoardItem, board: BoardItem[], bots: BotLite[], busy: Set<string>, signal: AbortSignal): Promise<void> {
+    const r = this.report;
+    const close = async (status: "done" | "blocked", note: string, target?: BoardItem) => {
+      await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} ${note}`.slice(0, 4000) }, signal).catch(() => undefined);
+      await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: { ...i.auto, attempts: (i.auto.attempts ?? 0) + 1, last: `${status}: ${note}`.slice(0, 300), ...(target ? { reworkOf: target.id } : {}) } } }, signal).catch(() => undefined);
+      if (status === "done") await this.d.mind("todos", { action: "complete", todo_id: i.id, notes: note.slice(0, 1000) }, signal).catch(() => undefined);
+      else await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: note.slice(0, 1000) }, signal).catch(() => undefined);
+    };
+    if (i.status === "open") await this.d.mind("todos", { action: "start", todo_id: i.id }, signal).catch(() => undefined);
+    const target = reworkTarget(board, i, this.d.now(), busy);
+    if (!target) {
+      const note = "Nothing to rework: no deliverable graded in the last 7 days is below the 8/10 bar (or each one is waiting on the owner). Not a deliverable, so not graded.";
+      await close("done", note);
+      r.items.push({ todoId: i.id, title: i.title, bot: "-", status: "done", summary: note, approvals: 0 });
+      return;
+    }
+    busy.add(target.id);
+    const g = target.auto.grade!;
+    if ((target.auto.reworks ?? 0) >= 1) {
+      // Reworked once already and still below the bar: another blind pass will not fix it. The reasons go to the owner as a blocked card.
+      const why = `reworked once already and still ${g.score}/10; what it still needs: ${g.reasons.slice(0, 4).join("; ") || "see the grade comments"}`.slice(0, 600);
+      await this.d.mind("todos", { action: "update", todo_id: target.id, status: "blocked", notes: `Needs the owner before it can pass the quality gate: ${why}`, spec: { ...target.spec, autopilot: { ...target.auto, reworkBlocked: why.slice(0, 300) } } }, signal).catch(() => undefined);
+      const note = `Not reworked again: "${target.title}" (board item ${target.id}) was ${why}. Marked blocked for the owner instead; nothing shipped.`;
+      await close("blocked", note, target);
+      r.items.push({ todoId: i.id, title: i.title, bot: "-", status: "blocked", summary: note, approvals: 0, rework: target.title });
+      return;
+    }
+    const bot = (target.auto.bot ? bots.find((b) => b.slug === target.auto.bot) : undefined) ?? pickBot(target.auto.role ?? "", `${target.title} ${target.description ?? ""}`, bots);
+    if (!bot) { const note = `No bot on the team can rework "${target.title}".`; await close("blocked", note, target); r.items.push({ todoId: i.id, title: i.title, bot: "-", status: "blocked", summary: note, approvals: 0, rework: target.title }); return; }
+    // The held draft: its document id on the card (new cards), else the held-draft document by title (cards from before v3.1).
+    const docId = target.auto.draftDoc ?? await this.findDoc(cleanTitle(`Held draft ${cleanTitle(target.title)}`), signal) ?? await this.findDoc(cleanTitle(target.title), signal);
+    let draft = docId ? await this.docText(docId, signal) : "";
+    const cut = draft.indexOf("\n---\n");
+    if (cut >= 0 && /^# Held draft/.test(draft)) draft = draft.slice(cut + 5);
+    const row = await this.work({ ...target, auto: { ...target.auto, reworks: (target.auto.reworks ?? 0) + 1 } }, bot, signal, { rework: i, extra: reworkBrief(target, draft) });
+    // Passed = the gate passed it and it was filed as a deliverable. A "partial" that passed (the text part is done, an owner step is
+    // left, e.g. rendering the PNGs) is a passed rework too: the deliverable's own card stays in progress for the rest.
+    const passed = !row.held && row.status !== "blocked" && !!row.docId;
+    const note = passed
+      ? `Reworked "${target.title}" (board item ${target.id}) with ${bot.name}: now ${typeof row.grade === "number" ? `${row.grade}/10` : "done"}, filed as MIND document ${row.docId}.${row.status === "partial" ? ` The deliverable's card stays in progress for what is left: ${row.summary}` : ""}`
+      : `Reworked "${target.title}" (board item ${target.id}) with ${bot.name}: ${row.summary}. Not shipped; the deliverable's card has the grade and reasons.`;
+    await close(passed ? "done" : "blocked", note, target);
+  }
+
+  /** A reply the model's output limit cut off (an open ```markdown draft, no trailer) gets a continuation turn, stitched on. */
+  private async finishCut(botId: string, thread: string, task: string, out: TurnOut, signal: AbortSignal): Promise<TurnOut> {
+    let o = out;
+    for (let n = 0; n < CONTINUE_MAX && o.ok && cutOff(o.finalText) && !signal.aborted; n++) {
+      const more = await this.timedTurn(botId, thread, continuePrompt(task, o.finalText), signal, CONTINUE_TURN_MS);
+      if (!more.ok || !more.finalText.trim()) break;
+      o = { ...o, finalText: stitch(o.finalText, more.finalText) };
+    }
+    return o;
   }
 
   /** One grader turn (the CEO bot, its own thread per item). A reply without a verdict is retried once. */
   private async grade(i: BoardItem, body: string, flags: string[], signal: AbortSignal, attempt = 1, why: { error?: string } = {}): Promise<Grade | undefined> {
     const ceo = findCeo(this.d.bots());
     if (!ceo) return undefined;
-    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: i.auto.done, body, flags });
+    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: doneFor(i), body, flags });
     const thread = threadFor(`grade ${attempt} ${i.title}`);
     const out = await this.timedTurn(ceo.id, thread, prompt, signal, this.d.gradeTimeoutMs ?? GRADE_TURN_MS);
     const g = out.ok ? parseGrade(out.finalText) : undefined;
@@ -679,7 +984,7 @@ export class Cycle {
  * or undefined when it was already queued or could not be made.
  */
 export async function queueApprovalTodo(
-  d: { mind: CycleDeps["mind"]; store: AutopilotStore; projectId: string },
+  d: { mind: CycleDeps["mind"]; store: AutopilotStore; projectId: string; group?: GroupCtx },
   source: { id: string; title: string }, bot: BotLite, a: Approval, cycle: string, signal?: AbortSignal,
 ): Promise<string | undefined> {
   const cls = classifyApproval(a);
@@ -688,7 +993,7 @@ export async function queueApprovalTodo(
     // Internal work never waits on the owner: it goes on the board as ordinary work for the bot that asked (once).
     const wkey = approvalKey({ action: `work:${a.action}`, to: "", draft: "", why: "" }, bot.slug);
     if (d.store.hasApproval(wkey)) return undefined;
-    const spec: AutoSpec = { kind: "work", role: bot.slug, done: "Done by the team itself; no owner approval needed (internal work).", value: 3, effort: 2, outward: false, attempts: 0, cycle };
+    const spec: AutoSpec = { kind: "work", role: bot.slug, done: internalDone(a.action), value: 3, effort: 2, outward: false, attempts: 0, cycle };
     const made = await d.mind("todos", { action: "create", project_id: d.projectId, title: cleanTitle(a.action).slice(0, 140), description: [`Asked by ${bot.name} (${bot.slug}) while working on: ${source.title}`, a.why ? `Why: ${a.why}` : "", a.draft ? `Draft:\n${a.draft}` : ""].filter(Boolean).join("\n").slice(0, 5000), priority: "medium", spec: { autopilot: spec } }, signal);
     const wid = idOf(made);
     if (wid) d.store.noteApproval(wkey, wid);
@@ -696,6 +1001,7 @@ export async function queueApprovalTodo(
   }
   // A setup ask (connect a mailbox, GitHub, a community channel) is one queue item per topic, whoever asks and however it is worded.
   const key = cls === "setup" ? approvalKey({ action: `setup:${setupTopic(a.action)}`, to: "", draft: "", why: "" }, "setup") : approvalKey(a, source.id);
+  if (cls === "setup" && await setupGuard(d, setupTopic(a.action), key, bot, a, signal)) return undefined;
   if (d.store.hasApproval(key)) return undefined;
   const title = cleanTitle(`${APPROVAL_PREFIX}${a.action}`).slice(0, 140);
   const description = [`Requested by ${bot.name} (${bot.slug}) while working on: ${source.title}`, a.to ? `To: ${a.to}` : "", a.why ? `Why: ${a.why}` : "", a.draft ? `Draft:\n${a.draft}` : "", "", "Approve: mark this to-do done. Reject: comment \"reject\". The autopilot never performs it without your approval."].filter((x) => x !== undefined).join("\n");
@@ -705,9 +1011,49 @@ export async function queueApprovalTodo(
   if (!id) return undefined;
   await d.mind("todos", { action: "update", todo_id: id, status: "blocked" }, signal).catch(() => undefined);
   d.store.noteApproval(key, id);
+  if (cls === "setup" && d.group) d.group.reg.register(d.group.group, setupTopic(a.action), { owner: d.group.owner, company: d.group.company, todoId: id, at: d.group.now() });
   return id;
 }
 
-export function runCycle(d: CycleDeps, mode: "cycle" | "report", signal: AbortSignal, force = false): Promise<CycleReport> {
+/** The owner group a company belongs to (owner.ts), as the cycle and the routine hook see it. */
+export interface GroupCtx { reg: OwnerGroups; group: string; owner: string; company: string; now(): number }
+
+/**
+ * v4 dedupe guard, run BEFORE a setup ask is filed. A setup ask is one per provider topic per OWNER:
+ * - another company of the owner's group already has the open ask: the request becomes a note on it (that company's next cycle adds it
+ *   to the ask as a comment); nothing is filed here
+ * - this company already has the open ask for the topic: the request is added to it as a comment (once per wording)
+ * - the remembered ask was closed (connected, rejected, merged): the key is dropped, so the caller files a fresh one
+ * Returns true when the request was folded into an open ask (the caller files nothing).
+ */
+async function setupGuard(d: { mind: CycleDeps["mind"]; store: AutopilotStore; group?: GroupCtx }, topic: string, key: string, bot: BotLite, a: Approval, signal?: AbortSignal): Promise<boolean> {
+  const g = d.group;
+  const text = `${bot.name} (${bot.slug}) also needs this: ${a.action}${a.why ? ` Why: ${a.why}` : ""}`;
+  let own: string | undefined;
+  if (g) {
+    const home = g.reg.ask(g.group, topic);
+    if (home && home.owner !== g.owner) { g.reg.note(g.group, topic, g.company, text, g.now()); return true; }
+    // This company holds the owner's ask for the topic (it may predate the approval key, e.g. an ask the triage reclassified as setup).
+    if (home) own = home.todoId;
+  }
+  const tid = own ?? d.store.approvalTodo(key);
+  if (!tid) return false;
+  let open = true;
+  try {
+    const j = await d.mind("todos", { action: "get", todo_id: tid }, signal) as Record<string, unknown>;
+    const item = toBoardItem((j && typeof j === "object" && (j as { todo?: unknown }).todo) || j);
+    open = !!item && item.status !== "done" && !item.auto.decided && !item.auto.dismissed && !item.auto.handled;
+  } catch { /* unknown: treat as open, the safe side (never a second ask) */ }
+  if (!open) { d.store.forgetApproval(key); if (g) g.reg.drop(g.group, topic, g.owner); return false; }
+  const noteKey = approvalKey({ action: `setup-note:${normTitle(a.action)}`, to: "", draft: "", why: "" }, `note:${tid}`);
+  if (!d.store.hasApproval(noteKey)) {
+    await d.mind("todos", { action: "comment", todo_id: tid, body: `${AUTO_TAG} Asked again, added here instead of a new ask: ${text}` }, signal).catch(() => undefined);
+    d.store.noteApproval(noteKey, tid);
+  }
+  if (g) g.reg.register(g.group, topic, { owner: g.owner, company: g.company, todoId: tid, at: g.now() });
+  return true;
+}
+
+export function runCycle(d: CycleDeps, mode: AutopilotMode, signal: AbortSignal, force = false): Promise<CycleReport> {
   return new Cycle(d, mode).run(signal, force);
 }

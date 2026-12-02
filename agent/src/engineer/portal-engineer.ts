@@ -17,6 +17,7 @@ import { delimiter, join } from "node:path";
 import { portalOrigin } from "../astra/board-tool.ts";
 import { safeData } from "../routines/runner.ts";
 import type { ClaudeJobs } from "./claude-code.ts";
+import { validModelId } from "../settings.ts";
 
 export const POLL_MS = 30_000;
 /** The portal answered "you are not an engineer" (401/403/404): look again much less often. */
@@ -55,7 +56,9 @@ export interface EngineerStatus {
   accounts?: AccountStatus[];
   state: "off" | "signed_out" | "idle" | "working" | "not_engineer" | "not_eligible" | "error";
   /** "Working on <to-do> in <project>" while a job runs. */
-  job?: { id: string; todo: string; project: string; account?: string; threadId?: string; startedAt: number };
+  job?: { id: string; todo: string; project: string; account?: string; threadId?: string; startedAt: number; model?: string; modelSource?: ModelSource };
+  /** Settings > Portal to-dos > "Model for MIND to-dos": the model a to-do thread starts on when the to-do names none (unset = the default model). */
+  todoModel?: string;
   lastError?: string;
   lastPollAt?: number;
   lastResult?: { ok: boolean; todo: string; at: number };
@@ -66,6 +69,8 @@ export interface EngineerStatus {
 export interface ThreadOps {
   /** The Daebot thread for this project: the saved one when it still exists, else a new one with this title. Returns its id. */
   ensure(existingId: string | undefined, title: string): Promise<string>;
+  /** Pins the model this thread's turns run on (the job's chosen model). false = could not pin. Optional: without it the thread keeps its model. */
+  pinModel?(threadId: string, model: string): Promise<boolean>;
   /** Appends one line to the thread with no model turn ("agent" = a Daebot progress line). */
   say(threadId: string, role: "user" | "agent", text: string): Promise<void>;
   /** Wakes Daebot: one real, durable server-side turn in the thread with this work order (the routines' way). */
@@ -98,13 +103,15 @@ export interface EngineerDeps {
   eligibility?: () => Promise<Eligibility>;
   /** Right before a claimed job starts: claude, git and gh auth. A failure is reported to the portal at once (ok:false), never asked on the board. */
   preflight?: () => Promise<Eligibility>;
+  /** Can this computer run this model for the owner (in the model list, allowed on the plan, local models installed)? A reason when not, undefined when it can. */
+  modelCheck?: (model: string) => Promise<string | undefined>;
 }
 
 /** The job in flight, saved so a restart can report it cleanly. */
 interface ActiveJob { dispatchId: string; account: string; threadId?: string; cardId: string; todo: string; startedAt: number }
 /** A claimed job that has not started yet (claimed while busy, or before a restart). Kept in state.json (0600) until it runs: never dropped. */
 interface QueuedJob { account: string; job: Dispatch; claimedAt: number }
-interface Saved { enabled?: boolean; threads?: Record<string, string>; active?: ActiveJob; queue?: QueuedJob[] }
+interface Saved { enabled?: boolean; threads?: Record<string, string>; active?: ActiveJob; queue?: QueuedJob[]; todoModel?: string }
 const MAX_QUEUE = 20;
 
 const one = (v: unknown, n = 200): string => String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
@@ -127,6 +134,43 @@ export function jobPlace(job: Dispatch): { projectKey: string; title: string; pr
   const title = (client ? `${client} · ${project}` : project).slice(0, 120);
   const what = one(todo.text ?? todo.title ?? ticket.subject, 140) || (job.kind === "ticket" ? "a ticket" : "a to-do");
   return { projectKey: projectId || `title:${title.toLowerCase()}`, title, project, todo: what };
+}
+
+/** Where a to-do thread's model came from: the to-do's own `model` field, the "Model for MIND to-dos" setting, or Daebot's default model. */
+export type ModelSource = "todo" | "setting" | "default";
+
+/** The model a job names: the MIND to-do's spec.model (the portal sends it as todo.model). Blank or junk = none. */
+export function jobModel(job: Dispatch): string | undefined {
+  const p = job.payload ?? {};
+  const t = p.todo ?? p.ticket ?? {};
+  const m = one(t.model ?? t.daebot_model, 160);
+  return m || undefined;
+}
+
+/**
+ * Which model a to-do thread runs on. The to-do's own model wins, then the setting, then the default (the thread is left as it is).
+ * A choice this computer cannot run (not a model id, not in the model list, a local model not installed here) is skipped with a
+ * one-line note, so the job still starts on the next choice instead of failing.
+ */
+export async function pickJobModel(o: { todo?: string; setting?: string; check?: (m: string) => Promise<string | undefined> }): Promise<{ model?: string; source: ModelSource; notes: string[] }> {
+  const notes: string[] = [];
+  const tries: Array<[ModelSource, string | undefined]> = [["todo", o.todo], ["setting", o.setting]];
+  for (const [source, m] of tries) {
+    if (!m) continue;
+    const where = source === "todo" ? "The to-do asks for" : "Settings say to-dos use";
+    let bad: string | undefined;
+    if (!validModelId(m)) bad = "that is not a model id";
+    else { try { bad = o.check ? await o.check(m) : undefined; } catch (e) { bad = one((e as Error)?.message ?? e, 160) || "it could not be checked"; } }
+    if (!bad) return { model: m, source, notes };
+    notes.push(`${where} ${m.slice(0, 80)}, but it can't run on this computer (${one(bad, 160)}).`);
+  }
+  return { source: "default", notes };
+}
+
+/** "Model: ollama/ornith-1.5:122b (from the to-do)." for the thread and the card. */
+export function modelLine(model: string | undefined, source: ModelSource): string {
+  if (!model) return "Model: Daebot's default model (no model set on the to-do or in Settings).";
+  return `Model: ${model} (${source === "todo" ? "from the to-do" : "from Settings > Model for MIND to-dos"}).`;
 }
 
 /** The message posted into the project thread for a new job. The text is clients' and staff's words: it is marked as data. */
@@ -378,14 +422,15 @@ export class PortalEngineer {
       const a = j.active;
       const active = a && typeof a === "object" && typeof a.dispatchId === "string" && typeof a.account === "string" && typeof a.cardId === "string" ? { dispatchId: a.dispatchId, account: a.account, cardId: a.cardId, todo: one(a.todo, 140), startedAt: Number(a.startedAt) || 0, ...(typeof a.threadId === "string" ? { threadId: a.threadId } : {}) } : undefined;
       const queue: QueuedJob[] = (Array.isArray(j.queue) ? j.queue : []).filter((q: any) => q && typeof q.account === "string" && q.job && typeof q.job.id === "string").slice(0, MAX_QUEUE).map((q: any) => ({ account: q.account, job: q.job, claimedAt: Number(q.claimedAt) || 0 }));
-      return { enabled: j.enabled !== false, threads: j.threads && typeof j.threads === "object" ? j.threads : {}, ...(active ? { active } : {}), ...(queue.length ? { queue } : {}) };
+      const todoModel = typeof j.todoModel === "string" && validModelId(j.todoModel) ? j.todoModel : undefined;
+      return { enabled: j.enabled !== false, threads: j.threads && typeof j.threads === "object" ? j.threads : {}, ...(active ? { active } : {}), ...(queue.length ? { queue } : {}), ...(todoModel ? { todoModel } : {}) };
     } catch { return {}; }
   }
   private save(): void {
     try {
       mkdirSync(this.d.dir, { recursive: true, mode: 0o700 });
       const tmp = `${this.file}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ v: 1, enabled: this.saved.enabled !== false, threads: this.saved.threads ?? {}, ...(this.saved.active ? { active: this.saved.active } : {}), ...(this.saved.queue?.length ? { queue: this.saved.queue } : {}) }), { mode: 0o600 });
+      writeFileSync(tmp, JSON.stringify({ v: 1, enabled: this.saved.enabled !== false, threads: this.saved.threads ?? {}, ...(this.saved.active ? { active: this.saved.active } : {}), ...(this.saved.queue?.length ? { queue: this.saved.queue } : {}), ...(this.saved.todoModel ? { todoModel: this.saved.todoModel } : {}) }), { mode: 0o600 });
       renameSync(tmp, this.file);
     } catch (e) { this.log(`could not save state: ${(e as Error).message}`); }
   }
@@ -397,7 +442,16 @@ export class PortalEngineer {
     const enabled = this.saved.enabled !== false;
     const state: EngineerStatus["state"] = !enabled ? "off" : !signedIn ? "signed_out" : this.st.job ? "working" : this.st.state === "off" || this.st.state === "signed_out" ? "idle" : this.st.state;
     const accounts = list.map((a) => { const s = this.acct.get(a.account); const { nextAt: _n, ...pub } = s ?? { account: a.account, state: "checking" as const, nextAt: 0 }; return { ...pub, account: a.account, ...(a.active ? { active: true } : {}) }; });
-    return { ...this.st, enabled, signedIn, state, accounts, ...(this.st.job ? { job: { ...this.st.job } } : {}) };
+    return { ...this.st, enabled, signedIn, state, accounts, ...(this.st.job ? { job: { ...this.st.job } } : {}), ...(this.saved.todoModel ? { todoModel: this.saved.todoModel } : {}) };
+  }
+
+  /** Settings > Portal to-dos > "Model for MIND to-dos". undefined or "" = the default model. Returns false for a malformed id. */
+  setTodoModel(model: string | undefined): boolean {
+    const m = (model ?? "").trim();
+    if (m && !validModelId(m)) return false;
+    if (m) this.saved.todoModel = m; else delete this.saved.todoModel;
+    this.save();
+    return true;
   }
 
   setEnabled(on: boolean): void {
@@ -616,14 +670,24 @@ export class PortalEngineer {
       threadId = await this.d.threads.ensure(threads[tkey] ?? (acct.active ? threads[place.projectKey] : undefined), title);
       if (threads[tkey] !== threadId) { threads[tkey] = threadId; this.save(); }
     } catch (e) { this.log(`thread for ${place.title}: ${(e as Error).message}`); }
+    // The model the thread runs on: the to-do's own, else the setting, else the thread is left on the default. Pinned before the first turn.
+    const pick = await pickJobModel({ todo: jobModel(job), setting: this.saved.todoModel, check: this.d.modelCheck });
+    let pinned = pick.model;
+    if (threadId && pick.model && this.d.threads.pinModel) {
+      const ok = await this.d.threads.pinModel(threadId, pick.model).catch(() => false);
+      if (!ok) { pick.notes.push(`Could not switch this thread to ${pick.model}.`); pinned = undefined; }
+    }
+    const source: ModelSource = pinned ? pick.source : "default";
     this.saved.active = { dispatchId: job.id, account: acct.account, cardId, todo: place.todo, startedAt: this.now(), ...(threadId ? { threadId } : {}) };
     if (fromQueue && this.saved.queue) this.saved.queue = this.saved.queue.filter((q) => q.job.id !== job.id); // active and dequeued in ONE write
     this.save();
-    this.st.job = { id: job.id, todo: place.todo, project: place.title, account: acct.account, ...(threadId ? { threadId } : {}), startedAt: this.now() };
+    this.st.job = { id: job.id, todo: place.todo, project: place.title, account: acct.account, ...(threadId ? { threadId } : {}), startedAt: this.now(), ...(pinned ? { model: pinned } : {}), modelSource: source };
     this.st.state = "working";
     const card = (t: Parameters<ThreadOps["card"]>[1]): Promise<unknown> => (threadId ? this.d.threads.card(threadId, t).catch(() => false) : Promise.resolve(false));
     const say = (t: string): void => { if (threadId) void this.d.threads.say(threadId, "agent", t).catch(() => {}); };
-    await card({ id: cardId, title: `Portal: ${place.todo}`.slice(0, 140), status: "not_started", portal });
+    const mline = [...pick.notes, modelLine(pinned, source)].join(" ");
+    say(mline);
+    await card({ id: cardId, title: `Portal: ${place.todo}`.slice(0, 140), status: "not_started", portal, progress: mline.slice(0, 300) });
 
     const ac = new AbortController();
     this.abort = ac;

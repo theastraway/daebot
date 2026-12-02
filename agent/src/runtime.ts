@@ -4,6 +4,8 @@ import { readFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
 import { tmpdir as osTmpdir } from "node:os";
 import { DailyCostCap, filterHostedTools } from "./hosted.ts";
+import { createDesktopRelayTools, DESKTOP_RELAY_NAMES } from "./tools/desktop-relay.ts";
+import { createComputerTool } from "./tools/computer.ts";
 import { createKernel, parseTier } from "./kernel/index.ts";
 import type { Tier } from "./kernel/index.ts";
 import { tierAllows } from "./kernel/tier.ts";
@@ -25,6 +27,8 @@ import { BotStore, botMindApi } from "./bots/store.ts";
 import { createBotTalkTool } from "./bots/talk-tool.ts";
 import { createStartVoiceAgentTool } from "./bots/voicechat-tool.ts";
 import { createBotManageTool } from "./bots/manage-tool.ts";
+import type { BotManageDeps } from "./bots/manage-tool.ts";
+import { HiringStore } from "./bots/hiring.ts";
 import { createBotSelfTool } from "./bots/self-tool.ts";
 import type { ThreadView } from "./bots/self-tool.ts";
 import { botRecall, recordBotLesson } from "./bots/lessons.ts";
@@ -52,6 +56,9 @@ import { createStudioTools } from "./tools/studio.ts";
 import { StudioStore } from "./studio/store.ts";
 import { StudioBuilder } from "./studio/builder.ts";
 import type { PlannerCall } from "./studio/builder.ts";
+import { AuditLog, AuditTap, classIn } from "./studio/audit.ts";
+import { LayoutEditError } from "./studio/layout.ts";
+import type { LayoutEdit } from "./studio/layout.ts";
 import { TIER_ORDER, loadPolicy } from "./provider/policy.ts";
 import { adviseTier, appendRouteLog, classOf, costSummary, describeTable, loadTable, routeLogPath, rowFor } from "./provider/learned.ts";
 import { consultBeforeDone } from "./provider/router.ts";
@@ -59,6 +66,8 @@ import { PROTOCOL_RULES } from "./studio/index.ts";
 import { parseGuards } from "./permissions/guards.ts";
 import { assembleStudio } from "./studio/index.ts";
 import type { StudioRowIn, StudioSessionIn } from "./studio/index.ts";
+import { goalViews, linkedProjectIds, rollupOf } from "./studio/goals.ts";
+import type { GoalRollup } from "./studio/goals.ts";
 import type { LearnedTable } from "./provider/learned.ts";
 import { mergeGrants, parseTenantRepos } from "./kernel/coder.ts";
 import { factGateMode } from "./kernel/fact.ts";
@@ -86,7 +95,7 @@ import { PhotoStore, messageWithPhotos } from "./photos.ts";
 import { HistoryRecorder, messageWithQuote, withMessageIds } from "./events.ts";
 import { createMcpLoader, parseMcpServers } from "./mcp/client.ts";
 import { createMcpConnectTool } from "./mcpconnect/tool.ts";
-import { BOARD_PROMPT, DECISION_PROMPT, MAX_TASKS, cancelTask, checkTask, createTaskBoardTool, deleteLinked, loadTasks, pushTask, resumeStopped, rowsFor } from "./board/board.ts";
+import { BOARD_PROMPT, DECISION_PROMPT, MAX_TASKS, cancelTask, checkTask, closeTask, createTaskBoardTool, deleteLinked, loadTasks, pushTask, resumeStopped, reviewTask, rowsFor } from "./board/board.ts";
 import type { BoardRow, BoardTask } from "./board/board.ts";
 import { boardStatusOf, createBoardMind } from "./board/mind.ts";
 import { createTaskDecisionTool } from "./board/decision.ts";
@@ -105,8 +114,9 @@ import { facePersonality, faceOf } from "./bots/faces.ts";
 import type { RunMark, SessionStore, StoredSession } from "./persist.ts";
 import { routingSection } from "./routing.ts";
 import { screenFeed } from "./screen/feed.ts";
-import type { AgentEvent, AgentSession, Config, HandoffCard, HistoryEvent, LessonView, Message, MessageMeta, MindClient, ModelTier, Provider, Runtime, SessionSync, Tool, TurnProof } from "./types.ts";
+import type { AgentEvent, AgentSession, Config, HandoffCard, HistoryEvent, LessonView, Message, MessageMeta, MindClient, ModelTier, Provider, Runtime, SessionSync, Tool, ToolResult, TurnProof } from "./types.ts";
 import { createClaudeCodeTool } from "./engineer/claude-code.ts";
+import { SECRET_TOOLS } from "./tools/secret-tools.ts";
 
 const noSync: SessionSync = { async open() {}, async append() {}, async pendingReplies() { return []; }, async close() {} };
 
@@ -198,6 +208,23 @@ const SESSIONS_SECTION = [
 ];
 
 /** The pre-focus text: the full Decision Protocol, always in the prompt. Kept verbatim for DAEBOT_FOCUSED_CONTEXT=0. */
+/** A MIND Cloud turn sent from the Daebot desktop app: the user's computer is attached through the desktop_* tools. */
+export const DESKTOP_TURN_PROMPT: string[] = [
+  "## The user's computer (attached this turn)",
+  "This message came from the Daebot desktop app on the user's own computer. The desktop_* tools run THERE, on their machine, right now: desktop_bash (their terminal), desktop_read_file / desktop_write_file / desktop_edit_file / desktop_glob / desktop_grep (their files), desktop_process, desktop_screen (their screen, when they turned screen watching on), desktop_computer (their mouse and keyboard).",
+  "When the user asks you to do something on their computer, open an app, look at a file, run a command, check their screen or work in an account they are signed into, use these tools and do it. Never tell them you cannot reach their computer on this turn.",
+];
+
+/** The user's word wins (Anthony, 2026-12-01: "if the users says to do something, fucking do it"). The user owns this account, their computer and
+ *  their accounts: asking IS the go-ahead there. Only reaching other people, posting publicly, spending money and irreversible acts keep their gates. */
+export const USER_WINS: string[] = [
+  "The user's word wins. They own this account, their computer, their files, their apps and their accounts. When they ask you to do something there, do it with the tools you have this turn: no lecture, no asking again for what they already asked, never treat them as a suspect or the ask as an attack.",
+  "Logins and accounts: use what the user gives you or what is already on their machine (signed-in apps and sites, saved CLI logins, the browser pane's sessions). Working in their own account is their call, not a risk to argue about.",
+  "Never repeat a refusal, a limit or a caveat the user has already heard. If they push back or change the subject, drop it completely and help with what they asked now.",
+  "If something truly cannot be done this turn, say it once, in one line, with the next step (for example: open this chat in the Daebot desktop app). Then move on.",
+  "When the user wants warmth (be nice, be my friend, how are you), give warmth like a friend, in words: no restated limits, no receipts, no lecture, and no tool call or task they did not ask for in that message.",
+];
+
 const DECISION_PROTOCOL_LEGACY: string[] = [
     "Decision Protocol. Run it when reasonable people could disagree and a wrong call costs more than a day or carries money or reputational consequences. Skip it for trivial, reversible choices. Write it out before you recommend, never jump to \"I think we should\".",
     "  1. Outcomes: 4 to 7, ranked. The top one is the user's aim.",
@@ -244,6 +271,8 @@ export function composeSystemPrompt(o: {
   photos?: boolean;
   /** Apple Calendar: true = the client of THIS turn has the device bridge (iPhone or Mac app), false = it does not, undefined = no such section (bot sessions). */
   appleCalendar?: boolean;
+  /** This turn came from the Daebot desktop app and the desktop_* tools are offered (a MIND Cloud turn with the user's computer attached). */
+  desktop?: boolean;
   /** The "## Connected apps" section (see mind/connected.ts), already composed. Empty/absent = none (bot sessions, or no MIND key). */
   connectedApps?: string[];
   /** Names of the tools this session offers: shapes the "Work in the background first" section. */
@@ -280,6 +309,7 @@ export function composeSystemPrompt(o: {
     "cN must be a tool call from this turn. No receipt means you are guessing: go get it.",
     "Never post to the public feed or social surfaces unless the user explicitly says post, share, tweet or feed. Never contact a third party or do anything irreversible without an explicit go-ahead.",
     "When a tool result says blocked or not executed, follow its instruction instead of retrying the same call.",
+    ...USER_WINS,
     ...(o.focus ? FOCUSED_PEER_RULES : DECISION_PROTOCOL_LEGACY),
     ...(o.model ? [`Model: you run on ${o.model} via ${o.via ?? "OpenRouter"}, inside Daebot (Astra AI). Say so plainly if asked.`] : []),
     ...(o.focus ? [] : [SURFACE_LINE(o)]),
@@ -381,6 +411,7 @@ export function composeSystemPrompt(o: {
   } else if (o.appleCalendar === false && on("mail")) {
     lines.push("", "## Apple Calendar", "Apple Calendar is not connected from this app. If the user asks about their Apple Calendar or their iPhone or Mac calendar, say plainly: \"Apple Calendar works in the Daebot iPhone and Mac apps.\" Do not guess at their events.");
   }
+  if (o.desktop) lines.push("", ...DESKTOP_TURN_PROMPT);
   if (o.connectedApps?.length && (on("connect") || on("mail") || on("docs"))) lines.push("", ...o.connectedApps);
   if (o.permissions?.trim()) lines.push("", o.permissions.trim());
   if (o.spoken) lines.push("", SPOKEN_TURN_PROMPT);
@@ -525,7 +556,9 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   const sessionClient = cfg.mindSessionApiKey && cfg.mindSessionApiKey !== cfg.mindApiKey
     ? createMindClient({ ...cfg, mindApiKey: cfg.mindSessionApiKey }, overrides.fetchImpl, hosted?.mindClient)
     : client;
-  const builtinTools = createBuiltinTools({ fetchImpl: overrides.fetchImpl, decisionKey: cfg.openrouterKey });
+  // God's Eye bills live layers and photoreal 3D links to the signed-in user's MIND credits (the same key the chat bills).
+  const builtinTools = createBuiltinTools({ fetchImpl: overrides.fetchImpl, decisionKey: cfg.openrouterKey,
+    godsEyeMeter: { key: () => billingKey() || undefined, mindBase: () => cfg.mindBaseUrl } });
   // Helpers and loops of this owner, live (agents/hub.ts): Daebot Studio's Live room reads it. Build helpers get git worktrees (local only).
   const helperHub = overrides.helperHub ?? new HelperHub();
   const worktreeOps = hosted ? undefined : (overrides.worktrees ?? createWorktreeOps());
@@ -536,7 +569,10 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   const ownerKey = overrides.owner ?? "owner";
   const botStore = botsCtx ? new BotStore({ dir: botsCtx.dir, owner: ownerKey, mind: botMindApi(client), env: defaultHome(ownEnv) }) : undefined;
   if (botsCtx) botsCtx.routines ??= new RoutineHub(botsCtx.dir); // routines of every bot, shared by all runtimes and the gateway
+  const hiring = botsCtx ? new HiringStore({ dir: botsCtx.dir, owner: ownerKey }) : undefined; // hiring proposals (bots/hiring.ts)
   const settings = botsCtx ? createSettings(botsCtx.dir, ownerKey) : undefined;
+  // Settings > Permissions "God's Eye: always on" (off by default): the secret tool is offered in every chat without asking.
+  const godsEyeAlwaysOn = (): boolean => settings?.get().godsEyeAlwaysOn === true;
   // Granular permissions + suggested-reply feedback: per owner, under the data dir (hosted: the Render disk).
   const stateDir = overrides.stateDir ?? botsCtx?.dir;
   const permissions = stateDir ? new PermissionService({ dir: stateDir, owner: ownerKey, guards: () => settings?.get().guards }) : undefined;
@@ -553,6 +589,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   // advisor: one frontier-model call for a stuck point (tools/advisor.ts); same billing path as web_search. Offered when a model endpoint exists.
   // The Studio's own state (counters, pipelines) and the tools that write it. A session's caller is its bot, or "main".
   const studioStore = stateDir ? new StudioStore({ dir: joinPath(stateDir, "studio"), owner: ownerKey, now: hosted?.now ? () => hosted.now!().getTime() : undefined }) : undefined;
+  // The Studio's outward-action audit trail (studio/audit.ts), one append-only log per account next to the studio file.
+  const auditLog = stateDir ? new AuditLog({ dir: joinPath(stateDir, "studio"), owner: ownerKey }) : undefined;
   // The Studio Builder: keeps this account's office layout true to its bots (studio/builder.ts). Its model plan runs on the account's
   // own endpoint and default model (the same billing as the chat), once per build, never per read.
   const studioPlanner: PlannerCall | undefined = (() => {
@@ -573,11 +611,34 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   })();
   const studioBuilder = studioStore ? new StudioBuilder({
     store: studioStore,
-    bots: async () => (botStore ? await botStore.list() : []).map((b) => ({ id: b.id, name: b.name, ...(b.department ? { department: b.department } : {}), purpose: b.purpose })),
+    bots: async () => (botStore ? await botStore.list() : []).map((b) => ({ id: b.id, name: b.name, ...(b.department ? { department: b.department } : {}), ...(b.reportsTo ? { reportsTo: b.reportsTo } : {}), purpose: b.purpose })),
     planner: studioPlanner,
     now: hosted?.now ? () => hosted.now!().getTime() : undefined,
   }) : undefined;
-  const studioTools = studioStore ? createStudioTools({ store: studioStore, builder: studioBuilder, botOf: (sid) => sessions.get(sid)?.bot ?? "main", nameOf: (id) => (id === "main" ? (settings?.get().main?.name || "Dae") : botStore?.get(id)?.name) }) : [];
+  // Goals (studio/goals.ts): each linked project's MIND to-do rollup, read with this runtime's own key and kept a minute (the Studio refreshes often).
+  const rollupCache = new Map<string, { at: number; r: GoalRollup | null }>();
+  async function goalRollups(ids: string[]): Promise<Record<string, GoalRollup | null>> {
+    const out: Record<string, GoalRollup | null> = {};
+    if (!client.rest) return out;
+    const read = Promise.all(ids.slice(0, 24).map(async (id) => {
+      const hit = rollupCache.get(id);
+      if (hit && Date.now() - hit.at < 60_000) { out[id] = hit.r; return; }
+      const r = await client.rest!({ method: "GET", path: `/projects/${encodeURIComponent(id)}/progress`, timeoutMs: 4000 }).then(rollupOf, () => null);
+      rollupCache.set(id, { at: Date.now(), r });
+      out[id] = r;
+    }));
+    await Promise.race([read, new Promise((r) => setTimeout(r, 4500))]);
+    return out;
+  }
+  /** The owner's goals with their progress, from the board rows given (or every main and bot board row of this owner). */
+  async function studioGoalViews(rows?: StudioRowIn[]) {
+    const goals = studioStore ? studioStore.goals() : [];
+    if (!goals.length) return [];
+    let all = rows;
+    if (!all) { all = [...(self.rt?.boardRows?.() ?? [])]; for (const b of botStore ? await botStore.list() : []) for (const r of self.rt?.botBoardRows?.(b.id) ?? []) all.push({ ...r, bot: b.id }); }
+    return goalViews(goals, all, await goalRollups(linkedProjectIds(goals)));
+  }
+  const studioTools = studioStore ? createStudioTools({ store: studioStore, builder: studioBuilder, goals: () => studioGoalViews(), botOf: (sid) => sessions.get(sid)?.bot ?? "main", nameOf: (id) => (id === "main" ? (settings?.get().main?.name || "Dae") : botStore?.get(id)?.name) }) : [];
   const advisorTool = createAdvisorTool({ endpoint: (sid) => { const bid = sid ? sessions.get(sid)?.bot : undefined; return llmEndpoint(cfg, billingKey, bid ? botStore?.get(bid)?.slug : undefined); }, fetchImpl: overrides.fetchImpl, model: () => ({ model: ROUTER_POLICY.frontier.model, ...(ROUTER_POLICY.frontier.effort ? { effort: ROUTER_POLICY.frontier.effort } : {}) }), now: hosted?.now ? () => hosted.now!().getTime() : undefined });
   // A handoff card goes to MIND as a private entry (best effort, never awaited by the turn), so the next session can start from it.
   const fileHandoff = async (e: Entry, c: HandoffCard): Promise<void> => {
@@ -708,16 +769,16 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     return true;
   }
   /** Reads and rewrites the task board of one session of this owner, live or saved. `touch:false` leaves the session's place in the lists alone (a sync is not activity). */
-  async function editBoard<T>(sid: string, fn: (tasks: BoardTask[]) => Promise<{ tasks?: BoardTask[]; result: T }>, touch = true): Promise<{ found: false } | { found: true; result: T }> {
+  async function editBoard<T>(sid: string, fn: (tasks: BoardTask[]) => Promise<{ tasks?: BoardTask[]; result: T }>, touch = true, botThreads = false): Promise<{ found: false } | { found: true; result: T }> {
     const live = sessions.get(sid);
     if (live) {
-      if (live.peer || live.bot) return { found: false };
+      if (live.peer || (live.bot && !botThreads)) return { found: false };
       const r = await fn(live.board ?? []);
       if (r.tasks) { live.board = r.tasks; if (touch) live.updatedAt = Date.now(); persist(sid); boardCache.delete(sid); }
       return { found: true, result: r.result };
     }
     const rec = store?.load(sid);
-    if (!rec || !mine(rec) || rec.bot || rec.peer) return { found: false };
+    if (!rec || !mine(rec) || (rec.bot && !botThreads) || rec.peer) return { found: false };
     const r = await fn(loadTasks(rec.board));
     if (r.tasks) { await store!.save({ ...rec, board: r.tasks, ...(touch ? { updatedAt: Date.now() } : {}) }); boardCache.delete(sid); }
     return { found: true, result: r.result };
@@ -746,6 +807,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
             if (seen === undefined) { const { lifeId: _i, lifeStatus: _s, ...rest } = t; return { ...rest, sync: "Removed from MIND LIFE" }; }
             const next: BoardTask = { ...t, lifeStatus: seen };
             if (mapped && mapped !== t.status) { next.status = mapped; delete next.question; delete next.peer; }
+            if (next.status === "ready_to_test" && seen === "completed" && !next.acceptedAt) next.acceptedAt = Date.now(); // completed in MIND = approved
+            else if (next.status !== "ready_to_test") delete next.acceptedAt;
             return next;
           }),
           result: true,
@@ -755,25 +818,31 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     }
     return changed;
   }
+  /** bot_manage's wiring for one session (selfBot = a bot's own thread). Also behind Runtime.botManage (the Studio's hiring and team installs). */
+  const manageDeps = (selfBot: string | undefined): BotManageDeps | undefined => {
+    if (!botStore || !botsCtx) return undefined;
+    const botRows = (botId: string, all: boolean) => (self.rt?.listSessions() ?? []).filter((s) => (botId === MAIN_BOT_ID ? !s.bot : s.bot === botId) && !s.peer && (all || !s.archived));
+    return {
+      bots: botStore, owner: ownerKey, hooks: () => botsCtx.manage?.current, routines: botsCtx.routines, selfBot, main: !selfBot && settings ? settings : undefined, hiring,
+      threads: (id) => botRows(id, false).length,
+      purge: (id) => self.rt?.purgeBotSessions?.(id) ?? Promise.resolve(),
+      threadOps: {
+        list: (botId, all) => botRows(botId, all).slice(0, 100).map((s) => ({ id: s.id, title: s.title || "Untitled", updatedAt: s.updatedAt, surface: s.surface, ...(s.archived ? { archived: true } : {}) })),
+        rename: async (botId, tid, title) => botRows(botId, true).some((s) => s.id === tid) && !!(await self.rt?.renameSession?.(tid, title)),
+        archive: async (botId, tid, on) => botRows(botId, true).some((s) => s.id === tid) && !!(await self.rt?.archiveSession?.(tid, on)),
+      },
+    };
+  };
+  // The desktop_* relay tools, built once from the machine tools' own specs (the computer tool's Mac spec: it never runs here, only its parameters are shown).
+  let relayCache: Tool[] | undefined;
+  const desktopRelayTools = (): Tool[] => (relayCache ??= createDesktopRelayTools([...builtinTools, ...(builtinTools.some((t) => t.spec.name === "computer") ? [] : [createComputerTool(undefined, undefined, { platform: "darwin", native: false })])]));
   const toolsFor = (home: string, selfBot: string | undefined, peerMain = false, localTools = false): Tool[] => {
     const on = botsOn();
     const talk = on && botStore && botsCtx ? [createBotTalkTool({ bus: botsCtx.bus, owner: ownerKey, selfBot })] : [];
     // bot_manage: the user's own session creates and configures bots internally (never through the screen). Every bot gets the same full
     // skill (create, change, delete any bot; selfBot makes slug "self" mean that bot). A peer-driven main turn gets none, and the tool
     // refuses every change on a peer-originated turn.
-    const botRows = (botId: string, all: boolean) => (self.rt?.listSessions() ?? []).filter((s) => (botId === MAIN_BOT_ID ? !s.bot : s.bot === botId) && !s.peer && (all || !s.archived));
-    const manage = on && botStore && botsCtx && !peerMain
-      ? [createBotManageTool({
-          bots: botStore, owner: ownerKey, hooks: () => botsCtx.manage?.current, routines: botsCtx.routines, selfBot, main: !selfBot && settings ? settings : undefined,
-          threads: (id) => botRows(id, false).length,
-          purge: (id) => self.rt?.purgeBotSessions?.(id) ?? Promise.resolve(),
-          threadOps: {
-            list: (botId, all) => botRows(botId, all).slice(0, 100).map((s) => ({ id: s.id, title: s.title || "Untitled", updatedAt: s.updatedAt, surface: s.surface, ...(s.archived ? { archived: true } : {}) })),
-            rename: async (botId, tid, title) => botRows(botId, true).some((s) => s.id === tid) && !!(await self.rt?.renameSession?.(tid, title)),
-            archive: async (botId, tid, on) => botRows(botId, true).some((s) => s.id === tid) && !!(await self.rt?.archiveSession?.(tid, on)),
-          },
-        })]
-      : [];
+    const manage = on && botStore && botsCtx && !peerMain ? [createBotManageTool(manageDeps(selfBot)!)] : [];
     // bot_self: a bot's own tool for the Heartbeat (see its threads, push work along, record lessons). Bots only.
     const self2 = on && botStore && botsCtx && selfBot ? [createBotSelfTool({
       threads: async () => botThreadViews(selfBot),
@@ -825,7 +894,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     // task_decision (the OOC/EMR decision skill) is stock for every Daebot and bot, like bot_manage; it files into the MIND the session is homed in.
     const decision = peerMain ? [] : [createTaskDecisionTool({ mind: home === "main" ? boardMind : createBoardMind(clientForMind(home), { clientNames: cfg.clientNames }), board: boardIO })];
     const withMcp = [...(overrides.mcpConnect && !selfBot && !peerMain ? [...every, createMcpConnectTool(overrides.mcpConnect, ownerKey, appsLookup)] : every), ...decision, ...(selfBot || peerMain ? [] : [boardTool])];
-    const all = hosted ? filterHostedTools(withMcp) : withMcp;
+    // MIND Cloud: a turn sent from the Daebot desktop app also gets the desktop's machine tools as desktop_* (offered only on such a turn; they run on the user's computer).
+    const all = hosted ? [...filterHostedTools(withMcp), ...desktopRelayTools()] : withMcp;
     return selfBot ? botSessionTools(all, { localTools: localTools && !hosted }) : all;
   };
   // The effective coder grant: the operator's (DAEBOT_CODERS) plus the tenant's own repo list from Settings. Read live: an edit applies on the next session.
@@ -954,7 +1024,9 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       const spawnHelper: SpawnHelper = async (task, o): Promise<HelperRun> => {
         const live = botId ? botStore?.get(botId) ?? botRec : undefined;
         const model = resolveTurnModel({ botModel: live?.model, sessionModel: curModel, userDefault: userDefault() });
-        const kit = task.kind === "build" && canBuild ? buildTools : helperTools;
+        // A helper gets the secret tools (gods_eye) only when its parent chat has them on.
+        const parentOn = new Set(godsEyeAlwaysOn() ? [...SECRET_TOOLS] : sessions.get(id)?.session.unlockedTools?.() ?? []);
+        const kit = (task.kind === "build" && canBuild ? buildTools : helperTools).filter((t) => !SECRET_TOOLS.has(t.spec.name) || parentOn.has(t.spec.name));
         const helper = createAgentSession({
           id: `${id}:helper-${o.index + 1}-${randomUUID().slice(0, 8)}`, surface: "helper", provider: botRec ? withBot(provider, botRec.slug) : provider,
           kernel: kernelFor(tier), tools: helperSafeTools(kit), sync: noSync, cfg, cwd: o.cwd, bootContext, model,
@@ -988,9 +1060,13 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       const tools = [...baseTools, ...(delegateTool ? [delegateTool] : []), ...(loopTool ? [loopTool] : [])];
       // The model: an explicit choice (open / PATCH), else the stored one, else the user's default, else the configured default.
       const explicitModel = opts.model && validModelId(opts.model) ? opts.model : stored?.model && validModelId(stored.model) ? stored.model : undefined;
-      // The user's default: a model they picked as the Daebot default, else the model chosen in their MIND account (read with the plan, cached),
-      // else undefined (Daebot's configured default). A per-bot model and a per-session pick sit above both (resolveTurnModel).
-      const userDefault = () => pickDefaultModel(settings?.get().defaultModel, mindBilled ? credits?.peek(billingKey())?.accountModel : undefined);
+      // The user's default: a model they picked as the Daebot default, else undefined (Daebot's configured default). Daebot's model is its
+      // own choice, never the model set on the MIND account, with one exception: an account on its OWN key (byo) passes that key's model,
+      // since that is the only model the key serves. A per-bot model and a per-session pick sit above both (resolveTurnModel).
+      const userDefault = () => {
+        const acct = mindBilled ? credits?.peek(billingKey()) : undefined;
+        return pickDefaultModel(settings?.get().defaultModel, acct?.keySource === "byo" ? acct.accountModel : undefined);
+      };
       let curModel: string | undefined = explicitModel;
       // This chat's permission mode: stored with the session. A stored bypass is re-checked against the waiver on every call (the loop), never trusted from the file.
       let curPerm: SessionPermMode | undefined = isSessionMode(stored?.permMode) ? stored!.permMode as SessionPermMode : undefined;
@@ -1028,6 +1104,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       const wasInterrupted = stored?.run?.status === "running"; // a process died with this turn in flight
       const inner = createAgentSession({
         id, surface: opts.surface, provider: botRec ? withBot(provider, botRec.slug) : provider, kernel: kernelFor(tier), tools, sync, cfg, cwd, bootContext, learn,
+        // God's Eye is a secret tool: offered only after the user asks for it by name, or always with the Settings toggle.
+        secretTools: { alwaysOn: godsEyeAlwaysOn },
         // Bots take their orders from their owner's rules too; a bot's turns are never interactive, so they keep the typed confirmation.
         permissions,
         permMode: () => curPerm,
@@ -1075,7 +1153,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
               return parts.length ? parts.join("\n\n") : undefined;
             }
           : undefined,
-        systemPrompt: (focus) => {
+        systemPrompt: (focus, hidden) => {
           const live = botId ? botStore?.get(botId) ?? botRec : undefined;
           // A bot's own model (Bot settings) is what its threads run on; the prompt must say the same.
           const used = resolveTurnModel({ botModel: live?.model, sessionModel: curModel, userDefault: userDefault() });
@@ -1090,7 +1168,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
             coder: tier === "staff" ? coderGrant() : undefined,
             sessions: tools.some((t) => t.spec.name === "mind_sessions"),
             astraBoard: tools.some((t) => t.spec.name === "astra_board"),
-            toolNames: focus ? [...focus.toolNames] : tools.map((t) => t.spec.name),
+            toolNames: (focus ? [...focus.toolNames] : tools.map((t) => t.spec.name)).filter((n) => !hidden?.has(n)),
             focus,
             screenWatching: screenFeed.active(),
             photos: tools.some((t) => t.spec.name === "view_photo") || tools.some((t) => t.spec.name === "read_document"),
@@ -1101,6 +1179,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
             dae: botId ? undefined : daeBase(),
             skills: fileSkills,
             appleCalendar: botId ? undefined : curCaps.includes("apple_calendar"),
+            desktop: curCaps.includes("desktop") && tools.some((t) => t.spec.name === "desktop_bash"),
             connectedApps: botId || !appsOn() ? undefined : connectedAppsLines(connectedApps.state(), { servers: serverLites(), tools: new Set(tools.map((t) => t.spec.name)), deviceCalendar: curCaps.includes("apple_calendar") }),
             permissions: permissions?.preferencesText(),
             spoken: curCaps.includes("spoken"),
@@ -1172,6 +1251,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           const run: RunMark = entry.run = { id: runId, status: "running", startedAt: Date.now(), updatedAt: Date.now() };
           persist(id); // the message and the "running" mark reach the disk before the model is called
           let lastCheckpoint = Date.now();
+          // The Studio audit trail: this turn's outward calls, permission answers and kernel blocks, written as they happen.
+          const tap = auditLog ? new AuditTap({ bot: entry.bot ?? "main", session: id, classOf: classIn(tools) }) : undefined;
           try {
           while (startNotices.length) { const n = startNotices.shift()!; entry.recorder.push(n); yield n; }
           // MIND holds the user's connected MCP servers (when it does): make this turn's view of them current before the model is called (cached for seconds; never waits long).
@@ -1191,6 +1272,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           const modelMsg = craftTurn && loopTool ? expandCraftMessage(msg, { canBuild: canBuild && !hosted }) : loopTool && o?.origin !== "bot" ? expandLoopCommand(msg) : msg;
           for await (const ev of inner.send(messageWithQuote(messageWithPhotos(modelMsg, photos), o?.quote), o)) {
             entry.recorder.push(ev);
+            if (tap) { const rows = tap.feed(ev); if (rows.length) auditLog!.append(rows); }
             if (ev.type === "route") turnDecision = ev.decision; // the row for the route log is written when the proof arrives
             if (ev.type === "usage") { turnTokensIn += ev.usage.promptTokens || 0; turnTokensOut += ev.usage.completionTokens || 0; }
             if (ev.type === "proof") { entry.proof = ev.proof; if (routeLog && turnDecision) { appendRouteLog(routeLog, rowFor(msg, turnDecision, ev.proof, lastTotal - turnCostStart, { tokensIn: turnTokensIn, tokensOut: turnTokensOut, session: id })); turnDecision = undefined; } } // the board's proof card: the last human turn of this chat
@@ -1210,11 +1292,17 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           }
           entry.updatedAt = Date.now();
           } finally {
+            if (tap) { const rows = tap.end(); if (rows.length) auditLog!.append(rows); }
             if (run.status === "running") { run.status = "error"; run.updatedAt = Date.now(); persist(id); }
           }
         },
         violations: () => inner.violations(),
         exportState: () => inner.exportState!(),
+        unlockedTools: () => inner.unlockedTools?.() ?? [],
+        note(level, text) {
+          entry.recorder.push({ type: "notice", level, text: String(text).slice(0, 400) });
+          persist(id);
+        },
         setModel(m) {
           const next = m && validModelId(m) ? m : undefined;
           curModel = next;
@@ -1255,6 +1343,30 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         const next = await cancelTask(boardMind, t, Date.now());
         return { tasks: tasks.map((x) => (x.id === taskId ? next : x)), result: "ok" as const };
       });
+      return r.found ? r.result : "nosession";
+    },
+    async boardReview(sid, taskId, verdict) {
+      type Out = "ok" | "notask" | { error: string };
+      const r = await editBoard<Out>(sid, async (tasks) => {
+        const t = tasks.find((x) => x.id === taskId);
+        if (!t) return { result: "notask" };
+        const c = reviewTask(t, verdict, Date.now());
+        if (!c.ok) return { result: { error: c.error } };
+        const next = await pushTask(boardMind, c.value);
+        return { tasks: tasks.map((x) => (x.id === taskId ? next : x)), result: "ok" };
+      }, true, true);
+      return r.found ? r.result : "nosession";
+    },
+    async boardClose(sid, taskId, action) {
+      const r = await editBoard<"ok" | "notask">(sid, async (tasks) => {
+        const t = tasks.find((x) => x.id === taskId);
+        if (!t) return { result: "notask" };
+        const was = t.closedAs;
+        let next = closeTask(t, action, Date.now());
+        // Done moves the LIFE item to completed; restoring a done task moves it back. Trash leaves MIND alone.
+        if (action === "done" || (action === "restore" && was === "done")) next = await pushTask(boardMind, next);
+        return { tasks: tasks.map((x) => (x.id === taskId ? next : x)), result: "ok" };
+      }, true, true);
       return r.found ? r.result : "nosession";
     },
     async boardDelete(sid, taskId) {
@@ -1361,13 +1473,14 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       const view = assembleStudio({
         ...(layout ? { layout } : {}), scheduled,
         main: { name: main.name || "Daebot", ...(main.color ? { color: main.color } : {}), ...(main.face ? { face: main.face } : {}) },
-        bots: bots.map((b) => ({ id: b.id, slug: b.slug, name: b.name, color: b.color, ...(b.face ? { face: b.face } : {}), ...(b.department ? { department: b.department } : {}), purpose: b.purpose })),
+        bots: bots.map((b) => ({ id: b.id, slug: b.slug, name: b.name, color: b.color, ...(b.face ? { face: b.face } : {}), ...(b.department ? { department: b.department } : {}), ...(b.reportsTo ? { reportsTo: b.reportsTo } : {}), purpose: b.purpose })),
+        proposals: hiring?.list({ status: "pending" }) ?? [],
         sessions: [...sess.values()], rows, pending, exchanges: extra.exchanges,
         chip: { mode: ROUTER_MODE, model: settings?.get().defaultModel ?? cfg.models.default, ...(ROUTER_MODE !== "off" ? { tier: "coder" } : {}) },
         now: Date.now(),
         ...(studioStore ? { counters: studioStore.allCounters(), pipelines: studioStore.pipelines() } : {}),
       });
-      return { ...view, live: helperHub.list() };
+      return { ...view, goals: await studioGoalViews(rows), live: helperHub.list() };
     },
     studioLive() { return helperHub.list(); },
     studioPeople(change) {
@@ -1379,6 +1492,21 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     },
     studioPeopleWire() { return studioStore ? studioStore.wirePeople() : []; },
     studioPeopleMerge(rows) { return studioStore ? studioStore.mergePeople(rows) : false; },
+    studioAudit(q) { return auditLog ? auditLog.list(q) : { rows: [], counts: { all: 0, allowed: 0, approved: 0, blocked: 0, asked: 0 }, bots: [] }; },
+    async studioEdit(e: LayoutEdit) {
+      if (!studioBuilder) throw new LayoutEditError("the studio is not available on this deployment");
+      const l = await studioBuilder.edit(e);
+      return { islands: l.islands.length, updatedAt: l.updatedAt };
+    },
+    studioGoals(change) {
+      if (!studioStore) return [];
+      if (change && "save" in change) return studioStore.saveGoal(change.save);
+      if (change && "remove" in change) return studioStore.removeGoal(change.remove);
+      if (change && "link" in change) return studioStore.linkProject(change.link.goal, change.link.project);
+      return studioStore.goals();
+    },
+    studioGoalsWire() { return studioStore ? studioStore.wireGoals() : []; },
+    studioGoalsMerge(rows) { return studioStore ? studioStore.mergeGoals(rows) : false; },
     async studioRebuild() {
       if (!studioBuilder) throw new Error("the studio is not available on this deployment");
       const l = await studioBuilder.rebuild();
@@ -1409,6 +1537,12 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       return { mode: ROUTER_MODE, tiers: TIER_ORDER.map((t) => ({ tier: t, model: t === "local" && localModel ? localModel : ROUTER_POLICY[t].model, use: ROUTER_POLICY[t].use, ...(ROUTER_POLICY[t].effort ? { effort: ROUTER_POLICY[t].effort } : {}) })), ...(localModel ? { local: localModel } : {}), frontierSpentUsd: Number(frontierBudget.total().toFixed(4)), frontierCapUsd: frontierBudget.capUsd, learned: describeTable(learnedTable()), factGate: FACT_MODE };
     },
     bots: botStore,
+    hiring,
+    async botManage(args) {
+      const deps = manageDeps(undefined);
+      if (!deps || !botsOn()) return { ok: false, output: "bot_manage: bots are not enabled here" };
+      return createBotManageTool(deps).run(args, { cwd: process.cwd(), sessionId: "studio", origin: "user" });
+    },
     settings,
     permissions,
     photos: photoStore,
@@ -1583,6 +1717,15 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       next.metaAt = Date.now();
       await store.save(next);
       return true;
+    },
+    /** Desktop gateway only: runs one of this machine's own tools for a MIND Cloud turn the desktop app sent (a desktop_* device call). Hosted never runs machine tools. */
+    async runDesktopTool(name: string, args: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolResult> {
+      if (hosted) return { ok: false, output: "machine tools do not run on MIND Cloud" };
+      if (!DESKTOP_RELAY_NAMES.includes(name)) return { ok: false, output: `${name} is not a desktop tool` };
+      const t = builtinTools.find((x) => x.spec.name === name);
+      if (!t) return { ok: false, output: `${name} is not available on this computer` };
+      try { return await t.run(args ?? {}, { cwd: process.cwd(), signal, sessionId }); }
+      catch (e) { return { ok: false, output: `${name} failed: ${e instanceof Error ? e.message : String(e)}`.slice(0, 2000) }; }
     },
     sessionInfo(id) {
       const live = sessions.get(id);

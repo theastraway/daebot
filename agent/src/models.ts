@@ -10,7 +10,15 @@ export interface Catalog { models: ModelRow[]; source: "mind" | "config" }
 const TTL_MS = 5 * 60_000;
 const MAX_ROWS = 300;
 
-export const isFreeModelId = (id: string): boolean => id.endsWith(":free") || id === "openrouter/free";
+export const FREE_AUTO_ID = "openrouter/free";
+export const FREE_AUTO_NAME = "Free Auto — best free model";
+export const isFreeModelId = (id: string): boolean => id.endsWith(":free") || id === FREE_AUTO_ID;
+
+/** Free Auto (MIND's free chooser) is always offered, and always first: it is the free choice MIND itself puts at the top of its picker. */
+export function withFreeAuto<T extends { id: string; name: string; free: boolean }>(rows: T[]): T[] {
+  const auto = rows.find((r) => r.id === FREE_AUTO_ID) ?? ({ id: FREE_AUTO_ID, name: FREE_AUTO_NAME, free: true } as T);
+  return [{ ...auto, name: FREE_AUTO_NAME, free: true }, ...rows.filter((r) => r.id !== FREE_AUTO_ID)];
+}
 
 export const LOCAL_ROW_PREFIX = "ollama/";
 const LOCAL_TTL_MS = 30_000;
@@ -70,7 +78,13 @@ export function createModelCatalog(o: { cfg: Config; fetchImpl?: typeof fetch; n
       let hit = cache.get(k);
       if (!hit || now() - hit.at > TTL_MS) {
         const mind = key ? await fromMind(key) : undefined;
-        hit = { at: now(), rows: mind ?? configRows(), source: mind ? "mind" : "config" };
+        // MIND's curated list can carry no free model at all; MIND Free still needs one to switch to, and MIND's proxy serves the
+        // deployment's free model (unmetered), so it is listed whenever the list has no free model of its own.
+        const fm = o.cfg.freeModel;
+        const extra = mind && fm && fm !== FREE_AUTO_ID && !mind.some((r) => r.id === fm) && !mind.some((r) => r.free && r.id !== FREE_AUTO_ID)
+          ? [{ id: fm, name: `${fm.split("/").pop()!.replace(/:free$/, "")} (free)`.slice(0, 120), free: true }] : [];
+        const rows = mind ? withFreeAuto([...mind, ...extra]) : undefined;
+        hit = { at: now(), rows: rows ?? withFreeAuto(configRows()), source: mind ? "mind" : "config" };
         if (cache.size > 500) cache.clear();
         cache.set(k, hit);
       }

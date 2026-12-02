@@ -24,10 +24,10 @@ const row = (provider: string, display_name: string, caps: { calendar?: boolean;
 const LIVE = {
   integrations_enabled: true,
   providers: [
-    row("google", "Google", { calendar: true, files: true, mail: true, contacts: true }, { connected: true, status: "connected", account_label: "anthony@theastraway.com" }),
+    row("google", "Google", { calendar: true, files: true, mail: true, contacts: true }, { connected: true, status: "connected", account_label: "owner@example.com" }),
     row("microsoft", "Microsoft 365", { calendar: true, files: true, mail: true, contacts: true }),
-    row("apple", "Apple Calendar", { calendar: true }, { connected: true, status: "connected", account_label: "anthony@theastraway.com" }),
-    row("dropbox", "Dropbox", { files: true }, { connected: true, status: "connected", account_label: "anthony@theastraway.com" }),
+    row("apple", "Apple Calendar", { calendar: true }, { connected: true, status: "connected", account_label: "owner@example.com" }),
+    row("dropbox", "Dropbox", { files: true }, { connected: true, status: "connected", account_label: "owner@example.com" }),
     row("github", "GitHub", { files: true }, { connected: true, status: "connected", account_label: "theastraway" }),
     row("zoom", "Zoom", { files: true }),
     row("slack", "Slack", { files: true }),
@@ -60,7 +60,7 @@ test("normalizeProviders: what each connection brings into MIND (mail, calendar,
   const { providers } = normalizeProviders(LIVE);
   const by = Object.fromEntries(providers.map((p) => [p.provider, p]));
   assert.deepEqual(by.google.caps, ["mail", "calendar", "contacts", "files"]);
-  assert.equal(by.google.account, "anthony@theastraway.com");
+  assert.equal(by.google.account, "owner@example.com");
   assert.deepEqual(by.apple.caps, ["calendar"]);
   assert.deepEqual(by.dropbox.caps, ["files"]);
   assert.deepEqual(by.github.caps, ["files"]);
@@ -164,10 +164,10 @@ test("the Connected apps section lists what is connected with account, what it b
   assert.match(text, /^## Connected apps and connectors/);
   assert.match(text, /Connected connectors: Google \(mail, calendar, contacts, files\), Apple Calendar \(calendar\), Dropbox \(files\), GitHub \(files\) and n8n\./);
   assert.match(text, /Every one is a connector/);
-  assert.match(text, /Google \(anthony@theastraway\.com\): brings mail, calendar, contacts and files into MIND\. Reach it with mail: mind_mail; calendar: mind_calendar; contacts: mind_contacts; files: mind_query and mind_folders_read\./);
+  assert.match(text, /Google \(owner@example\.com\): brings mail, calendar, contacts and files into MIND\. Reach it with mail: mind_mail; calendar: mind_calendar; contacts: mind_contacts; files: mind_query and mind_folders_read\./);
   assert.match(text, /GitHub \(theastraway\): brings files into MIND\. Reach it with files: mind_query and mind_folders_read\./);
-  assert.match(text, /Dropbox \(anthony@theastraway\.com\): brings files into MIND/);
-  assert.match(text, /Apple Calendar \(anthony@theastraway\.com\): brings calendar into MIND\. Reach it with calendar: mind_calendar\./);
+  assert.match(text, /Dropbox \(owner@example\.com\): brings files into MIND/);
+  assert.match(text, /Apple Calendar \(owner@example\.com\): brings calendar into MIND\. Reach it with calendar: mind_calendar\./);
   assert.match(text, /GitHub actions \(issues, pull requests, code\): NOT connected\. GitHub is connected to MIND for syncing only, so you have NO GitHub tools/, "the other half of GitHub is said plainly");
   assert.match(text, /Connected MCP server connectors[^\n]*\n- n8n: 3 tools/);
   assert.match(text, /Connectors available but not connected: Microsoft 365, Zoom, Slack, Box, Notion, HubSpot and Stripe\./);
@@ -187,7 +187,7 @@ test("the section follows the facts: GitHub actions connected, a switched-off MC
   assert.match(t, /mind_calendar for the synced copy/);
   const no = apps(() => json(200, LIVE));
   const t2 = connectedAppsLines(await no.a.refresh(), ctx({ tools: new Set(["mind_query"]), servers: [], deviceCalendar: false })).join("\n");
-  assert.match(t2, /Google \(anthony@theastraway\.com\): brings mail, calendar, contacts and files into MIND\. Reach it with files: mind_query\./, "only tools that are offered are named");
+  assert.match(t2, /Google \(owner@example\.com\): brings mail, calendar, contacts and files into MIND\. Reach it with files: mind_query\./, "only tools that are offered are named");
   assert.match(t2, /Connected MCP server connectors: none\./);
   assert.match(t2, /Connected connectors: Google \(mail, calendar, contacts, files\), Apple Calendar \(calendar\), Dropbox \(files\) and GitHub \(files\)\./);
   assert.ok(!/apple_calendar is not offered/.test(t2), "no calendar tool, no calendar line");
@@ -212,7 +212,7 @@ test("the section is plain when MIND cannot be read: it says so, names NO app, a
   await s.a.refresh(); down = true; s.tick(6 * 60_000);
   const stale = connectedAppsLines(await s.a.refresh(), ctx()).join("\n");
   assert.match(stale, /6 min ago; I could not read your connected apps right now to refresh it/);
-  assert.match(stale, /Google \(anthony@theastraway\.com\)/);
+  assert.match(stale, /Google \(owner@example\.com\)/);
 });
 
 test("composeSystemPrompt carries the section; account labels from a provider cannot forge a kernel header", async () => {
@@ -236,11 +236,11 @@ test("mind_apps re-reads MIND and answers with the real list (a MIND receipt); a
   const r = await tool.run({}, { cwd: "/", sessionId: "s" });
   assert.equal(seen.length, 2, "it reads again every time");
   assert.equal(r.ok, true);
-  assert.match(r.output, /Google: CONNECTED as anthony@theastraway\.com; syncs mail, calendar, contacts and files into MIND\./);
+  assert.match(r.output, /Google: CONNECTED as owner@example\.com; syncs mail, calendar, contacts and files into MIND\./);
   assert.match(r.output, /GitHub: CONNECTED as theastraway; syncs files into MIND\./);
   assert.match(r.output, /  GitHub actions \(issues, pull requests, code\): not connected \(optional\)/);
   assert.match(r.output, /Dropbox: CONNECTED/);
-  assert.match(r.output, /Apple Calendar: CONNECTED as anthony@theastraway\.com; syncs calendar into MIND\./);
+  assert.match(r.output, /Apple Calendar: CONNECTED as owner@example\.com; syncs calendar into MIND\./);
   assert.match(r.output, /Microsoft 365: not connected\./);
   assert.match(r.output, /Connected connectors: Google \(mail, calendar, contacts, files\), Apple Calendar \(calendar\), Dropbox \(files\), GitHub \(files\) and n8n\./);
   assert.match(r.output, /Connected MCP server connectors: n8n \(3 tools\)\./);
@@ -276,7 +276,7 @@ test("runtime: before the model is called the user's apps are read with THEIR ke
   const sys = String(provider.requests[0].messages[0].content);
   assert.match(sys, /## Connected apps and connectors/);
   assert.match(sys, /Connected connectors: Google \(mail, calendar, contacts, files\), Apple Calendar \(calendar\), Dropbox \(files\), GitHub \(files\) and n8n\./);
-  assert.match(sys, /Google \(anthony@theastraway\.com\)/);
+  assert.match(sys, /Google \(owner@example\.com\)/);
   assert.match(sys, /GitHub \(theastraway\)/);
   assert.match(sys, /Dropbox/);
   assert.match(sys, /Apple Calendar/);
@@ -290,7 +290,7 @@ test("runtime: before the model is called the user's apps are read with THEIR ke
   // a second turn inside the TTL does not read again, and the prompt still names the apps
   await collect(s.send("and now?"));
   assert.equal(seen.filter((r) => r.url === `${BASE}/integrations`).length, 1);
-  assert.match(String(provider.requests[1].messages[0].content), /Google \(anthony@theastraway\.com\)/);
+  assert.match(String(provider.requests[1].messages[0].content), /Google \(owner@example\.com\)/);
 });
 
 test("runtime: when MIND cannot be read the prompt says so plainly and invents no app", async () => {
