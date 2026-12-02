@@ -27,6 +27,7 @@ import { compareBuild, webUpdateText, WEB_CHECK_MS } from "/webupdate.js";
 import { buildPermissionCard, initChatMode, initPermissions } from "/permissions.js";
 import { initAccount } from "/account.js";
 import { initMainBot } from "/mainbot.js";
+import { fetchRetrying } from "/retry.js";
 import { initUsage } from "/usage.js";
 import { initUpgrade, upgradeAllowed } from "/upgrade.js";
 import { initMindFree, isFreeUsageUp } from "/mindfree.js";
@@ -106,11 +107,13 @@ function transcript(id) {
 
 // ---------- api ----------
 async function api(path, opts = {}) {
-  const res = await fetch(path, {
+  // A deploy of daebot.live (or the desktop app's update restart) takes the server away for up to a minute: wait for it (web/retry.js)
+  // instead of showing "HTTP 502" on whatever session was open.
+  const res = await fetchRetrying(() => fetch(path, {
     ...opts,
     credentials: "same-origin",
     headers: { ...(opts.headers || {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...(opts.body ? { "content-type": "application/json" } : {}) },
-  });
+  }), { method: opts.method || "GET", path, signal: opts.signal, onWait: (on, back) => { if (on) setOnline(false); else if (back) setOnline(true); } });
   if (res.status === 401) {
     if (state.hosted) { location.replace("/"); throw new Error("unauthorized"); } // session ended: back to the sign-in screen
     showTokenGate("That token was not accepted."); throw new Error("unauthorized");
