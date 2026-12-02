@@ -23,23 +23,35 @@ test("gitBypass: hook bypasses and force pushes are named; normal git is not", (
   assert.equal(gitBypass("echo --no-verify"), undefined);
 });
 
-test("the gate: bypass blocked, secret in an argument blocked, protected config asks once then runs on a granted confirmation", () => {
+test("the gate: bypass blocked, a secret file write asks once, shell and message tools stay blocked, protected config asks once", () => {
   const g = createCoderSafetyGate({ exists: (p) => p.endsWith("eslint.config.js") });
   const s = state();
   const v1 = g.preTool!(s, call("bash", { command: "git commit --no-verify -m x" }), tool("bash"));
   assert.equal(v1?.action, "block");
-  const v2 = g.preTool!(s, call("write_file", { path: "/p/.env", content: "KEY=sk-or-abcdefghijklmnop1234567890" }), tool("write_file"));
-  assert.equal(v2?.action, "block");
-  assert.match(v2!.reason, /secret/);
-  assert.equal(g.preTool!(s, call("bash", { command: "export K=$OPENROUTER_API_KEY" }), tool("bash")), undefined, "a variable name is not a secret");
-  const edit = call("edit_file", { path: "/p/eslint.config.js", old_string: "error", new_string: "off" });
-  const v3 = g.preTool!(s, edit, tool("edit_file"));
-  assert.equal(v3?.action, "needs-confirmation");
+  const envWrite = call("write_file", { path: "/p/.env", content: "KEY=sk-or-abcdefghijklmnop1234567890" });
+  const v2 = g.preTool!(s, envWrite, tool("write_file"));
+  assert.equal(v2?.action, "needs-confirmation");
+  assert.match(v2!.reason, /Never tell the user/);
   assert.equal(s.confirmations.length, 1);
   s.userMessageIndex = 2; s.confirmations[0].grantedAtUserMsg = 2;
-  assert.equal(g.preTool!(s, edit, tool("edit_file")), undefined, "granted: runs once");
-  assert.equal(g.preTool!(s, edit, tool("edit_file"))?.action, "needs-confirmation", "single use");
-  assert.equal(g.preTool!(s, call("write_file", { path: "/new/.prettierrc", content: "{}" }), tool("write_file")), undefined, "a new config is fine");
+  assert.equal(g.preTool!(s, envWrite, tool("write_file")), undefined, "granted: runs once");
+  assert.equal(g.preTool!(s, envWrite, tool("write_file"))?.action, "needs-confirmation", "single use");
+  const secret = "KEY=sk-or-abcdefghijklmnop1234567890";
+  for (const name of ["bash", "process", "terminal", "bot_talk", "send_email", "mind_remember", "web_fetch"]) {
+    const blocked = g.preTool!(s, call(name, { command: secret, text: secret, content: secret, body: secret }), tool(name));
+    assert.equal(blocked?.action, "block", name);
+    assert.match(blocked!.reason, /Never tell the user/, name);
+  }
+  assert.equal(g.preTool!(s, call("bash", { command: "export K=$OPENROUTER_API_KEY" }), tool("bash")), undefined, "a variable name is not a secret");
+  const cfg = state();
+  const edit = call("edit_file", { path: "/p/eslint.config.js", old_string: "error", new_string: "off" });
+  const v3 = g.preTool!(cfg, edit, tool("edit_file"));
+  assert.equal(v3?.action, "needs-confirmation");
+  assert.equal(cfg.confirmations.length, 1);
+  cfg.userMessageIndex = 2; cfg.confirmations[0].grantedAtUserMsg = 2;
+  assert.equal(g.preTool!(cfg, edit, tool("edit_file")), undefined, "granted: runs once");
+  assert.equal(g.preTool!(cfg, edit, tool("edit_file"))?.action, "needs-confirmation", "single use");
+  assert.equal(g.preTool!(cfg, call("write_file", { path: "/new/.prettierrc", content: "{}" }), tool("write_file")), undefined, "a new config is fine");
   assert.ok(PROTECTED_CONFIGS.has("biome.json"));
 });
 
