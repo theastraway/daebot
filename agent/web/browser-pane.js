@@ -26,6 +26,15 @@ function writeStoredWidth(w) {
   try { localStorage.setItem(WIDTH_KEY, String(w)); } catch { /* private mode */ }
 }
 
+/** The hole for the native page view, in whole CSS pixels (the desktop places the view in the same units). */
+export function viewportRect(r) {
+  return { x: Math.round(r.x), y: Math.round(r.y), width: Math.round(r.width), height: Math.round(r.height) };
+}
+
+export function sameViewport(a, b) {
+  return !!a && !!b && a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
+}
+
 export function controlLabel(control) {
   return control === "user" ? CONTROL_USER : CONTROL_AGENT;
 }
@@ -99,14 +108,18 @@ export function initBrowserPane(opts) {
 
   function stopStream() { if (streamCtl) { streamCtl.abort(); streamCtl = null; } }
   function desktop() { return typeof window !== "undefined" ? window.mindclawDesktop : undefined; }
+  let sentRect = undefined; // the last hole reported to the desktop: only a change is sent again
   function reportViewport() {
     const api = desktop();
     const set = api && api.browser && api.browser.setViewport;
     if (typeof set !== "function") return;
-    if (pane.hidden || !viewEl) { set(null); return; }
+    if (pane.hidden || !viewEl) { if (sentRect !== null) { sentRect = null; set(null); } return; }
     const r = viewEl.getBoundingClientRect();
     if (r.width < 8 || r.height < 8) return;
-    set({ x: r.x, y: r.y, width: r.width, height: r.height });
+    const rect = viewportRect(r);
+    if (sentRect && sameViewport(sentRect, rect)) return;
+    sentRect = rect;
+    set(rect);
   }
   function reflow() {
     const open = !pane.hidden;

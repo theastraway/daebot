@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { BROWSER_PARTITION, clampPaneWidth, defaultPaneWidth, downloadPath, navigationAllowed, pageWebPreferences, shouldTakeOver } from "../src/lib/browser-policy.mjs";
-import { createBrowserPane } from "../src/lib/browser-pane.mjs";
+import { createBrowserPane, sameRect } from "../src/lib/browser-pane.mjs";
 import { startBrowserChannel } from "../src/lib/browser-channel.mjs";
 
 function fakeWc() {
@@ -258,4 +258,46 @@ test("channel: at most maxInFlight commands run at once", async () => {
   while (release.length) { release.shift()(); await new Promise((r) => setTimeout(r, 30)); }
   channel.stop();
   assert.equal(queue.length, 0); assert.equal(peak, 2);
+});
+
+test("take over: repeated viewport reports never re-attach the page, never loop back to the gateway, and the page gets the keyboard", async () => {
+  const h = harness();
+  let adds = 0, removes = 0;
+  const add = h.contentView.addChildView.bind(h.contentView), rem = h.contentView.removeChildView.bind(h.contentView);
+  h.contentView.addChildView = (v) => { adds += 1; add(v); };
+  h.contentView.removeChildView = (v) => { removes += 1; rem(v); };
+  const pane = createBrowserPane({ WebContentsView: h.WebContentsView, session: h.session, userData: h.userData, contentView: h.contentView, getContentBounds: () => ({ width: 1440, height: 900 }), getGatewayOrigin: () => "http://127.0.0.1:1" });
+  let emits = 0;
+  pane.subscribe(() => { emits += 1; });
+  const { tabId } = await pane.handle("open", { url: "https://example.com/" });
+  const wc = h.views[0].webContents;
+  let focused = 0; wc.focus = () => { focused += 1; };
+  const rect = { x: 800, y: 56, width: 640, height: 844 };
+  assert.equal(pane.setViewport(rect), true);
+  const a0 = adds, r0 = removes, e0 = emits, b0 = h.views[0].bounds;
+  // The web UI repaints on every state push and reports the same hole each time: nothing may move.
+  for (let i = 0; i < 25; i++) pane.setViewport({ ...rect });
+  assert.equal(adds, a0, "no re-add while the user is clicking");
+  assert.equal(removes, r0, "no remove while the user is clicking");
+  assert.equal(emits, e0, "an unchanged hole is not news for the gateway (this was the state -> paint -> viewport -> emit loop)");
+  assert.equal(h.views[0].bounds, b0);
+  // A real resize only moves the view.
+  pane.setViewport({ ...rect, x: 700, width: 740 });
+  assert.equal(adds, a0); assert.equal(removes, r0);
+  assert.deepEqual(h.views[0].bounds, { x: 700, y: 56, width: 740, height: 844 });
+  // Take over: the page is focused so typing lands in it; give back keeps it on screen.
+  pane.handle("setControl", { tabId, control: "user" });
+  assert.equal(pane.snapshot().tabs[0].control, "user");
+  assert.equal(focused, 1);
+  pane.handle("setControl", { tabId, control: "agent" });
+  assert.equal(pane.snapshot().tabs[0].control, "agent");
+  assert.equal(focused, 1);
+  assert.equal(h.contentView.children.length, 1);
+  // Closing the pane detaches once; reopening attaches once.
+  pane.setViewport(null); pane.setViewport(null);
+  assert.equal(h.contentView.children.length, 0);
+  assert.equal(removes, r0 + 1);
+  pane.setViewport(rect);
+  assert.equal(adds, a0 + 1);
+  assert.equal(sameRect(null, rect), false);
 });
