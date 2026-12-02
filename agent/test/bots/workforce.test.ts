@@ -147,6 +147,21 @@ test("focus: workforce intents load the bot_manage group (and the skill) in main
   assert.ok(!computeFocus(all, "what is the capital of France", []).toolNames.has("bot_manage"));
 });
 
+test("focus: bot_talk always comes with decide + mind_decision_record, so a delegation not phrased with 'decide' can file its receipt", () => {
+  const mkTool = (name: string): Tool => ({ spec: { name, description: name, parameters: { type: "object", properties: {} } }, class: "write", async run() { return { ok: true, output: "" }; } }) as Tool;
+  const all = ["bot_talk", "decide", "mind_decision_record", "task_decision", "mind_query"].map(mkTool);
+  for (const msg of [
+    "Kick off the spring launch. Use bot_talk to brief Wren, Juno, Sable, Lumen and Pike. One short ask each.",
+    "send them now",
+    "[Bot request from Wren] Please draft the launch copy.",
+    "hi",
+  ]) {
+    assert.ok(!groupsForMessage(msg).has("decision"), `fixture should not trip the decision trigger: ${msg}`);
+    const names = computeFocus(all, msg, []).toolNames;
+    for (const t of ["bot_talk", "decide", "mind_decision_record"]) assert.ok(names.has(t), `${t} offered for: ${msg}`);
+  }
+});
+
 test("create_many sets teams and reporting lines after every bot exists; a bad manager fails that line only", async () => {
   const r = rig();
   const res = j(await r.as().run({ action: "create_many", bots: [
