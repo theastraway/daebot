@@ -39,13 +39,19 @@ const PRODUCTION = /\b(merge|merging|deploy|redeploy|go-?live|env(ironment)? (va
 const DOMAINS = /\b(domains?|registrar|afternic|hugedomains|porkbun|namecheap|godaddy|\.(com|ai|app|io)\b|handles?|social accounts?|facebook page|x account)\b/i;
 const SOCIAL = /\b(post|posts|carousel|pin|stage for|instagram|pinterest|linkedin|tiktok|youtube|threads|facebook|bluesky|twitter|x\.com|show hn|hacker news|article|blog)\b/i;
 const OUTREACH = /\b(outreach|intro|introduction|pitch|partner\w*|apply to|application|influencer|prospects?|sponsor|cross-?promo|editor|press)\b/i;
-const QUESTION = /^\W*(answer|reply with|supply|provide|confirm|tell|name|send (the )?(\d+ |nine |eight )?(funnel |pricing |formation |entity[- ]documents )?(questions|request|inputs)|send the .{0,60}\bto andrew|send the .{0,60}\bto anthony|hand the .{0,80}\bto andrew|book (a |the )?\d+-minute)/i;
+const QUESTION = /^\W*(answer|reply with|supply|provide|confirm|tell|name|send (the )?(\d+ |nine |eight )?(funnel |pricing |formation |entity[- ]documents )?(questions|request|inputs)|send the .{0,60}\bto jordan|send the .{0,60}\bto anthony|hand the .{0,80}\bto jordan|book (a |the )?\d+-minute)/i;
 
 const REVIEW = /^\W*(\*\*\s*)?(review|approve|confirm|accept|sign[- ]off on|amend|edit|okay|ok)\b/i;
-const ARTIFACT = /\b(calendar|roadmap|plan|goals?|kpis?|spec|checklist|stand-?up|standup note|blocker list|brief|snapshot|direction|priorities|strategy|report|sheet|keyword strategy|content plan|article briefs|config spec)\b/i;
+const ARTIFACT = /\b(monthly close(?! blockers)|(monthly )?finance summary|calendar|roadmap|plan|goals?|kpis?|spec|checklist|stand-?up|standup note|blocker list|brief|snapshot|direction|priorities|strategy|report|sheet|keyword strategy|content plan|article briefs|config spec)\b/i;
 const META = /\b(approve or batch-?reject|review and resolve the \d+ (blocked|stalled) approval|re-?prompt|the \d+ stalled approval|(stalled|blocked) approval items)\b/i;
-const INTERNAL = /\b(split\b[^.]{0,40}\broutines?|narrower prompts|routines? into|triage sweep|post to company autopilot board|company autopilot board|verification step|measurement only|instrumented .{0,30}run|repo discovery|scope assessment|restore or re-?issue|re-?save|full-account json export|archive \d{4}|superseded|drafts? only|no send)\b/i;
+const INTERNAL = /\b(split\b[^.]{0,40}\broutines?|narrower prompts|routines? into|triage sweep|post to company autopilot board|company autopilot board|verification step|measurement only|instrumented .{0,30}run|repo discovery|scope assessment|restore or re-?issue|re-?save|full-account json export|archive \d{4}|superseded|drafts? only|no send|workspace_id|run mind_remember|tag and consolidate)\b/i;
 const OUTSIDE_TO = /@[a-z0-9_.]{2,}|\b(substack|contact form|via .{0,30}contact|linkedin dm|\.org\b|\.com\b)/i;
+// "To:" names only the company's own bots (its CTO, CEO, Dae, an engineer): a question between team members, not an owner decision
+// (Dec 1: EarthMind's desktop engineer asked its CTO which repo and CI to use, and it sat in the owner queue).
+const TEAM_TO = /\b(daebot|main session|[a-z-]+`? bot|ceo|cto|cfo|coo|cmo|cpo|dae|chief [a-z]+ officer|director of [a-z]+|engineer|manager|analyst|team)\b/i;
+// Owner words, plus the owners' own names from DAEBOT_OWNER_NAMES (comma-separated, set per deployment so no customer name lives in this repo).
+const ownerNames = (): string[] => (process.env.DAEBOT_OWNER_NAMES ?? "").split(",").map((n) => n.trim().toLowerCase()).filter((n) => /^[a-z][a-z' -]{1,40}$/.test(n)).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+const OWNER_TO = { test: (to: string): boolean => new RegExp(`\\b(${["owner", "founder", "you", "human", "board", ...ownerNames()].join("|")})\\b`, "i").test(to) };
 
 const MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 
@@ -97,6 +103,7 @@ export function triage(a: { action: string; to?: string; why?: string; draft?: s
   const prod = PRODUCTION.test(action);
   const outward = looksOutward(action) || OUTREACH.test(action) || social || OUTSIDE_TO.test(to);
   if (!money && !legal && !prod && !outward && INTERNAL.test(all)) return { kind: "internal", why: "internal work the team can do itself; no owner needed" };
+  if (!money && !legal && !prod && !outward && TEAM_TO.test(to) && !OWNER_TO.test(to)) return { kind: "internal", why: "addressed to the company's own team, not the owner; the team decides it itself" };
   if (!money && !legal && !prod && !outward && REVIEW.test(action) && ARTIFACT.test(action)) {
     return { kind: "ceo", why: "approved by the CEO as the working direction: an internal document, reversible, $0, nothing sent or posted. Any send, post, spend or legal step in it still comes to the owner on its own." };
   }
@@ -161,8 +168,10 @@ export function digestEntries(board: BoardItem[], now: number): DigestEntry[] {
   const out: DigestEntry[] = [];
   for (const i of board) {
     if (!isApproval(i) || i.status === "done" || i.auto.decided || i.auto.dismissed || i.auto.handled) continue;
+    // v4: a decision covered by the owner-wide decision of its theme (another company's board) is counted there, with its steps.
+    if (i.auto.coveredBy) continue;
     const theme = (i.auto.theme as Theme | "setup" | undefined) ?? "single";
-    const items = Array.isArray(i.auto.children) ? i.auto.children.length : 1;
+    const items = (Array.isArray(i.auto.children) ? i.auto.children.length : 1) + (i.auto.ownerWide?.steps ?? 0);
     const ageHours = Math.max(0, (now - (i.createdAt ?? now)) / 3_600_000);
     const rec = (i.auto.recommend as Recommendation | undefined) ?? { pick: "decide" as const, why: i.auto.why ?? "" };
     out.push({ id: i.id, title: i.title.replace(APPROVAL_PREFIX, ""), theme, items, recommend: rec, ageHours, score: digestScore(theme, items, ageHours) });

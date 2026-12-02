@@ -27,7 +27,10 @@ import { compareBuild, webUpdateText, WEB_CHECK_MS } from "/webupdate.js";
 import { buildPermissionCard, initChatMode, initPermissions } from "/permissions.js";
 import { initAccount } from "/account.js";
 import { initMainBot } from "/mainbot.js";
+import { fetchRetrying } from "/retry.js";
 import { initUsage } from "/usage.js";
+import { initUpgrade, upgradeAllowed } from "/upgrade.js";
+import { initMindFree, isFreeUsageUp } from "/mindfree.js";
 import { initSpendCaps } from "/spendcaps.js";
 import { initConnections } from "/connections.js";
 import { initBoard } from "/board.js";
@@ -104,11 +107,13 @@ function transcript(id) {
 
 // ---------- api ----------
 async function api(path, opts = {}) {
-  const res = await fetch(path, {
+  // A deploy of daebot.live (or the desktop app's update restart) takes the server away for up to a minute: wait for it (web/retry.js)
+  // instead of showing "HTTP 502" on whatever session was open.
+  const res = await fetchRetrying(() => fetch(path, {
     ...opts,
     credentials: "same-origin",
     headers: { ...(opts.headers || {}), ...(token ? { authorization: `Bearer ${token}` } : {}), ...(opts.body ? { "content-type": "application/json" } : {}) },
-  });
+  }), { method: opts.method || "GET", path, signal: opts.signal, onWait: (on, back) => { if (on) setOnline(false); else if (back) setOnline(true); } });
   if (res.status === 401) {
     if (state.hosted) { location.replace("/"); throw new Error("unauthorized"); } // session ended: back to the sign-in screen
     showTokenGate("That token was not accepted."); throw new Error("unauthorized");
@@ -299,6 +304,9 @@ function renderEmpty() {
   void openingBriefs.load(slug).then((b) => { if (box.isConnected) paintOpening(box, b || held, { h, onStart: startFromOpening, loading: false }); });
 }
 
+/** A notice about the MIND plan (a paid model on the free plan, usage used up): it gets an in-app Upgrade plan button. */
+function isPlanNotice(text) { return /\bupgrade\b|not on your plan|paid MIND plan|plan usage/i.test(String(text || "")); }
+
 function buildItem(it, tr) {
   let node;
   switch (it.kind) {
@@ -326,6 +334,11 @@ function buildItem(it, tr) {
       node = h("div", `notice ${it.level === "warn" ? "warn" : ""}`, /https?:\/\//.test(it.text) ? undefined : it.text);
       if (/https?:\/\//.test(it.text)) inline(node, it.text);
       if (it.action && it.action.label) { const ab = h("button", "btn-quiet notice-action", it.action.label); ab.type = "button"; ab.addEventListener("click", () => noticeAction(it, ab)); node.append(" ", ab); }
+      else if (isFreeUsageUp(it.text)) {
+        if (upgradeAllowed()) { const ub = h("button", "btn-primary sm notice-action", "Upgrade"); ub.type = "button"; ub.addEventListener("click", () => upgrade.open()); node.append(" ", ub); }
+        const cb = h("button", "btn-quiet sm notice-action", "Continue with MIND Free"); cb.type = "button"; cb.addEventListener("click", () => { cb.disabled = true; mindFree.freeUsageUp(); }); node.append(" ", cb);
+      }
+      else if (isPlanNotice(it.text) && upgradeAllowed()) { const ub = h("button", "btn-primary sm notice-action", "Upgrade plan"); ub.type = "button"; ub.addEventListener("click", () => upgrade.open()); node.append(" ", ub); }
   }
   it.node = node;
   return node;
@@ -353,7 +366,9 @@ function paintThink(it) { if (it.paint) it.paint(); }
 function closeThink(tr) { const th = tr.curThink; if (th && !th.done) { th.done = true; paintThink(th); } tr.curThink = null; }
 // The receipt gate's internal marker; a model sometimes copies it into a later draft. Never shown (agent/src/loop.ts WITHHELD_MARK).
 const WITHHELD_MARK = "[WITHHELD by the receipt gate: the user never saw this draft. Do not refer to it as shown.]";
-const shownText = (t) => String(t || "").split(WITHHELD_MARK).join("").replace(/^\s*\n+/, "");
+// Receipt lines (MIND✓ #c3 ... / SURFACE✓ ...) are the kernel's evidence for the gate, never part of the answer a person reads (agent/src/kernel/receipt.ts stripReceiptLines).
+const RECEIPT_LINES = /^[ \t]*(?:[-*\u2022]|\d+[.)])?[ \t]*(?:\*\*)?(?:MIND\u2713|SURFACE\u2713).*(?:\r?\n|$)/gm;
+const shownText = (t) => String(t || "").split(WITHHELD_MARK).join("").replace(RECEIPT_LINES, "").replace(/\n{3,}/g, "\n\n").replace(/^\s*\n+/, "");
 function updateAssistant(node, it) {
   node.replaceChildren(renderMarkdown(shownText(it.text)));
   node.classList.toggle("streaming", !!it.streaming);
@@ -1567,6 +1582,7 @@ function onEvent(id, ev, asst, toolByReceipt) {
     }
     case "notice":
       addItem(id, { kind: "notice", level: ev.level, text: ev.text, ...(ev.action ? { action: ev.action } : {}) });
+      if (isFreeUsageUp(ev.text) && id === state.currentId) mindFree.freeUsageUp(); // MIND Free ran out: Upgrade or Continue with MIND Free
       return asst;
     case "exchange":
       if (asst) { asst.streaming = false; paintAssistant(asst); }
@@ -1908,7 +1924,13 @@ chatMode = initChatMode({
   getRow: () => state.sessions.find((s) => s.id === state.currentId),
   onRowMode: (id, mode) => { const r = state.sessions.find((s) => s.id === id); if (r) { if (mode) r.permMode = mode; else delete r.permMode; } },
 });
-const usage = initUsage({ json, notify });
+// The in-app Upgrade plan modal (web/upgrade.js). After an upgrade: usage line, model list and the account's plan are read again.
+const upgrade = initUpgrade({
+  json, h, notify,
+  onMindFree: () => mindFree && mindFree.explainer(),
+  onUpgraded: async () => { usage.refresh(); if (models) await models.reload(); try { await fetch("/auth/me?fresh=1", { credentials: "same-origin" }); } catch { /* next load */ } },
+});
+const usage = initUsage({ json, notify, onUpgrade: () => upgrade.open(), canUpgrade: () => upgradeAllowed() });
 const caps = initSpendCaps({ json, h, notify });
 const connections = initConnections({ json, h, notify, isHosted: () => state.hosted, onPick: (id) => models.pick(id), currentModel: () => (models ? models.current() : "") }); // models is assigned below; Use is only pressed later
 void caps.refresh();
@@ -1937,6 +1959,27 @@ const models = initModels({
   },
   onPinnedClick: () => { if (state.curBot) bots.openSettings(state.curBot); },
   onConnectors: () => connections.open(),
+  onUpgrade: upgradeAllowed() ? (r) => upgrade.open(r ? { reason: `${r.name} needs a paid plan. Pick one and pay here, without leaving Daebot.` } : {}) : undefined,
+});
+// MIND Free: the "Your free usage is up" screen and the MIND Free explainer (web/mindfree.js).
+const mindFree = initMindFree({
+  json, h, notify, upgrade, canUpgrade: () => upgradeAllowed(),
+  onChanged: async () => { usage.refresh(); await models.reload(); },
+  // Continue with MIND Free: this chat and new chats switch to the free model (said out loud), and the message that hit the limit
+  // is sent again so it gets its answer.
+  onContinueFree: async () => {
+    await models.reload();
+    const id = models.freeModel();
+    // announce: the gateway saves the switch notice into the thread, so it survives the history refresh after the next turn.
+    if (!id || !(await models.pick(id, { announce: "mind_free" }))) { notify("Could not switch to the free model. Pick a free model in the model menu."); return; }
+    notify(`Switched to ${models.labelOf(id)}. You're on MIND Free: free models are unlimited.`);
+    const sid = state.currentId;
+    if (!sid) return;
+    const tr = transcript(sid);
+    for (let i = tr.items.length - 1; i >= 0; i--) {
+      if (tr.items[i].kind === "user") { const [gone] = tr.items.splice(i, 1); if (gone.node) gone.node.remove(); if (gone.text) sendMessage(gone.text); break; }
+    }
+  },
 });
 els.title.addEventListener("click", () => renameCurrent());
 let xchg = null; // agent exchanges (cards in the chat, the read-only transcript, the Bots tab group); assigned just after the bots module
@@ -1951,6 +1994,7 @@ const bots = initBots({
     exchangeUnread: (id) => (xchg ? xchg.unreadFor(id) : 0),
     currentBot: () => state.curBot,
     mainSettings: () => $("acct-btn").click(),
+    openMain: () => { bots.setView("sessions", { silent: true }); newSession(); }, // the main Daebot's row in the Bots list
     currentId: () => state.currentId,
     refresh: () => refreshSessions(),
     newThread: (id) => newBotThread(id),
@@ -2086,7 +2130,7 @@ $("btn-apps").addEventListener("click", () => mcp.load());
 }
 
 // ---------- boot ----------
-const mainBot = initMainBot({ json, onChange: () => bots.sync() });
+const mainBot = initMainBot({ json, onChange: () => { bots.sync(); bots.renderList(); } });
 // Presence: while a Daebot page is open it tells the gateway about once a minute; `active` = visible and touched in the last 3 minutes.
 // Teammates see online, away or "last seen" in their Studio (hosted keeps two timestamps per account; a desktop forwards to daebot.live).
 const PRESENCE_BEAT_MS = 60_000;

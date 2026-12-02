@@ -102,7 +102,7 @@ export const BRIEF_SYSTEM = [
   "Return ONLY a JSON object, no prose, no code fence: {\"name\": string, \"line\": string, \"starters\": [{\"label\": string, \"prompt\": string}, ...]}",
   "- name: the user's first name from their identity, or \"\".",
   "- line: one or two short plain sentences, max 220 characters, no markdown, no greeting (the app adds \"Good evening, <name>\"). Lead with what needs them most right now: something waiting on them, overdue or due today, or urgent. Name the actual thing in plain words. Mention a second thing only if it matters.",
-  "- starters: exactly three. label: 2 to 6 words, an action the user would tap (\"Reply to Andrew\", \"Finish the Ilyven tiers\"). prompt: the full message the user is sending to their agent when they tap it, first person, specific (names, dates, the to-do's title), max 300 characters.",
+  "- starters: exactly three. label: 2 to 6 words, an action the user would tap (\"Reply to Jordan\", \"Finish the Strata tiers\"). prompt: the full message the user is sending to their agent when they tap it, first person, specific (names, dates, the to-do's title), max 300 characters.",
   "- The starters must come from the facts, most important first. If the facts are thin, make the third one \"Plan my day\".",
   "- For a bot's chat, write as that bot: line says what it can do for them right now given its purpose and the facts; starters fit its purpose.",
 ].join("\n");

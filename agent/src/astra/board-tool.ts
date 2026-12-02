@@ -152,7 +152,7 @@ export function createAstraBoardTool(o: AstraBoardOptions): Tool {
     spec: {
       name: "astra_board",
       description:
-        "The Astra AI projects board: every client, their projects and to-dos (red = open, yellow = in progress, green = done). Use it to read and manage client to-dos, for example Castaldi Ventures. " +
+        "The Astra AI projects board: every client, their projects and to-dos (red = open, yellow = in progress, green = done). Use it to read and manage client to-dos, for example Globex Ventures. " +
         "list_clients: all clients. list: a client's projects with their to-dos (client = id or name; optional include_done). get: one to-do in full (todo_id). " +
         "create: a new to-do. EVERY field is required: project_id, task, repo, path, service, steps (ordered list), done_when, chief_aim, deliverable, owner, working_location; a missing, empty or placeholder (tbd, n/a, unknown) field is refused. Look the facts up first (list, the repo, MIND); never guess a field. optional due (YYYY-MM-DD), status (open or in_progress). " +
         "update: todo_id plus any of status (open or in_progress), owner (the assignee), task, repo, path, service, steps, done_when, chief_aim, deliverable, working_location, due, note. " +
@@ -162,7 +162,7 @@ export function createAstraBoardTool(o: AstraBoardOptions): Tool {
         type: "object",
         properties: {
           action: { type: "string", enum: [...ACTIONS], description: `One of: ${ACTIONS.join(", ")}` },
-          client: { type: "string", description: "list, create_project: a client id or name (for example Castaldi Ventures)" },
+          client: { type: "string", description: "list, create_project: a client id or name (for example Globex Ventures)" },
           include_done: { type: "boolean", description: "list: include done to-dos (default true)" },
           project_id: { type: "string", description: "create: the project id from list" },
           todo_id: { type: "string", description: "get, update, note, close: the to-do id from list" },
@@ -299,7 +299,7 @@ export function createAstraBoardTool(o: AstraBoardOptions): Tool {
 
 export const ASTRA_BOARD_PROMPT = [
   "## Astra AI projects board",
-  "The astra_board tool is Astra AI's projects board: the client portal where every client has projects and every project has to-dos, shown red (open), yellow (in progress) or green (done). You manage it for the owner: add to-dos, assign them, add progress notes and close them. Castaldi Ventures is one of the clients. list_clients, list and get are reads. create, update and close change what the client sees, so they ask first. A close as done needs proof.",
+  "The astra_board tool is Astra AI's projects board: the client portal where every client has projects and every project has to-dos, shown red (open), yellow (in progress) or green (done). You manage it for the owner: add to-dos, assign them, add progress notes and close them. Globex Ventures is one of the clients. list_clients, list and get are reads. create, update and close change what the client sees, so they ask first. A close as done needs proof.",
   "Every to-do you create must be ASSUMPTION-PROOF, so that anyone (an agent with no context included) can pick it up and finish it without guessing. Fill ALL of these, from facts you looked up, never guessed, never tbd or n/a:",
   "- task: what is to be done.",
   "- repo and path: the GitHub repo and the file or folder where the code is.",

@@ -138,7 +138,7 @@ export default {
     syncDesktopName: true,
     target: [{ target: "AppImage", arch: ["x64"] }, { target: "deb", arch: ["x64"] }],
     artifactName: "Daebot-${version}-linux-${arch}.${ext}",
-    maintainer: "Astra AI <anthony@theastraway.com>",
+    maintainer: "Astra AI <hello@m-i-n-d.ai>",
     synopsis: "Daebot, a private agent that checks every claim",
     extraResources: [{ from: "build/bin", to: "bin", filter: ["daebot-linux-${arch}"] }],
   },

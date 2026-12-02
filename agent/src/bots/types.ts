@@ -11,6 +11,8 @@ export interface BotRecord {
   face?: string;
   /** The Studio island this bot sits on (a department name the user typed, one line, 40 chars). Absent = the General island. Part of the look: it syncs across devices with the later change. */
   department?: string;
+  /** Org chart: the slug of the bot this one reports to ("main" = the main Daebot). Absent = reports to the main Daebot. Part of the look: it syncs with the later change. */
+  reportsTo?: string;
   /** When the user pinned this bot (ms). Absent = not pinned. Pinned bots sort to the top, in the order they were pinned. Saved per user, so it follows web, desktop and phone. */
   pinnedAt?: number;
   /** Home environment: where this bot was created (MIND Cloud, a machine, a server). Absent on bots made before environments existed. */
@@ -78,7 +80,7 @@ export interface BotsApi {
   bySlug(slug: string): BotRecord | undefined;
   create(a: { slug: string; name?: string; purpose?: string; color?: string; face?: unknown }): Promise<BotRecord>;
   /** `model`: a model id sets the override; null or "" clears it. The caller checks the id against the user's model list; the store checks its shape. */
-  update(id: string, patch: { name?: string; purpose?: string; color?: string; face?: unknown; model?: string | null; voice?: unknown; pinned?: boolean; remote?: boolean; department?: string | null }): BotRecord;
+  update(id: string, patch: { name?: string; purpose?: string; color?: string; face?: unknown; model?: string | null; voice?: unknown; pinned?: boolean; remote?: boolean; department?: string | null; reportsTo?: string | null }): BotRecord;
   remove(id: string): Promise<void>;
   /** Moves a bot to the latest definition. Keeps its DAEBOT.md, threads and MIND data. */
   upgrade(id: string): BotRecord;

@@ -195,9 +195,9 @@ test("grounding: runtime yields no chips for the tool-list case, even if the mod
 });
 
 test("grounding: the prompt forbids invention and carries the user's real context", () => {
-  const m = buildMessages([{ role: "assistant", text: "Send it?" }], [], "## PRIORITIES\n1. Finish the Atlas invoice");
+  const m = buildMessages([{ role: "assistant", text: "Send it?" }], [], "## PRIORITIES\n1. Finish the Acme invoice");
   assert.match(m[0].content, /GROUNDING RULES/);
   assert.match(m[0].content, /example\.com/);
   assert.match(m[0].content, /replies":\[\]/);
-  assert.match(m[1].content, /Finish the Atlas invoice/);
+  assert.match(m[1].content, /Finish the Acme invoice/);
 });

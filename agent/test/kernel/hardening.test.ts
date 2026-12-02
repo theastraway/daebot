@@ -16,7 +16,7 @@ import { call, rec, state, tool } from "./helpers.ts";
 // ---------- D1 owner_check parsing ----------
 test("D1: 'belong to' (plural) is accepted", () => {
   assert.equal(ownerCheckOk("SOPs belong to Astra AI; Anthony asked about Astra AI; Astra AI == Astra AI"), true);
-  assert.equal(ownerCheckOk("SOP belongs to Atlas; Anthony asked about Atlas; Atlas == Atlas"), true);
+  assert.equal(ownerCheckOk("SOP belongs to Acme; Anthony asked about Acme; Acme == Acme"), true);
 });
 test("D1: parentheticals are stripped before comparing", () => {
   assert.equal(ownerCheckOk("notes belong to Astra AI (ours); Anthony asked about Astra AI; Astra AI == Astra AI"), true);
@@ -27,12 +27,12 @@ test("D1: entity names compare as token sets", () => {
   assert.equal(ownerCheckOk("x belongs to the Astra AI; Anthony asked about Astra AI; Astra AI == Astra AI"), true);
 });
 test("D1: a genuine mismatch still blocks", () => {
-  assert.equal(ownerCheckOk("SOP belongs to Atlas; Anthony asked about Astra AI; Atlas == Astra AI"), false);
-  assert.equal(ownerCheckOk("SOP belongs to Atlas Claims; Anthony asked about Atlas; Atlas == Atlas"), false);
+  assert.equal(ownerCheckOk("SOP belongs to Acme; Anthony asked about Astra AI; Acme == Astra AI"), false);
+  assert.equal(ownerCheckOk("SOP belongs to Acme Claims; Anthony asked about Acme; Acme == Acme"), false);
   assert.equal(ownerCheckOk("A == B"), false);
 });
 test("D1: missing or garbled owner_check still blocks", () => {
-  for (const v of [undefined, null, 7, "", "belongs to ; asked about ; ==", "belongs to (x); asked about (y); (z) == (z)", "no equals", "Atlas =="]) {
+  for (const v of [undefined, null, 7, "", "belongs to ; asked about ; ==", "belongs to (x); asked about (y); (z) == (z)", "no equals", "Acme =="]) {
     assert.equal(ownerCheckOk(v), false, String(v));
   }
 });
@@ -46,37 +46,37 @@ test("owner gate covers every *_write tool plus mind_remember and mind_folders",
   assert.equal(isOwnerTool("mind_query"), false);
   assert.equal(isOwnerTool("mind_life"), true); // legacy name stays gated for non-read actions
   assert.equal(ownerGate.preTool!(state(), call("mind_life", { action: "list" }), tool("mind_life")), undefined);
-  assert.equal(ownerGate.preTool!(state(), call("mind_tasks_write", { action: "create", owner_check: "t belongs to Atlas; Anthony asked about Atlas; Atlas == Atlas" }), tool("mind_tasks_write", "write")), undefined);
+  assert.equal(ownerGate.preTool!(state(), call("mind_tasks_write", { action: "create", owner_check: "t belongs to Acme; Anthony asked about Acme; Acme == Acme" }), tool("mind_tasks_write", "write")), undefined);
 });
 
 // ---------- D10 optional client registry ----------
-const reg = createOwnerGate({ clientNames: ["Atlas", "Partner Claim Services"] });
+const reg = createOwnerGate({ clientNames: ["Acme", "Northside Claim Services"] });
 const ours = "SOPs belong to Astra AI (ours); Anthony asked about Astra AI; Astra AI == Astra AI";
-const atlas = "notes belong to Atlas; Anthony asked about Atlas; Atlas == Atlas";
+const acme = "notes belong to Acme; Anthony asked about Acme; Acme == Acme";
 const run = (g: typeof reg, args: Record<string, unknown>) => g.preTool!(state(), call("mind_remember", args), tool("mind_remember", "write"));
 test("D10: owner Astra AI but the write names a client blocks", () => {
-  assert.equal(run(reg, { title: "SOP Library", content: "Atlas claims intake steps", owner_check: ours })?.action, "block");
-  assert.equal(run(reg, { action: "create", name: "SOPs", fields: { hint: "Partner Claim Services procedures" }, owner_check: ours })?.action, "block");
+  assert.equal(run(reg, { title: "SOP Library", content: "Acme claims intake steps", owner_check: ours })?.action, "block");
+  assert.equal(run(reg, { action: "create", name: "SOPs", fields: { hint: "Northside Claim Services procedures" }, owner_check: ours })?.action, "block");
 });
 test("D10: owner is a client but the target names Astra AI or another client blocks", () => {
-  assert.equal(run(reg, { title: "01 Astra AI / notes", content: "x", owner_check: atlas })?.action, "block");
-  assert.equal(run(reg, { title: "Partner Claim Services notes", content: "x", owner_check: atlas })?.action, "block");
+  assert.equal(run(reg, { title: "01 Astra AI / notes", content: "x", owner_check: acme })?.action, "block");
+  assert.equal(run(reg, { title: "Northside Claim Services notes", content: "x", owner_check: acme })?.action, "block");
 });
 test("D10: honest writes pass with the registry set", () => {
-  assert.equal(run(reg, { title: "Atlas intake notes", content: "Atlas intake.", owner_check: atlas }), undefined);
+  assert.equal(run(reg, { title: "Acme intake notes", content: "Acme intake.", owner_check: acme }), undefined);
   assert.equal(run(reg, { title: "Astra AI roadmap", content: "our plan", owner_check: ours }), undefined);
   // a client note may mention us in its content; only the target fields are checked on that side
-  assert.equal(run(reg, { title: "Atlas intake notes", content: "Astra AI built this for Atlas", owner_check: atlas }), undefined);
+  assert.equal(run(reg, { title: "Acme intake notes", content: "Astra AI built this for Acme", owner_check: acme }), undefined);
 });
 test("D10: default (no registry) changes nothing", () => {
-  assert.equal(run(ownerGate, { title: "SOP Library", content: "Atlas claims intake steps", owner_check: ours }), undefined);
-  assert.equal(run(createOwnerGate({ clientNames: [] }), { title: "SOP Library", content: "Atlas claims intake steps", owner_check: ours }), undefined);
+  assert.equal(run(ownerGate, { title: "SOP Library", content: "Acme claims intake steps", owner_check: ours }), undefined);
+  assert.equal(run(createOwnerGate({ clientNames: [] }), { title: "SOP Library", content: "Acme claims intake steps", owner_check: ours }), undefined);
 });
 test("D10: kernel passes clientNames to the owner gate", () => {
-  const k = createKernel({ shadow: false, enabled: true, clientNames: ["Atlas"] });
+  const k = createKernel({ shadow: false, enabled: true, clientNames: ["Acme"] });
   const t = tool("mind_remember", "write");
-  assert.equal(k.preTool(state(), call("mind_remember", { title: "Atlas SOPs", content: "x", owner_check: ours }), t)[0]?.gate, "owner");
-  assert.equal(createKernel({ shadow: false, enabled: true }).preTool(state(), call("mind_remember", { title: "Atlas SOPs", content: "x", owner_check: ours }), t).length, 0);
+  assert.equal(k.preTool(state(), call("mind_remember", { title: "Acme SOPs", content: "x", owner_check: ours }), t)[0]?.gate, "owner");
+  assert.equal(createKernel({ shadow: false, enabled: true }).preTool(state(), call("mind_remember", { title: "Acme SOPs", content: "x", owner_check: ours }), t).length, 0);
 });
 
 // ---------- D2 refusals ----------

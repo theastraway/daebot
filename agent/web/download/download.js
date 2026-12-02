@@ -26,6 +26,21 @@ export function safeUrl(u, origin = typeof location !== "undefined" ? location.o
   }
 }
 
+// Installer downloads go through MIND's download counter, which records the download (bots excluded) and 302s
+// to the file. Only files on download.m-i-n-d.ai are wrapped: the counter refuses any other host, and store links
+// (TestFlight, Play) are not downloads.
+export const COUNTER = "https://mindapp.onrender.com/download/go";
+export function countedUrl(href, file, src = "daebot_live") {
+  try {
+    const u = new URL(href);
+    if (u.protocol !== "https:" || u.hostname !== "download.m-i-n-d.ai") return href;
+    const name = file || decodeURIComponent(u.pathname.split("/").pop() || "");
+    return `${COUNTER}?to=${encodeURIComponent(u.href)}&file=${encodeURIComponent(name)}&src=${encodeURIComponent(src)}`;
+  } catch {
+    return href;
+  }
+}
+
 export function formatSize(bytes) {
   if (!Number.isFinite(bytes) || bytes <= 0) return "";
   return bytes >= 1e9 ? `${(bytes / 1e9).toFixed(1)} GB` : `${Math.round(bytes / 1e6)} MB`;
@@ -41,7 +56,7 @@ function el(tag, cls, text) {
 function button(p, f, primary) {
   const href = safeUrl(f.url);
   const a = el(href ? "a" : "div", `dl-btn${primary ? " is-primary" : ""}${href ? "" : " is-soon"}`);
-  if (href) { a.href = href; a.rel = "noopener"; if (f.kind !== "testflight") a.setAttribute("download", ""); }
+  if (href) { a.href = countedUrl(href, f.file); a.rel = "noopener"; if (f.kind !== "testflight") a.setAttribute("download", ""); }
   else a.setAttribute("aria-disabled", "true");
   a.append(el("span", "dl-name", p.label), el("span", "dl-state", href ? (f.action || "Download") : "Coming soon"));
   const size = formatSize(f.size);
@@ -64,7 +79,7 @@ function render(manifest, os) {
     item.append(button(p, files[0], key === os));
     for (const extra of files.slice(1)) {
       const href = safeUrl(extra.url);
-      if (href) { const a = el("a", "dl-alt", extra.label); a.href = href; a.rel = "noopener"; a.setAttribute("download", ""); item.append(a); }
+      if (href) { const a = el("a", "dl-alt", extra.label); a.href = countedUrl(href, extra.file); a.rel = "noopener"; a.setAttribute("download", ""); item.append(a); }
     }
     list.append(item);
   }

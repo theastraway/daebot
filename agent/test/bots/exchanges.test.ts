@@ -109,6 +109,15 @@ test("unread: new messages are unread until seen; deleting a bot removes its exc
   assert.deepEqual(new ExchangeHub(hub.dir.replace(/\/exchanges$/, "")).list("u1"), [], "gone from disk too");
 });
 
+test("unread: a first message written in the same millisecond the exchange was created is still unread", () => {
+  // A frozen clock is the fast machine / loaded run that made the two unread tests flaky (Dec 2 2026).
+  const hub = new ExchangeHub(mkdtempSync(join(tmpdir(), "xchg-samems-")), { now: () => 1_000 });
+  hub.append("u1", MAIN, "b_1", { from: "b_1", text: "FYI", kind: "message" });
+  assert.equal(hub.list("u1")[0].unread, 1);
+  hub.append("u1", MAIN, "b_1", { from: MAIN, text: "ok", kind: "reply" });
+  assert.equal(hub.list("u1")[0].unread, 2);
+});
+
 // ---------------------------------------------------------------- bus: delivery, replies, cards
 
 test("main -> bot: delivered, the reply lands back, both are in the exchange; the person drove it so nothing is unread; the card carries both", async () => {

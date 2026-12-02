@@ -7,6 +7,9 @@ import { join } from "node:path";
 import { readdirSync } from "node:fs";
 import { migrateLayout } from "./layout.ts";
 import type { StudioLayout } from "./layout.ts";
+import { randomBytes } from "node:crypto";
+import { MAX_GOALS, MAX_GOAL_PROJECTS, cleanDate, cleanProjectRef, mergeGoalRows } from "./goals.ts";
+import type { WireGoal } from "./goals.ts";
 
 export const MAX_COUNTERS = 3;
 export const MAX_STAGES = 8;
@@ -23,7 +26,7 @@ export interface StudioPerson { username: string; label: string; avatar?: string
 /** A person row as stored and synced: `updatedAt` = the last content change anywhere, `deletedAt` = removed (a tombstone, so the removal reaches every device). */
 export interface WirePerson extends StudioPerson { updatedAt: number; deletedAt?: number }
 type StoredPerson = StudioPerson & { updatedAt?: number; deletedAt?: number };
-interface File { v: 1; counters: Record<string, Counter[]>; pipelines: Record<string, Pipeline>; layout?: unknown; people?: StoredPerson[] }
+interface File { v: 1; counters: Record<string, Counter[]>; pipelines: Record<string, Pipeline>; layout?: unknown; people?: StoredPerson[]; goals?: WireGoal[] }
 export const MAX_PEOPLE = 50;
 const USERNAME_OK = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
 
@@ -65,7 +68,7 @@ export class StudioStore {
   private read(): File {
     try {
       const j = JSON.parse(readFileSync(this.file, "utf8"));
-      if (j && j.v === 1 && typeof j === "object") return { v: 1, counters: j.counters && typeof j.counters === "object" ? j.counters : {}, pipelines: j.pipelines && typeof j.pipelines === "object" ? j.pipelines : {}, ...(j.layout ? { layout: j.layout } : {}), ...(Array.isArray(j.people) ? { people: j.people } : {}) };
+      if (j && j.v === 1 && typeof j === "object") return { v: 1, counters: j.counters && typeof j.counters === "object" ? j.counters : {}, pipelines: j.pipelines && typeof j.pipelines === "object" ? j.pipelines : {}, ...(j.layout ? { layout: j.layout } : {}), ...(Array.isArray(j.people) ? { people: j.people } : {}), ...(Array.isArray(j.goals) ? { goals: j.goals } : {}) };
     } catch { /* fresh */ }
     return { v: 1, counters: {}, pipelines: {} };
   }
@@ -150,6 +153,69 @@ export class StudioStore {
     if (!p) return;
     p.lastAt = this.now();
     this.save();
+  }
+
+  // ---- goals (the Goals room): a few company goals, each linking the Projects-room projects that serve it. Stamped and tombstoned like
+  // people, so /api/sync/people carries them across devices (later change wins). ----
+  /** The live goals (tombstones left out), oldest first. */
+  goals(): WireGoal[] { return (this.data.goals ?? []).filter((g) => !g.deletedAt).map((g) => structuredClone(g)); }
+  /** Every row with its stamps, tombstones included: what travels on /api/sync/people. */
+  wireGoals(): WireGoal[] { return structuredClone(this.data.goals ?? []); }
+  mergeGoals(rows: unknown): boolean {
+    const list = this.data.goals ?? [];
+    const changed = mergeGoalRows(list, rows);
+    if (changed) { this.data.goals = list; this.save(); }
+    return changed;
+  }
+  /** Adds a goal (no id) or changes one (title, target date YYYY-MM-DD or "" to clear, measurable target or "" to clear). */
+  saveGoal(raw: { id?: unknown; title?: unknown; target?: unknown; measure?: unknown }): WireGoal[] {
+    const list = this.data.goals ?? [];
+    const now = this.now();
+    const id = oneLine(raw.id, 32);
+    const i = id ? list.findIndex((g) => g.id === id && !g.deletedAt) : -1;
+    if (id && i < 0) throw new StudioError("no_goal", "that goal does not exist any more");
+    const prev = i >= 0 ? list[i] : undefined;
+    const title = raw.title !== undefined ? oneLine(raw.title, 120) : prev?.title ?? "";
+    if (!title) throw new StudioError("bad_title", "a goal needs a short title, e.g. \"Reach $10k MRR\"");
+    if (raw.target !== undefined && oneLine(raw.target, 10) && !cleanDate(raw.target)) throw new StudioError("bad_target", "the target date must be YYYY-MM-DD");
+    const target = raw.target !== undefined ? cleanDate(raw.target) : prev?.target ?? "";
+    const measure = raw.measure !== undefined ? oneLine(raw.measure, 80) : prev?.measure ?? "";
+    if (!prev && list.filter((g) => !g.deletedAt).length >= MAX_GOALS) throw new StudioError("too_many", `keep it to ${MAX_GOALS} goals or fewer; remove one first`);
+    const g: WireGoal = { id: prev?.id ?? `g_${randomBytes(6).toString("hex")}`, title, ...(target ? { target } : {}), ...(measure ? { measure } : {}), projects: prev?.projects ?? [], createdAt: prev?.createdAt ?? now, updatedAt: Math.max(now, (prev?.updatedAt ?? 0) + 1) };
+    if (prev) list[i] = g; else list.push(g);
+    this.data.goals = list;
+    this.save();
+    return this.goals();
+  }
+  removeGoal(id: unknown): WireGoal[] {
+    const list = this.data.goals ?? [];
+    const i = list.findIndex((g) => g.id === oneLine(id, 32) && !g.deletedAt);
+    if (i < 0) throw new StudioError("no_goal", "that goal does not exist any more");
+    const now = this.now();
+    list[i] = { id: list[i].id, title: list[i].title, projects: [], createdAt: list[i].createdAt, updatedAt: Math.max(now, list[i].updatedAt + 1), deletedAt: now };
+    this.save();
+    return this.goals();
+  }
+  /** Links a project to one goal (and off any other goal); goal null unlinks it. A project serves one goal at a time. */
+  linkProject(goalId: unknown, project: unknown): WireGoal[] {
+    const ref = cleanProjectRef(project);
+    if (!ref) throw new StudioError("bad_project", "the project needs its MIND id and name");
+    const list = this.data.goals ?? [];
+    const gid = goalId === null || goalId === undefined || goalId === "" ? "" : oneLine(goalId, 32);
+    if (gid && !list.some((g) => g.id === gid && !g.deletedAt)) throw new StudioError("no_goal", "that goal does not exist any more");
+    const target = gid ? list.find((g) => g.id === gid && !g.deletedAt) : undefined;
+    if (target && !target.projects.some((p) => p.id === ref.id) && target.projects.length >= MAX_GOAL_PROJECTS) throw new StudioError("too_many", `a goal links at most ${MAX_GOAL_PROJECTS} projects`);
+    const now = this.now();
+    for (const [i, g] of list.entries()) {
+      if (g.deletedAt) continue;
+      const has = g.projects.find((p) => p.id === ref.id);
+      if (g.id === gid ? has && has.name === ref.name : !has) continue;
+      const rest = g.projects.filter((p) => p.id !== ref.id);
+      list[i] = { ...g, projects: g.id === gid ? [...rest, ref] : rest, updatedAt: Math.max(now, g.updatedAt + 1) };
+    }
+    this.data.goals = list;
+    this.save();
+    return this.goals();
   }
 
   // ---- counters ----

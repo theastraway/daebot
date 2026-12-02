@@ -14,7 +14,7 @@ test("naming per OS: the name the person gave the computer, never a guess", () =
   assert.equal(detectEnv({ platform: "darwin", hostname: "Anthonys-MacBook-Pro-7.local", computerName: "Anthony's MacBook Pro", env: {}, deviceId: ID("a") }).name, "Anthony's MacBook Pro");
   assert.equal(detectEnv({ platform: "darwin", hostname: "Anthonys-MacBook-Pro-7.local", env: {}, deviceId: ID("a") }).name, "Anthonys MacBook Pro");
   assert.equal(prettyHost("Macs-MacBook-Air-2.local"), "Macs MacBook Air");
-  assert.equal(prettyHost("Atlas-PC-2"), "Atlas PC 2", "a number that is part of a name stays");
+  assert.equal(prettyHost("Acme-PC-2"), "Acme PC 2", "a number that is part of a name stays");
   // Windows: the PC name (COMPUTERNAME) as the person set it
   assert.equal(detectEnv({ platform: "win32", hostname: "LEGION", computerName: "Legion", env: {}, deviceId: ID("b") }).name, "Legion");
   assert.equal(detectEnv({ platform: "win32", hostname: "LEGION-5", env: {}, deviceId: ID("b") }).name, "LEGION 5");
@@ -33,16 +33,16 @@ test("rename sync: a rename made from one device shows on every device of the ac
   const dir = mkdtempSync(join(tmpdir(), "hub-"));
   let t = 1_000_000;
   const hub = new RemoteHub({ dir, now: () => t });
-  hub.heartbeat("o1", dev(ID("a"), "ATLAS DAEBOT", { kind: "machine", os: "windows", model: "Legion 5 15ITH6" }));
+  hub.heartbeat("o1", dev(ID("a"), "ACME DAEBOT", { kind: "machine", os: "windows", model: "Legion 5 15ITH6" }));
   hub.heartbeat("o1", dev(ID("b"), "Mac’s MacBook Air", { kind: "machine", os: "mac" }));
   // device A renames device B's environment, as the person did from the sidebar header
   assert.equal(hub.renameEnv("o1", ID("b"), "  Front desk   Mac "), true);
   assert.equal(hub.renameEnv("o1", "nope", "x"), false, "an unknown environment is refused");
   // "the second client": the same account read again from another device's poll
-  assert.deepEqual(hub.envGroups("o1").map((g) => g.name).sort(), ["ATLAS DAEBOT", "Front desk Mac"]);
+  assert.deepEqual(hub.envGroups("o1").map((g) => g.name).sort(), ["ACME DAEBOT", "Front desk Mac"]);
   // restart: a new hub on the same disk
   const hub2 = new RemoteHub({ dir, now: () => t });
-  assert.deepEqual(hub2.envGroups("o1").map((g) => g.name).sort(), ["ATLAS DAEBOT", "Front desk Mac"]);
+  assert.deepEqual(hub2.envGroups("o1").map((g) => g.name).sort(), ["ACME DAEBOT", "Front desk Mac"]);
   // the desktop updates and reports a different automatic name: the person's name stays
   hub2.heartbeat("o1", dev(ID("b"), "Macs MacBook Air 2", { kind: "machine" }));
   assert.ok(hub2.envGroups("o1").some((g) => g.name === "Front desk Mac" && g.members.includes(ID("b"))));
@@ -58,13 +58,13 @@ test("rename sync: a rename made from one device shows on every device of the ac
 
 test("a user rename beats the automatic name, also when a reinstall registers the same computer again under a new id", () => {
   const devices = [
-    { id: ID("a"), name: "ATLAS DAEBOT", host: "ATLAS-DAEBOT", kind: "machine" as const, lastSeen: 100, online: false },
-    { id: ID("e"), name: "ATLAS DAEBOT", host: "ATLAS-DAEBOT", kind: "machine" as const, lastSeen: 200, online: true },
+    { id: ID("a"), name: "ACME DAEBOT", host: "ACME-DAEBOT", kind: "machine" as const, lastSeen: 100, online: false },
+    { id: ID("e"), name: "ACME DAEBOT", host: "ACME-DAEBOT", kind: "machine" as const, lastSeen: 200, online: true },
   ];
   const groups = groupDevices(devices, { [ID("a")]: "Legion" });
   assert.equal(groups.length, 1, "one computer");
   assert.equal(groups[0].name, "Legion");
-  assert.equal(canonEnv({ id: ID("e"), kind: "machine", name: "ATLAS DAEBOT" }, groups)!.name, "Legion", "a stored tag shows the renamed name");
+  assert.equal(canonEnv({ id: ID("e"), kind: "machine", name: "ACME DAEBOT" }, groups)!.name, "Legion", "a stored tag shows the renamed name");
 });
 
 test("the device record carries what it said about itself (os, model, host) through to the environment list", () => {

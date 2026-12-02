@@ -760,13 +760,13 @@ test("connector page: a MIND app shows its account, says plainly when it has no 
   assert.equal((await g.svc.connectorDetail("alice", "github", providers))!.accounts[0].status, "reauth");
 });
 
-test("MIND apps: GitHub connected with a key-saved tool server (Atlas) lists its tools under the app's one row and on the connector page", async () => {
+test("MIND apps: GitHub connected with a key-saved tool server (Acme) lists its tools under the app's one row and on the connector page", async () => {
   const mind = newMind();
-  // The vendor takes the saved key only; the app's own token is refused, so MIND never links an integration server (the Atlas account's real state).
+  // The vendor takes the saved key only; the app's own token is refused, so MIND never links an integration server (the Acme account's real state).
   const gh = mind.addVendor(vendor("https://api.githubcopilot.com/mcp", [{ name: "list_issues", read_only: true }, { name: "get_file", read_only: true }, { name: "create_issue" }], { bearer: "ghp_saved_key", official: true }));
   mind.seed("alice", gh, { name: "github", auth: "key", sealed: "ghp_saved_key" });
   mind.connectIntegration("alice", "github", "gho_not_accepted");
-  const providers: any[] = [{ provider: "github", name: "GitHub", blurb: "Repos", auth: "oauth", configured: true, connected: true, needsReconnect: false, account: "atlasadjustments", caps: ["files"] }];
+  const providers: any[] = [{ provider: "github", name: "GitHub", blurb: "Repos", auth: "oauth", configured: true, connected: true, needsReconnect: false, account: "acmeadjusters", caps: ["files"] }];
   const g = gateway(mind, { catalog: async () => [{ id: "mcp:github", name: "GitHub", url: "https://api.githubcopilot.com/mcp/", official: true, auth: "oauth_or_key" }] });
   await g.svc.prepare("alice");
   const [row] = g.svc.list("alice");
@@ -786,21 +786,21 @@ test("MIND apps: GitHub connected with a key-saved tool server (Atlas) lists its
 });
 
 test("MIND apps: the tool connection's account is read, fills a blank app login, and a mismatch is said plainly", async () => {
-  assert.equal(parseMindServer({ id: "srv_x", name: "github", url: "https://h.example/mcp", account: " atlasadjustments " })!.account, "atlasadjustments");
+  assert.equal(parseMindServer({ id: "srv_x", name: "github", url: "https://h.example/mcp", account: " acmeadjusters " })!.account, "acmeadjusters");
   assert.equal(parseMindServer({ id: "srv_x", name: "github", url: "https://h.example/mcp" })!.account, null);
   const mind = newMind();
   const gh = mind.addVendor(vendor("https://api.githubcopilot.com/mcp", [{ name: "list_issues", read_only: true }], { bearer: "ghp_saved_key", official: true }));
-  mind.seed("alice", gh, { name: "github", auth: "key", sealed: "ghp_saved_key", integration: "github", account: "atlasadjustments" });
+  mind.seed("alice", gh, { name: "github", auth: "key", sealed: "ghp_saved_key", integration: "github", account: "acmeadjusters" });
   const g = gateway(mind, { catalog: async () => [] });
   const app = (account: string): any[] => [{ provider: "github", name: "GitHub", blurb: "Repos", auth: "oauth", configured: true, connected: true, needsReconnect: false, account, caps: ["files"] }];
   await g.svc.prepare("alice");
-  assert.equal(g.svc.list("alice")[0].account, "atlasadjustments");
-  const same = (await g.svc.connectorDetail("alice", "github", app("AtlasAdjustments")))!.accounts[0];
-  assert.deepEqual([same.account, same.note], ["AtlasAdjustments", undefined], "same login in another case: no warning");
+  assert.equal(g.svc.list("alice")[0].account, "acmeadjusters");
+  const same = (await g.svc.connectorDetail("alice", "github", app("AcmeAdjusters")))!.accounts[0];
+  assert.deepEqual([same.account, same.note], ["AcmeAdjusters", undefined], "same login in another case: no warning");
   const blank = (await g.svc.connectorDetail("alice", "github", app("")))!.accounts[0];
-  assert.equal(blank.account, "atlasadjustments", "the tool connection's account fills a blank app login");
+  assert.equal(blank.account, "acmeadjusters", "the tool connection's account fills a blank app login");
   const other = (await g.svc.connectorDetail("alice", "github", app("someoneelse")))!.accounts[0];
-  assert.match(other.note ?? "", /tools act as atlasadjustments, not someoneelse/);
+  assert.match(other.note ?? "", /tools act as acmeadjusters, not someoneelse/);
 });
 
 test("MIND apps: a key-saved connection to another host never stands in for an app's tool server", async () => {

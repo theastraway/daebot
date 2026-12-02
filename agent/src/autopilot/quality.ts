@@ -6,8 +6,12 @@
 // marked blocked with the reasons and the draft is filed as a held draft, never as a deliverable.
 
 export const GRADE_MIN = 8;
-/** How much of a deliverable the grader reads (longer drafts are cut, and that cut is itself a reason to lose points). */
-const BODY_MAX = 14_000;
+/**
+ * How much of a deliverable the grader reads and the send-back carries. It was 14,000 characters, and the grader counted that cut as
+ * "cut off mid-word" against the author (Nov 30 20:00 ET, UmbrellaEdge: a 15,000-character design system held at 5/10 for a cut the gate
+ * itself made). A draft is never cut below this; past it the marker says the gate cut it, which is not the author's fault.
+ */
+export const BODY_MAX = 60_000;
 
 export interface FactIssue { claim: string; correct?: string; source?: string }
 export interface Grade {
@@ -33,7 +37,7 @@ export const RUBRIC = [
 ].join("\n");
 
 export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[] }): string {
-  const body = o.body.length > BODY_MAX ? `${o.body.slice(0, BODY_MAX)}\n\n[... cut at ${BODY_MAX} characters for grading]` : o.body;
+  const body = o.body.length > BODY_MAX ? `${o.body.slice(0, BODY_MAX)}\n\n[GRADER NOTE: the quality gate cut this copy at ${BODY_MAX} characters to fit your turn; the author's deliverable continues. Do not count this cut as "cut off" or incomplete; grade what you can read.]` : o.body;
   return [
     `[Company autopilot, quality gate] You are the independent grader for ${o.company}. Nobody is watching this thread. Grade the deliverable below before it may ship. You did not write it; do not rewrite it.`,
     `Item: ${o.title}`,
@@ -102,7 +106,7 @@ export function revisePrompt(g: Grade, o: { task?: string; draft?: string } = {}
   return [
     o.task ? `${o.task}\n\n---` : "",
     "[Company autopilot, quality gate] Your deliverable for this item did not pass the grader. Fix it now, in this turn, and send the WHOLE corrected deliverable again (not a list of changes).",
-    o.draft ? `Your previous draft (between the markers; keep what was right, fix what the grader found):\n<<<DRAFT\n${o.draft.slice(0, 14_000).replace(/```/g, "'''")}\nDRAFT>>>` : "",
+    o.draft ? `Your previous draft (between the markers; keep what was right, fix what the grader found):\n<<<DRAFT\n${o.draft.slice(0, BODY_MAX).replace(/```/g, "'''")}\nDRAFT>>>` : "",
     gradeNote(g),
     "For every factual error, use the corrected value and put its source next to it. For every unverified claim, verify it against a primary source and cite it, or remove it, or mark it UNKNOWN. Do not add new unsourced numbers, dates, prices or names.",
     "Same reply format as before: the deliverable inside ONE ```markdown fenced block, then the ```autopilot block with RESULT and SUMMARY.",

@@ -340,6 +340,7 @@ export function initBots(ctx) {
     box.replaceChildren();
     if (st.botsError && !st.bots.length) { box.append(h("div", "empty-side", st.botsError)); return; }
     if (!st.botsLoaded) { box.append(h("div", "empty-side", "Loading bots…")); return; }
+    box.append(mainRow()); // the main Daebot is always first: it is not a stored bot, but it is the user's first bot
     if (!st.bots.length) {
       const e = h("div", "bots-empty");
       e.append(h("p", "", "No bots yet. Give Daebot a job of its own."));
@@ -357,12 +358,37 @@ export function initBots(ctx) {
     if (ex) box.append(ex);
   }
 
-  /** "Runs on Atlas Laptop. Online now." / "Offline, last seen 3 h ago." for the place a bot runs. */
+  /** "Runs on Acme Laptop. Online now." / "Offline, last seen 3 h ago." for the place a bot runs. */
   function runsOnTitle(bot) {
     const devs = Array.isArray(bot.remoteDevices) ? bot.remoteDevices : [];
     const d = devs.find((x) => x.name === (bot.env && bot.env.name)) || devs[0];
     const seen = d && d.lastSeen ? lastSeenText(d.lastSeen) : "";
     return `Runs on ${bot.env && bot.env.name ? bot.env.name : "MIND Cloud"}${d ? (d.online ? ". Online now." : `. Offline${seen ? `, last seen ${seen}` : ""}.`) : "."}`;
+  }
+  /** The main Daebot's row: its own name, face and colour (GET /settings/daebot); a click opens a new plain session with it. */
+  function mainRow() {
+    const look = mainLook(currentMain());
+    const me = { id: "main", name: look.name, face: (currentMain() && currentMain().face) || DEFAULT_FACE, color: (currentMain() && currentMain().color) || DEFAULT_COLOR };
+    const row = h("div", "bot-row bot-row-main");
+    const head = h("div", "bot-head pinned");
+    const item = h("button", "bot-item"); item.type = "button";
+    item.dataset.botId = "main";
+    if (!app.currentBot() && st.view !== "sessions" && st.selected === "main") item.setAttribute("aria-current", "true");
+    const text = h("span", "bot-text");
+    text.append(h("span", "bot-name", me.name), h("span", "bot-purpose", "Your main Daebot"));
+    item.append(badge(me), text);
+    item.title = `Start a new session with ${me.name}`;
+    item.addEventListener("click", () => { if (app.openMain) app.openMain(); });
+    head.append(item);
+    if (app.mainSettings) {
+      const gear = h("button", "row-del bot-main-gear", ""); gear.type = "button"; // shows on hover like the other rows' controls, never as an alert
+      gear.setAttribute("aria-label", `${me.name} settings`); gear.title = `${me.name} settings`;
+      gear.append(icon("i-gear"));
+      gear.addEventListener("click", (e) => { e.stopPropagation(); app.mainSettings(); });
+      head.append(gear);
+    }
+    row.append(head);
+    return row;
   }
   function botRow(bot, o = {}) {
     const row = h("div", "bot-row");

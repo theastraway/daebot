@@ -145,6 +145,9 @@ export function createRuntimeHub(o: HubOptions): { runtimeFor(p: Principal): Run
       listSessions: () => inner.listSessions(),
       history: (id) => inner.history?.(id),
       bots: inner.bots,
+      // Hiring proposals and the Studio's Approve / "Hire a team" (bot_manage as this user's own request).
+      hiring: inner.hiring,
+      ...(inner.botManage ? { botManage: (a: Record<string, unknown>) => inner.botManage!(a) } : {}),
       sessionInfo: (id) => inner.sessionInfo?.(id),
       settings: inner.settings,
       permissions: inner.permissions,
@@ -170,6 +173,8 @@ export function createRuntimeHub(o: HubOptions): { runtimeFor(p: Principal): Run
       boardPut: (sid, t) => inner.boardPut?.(sid, t) ?? Promise.resolve(false),
       boardCancel: (sid, tid) => inner.boardCancel?.(sid, tid) ?? Promise.resolve("nosession" as const),
       boardDelete: (sid, tid) => inner.boardDelete?.(sid, tid) ?? Promise.resolve("nosession" as const),
+      boardReview: (sid, tid, v) => inner.boardReview?.(sid, tid, v) ?? Promise.resolve("nosession" as const),
+      boardClose: (sid, tid, a) => inner.boardClose?.(sid, tid, a) ?? Promise.resolve("nosession" as const),
       boardSync: () => inner.boardSync?.() ?? Promise.resolve(0),
       mindReconcile: (o) => inner.mindReconcile?.(o) ?? Promise.resolve(undefined),
       decisionDoc: (id) => inner.decisionDoc?.(id) ?? Promise.resolve(undefined),
@@ -177,6 +182,9 @@ export function createRuntimeHub(o: HubOptions): { runtimeFor(p: Principal): Run
       // other account read "the studio is not available").
       ...(inner.studio ? { studio: (x: Parameters<NonNullable<Runtime["studio"]>>[0]) => inner.studio!(x) } : {}),
       ...(inner.studioRebuild ? { studioRebuild: () => inner.studioRebuild!() } : {}),
+      // The Audit room and "Edit office": this user's own audit trail and layout.
+      ...(inner.studioAudit ? { studioAudit: (q: Parameters<NonNullable<Runtime["studioAudit"]>>[0]) => inner.studioAudit!(q) } : {}),
+      ...(inner.studioEdit ? { studioEdit: (e: Parameters<NonNullable<Runtime["studioEdit"]>>[0]) => inner.studioEdit!(e) } : {}),
       // Studio 7: this user's teammates (and their sync with the user's desktop), and the Live room's helpers and loops.
       ...(inner.studioPeople ? { studioPeople: (c?: Parameters<NonNullable<Runtime["studioPeople"]>>[0]) => inner.studioPeople!(c) } : {}),
       ...(inner.studioPeopleWire ? { studioPeopleWire: () => inner.studioPeopleWire!() } : {}),

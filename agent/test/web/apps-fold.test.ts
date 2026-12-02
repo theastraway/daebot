@@ -23,9 +23,9 @@ const prov = (provider: string, display_name: string, o: Record<string, unknown>
 const MIND_LIST = {
   integrations_enabled: true,
   providers: [
-    prov("google", "Google", { connected: true, account_label: "anthony@theastraway.com", mail: true, calendar: true, contacts: true }),
-    prov("apple", "Apple Calendar", { auth: "credentials", connected: true, account_label: "anthony@theastraway.com", calendar: true, files: false }),
-    prov("dropbox", "Dropbox", { connected: true, account_label: "anthony@theastraway.com" }),
+    prov("google", "Google", { connected: true, account_label: "owner@example.com", mail: true, calendar: true, contacts: true }),
+    prov("apple", "Apple Calendar", { auth: "credentials", connected: true, account_label: "owner@example.com", calendar: true, files: false }),
+    prov("dropbox", "Dropbox", { connected: true, account_label: "owner@example.com" }),
     prov("github", "GitHub", { connected: true, account_label: "theastraway" }),
     prov("zoom", "Zoom", { configured: false }), // MIND has not set Zoom up and the user has not connected it: no row
     prov("slack", "Slack"),
@@ -100,7 +100,7 @@ test("the one Connectors list: every MIND app with its real state first, then th
     const gh = rows.find((r: any) => r.id === "github");
     assert.deepEqual([gh.kind, gh.account, gh.connected, gh.manageable], ["mind", "theastraway", true, false]);
     const google = rows.find((r: any) => r.id === "google");
-    assert.deepEqual([google.kind, google.account, google.connected, google.logo], ["mind", "anthony@theastraway.com", true, "google"]);
+    assert.deepEqual([google.kind, google.account, google.connected, google.logo], ["mind", "owner@example.com", true, "google"]);
     assert.equal(rows.find((r: any) => r.id === "slack").connected, false);
     assert.equal(rows.some((r: any) => r.id === "zoom" && r.kind === "mind"), false, "an app MIND has not set up is not listed as an app; its server keeps its own row");
     assert.equal(rows.filter((r: any) => r.kind === "mcp").length, 4);

@@ -146,3 +146,36 @@ test("focus: workforce intents load the bot_manage group (and the skill) in main
   }
   assert.ok(!computeFocus(all, "what is the capital of France", []).toolNames.has("bot_manage"));
 });
+
+test("focus: bot_talk always comes with decide + mind_decision_record, so a delegation not phrased with 'decide' can file its receipt", () => {
+  const mkTool = (name: string): Tool => ({ spec: { name, description: name, parameters: { type: "object", properties: {} } }, class: "write", async run() { return { ok: true, output: "" }; } }) as Tool;
+  const all = ["bot_talk", "decide", "mind_decision_record", "task_decision", "mind_query"].map(mkTool);
+  for (const msg of [
+    "Kick off the spring launch. Use bot_talk to brief Wren, Juno, Sable, Lumen and Pike. One short ask each.",
+    "send them now",
+    "[Bot request from Wren] Please draft the launch copy.",
+    "hi",
+  ]) {
+    assert.ok(!groupsForMessage(msg).has("decision"), `fixture should not trip the decision trigger: ${msg}`);
+    const names = computeFocus(all, msg, []).toolNames;
+    for (const t of ["bot_talk", "decide", "mind_decision_record"]) assert.ok(names.has(t), `${t} offered for: ${msg}`);
+  }
+});
+
+test("create_many sets teams and reporting lines after every bot exists; a bad manager fails that line only", async () => {
+  const r = rig();
+  const res = j(await r.as().run({ action: "create_many", bots: [
+    { slug: "seo", name: "SEO", purpose: "search", department: "Marketing", reports_to: "cmo" },
+    { slug: "cmo", name: "CMO", purpose: "marketing lead", department: "Marketing", reports_to: "main" },
+    { slug: "odd", name: "Odd", purpose: "x", reports_to: "nobody" },
+  ] }));
+  assert.equal(res.created, 3);
+  assert.equal(r.store.bySlug("seo")!.reportsTo, "cmo", "the manager listed after its report still lands");
+  assert.equal(r.store.bySlug("seo")!.department, "Marketing");
+  assert.equal(r.store.bySlug("cmo")!.reportsTo, undefined);
+  assert.match(res.rows.find((x: { slug: string }) => x.slug === "odd").error, /manager not set/);
+  assert.equal((await r.as().run({ action: "update", slug: "cmo", reports_to: "seo" })).ok, false, "no loops");
+  assert.equal((await r.as().run({ action: "update", slug: "seo", reports_to: "main", department: "" })).ok, true);
+  assert.equal(r.store.bySlug("seo")!.reportsTo, undefined);
+  assert.equal(r.store.bySlug("seo")!.department, undefined);
+});

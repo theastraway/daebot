@@ -5,10 +5,19 @@
 //   GET/POST /bots, PATCH/DELETE /bots/:id (PATCH takes model: an id, or null to clear), GET/PUT /bots/:id/instructions
 //   GET /sessions?bot=<id>, GET /sessions (annotated with `bot`/`peer`), POST /sessions {bot,model}, PATCH /sessions/:id {model}
 //   GET /models
+//   GET /bots/hiring, POST /bots/hiring/:id/approve|decline, GET /bots/teams, POST /bots/teams/:id (hiring proposals and ready-made teams;
+//   what is hired lands in the Studio fixture through studioExtras())
 import { request as httpRequest } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { COOKIE_NAME, parseCookies, safeEqual } from "./auth.ts";
 import { isFaceId } from "../bots/faces.ts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { HiringStore } from "../bots/hiring.ts";
+import { BotError } from "../bots/types.ts";
+import { TEAM_TEMPLATES, teamOf, teamPreview } from "../bots/teams.ts";
+import type { StudioBotIn } from "../studio/index.ts";
 
 export interface FakeBot { id: string; slug: string; name: string; purpose: string; color: string; face?: string | null; model?: string | null; pinned?: boolean; pinnedAt?: number | null; updatedAt: number; live: boolean; busy: boolean }
 
@@ -57,6 +66,20 @@ export function createBotsFake(opts: { token: string; backendPort: number; botLi
   const ledger = add("Ledger", "Reconcile invoices against the bank feed", "#5ee0ff", { live: true, busy: true }, "# Role\nYou are Ledger. Reconcile invoices against the bank feed.\n");
   add("Scout", "Research a company before a call", "#7dff9a", {}, "# Role\nYou are Scout. Research a company before a call and report what matters.\n");
 
+  // Hiring: two proposals waiting in the seeded office (Quill wants an SEO analyst under it; the main Daebot's routine wants a bookkeeper).
+  const hiring = new HiringStore({ dir: mkdtempSync(join(tmpdir(), "dev-fake-hiring-")), owner: "owner" });
+  hiring.propose({ by: "b-quill", byName: "Quill", reason: "Launch posts get no search traffic; nobody owns keywords.", spec: { slug: "seo", name: "Sage", purpose: "Finds the searches worth winning and briefs Quill on them.", face: "analyst", color: "#5ee0ff", department: "Content", reports_to: "quill", instructions: "# Role\nYou are Sage. Your job: find the searches worth winning and brief Quill on them.\n\n# How you work\n- Look in MIND before you answer.\n- Back every keyword with where the number came from.\n\n# Never\n- Invent search volumes or rankings.\n", routines: [{ name: "Weekly keyword check", prompt: "Check rankings.", kind: "timed", expression: "0 10 * * 1" }] } });
+  hiring.propose({ by: "main", byName: "Dae", reason: "Ledger spends half its week categorising receipts.", spec: { slug: "books", name: "Tally", purpose: "Categorises receipts and keeps the books tidy for Ledger.", face: "operator", color: "#ffd25a", department: "Operations", reports_to: "ledger" } });
+  const hired: StudioBotIn[] = [];
+  const hire = (b: { slug: string; name: string; purpose?: string; face?: string; color?: string; department?: string; reports_to?: string }) => {
+    const rec: StudioBotIn = { id: `b-${b.slug}`, slug: b.slug, name: b.name, purpose: b.purpose ?? "", color: b.color ?? COLORS[hired.length % COLORS.length], ...(b.face ? { face: b.face } : {}), ...(b.department ? { department: b.department } : {}), ...(b.reports_to && b.reports_to !== "main" ? { reportsTo: b.reports_to } : {}) };
+    const i = hired.findIndex((x) => x.slug === b.slug);
+    if (i >= 0) { hired[i] = rec; return "updated"; }
+    hired.push(rec); return "created";
+  };
+  const FIXTURE_SLUGS = ["scout", "quill", "pixel", "forge", "lens", "ledger"];
+  const known = (slug: string) => FIXTURE_SLUGS.includes(slug) || hired.some((x) => x.slug === slug);
+
   /** Sessions the real runtime should know about, mapped to bots (seeded by dev-fake.ts). */
   const seedThreads = [
     { id: "seed-quinn-1", title: "Morning claims sweep", bot: quinn.id },
@@ -98,6 +121,29 @@ export function createBotsFake(opts: { token: string; backendPort: number; botLi
       || (path === "/sessions" && (method === "GET" || method === "POST")) || (/^\/sessions\/[^/]+$/.test(path) && method === "PATCH");
     if (!mine) return false;
     if (!authed(req)) { json(res, 401, { error: "unauthorized" }); return true; }
+
+    if (path === "/bots/teams" && method === "GET") { json(res, 200, { teams: TEAM_TEMPLATES.map((t) => ({ ...teamPreview(t), existing: t.bots.filter((b) => known(b.slug)).map((b) => b.slug) })) }); return true; }
+    const tm = /^\/bots\/teams\/([a-z0-9-]+)$/.exec(path);
+    if (tm && method === "POST") {
+      const t = teamOf(tm[1]);
+      if (!t) { json(res, 404, { error: "not_found" }); return true; }
+      const rows = t.bots.map((b) => ({ slug: b.slug, name: b.name, status: hire(b), routines: b.routines?.length ?? 0 }));
+      json(res, 200, { team: t.id, name: t.name, created: rows.filter((r) => r.status === "created").length, updated: rows.filter((r) => r.status === "updated").length, failed: 0, rows });
+      return true;
+    }
+    if (path === "/bots/hiring" && method === "GET") { json(res, 200, { proposals: hiring.list() }); return true; }
+    const hm = /^\/bots\/hiring\/(h_[0-9a-f]{10})\/(approve|decline)$/.exec(path);
+    if (hm && method === "POST") {
+      const p = hiring.get(hm[1]);
+      if (!p) { json(res, 404, { error: "not_found" }); return true; }
+      if (hm[2] === "approve" && p.spec.reports_to && p.spec.reports_to !== "main" && !known(p.spec.reports_to) && hiring.pendingFor(p.spec.reports_to)) { json(res, 409, { error: "manager_pending" }); return true; }
+      try {
+        const done = hiring.decide(p.id, hm[2] === "approve" ? "approved" : "declined", parse(await readBody(req)).note);
+        if (hm[2] === "approve") hire(p.spec);
+        json(res, 200, { proposal: done });
+      } catch (e) { if (e instanceof BotError) json(res, e.status, { error: e.code }); else throw e; }
+      return true;
+    }
 
     if (path === "/models" && method === "GET") { json(res, 200, { models: MODELS, default: MODELS[0].id }); return true; }
 
@@ -206,5 +252,5 @@ export function createBotsFake(opts: { token: string; backendPort: number; botLi
     return false;
   }
 
-  return { handle, seedThreads, botCount: () => bots.size };
+  return { handle, seedThreads, botCount: () => bots.size, studioExtras: () => ({ bots: [...hired], proposals: hiring.list({ status: "pending" }) }) };
 }

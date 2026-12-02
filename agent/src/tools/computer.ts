@@ -11,7 +11,7 @@ import { buildPlan, nativeInputEnabled, nativeUnavailable, runNativePlan } from 
 import type { NativeRunner } from "./input-native.ts";
 export type { ScriptRunner } from "./ps.ts";
 
-// Screen control for desktop apps with no API (Xactimate is the first). Windows: actions run in daebot-input.exe (input-native.ts),
+// Screen control for desktop apps with no API (EstimatorPro is the first). Windows: actions run in daebot-input.exe (input-native.ts),
 // a SendInput helper compiled on first use with the C# compiler that ships with Windows, so Defender's AMSI scan of PowerShell
 // never sees input code. When the helper cannot be built, the old path runs: one short PowerShell script per call
 // (System.Windows.Forms + user32). Coordinates are always in the
@@ -306,7 +306,7 @@ export function createComputerTool(run?: ScriptRunner, feed: ScreenFeed = screen
       name: "computer",
       description:
         "LAST RESORT, and slow. Takes over the user's screen, mouse and keyboard: they cannot use their PC while you do. Try the `app` tool first: it clicks buttons, fills fields and reads text in a desktop app in the background, with no mouse and no screenshot. " +
-        "Use computer ONLY when `app` cannot reach the control (a canvas or custom-drawn window with no UI Automation tree, for example Xactimate), or when the user asked to watch you do it on screen. " +
+        "Use computer ONLY when `app` cannot reach the control (a canvas or custom-drawn window with no UI Automation tree, for example EstimatorPro), or when the user asked to watch you do it on screen. " +
         "NEVER for: reading a web page or URL (use web_fetch), running a command (use bash; process for long jobs), files (read_file, write_file, glob, grep), or mail, calendar, contacts, bots and anything a connector or mind_* tool covers. " +
         "NEVER, with no override: open, focus, click into or type into a terminal, PowerShell, cmd, Windows Terminal or the Run box (win+r), or search for one in the Start menu. Those calls are refused and the script itself stops if the window is a console. Run the command with bash instead. " +
         "Before your first computer action in a task, say in one line why no background tool can do it. A call that types a URL or a shell command is refused unless you pass screen_required:true (only when the user asked to watch it on screen). " +

@@ -79,7 +79,7 @@ test("receipt: negative claim with no receipt line blocked even with queries", (
   assert.equal(pre("I can't find that, it is not available.")?.action, "block");
 });
 test("receipt: email claim without receipt blocked", () => {
-  assert.equal(pre("Reach him at andrew@ysf.org")?.action, "block");
+  assert.equal(pre("Reach him at jordan@vandelay.org")?.action, "block");
 });
 test("receipt: price, percent, id, phone claims blocked", () => {
   assert.equal(pre("It costs $1,200.50 a month.")?.action, "block");
@@ -137,7 +137,7 @@ test("receipt: 'what you want done' and other irrealis uses are not done-claims"
   assert.equal(pre("Once it is deployed I will tell you.", []), undefined);
 });
 test("receipt: attributive adjectives are not claims, status form is", () => {
-  assert.equal(pre("Waiting on a yes for the live ILYVEN re-run.", []), undefined);
+  assert.equal(pre("Waiting on a yes for the live STRATA re-run.", []), undefined);
   assert.equal(pre("Both PRs have passing checks.", []), undefined);
   assert.equal(pre("The deployed build reads the flag.", []), undefined);
   assert.equal(pre("It's live at https://daebot.live/x")?.action, "block");
@@ -152,7 +152,7 @@ test("receipt: it's live / sent / fixed still need a receipt, and one line is en
   assert.equal(pre("I fixed the crash.\nSURFACE✓ #c1 ran the test, it passes"), undefined);
 });
 test("receipt: a fact in an offer or plan is not a claim; a fact the turn's tool returned is sourced", () => {
-  assert.equal(pre("Say which and I'll email anthony@theastraway.com.", []), undefined);
+  assert.equal(pre("Say which and I'll email owner@example.com.", []), undefined);
   const grounded = { ...rec("c1", "mind_tasks", {}, { receipt: "mind" }), result: { ok: true, output: "task: regression re-run ($1.50) blocked" } };
   assert.equal(pre("The regression re-run costs $1.50.", [grounded]), undefined);
   assert.equal(pre("The regression re-run costs $1.50.", [])?.action, "block");

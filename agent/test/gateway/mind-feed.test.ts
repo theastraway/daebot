@@ -27,9 +27,9 @@ test("titles never carry slash, parentheses or dashes inside the text", () => {
 
 test("a mistake writes one entry and keeps ONE updated type document", async () => {
   const { L, feed, store, docs } = rig();
-  const a = L.logMistake({ type: "Fixes built dark", definition: "d", prevention: "turn it on", what: "w1", quote: "q1", product: "Atlas", fix: "f1" });
+  const a = L.logMistake({ type: "Fixes built dark", definition: "d", prevention: "turn it on", what: "w1", quote: "q1", product: "Acme", fix: "f1" });
   await feed.onMistake(a);
-  const b = L.logMistake({ type: "Fixes built dark", what: "w2", product: "Atlas" });
+  const b = L.logMistake({ type: "Fixes built dark", what: "w2", product: "Acme" });
   await feed.onMistake(b);
   assert.equal(docs("Daebot Mistake - Fixes built dark").length, 1, "old version is replaced, not accumulated");
   const doc = docs("Daebot Mistake - Fixes built dark")[0].content;

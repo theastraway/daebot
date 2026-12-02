@@ -19,7 +19,7 @@ const rnd = () => randomBytes(18).toString("hex");
 const SOUL = "SOUL: I am Dae. ".padEnd(900, "s");
 const RULES = "## house rules\n" + Array.from({ length: 400 }, (_, i) => `Rule ${i}: never guess a number, name or id.`).join("\n");
 const PRIORITIES = "PRIORITY-MARKER Colosseum graphics; OpenRouter attribution; Google verification; Kerner Law Group. " + "p".repeat(2500);
-const RECENT = "RECENT-MARKER ILYVEN $1.50 regression re-run; Needs your answer; PROOF-2; Graph Automations. " + "r".repeat(2500);
+const RECENT = "RECENT-MARKER STRATA $1.50 regression re-run; Needs your answer; PROOF-2; Graph Automations. " + "r".repeat(2500);
 
 function mistakeDir(): string {
   const dir = mkdtempSync(join(tmpdir(), "focus-mistakes-"));
@@ -41,7 +41,7 @@ async function promptFor(message: string, focused: boolean): Promise<{ system: s
   const fake = await startFakeMind({ [key]: "pat" });
   fake.contextText = { soul: SOUL, user: "USER: Anthony", rules: RULES, priorities: PRIORITIES, recent: RECENT };
   fake.queryAnswer = (q) => (/task board/i.test(q)
-    ? "The task board lists multi-step work: ILYVEN regression is red, Sarah NJ retainers is yellow.\n\nUnrelated paragraph about lunch."
+    ? "The task board lists multi-step work: STRATA regression is red, Sarah NJ retainers is yellow.\n\nUnrelated paragraph about lunch."
     : "I don't have information about that in MIND.");
   const dir = mkdtempSync(join(tmpdir(), "focus-rt-"));
   const provider = new FakeProvider([{ text: "ok" }]);
@@ -119,7 +119,7 @@ test("(d) the task board question includes the board skill, its tools and the re
   assert.ok(after.tools.includes("task_board"));
   assert.match(after.all, /## Task board/);
   assert.match(after.all, /Relevant from MIND for this message/);
-  assert.match(after.all, /ILYVEN regression is red/);
+  assert.match(after.all, /STRATA regression is red/);
   assert.doesNotMatch(after.all, /Unrelated paragraph about lunch/);
   assert.match(after.all, /Wrong board count/, "a matching mistake rides along");
   assert.doesNotMatch(after.all, /Agent sessions first|Claimed done without proof/, "non-matching mistakes do not");
@@ -134,7 +134,7 @@ test("sizes summary", () => {
 // ---------------------------------------------------------------- unit
 test("trivial messages", () => {
   for (const m of ["Hello, how are you?", "yes", "ok thanks", "hi dae", "go", "send it", "continue", "good morning", "how are you doing today", "do it", "thanks!"]) assert.ok(isTrivialMessage(m), m);
-  for (const m of ["what's on my task board", "open the github link in safari", "yes send the email to bob", "hello can you check my calendar", "go to render and check the deploy", "status of the ILYVEN fix"]) assert.ok(!isTrivialMessage(m), m);
+  for (const m of ["what's on my task board", "open the github link in safari", "yes send the email to bob", "hello can you check my calendar", "go to render and check the deploy", "status of the STRATA fix"]) assert.ok(!isTrivialMessage(m), m);
 });
 
 test("automated turns are recognised", () => {

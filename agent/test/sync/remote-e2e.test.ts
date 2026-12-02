@@ -142,7 +142,7 @@ test("stop while the message still waits for a sleeping desktop: it is withdrawn
   } finally { await hosted.close(); }
 });
 
-test("SERVER-TO-SERVER: /api/agent/turn with bot:<slug> runs on the desktop that carries the bot (Olympus asking the Legion's Xactimate bot)", async () => {
+test("SERVER-TO-SERVER: /api/agent/turn with bot:<slug> runs on the desktop that carries the bot (Summit asking the Legion's EstimatorPro bot)", async () => {
   const hosted = await hostedRig({ script: [{ text: "SERVER SHOULD NOT ANSWER" }] });
   const desk = await deskRig(hosted, hosted.keys.alice, { script: [{ text: "DRYWLL 1/2 hung taped finished: $2.31/SF" }] });
   try {
@@ -154,7 +154,7 @@ test("SERVER-TO-SERVER: /api/agent/turn with bot:<slug> runs on the desktop that
     assert.equal(list.status, 200, list.body);
     const xb = JSON.parse(list.body).bots.find((b: any) => b.slug === "xactai");
     assert.ok(xb?.devices.some((d: any) => d.name === "Test Mac" && d.online), list.body);
-    const res = await hosted.host(hosted.keys.alice, "POST", "/api/agent/turn", { text: "price for 1/2 drywall per SF", bot: "xactai", surface: "olympus", title: "Olympus Xact request" });
+    const res = await hosted.host(hosted.keys.alice, "POST", "/api/agent/turn", { text: "price for 1/2 drywall per SF", bot: "xactai", surface: "summit", title: "Summit Xact request" });
     assert.equal(res.status, 200, res.body);
     const sid = String(res.headers["x-daebot-session"]);
     assert.ok(sid, "the session is named in a header");

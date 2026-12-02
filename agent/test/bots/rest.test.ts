@@ -195,6 +195,7 @@ test("models: GET /models proxies MIND's list with free/allowed flags; per-sessi
     assert.equal(m.status, 200);
     assert.equal(m.json.source, "mind");
     assert.deepEqual(m.json.models, [
+      { id: "openrouter/free", name: "Free Auto — best free model", free: true, allowed: true },
       { id: "vendor/big", name: "Big paid model", free: false, allowed: true },
       { id: "vendor/small", name: "Small paid model", free: false, allowed: true },
       { id: "vendor/free-one:free", name: "A free model", free: true, allowed: true },
@@ -215,6 +216,12 @@ test("models: GET /models proxies MIND's list with free/allowed flags; per-sessi
     await r.call(alice, "PATCH", `/sessions/${id}`, { model: null });
     await http(r.gw.url, "POST", `/sessions/${id}/send`, { headers: alice, body: { text: "three" } });
     assert.equal(r.provider.requests.at(-1)!.model, "m/default", "null = back to the default");
+    // Continue with MIND Free: the switch is saved into the thread as a notice (it survives a reload); a plain pick says nothing
+    assert.equal((await r.call(alice, "PATCH", `/sessions/${id}`, { model: "vendor/free-one:free", announce: "mind_free" })).status, 200);
+    const notes = (await r.call(alice, "GET", `/sessions/${id}/history`)).json.events.filter((e: any) => e.type === "notice").map((e: any) => e.text);
+    assert.ok(notes.includes("Switched to vendor/free-one:free. You're on MIND Free: free models are unlimited."), JSON.stringify(notes));
+    await r.call(alice, "PATCH", `/sessions/${id}`, { model: "vendor/small" });
+    assert.equal((await r.call(alice, "GET", `/sessions/${id}/history`)).json.events.filter((e: any) => e.type === "notice").length, notes.length);
 
     // errors
     assert.equal((await r.call(alice, "POST", "/sessions", { surface: "web", model: "not/in-the-list" })).status, 400);
@@ -237,14 +244,28 @@ test("models: GET /models proxies MIND's list with free/allowed flags; per-sessi
   } finally { await r.close(); }
 });
 
-test("free plan: only free models are allowed; anything else is a 402 with the upgrade link", async () => {
+test("free plan with free usage left: paid models are allowed and the picker is told what is left", async () => {
   const r = await rig();
   try {
     const alice = await r.login(r.keys.alice);
     r.credits.note(r.keys.alice, { tier: "free", creditsRemaining: 10, upgradeUrl: "https://m-i-n-d.ai/#/billing" });
     const m = await r.call(alice, "GET", "/models");
+    assert.equal(m.json.plan, "free_usage");
+    assert.equal(m.json.freeUsage.left, 10);
+    assert.ok(m.json.models.every((x: any) => x.allowed), "every model runs while free usage lasts");
+    assert.equal((await r.call(alice, "POST", "/sessions", { surface: "web", model: "vendor/big" })).status, 200);
+  } finally { await r.close(); }
+});
+
+test("free plan, free usage spent: only free models are allowed; anything else is a 402 with the upgrade link", async () => {
+  const r = await rig();
+  try {
+    const alice = await r.login(r.keys.alice);
+    r.credits.note(r.keys.alice, { tier: "free", creditsRemaining: 0, upgradeUrl: "https://m-i-n-d.ai/#/billing" });
+    const m = await r.call(alice, "GET", "/models");
     assert.equal(m.json.plan, "free");
-    assert.deepEqual(m.json.models.map((x: any) => [x.id, x.allowed]), [["vendor/big", false], ["vendor/small", false], ["vendor/free-one:free", true]]);
+    assert.equal(m.json.freeUsage.left, 0);
+    assert.deepEqual(m.json.models.map((x: any) => [x.id, x.allowed]), [["openrouter/free", true], ["vendor/big", false], ["vendor/small", false], ["vendor/free-one:free", true]]);
     const bad = await r.call(alice, "POST", "/sessions", { surface: "web", model: "vendor/big" });
     assert.equal(bad.status, 402);
     assert.equal(bad.json.error, "model_not_in_plan");
@@ -266,7 +287,7 @@ test("MIND's model list unreachable: the catalog falls back to the configured mo
     const alice = await r.login(r.keys.alice);
     const m = await r.call(alice, "GET", "/models");
     assert.equal(m.json.source, "config");
-    assert.deepEqual(m.json.models.map((x: any) => x.id).sort(), ["m/cheap", "m/default", "m/fallback", "vendor/free-one:free"].sort());
+    assert.deepEqual(m.json.models.map((x: any) => x.id).sort(), ["openrouter/free", "m/cheap", "m/default", "m/fallback", "vendor/free-one:free"].sort());
     assert.equal(m.json.models.find((x: any) => x.id === "vendor/free-one:free").free, true);
   } finally { await r.close(); }
 });

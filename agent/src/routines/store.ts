@@ -50,7 +50,7 @@ export interface Routine {
   thread?: string;
   builtin?: "heartbeat";
   /** Company autopilot (src/autopilot): this routine runs the CEO operating loop ("cycle") or the end-of-day report ("report") instead of one model turn. */
-  autopilot?: "cycle" | "report";
+  autopilot?: "cycle" | "report" | "scorecard";
   /** Device sync: this routine was made on another device of the same user and arrived by sync. That device runs it; here it is only shown (definition, status, runs) and can be edited or deleted, which travels back. */
   foreign?: boolean;
   createdAt: number;
@@ -265,7 +265,7 @@ export class RoutineBook {
     const r: Routine = { id: newId(new Set(this.routines.map((x) => x.id))), name, prompt, enabled: input.enabled !== false, kind, createdAt: t, updatedAt: t };
     if (typeof input.thread === "string" && input.thread.trim()) r.thread = oneLine(input.thread, 60);
     if (input.autopilot !== undefined && input.autopilot !== null) {
-      if (input.autopilot !== "cycle" && input.autopilot !== "report") throw new RoutineError(400, 'autopilot must be "cycle" or "report"');
+      if (input.autopilot !== "cycle" && input.autopilot !== "report" && input.autopilot !== "scorecard") throw new RoutineError(400, 'autopilot must be "cycle", "report" or "scorecard"');
       if (kind !== "timed") throw new RoutineError(400, "an autopilot routine is timed");
       r.autopilot = input.autopilot;
     }

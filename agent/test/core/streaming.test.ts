@@ -55,16 +55,16 @@ test("a blocked final draft streams, is retracted with the gate's reason, then t
 
 test("blocked narration beside a tool call is retracted too; the call still runs", async () => {
   const k = new FakeKernel();
-  k.hooks.preAnswer = (_s, d) => (d.includes("andrew@ysf.org") ? [block("receipt", "no receipt for that email")] : []);
+  k.hooks.preAnswer = (_s, d) => (d.includes("jordan@vandelay.org") ? [block("receipt", "no receipt for that email")] : []);
   const ev = await collect(make(chunkedProvider([
-    { chunks: ["The contact is ", "andrew@ysf.org."], calls: [call("c1", "mind_query", {})] },
+    { chunks: ["The contact is ", "jordan@vandelay.org."], calls: [call("c1", "mind_query", {})] },
     { chunks: ["Looked it up."] },
   ]), k).send("who"));
   const kinds = ev.map((e) => e.type);
   assert.ok(kinds.indexOf("retract") > kinds.lastIndexOf("text", kinds.indexOf("retract")), "retract after the streamed narration");
   assert.ok(kinds.indexOf("retract") < kinds.indexOf("toolStart"), "retract before the tool runs");
   assert.ok(ev.some((e) => e.type === "toolEnd" && (e as any).ok));
-  assert.ok(!visibleText(ev).includes("andrew@ysf.org"));
+  assert.ok(!visibleText(ev).includes("jordan@vandelay.org"));
   assert.ok(visibleText(ev).includes("Looked it up."));
 });
 

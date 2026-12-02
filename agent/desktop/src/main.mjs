@@ -12,6 +12,7 @@ import { ChildGateway, waitForHealth } from "./lib/child.mjs";
 import { buildSpawnPlan, findBundledBinary, findNode } from "./lib/launcher.mjs";
 import { clearKey, readConfigJson, readKey, resolveSignIn, saveKey, looksLikeMindKey } from "./lib/credentials.mjs";
 import { AccountStore, accountsPath, dataDirFor } from "./lib/accounts.mjs";
+import { fetchPortfolio, partitionFor, PORTFOLIO_URL } from "./lib/portfolio.mjs";
 import { buildSignInPage } from "./lib/signin-page.mjs";
 import { signInWithMind, DEFAULT_MIND_BASE_URL, migrateMindBaseUrl } from "./lib/mind-signin.mjs";
 import { loadConfig, saveKernelMode, saveKeepWorking, saveShortcut, saveWatchScreen, isValidAccelerator, configPath, statePath, loadState, writeJson, resolveBounds, desktopHome } from "./lib/config.mjs";
@@ -389,6 +390,24 @@ ipcMain.on("desktop:signout", (e, opts) => {
 ipcMain.handle("desktop:accounts-list", (e) => (fromOurUi(e) ? accounts.publicList() : []));
 ipcMain.handle("desktop:account-switch", async (e, id) => (fromOurUi(e) && typeof id === "string" ? switchAccount(id) : { ok: false }));
 ipcMain.handle("desktop:account-add", async (e) => (fromOurUi(e) ? addAccount() : { ok: false }));
+// The Portfolio (lib/portfolio.mjs): every saved account's counts, each asked with its own key, and "Open" in a window of its own.
+// Neither ever switches the active account (the Daebot Engineer dispatches into whichever account is active).
+ipcMain.handle("desktop:accounts-portfolio", async (e) => (fromOurUi(e) ? fetchPortfolio({ store: accounts, base: (process.env.DAEBOT_SYNC_URL ?? "").trim() || "https://daebot.live" }) : []));
+const portfolioWins = new Map();
+ipcMain.handle("desktop:account-open", (e, id) => {
+  if (!fromOurUi(e) || typeof id !== "string") return { ok: false };
+  const a = accounts.publicList().find((x) => x.id === id);
+  if (!a) return { ok: false, error: "That account is not remembered on this computer." };
+  const open = portfolioWins.get(id);
+  if (open && !open.isDestroyed()) { open.show(); open.focus(); return { ok: true }; }
+  const w = new BrowserWindow({ width: 1280, height: 860, title: `Daebot: ${a.name}`, webPreferences: { partition: partitionFor(id), sandbox: true, contextIsolation: true, nodeIntegration: false } });
+  w.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) void shell.openExternal(url); return { action: "deny" }; });
+  w.on("page-title-updated", (ev) => { ev.preventDefault(); w.setTitle(`Daebot: ${a.name}`); });
+  w.on("closed", () => portfolioWins.delete(id));
+  portfolioWins.set(id, w);
+  void w.loadURL(PORTFOLIO_URL);
+  return { ok: true };
+});
 
 // In-window update control (the Updates bar in the sidebar). Same controller as the tray and app menu.
 // The web UI tells us when its theme flips (the in-app toggle can differ from the OS), so the window buttons keep matching.

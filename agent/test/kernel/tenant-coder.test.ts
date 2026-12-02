@@ -8,8 +8,8 @@ import { createSettings } from "../../src/settings.ts";
 import { writeTrust } from "../../src/learn/guard.ts";
 
 test("parseTenantRepos: owner/name and owner/prefix-* are kept, owner/* and junk are refused by name", () => {
-  const p = parseTenantRepos(["TheAstraway/Daebot", "theastraway/castaldi-*", "theastraway/*", "not a repo", "", "a/b"]);
-  assert.deepEqual(p.grant!.repos, ["theastraway/daebot", "theastraway/castaldi-*", "a/b"]);
+  const p = parseTenantRepos(["TheAstraway/Daebot", "theastraway/globex-*", "theastraway/*", "not a repo", "", "a/b"]);
+  assert.deepEqual(p.grant!.repos, ["theastraway/daebot", "theastraway/globex-*", "a/b"]);
   assert.deepEqual(p.refused, ["theastraway/*", "not a repo"]);
   assert.equal(parseTenantRepos([]).grant, undefined);
   assert.deepEqual(parseTenantRepos("x/y, x/z-*").grant!.repos, ["x/y", "x/z-*"]);

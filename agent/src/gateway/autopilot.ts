@@ -4,8 +4,9 @@
 //   GET  /autopilot                    status: CEO bot, routines, board project, goals doc, recent cycles, pending approvals
 //   POST /autopilot/enable             {cycle?: cron, report?: cron, tz?} creates or turns on the two routines on the CEO bot
 //   POST /autopilot/disable            turns both off (nothing is deleted)
-//   POST /autopilot/run                {mode?: "cycle"|"report", force?: true} runs one now (recorded like any routine run)
-//   PUT  /autopilot/config             {goalsDocId?, perCycle?, kpi?: {sites?, health?, flags?: [{label, url}], repos?: ["owner/name"], missing?: [..]}}
+//   POST /autopilot/run                {mode?: "cycle"|"report"|"scorecard", force?: true} runs one now (recorded like any routine run)
+//   PUT  /autopilot/config             {goalsDocId?, perCycle?, ownerGroup?, kpi?: {sites?, health?, flags?: [{label, url}], repos?: ["owner/name"], missing?: [..]}}
+//                                      (ownerGroup, v4: the companies of one owner share ONE setup ask per topic; "" leaves the group)
 //                                      (the measure step's read-only KPI sources; public https URLs only)
 //   POST /autopilot/approvals/<todo>   {decision: "approve"|"reject", note?} records the owner's decision (the next cycle acts on it)
 //   GET  /autopilot/digest             the owner's decisions today: top 5 with a recommended pick, setup asks, the rest (?format=html:
@@ -15,10 +16,13 @@ import type { Principal } from "../auth/users.ts";
 import { APPROVAL_PREFIX, BOARD_LIMIT, LAUNCH_PROJECT_TITLE, PROJECT_TITLE, cycleKey, findCeo, isApproval, parseApprovals, toBoardItem } from "../autopilot/core.ts";
 import { digestEntries } from "../autopilot/decisions.ts";
 import type { DigestEntry } from "../autopilot/decisions.ts";
-import type { BotLite, CycleReport } from "../autopilot/core.ts";
+import type { AutopilotMode, BotLite, CycleReport } from "../autopilot/core.ts";
 import { queueApprovalTodo, runCycle } from "../autopilot/cycle.ts";
 import { AutopilotStore } from "../autopilot/store.ts";
 import { cleanSources } from "../autopilot/kpi.ts";
+import { OwnerGroups, cleanGroup } from "../autopilot/owner.ts";
+import type { GroupCtx } from "../autopilot/cycle.ts";
+import { classifyApproval, setupTopic } from "../autopilot/core.ts";
 import type { RoutineRunner, TurnResult } from "../routines/runner.ts";
 import { RoutineError } from "../routines/store.ts";
 import type { RoutineHub, Routine } from "../routines/store.ts";
@@ -27,6 +31,10 @@ export const AUTOPILOT_CYCLE_NAME = "Company autopilot";
 export const AUTOPILOT_REPORT_NAME = "End-of-day report";
 export const DEFAULT_CYCLE_CRON = "0 8,12,16 * * *";
 export const DEFAULT_REPORT_CRON = "30 17 * * *";
+export const AUTOPILOT_SCORECARD_NAME = "Weekly KPI scorecard";
+/** Monday 07:00 in the company's time zone (v4). */
+export const DEFAULT_SCORECARD_CRON = "0 7 * * 1";
+const SCORECARD_PROMPT = "Weekly KPI scorecard: compare this week's KPI snapshots with last week's (up, down or flat, with both numbers and the source) and file it as a document in the company MIND. Read-only.";
 const BRIEF_LINE = "Also include the company autopilot: the to-dos titled \"Approval needed\" in the Company Autopilot project that are still waiting on the owner (one line each: what, to whom), and the newest end-of-day report.";
 
 export interface AutopilotDeps {
@@ -59,13 +67,19 @@ export function createAutopilot(d: AutopilotDeps) {
   const stores = new Map<string, AutopilotStore>();
   const forced = new Set<string>();
   const storeOf = (owner: string): AutopilotStore => { let s = stores.get(owner); if (!s) { s = new AutopilotStore(d.hub.dir, owner); stores.set(owner, s); } return s; };
+  const groups = new OwnerGroups(d.hub.dir);
+  /** v4: the owner group of a company (PUT /autopilot/config {ownerGroup}), or none. */
+  const groupOf = (owner: string): GroupCtx | undefined => {
+    const g = storeOf(owner).data.ownerGroup;
+    return g ? { reg: groups, group: g, owner, company: d.username(owner), now } : undefined;
+  };
   const mind = (owner: string) => async (tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> => {
     if (!d.mindCall) throw new Error("this deployment has no MIND access for the autopilot");
     return parse(await d.mindCall(owner, tool, args, signal));
   };
 
   /** One cycle (or report) for an owner. The routine runner calls this; so does /autopilot/run through the runner. */
-  async function run(owner: string, mode: "cycle" | "report", signal: AbortSignal): Promise<CycleReport> {
+  async function run(owner: string, mode: AutopilotMode, signal: AbortSignal): Promise<CycleReport> {
     const force = forced.delete(`${owner}|${mode}`);
     return runCycle({
       company: d.username(owner), tz, store: storeOf(owner), mind: mind(owner), now,
@@ -74,6 +88,7 @@ export function createAutopilot(d: AutopilotDeps) {
       turnTimeoutMs: d.turnTimeoutMs, gate: d.gate ?? true,
       kpi: d.kpi ?? true, fetchImpl: d.fetchImpl,
       mindRest: d.mindRest ? (method, path, body, sig) => d.mindRest!(owner, method, path, body, sig) : undefined,
+      group: groupOf(owner),
     }, mode, signal, force);
   }
 
@@ -92,7 +107,7 @@ export function createAutopilot(d: AutopilotDeps) {
       let n = 0;
       const key = cycleKey("cycle", now(), tz).replace(/^cycle:/, "routine:");
       for (const a of approvals) {
-        const id = await queueApprovalTodo({ mind: mind(owner), store: storeOf(owner), projectId }, { id: `routine:${thread}`.slice(0, 120), title: `routine "${thread}"` }, bot, a, key, signal).catch(() => undefined);
+        const id = await queueApprovalTodo({ mind: mind(owner), store: storeOf(owner), projectId, group: groupOf(owner) }, { id: `routine:${thread}`.slice(0, 120), title: `routine "${thread}"` }, bot, a, key, signal).catch(() => undefined);
         if (id) n++;
       }
       return n;
@@ -146,10 +161,48 @@ export function createAutopilot(d: AutopilotDeps) {
     return { date: st.digestDate ?? "", top: decisions.slice(0, 5), setup: all.filter((e) => e.theme === "setup"), rest: decisions.slice(5), ownerOpen: decisions.length, docId: st.digestDocId ?? null, children };
   }
 
+  /** Registers the company's open setup asks (one per topic, oldest first) as its group's asks; returns the topics now held. */
+  async function registerAsks(owner: string, signal?: AbortSignal): Promise<string[]> {
+    const g = groupOf(owner);
+    const pid = storeOf(owner).data.projectId;
+    if (!g || !pid || !d.mindCall) return [];
+    const j = await mind(owner)("todos", { action: "list", project_id: pid, limit: BOARD_LIMIT }, signal) as Record<string, unknown>;
+    const board = (Array.isArray(j?.todos) ? j.todos : []).map(toBoardItem).filter((i): i is NonNullable<typeof i> => !!i)
+      .filter((i) => isApproval(i) && i.status !== "done" && !i.auto.decided && !i.auto.dismissed && !i.auto.handled && i.auto.theme === "setup")
+      .sort((x, y) => (x.createdAt ?? 0) - (y.createdAt ?? 0));
+    const held: string[] = [];
+    for (const i of board) {
+      const action = i.auto.action ?? i.title.replace(APPROVAL_PREFIX, "");
+      if (classifyApproval({ action }) !== "setup" && !/^\W*(connect|reconnect|share)\b/i.test(action)) continue;
+      const topic = setupTopic(action);
+      const a = groups.register(g.group, topic, { owner, company: g.company, todoId: i.id, at: now() });
+      if (a.owner === owner && !held.includes(topic)) held.push(topic);
+    }
+    return held;
+  }
+
   function ceoOf(owner: string): BotLite | undefined { return findCeo(d.bots(owner) ?? []); }
-  function routinesOf(owner: string, ceo: BotLite): { cycle?: Routine; report?: Routine } {
+  function routinesOf(owner: string, ceo: BotLite): { cycle?: Routine; report?: Routine; scorecard?: Routine } {
     const list = d.hub.book(owner, ceo.id).list();
-    return { cycle: list.find((r) => r.autopilot === "cycle"), report: list.find((r) => r.autopilot === "report") };
+    return { cycle: list.find((r) => r.autopilot === "cycle"), report: list.find((r) => r.autopilot === "report"), scorecard: list.find((r) => r.autopilot === "scorecard") };
+  }
+
+  /**
+   * v4: every autopilot that is on gets the weekly KPI scorecard routine (Monday 07:00, the cycle's time zone), once. Run at start-up
+   * (beside resumeInterrupted); an autopilot that is off is left alone, and an existing scorecard routine is never changed.
+   */
+  function ensureScorecards(): { owner: string; added: boolean }[] {
+    const out: { owner: string; added: boolean }[] = [];
+    for (const book of d.hub.all()) {
+      const list = book.list();
+      const cycle = list.find((r) => r.autopilot === "cycle");
+      if (!cycle || !cycle.enabled || list.some((r) => r.autopilot === "scorecard")) continue;
+      try {
+        book.add({ name: AUTOPILOT_SCORECARD_NAME, kind: "timed", expression: DEFAULT_SCORECARD_CRON, tz: cycle.timing?.tz ?? tz, enabled: true, autopilot: "scorecard", thread: "Autopilot: scorecards", prompt: SCORECARD_PROMPT });
+        out.push({ owner: book.owner, added: true });
+      } catch { out.push({ owner: book.owner, added: false }); }
+    }
+    return out;
   }
 
   async function pendingApprovals(owner: string, signal?: AbortSignal): Promise<Record<string, unknown>[]> {
@@ -163,12 +216,12 @@ export function createAutopilot(d: AutopilotDeps) {
   }
 
   /** Creates or turns on the cycle and report routines on the CEO bot, and adds the approval queue to the CEO's morning brief. */
-  function enable(owner: string, o: { cycle?: unknown; report?: unknown; tz?: unknown }): { ceo: BotLite; cycle: Routine; report: Routine; briefUpdated: boolean } {
+  function enable(owner: string, o: { cycle?: unknown; report?: unknown; tz?: unknown }): { ceo: BotLite; cycle: Routine; report: Routine; scorecard: Routine; briefUpdated: boolean } {
     const ceo = ceoOf(owner);
     if (!ceo) throw new RoutineError(409, "this account has no CEO bot (a bot whose slug is ceo or ends in -ceo)");
     const book = d.hub.book(owner, ceo.id);
     const zone = typeof o.tz === "string" && o.tz ? o.tz : tz;
-    const ensure = (mode: "cycle" | "report", name: string, expr: string, prompt: string): Routine => {
+    const ensure = (mode: AutopilotMode, name: string, expr: string, prompt: string): Routine => {
       const have = book.list().find((r) => r.autopilot === mode);
       if (have) return book.update(have.id, { enabled: true, expression: expr, tz: zone });
       return book.add({ name, kind: "timed", expression: expr, tz: zone, enabled: true, autopilot: mode, thread: `Autopilot: ${mode === "cycle" ? "cycles" : "reports"}`, prompt });
@@ -177,13 +230,14 @@ export function createAutopilot(d: AutopilotDeps) {
       "Company autopilot cycle: read the company goals and board, plan new work when the board runs low, delegate the top items to the right bots, file results in the company MIND, queue every outward step for the owner's approval.");
     const report = ensure("report", AUTOPILOT_REPORT_NAME, typeof o.report === "string" && o.report ? o.report : DEFAULT_REPORT_CRON,
       "Company autopilot end-of-day report: what was done today, what is in progress or blocked, what waits on the owner's approval, what is next. Filed as a document in the company MIND.");
+    const scorecard = ensure("scorecard", AUTOPILOT_SCORECARD_NAME, DEFAULT_SCORECARD_CRON, SCORECARD_PROMPT);
     let briefUpdated = false;
     const brief = book.list().find((r) => !r.autopilot && !r.builtin && /morning brief/i.test(r.name));
     if (brief && !brief.prompt.includes("Approval needed") && Buffer.byteLength(`${brief.prompt}\n${BRIEF_LINE}`, "utf8") <= 4096) {
       book.update(brief.id, { prompt: `${brief.prompt}\n${BRIEF_LINE}` });
       briefUpdated = true;
     }
-    return { ceo, cycle, report, briefUpdated };
+    return { ceo, cycle, report, scorecard, briefUpdated };
   }
 
   async function api(req: IncomingMessage, res: ServerResponse, path: string, method: string, me: Principal): Promise<boolean> {
@@ -197,9 +251,11 @@ export function createAutopilot(d: AutopilotDeps) {
         const st = storeOf(owner).data;
         const view = (r?: Routine) => r ? { id: r.id, name: r.name, enabled: r.enabled, expression: r.timing?.expression, tz: r.timing?.tz, nextRunAt: r.enabled ? r.nextDueAt ?? null : null, lastRunAt: r.lastRunAt ?? null, lastStatus: r.lastStatus ?? null, lastResult: r.lastResult ?? null } : null;
         return d.sendJson(res, 200, {
-          enabled: !!rs.cycle?.enabled, ceo: ceo ?? null, cycle: view(rs.cycle), report: view(rs.report),
+          enabled: !!rs.cycle?.enabled, ceo: ceo ?? null, cycle: view(rs.cycle), report: view(rs.report), scorecard: view(rs.scorecard),
           projectId: st.projectId ?? null, goalsDocId: st.goalsDocId ?? null, perCycle: st.perCycle ?? 3,
           kpi: st.kpi ?? null, kpiLast: st.kpiLast ?? null,
+          ownerGroup: st.ownerGroup ?? null, groupAsks: st.ownerGroup ? groups.view(st.ownerGroup) : null,
+          scorecardWeek: st.scorecardWeek ?? null, scorecardDocId: st.scorecardDocId ?? null,
           cycles: st.cycles.slice(-10).reverse(), approvals: await pendingApprovals(owner),
         }), true;
       }
@@ -229,11 +285,11 @@ export function createAutopilot(d: AutopilotDeps) {
       if (path === "/autopilot/run") {
         if (method !== "POST") return d.sendJson(res, 405, { error: "method not allowed" }), true;
         const b = await d.readJson(req);
-        const mode = b.mode === "report" ? "report" : "cycle";
+        const mode: AutopilotMode = b.mode === "report" ? "report" : b.mode === "scorecard" ? "scorecard" : "cycle";
         const ceo = ceoOf(owner);
         if (!ceo) return d.sendJson(res, 409, { error: "no_ceo", message: "this account has no CEO bot" }), true;
         const r = routinesOf(owner, ceo)[mode];
-        if (!r) return d.sendJson(res, 409, { error: "not_enabled", message: "turn the autopilot on first (POST /autopilot/enable)" }), true;
+        if (!r) return d.sendJson(res, 409, { error: "not_enabled", message: mode === "scorecard" ? "no weekly scorecard routine yet (it is added to every enabled autopilot at start-up)" : "turn the autopilot on first (POST /autopilot/enable)" }), true;
         if (b.force === true) forced.add(`${owner}|${mode}`);
         const f = d.runner().runNow(owner, ceo.id, r.id);
         if (!f.ok) { forced.delete(`${owner}|${mode}`); return d.sendJson(res, f.code, { error: f.error }), true; }
@@ -246,8 +302,12 @@ export function createAutopilot(d: AutopilotDeps) {
           ...(typeof b.goalsDocId === "string" ? { goalsDocId: b.goalsDocId.slice(0, 80) } : {}),
           ...(typeof b.perCycle === "number" ? { perCycle: b.perCycle } : {}),
           ...(b.kpi !== undefined ? { kpi: cleanSources(b.kpi) } : {}),
+          ...(b.ownerGroup !== undefined ? { ownerGroup: cleanGroup(b.ownerGroup) ?? "" } : {}),
         });
-        return d.sendJson(res, 200, { ok: true, ...storeOf(owner).data, cycles: undefined, approvals: undefined }), true;
+        // Joining a group registers this company's open setup asks at once, so a sibling's cycle that runs first sees them.
+        const registered = b.ownerGroup !== undefined ? await registerAsks(owner).catch(() => [] as string[]) : undefined;
+        const g = storeOf(owner).data.ownerGroup;
+        return d.sendJson(res, 200, { ok: true, ...storeOf(owner).data, cycles: undefined, approvals: undefined, registered, group: g ? groups.view(g) : undefined }), true;
       }
       const m = /^\/autopilot\/approvals\/([0-9a-f-]{8,64})$/i.exec(path);
       if (m) {
@@ -278,19 +338,19 @@ export function createAutopilot(d: AutopilotDeps) {
    * autopilot routine starts the interrupted mode again through the runner, like Run now. Idempotent: a record resumes once (it is
    * closed before the run starts), a mode already running is left for the next pass, and a turned-off autopilot is not restarted.
    */
-  function resumeInterrupted(): { owner: string; mode: "cycle" | "report"; key: string; started: boolean; why?: string }[] {
-    const out: { owner: string; mode: "cycle" | "report"; key: string; started: boolean; why?: string }[] = [];
+  function resumeInterrupted(): { owner: string; mode: AutopilotMode; key: string; started: boolean; why?: string }[] {
+    const out: { owner: string; mode: AutopilotMode; key: string; started: boolean; why?: string }[] = [];
     const t = now();
     const seen = new Set<string>();
     for (const book of d.hub.all()) {
       const owner = book.owner;
-      const routines = book.list().filter((r) => r.autopilot === "cycle" || r.autopilot === "report");
+      const routines = book.list().filter((r) => r.autopilot === "cycle" || r.autopilot === "report" || r.autopilot === "scorecard");
       if (!routines.length || seen.has(owner)) continue;
       seen.add(owner);
       const st = storeOf(owner);
       const done = new Set<string>();
       for (const rec of st.interrupted(t)) {
-        const mode: "cycle" | "report" = rec.key.startsWith("report:") ? "report" : "cycle";
+        const mode: AutopilotMode = rec.key.startsWith("report:") ? "report" : rec.key.startsWith("scorecard:") ? "scorecard" : "cycle";
         if (done.has(mode)) { st.markResumed(rec.key, t, "interrupted by a restart; a newer run of the same mode resumed instead"); continue; }
         const r = routines.find((x) => x.autopilot === mode);
         if (!r || !r.enabled) { st.markResumed(rec.key, t, "interrupted by a restart; not resumed (the autopilot is turned off)"); out.push({ owner, mode, key: rec.key, started: false, why: "turned off" }); continue; }
@@ -311,7 +371,7 @@ export function createAutopilot(d: AutopilotDeps) {
     return out;
   }
 
-  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted, routineApprovals, boardProjects, digest };
+  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted, ensureScorecards, routineApprovals, boardProjects, digest };
 }
 
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);

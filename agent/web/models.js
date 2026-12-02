@@ -6,7 +6,7 @@
 // DOM is built with createElement + textContent only; no innerHTML; same-origin requests go through the app's own helpers.
 
 export const MODEL_KEY = "mc_model";
-export const LOCKED_NOTE = "Plus and up";
+export const LOCKED_NOTE = "Plus and up · Upgrade";
 /** Models a server on this computer serves (Ollama, LM Studio, llama.cpp): their ids start with this, their group is LOCAL_GROUP. */
 export const LOCAL_PREFIX = "ollama/";
 export const LOCAL_GROUP = "This computer";
@@ -108,10 +108,28 @@ export function normalizeModels(payload) {
   const extra = {};
   if (payload && typeof payload.defaultSource === "string") extra.defSource = payload.defaultSource;
   if (payload && (payload.keySource === "byo" || payload.keySource === "platform")) extra.keySource = payload.keySource;
+  if (payload && payload.freeUsage && typeof payload.freeUsage.left === "number") extra.freeUsage = { left: payload.freeUsage.left, granted: typeof payload.freeUsage.granted === "number" ? payload.freeUsage.granted : null };
+  if (payload && typeof payload.freeModel === "string" && payload.freeModel) extra.freeModel = payload.freeModel;
   return { rows: [...open, ...locked], def: payload && typeof payload.default === "string" ? payload.default : "", ...extra };
 }
 
+/** The model "Continue with MIND Free" switches to: the deployment's free model when the list offers it, else the first free
+ *  model the list does offer (the configured one can drop out of MIND's catalog). "" when the list has no free model. */
+export function pickFreeModel(rows, preferred) {
+  const open = (rows || []).filter((r) => r.allowed && (r.free || /:free$/.test(r.id)));
+  if (preferred && open.some((r) => r.id === preferred)) return preferred;
+  return open.length ? open[0].id : "";
+}
+
 /** The small label next to the model: whose key / credits the answers run on. "" when unknown (a local key, or an older MIND). */
+/** The MIND Free line in the picker: how much of the one-time free usage is left. "" when not on MIND Free. */
+export function freeUsageLine(fu) {
+  if (!fu || typeof fu.left !== "number") return "";
+  const pct = fu.granted ? Math.max(0, Math.min(100, Math.round((fu.left / fu.granted) * 100))) : null;
+  if (fu.left <= 0) return "Free usage is up until the weekly refill · free models stay unlimited";
+  return `Free usage: ${pct !== null ? `${pct}% left` : "some left"} for premium models · free models unlimited`;
+}
+
 export function keyLabel(keySource) {
   return keySource === "byo" ? "via your key" : keySource === "platform" ? "MIND credits" : "";
 }
@@ -139,12 +157,12 @@ export function badgeTitle({ label, served, chosen, servedLabel, origin = "", ke
   return `${label}${origin ? ` (${origin}${key ? `, ${key}` : ""})` : key ? ` (${key})` : ""}. Click to change.`;
 }
 
-export function initModels({ json, store, notify, icon, getSessionId, onPicked, onPinnedClick, onConnectors }) {
+export function initModels({ json, store, notify, icon, getSessionId, onPicked, onPinnedClick, onConnectors, onUpgrade }) {
   const $ = (id) => document.getElementById(id);
   const btn = $("model-badge"), menu = $("model-menu"), nameEl = $("mb-name"), viaEl = $("mb-via");
   if (!btn || !menu || !nameEl) return null;
 
-  const st = { rows: [], def: "", defSource: "", keySource: "", loaded: false, failed: false, served: "", health: "", chosen: new Map(), open: false, expanded: new Set(), pinned: "" };
+  const st = { rows: [], def: "", defSource: "", keySource: "", freeUsage: null, freeModel: "", loaded: false, failed: false, served: "", health: "", chosen: new Map(), open: false, expanded: new Set(), pinned: "" };
   const stored = () => store.get("localStorage", MODEL_KEY) || "";
   const rowOf = (id) => st.rows.find((r) => r.id === id);
   const labelOf = (id) => { const r = rowOf(id); return r ? r.name : prettyModel(id); };
@@ -180,7 +198,7 @@ export function initModels({ json, store, notify, icon, getSessionId, onPicked, 
     if (st.loaded) return true;
     try {
       const n = normalizeModels(await json("/models"));
-      st.rows = n.rows; st.def = n.def; st.defSource = n.defSource || ""; st.keySource = n.keySource || ""; st.loaded = true; st.failed = false;
+      st.rows = n.rows; st.def = n.def; st.defSource = n.defSource || ""; st.keySource = n.keySource || ""; st.freeUsage = n.freeUsage || null; st.freeModel = n.freeModel || ""; st.loaded = true; st.failed = false;
     } catch { st.failed = true; }
     paint();
     return st.loaded;
@@ -190,6 +208,8 @@ export function initModels({ json, store, notify, icon, getSessionId, onPicked, 
     menu.replaceChildren();
     const head = document.createElement("div"); head.className = "mm-head"; head.textContent = "Model";
     menu.append(head);
+    const fl = freeUsageLine(st.freeUsage);
+    if (fl) { const p = document.createElement("p"); p.className = "mm-free"; p.textContent = fl; menu.append(p); }
     if (!st.rows.length) {
       const p = document.createElement("p"); p.className = "mm-empty";
       p.textContent = st.failed ? "Models could not be loaded." : "No models available.";
@@ -232,7 +252,7 @@ export function initModels({ json, store, notify, icon, getSessionId, onPicked, 
         const b = document.createElement("button");
         b.type = "button"; b.className = "mm-item"; b.setAttribute("role", "menuitemradio"); b.dataset.model = r.id;
         b.setAttribute("aria-checked", String(r.id === cur));
-        if (!r.allowed) { b.setAttribute("aria-disabled", "true"); b.classList.add("locked"); }
+        if (!r.allowed) { b.setAttribute("aria-disabled", onUpgrade ? "false" : "true"); b.classList.add("locked"); if (onUpgrade) b.title = `${r.name} needs a paid plan. Click to upgrade without leaving Daebot.`; }
         const main = document.createElement("span"); main.className = "mm-main";
         const nm = document.createElement("span"); nm.className = "mm-name"; nm.textContent = shortName(r.name, g.provider);
         const sub = document.createElement("span"); sub.className = "mm-sub";
@@ -247,7 +267,7 @@ export function initModels({ json, store, notify, icon, getSessionId, onPicked, 
         if (!r.allowed) tail.append(icon("i-lock"));
         else if (r.id === cur) tail.append(icon("i-check"));
         b.append(tail);
-        b.addEventListener("click", () => { if (r.allowed) choose(r); });
+        b.addEventListener("click", () => { if (r.allowed) choose(r); else if (onUpgrade) { setOpen(false); onUpgrade(r); } });
         list.append(b);
       }
     }
@@ -256,6 +276,12 @@ export function initModels({ json, store, notify, icon, getSessionId, onPicked, 
     const note = document.createElement("span");
     note.textContent = getSessionId() ? "Used for this chat and new chats." : "Used for new chats.";
     foot.append(note);
+    if (onUpgrade && st.rows.some((r) => !r.allowed)) {
+      const up = document.createElement("button"); up.type = "button"; up.className = "mm-link mm-upgrade"; up.textContent = "Upgrade plan";
+      up.title = "Unlock every model. Pay here, without leaving Daebot.";
+      up.addEventListener("click", () => { setOpen(false); onUpgrade(null); });
+      foot.append(up);
+    }
     if (onConnectors) {
       const lc = document.createElement("button"); lc.type = "button"; lc.className = "mm-link"; lc.textContent = "Local models and your own key";
       lc.title = "Find the models served on this computer, or run Daebot on your own AI key or database";
@@ -266,11 +292,11 @@ export function initModels({ json, store, notify, icon, getSessionId, onPicked, 
   }
 
   // One rule: the pick is used for this chat (when one is open) and for new chats. No second step, no "use for new sessions".
-  async function choose(r) {
+  async function choose(r, opts = {}) {
     const sid = getSessionId();
     let resp = null;
     if (sid) {
-      try { resp = await json(`/sessions/${encodeURIComponent(sid)}`, { method: "PATCH", body: JSON.stringify({ model: r.id }) }); }
+      try { resp = await json(`/sessions/${encodeURIComponent(sid)}`, { method: "PATCH", body: JSON.stringify({ model: r.id, ...(opts.announce ? { announce: opts.announce } : {}) }) }); }
       catch (e) { setOpen(false); notify(`Could not switch model: ${e.message}`); return false; }
       st.chosen.set(sid, r.id);
     }
@@ -318,13 +344,17 @@ export function initModels({ json, store, notify, icon, getSessionId, onPicked, 
     /** The model that served the last answer in the session being shown ("" if none yet). */
     setServed(id) { st.served = id || ""; paint(); },
     /** An answer just finished on this session: the model that served it is now the truth, any pending choice is spent. */
-    answered(sessionId, id) { if (sessionId) st.chosen.delete(sessionId); st.served = id || st.served; paint(); },
+    answered(sessionId, id) { if (sessionId) st.chosen.delete(sessionId); st.served = id || st.served; if (st.freeUsage) st.loaded = false; paint(); }, // MIND Free: the usage left changes with every answer
     /** The gateway's own model from /health: the label until anything better is known. */
     setHealth(id) { st.health = id || ""; paint(); },
     /** The session on screen changed: re-read which model it uses. */
     refresh() { paint(); if (st.open) render(); },
     /** A bot thread is on screen and its bot has its own model ("" = none): the badge shows that model, locked, with a "set by bot" note. */
     setPinned(id) { st.pinned = id || ""; if (st.pinned && st.open) setOpen(false); paint(); },
+    /** The model MIND Free runs on (the free default), from /models. */
+    freeModel: () => pickFreeModel(st.rows, st.freeModel),
+    /** The plan changed (an upgrade finished): read the model list again so paid models unlock without a reload. */
+    async reload() { st.loaded = false; await load(); if (st.open) render(); },
     /** The model list as loaded for the badge (shared with Bot settings). */
     list: load,
     rows: () => st.rows,
@@ -334,11 +364,11 @@ export function initModels({ json, store, notify, icon, getSessionId, onPicked, 
     /** The model the badge shows right now (a bot's own model, the pending pick, the last answer, then the default). */
     current() { return currentId(); },
     /** Pick a model by id from elsewhere (the Connections panel's "Use" buttons): same rule as a click in the menu. False when it is not in the list or locked. */
-    async pick(id) {
+    async pick(id, opts = {}) {
       await load();
       const r = rowOf(id);
       if (!r || !r.allowed) { notify(r ? `${r.name} is not on your plan.` : `${prettyModel(id)} is not in the model list right now.`); return false; }
-      return choose(r);
+      return choose(r, opts);
     },
     close() { setOpen(false); },
   };

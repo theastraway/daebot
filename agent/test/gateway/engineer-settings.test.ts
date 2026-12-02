@@ -45,3 +45,22 @@ test("hosted, or not enabled: available false, and the stop route is not there",
     if (r.status === 200) assert.equal(JSON.parse(r.body).available, false);
   } finally { await gw2.close(); }
 });
+
+test("PUT {todoModel}: Settings > Model for MIND to-dos is saved, shown in GET, cleared with null; junk is refused", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "daebot-eng-gw3-"));
+  const st = tmpStatic();
+  const gw = await startGateway({ runtime: fakeRuntime(), port: 0, staticDir: st.dir, tokenPath: join(dir, "tok"), engineer: { enabled: true, dir: join(dir, "engineer"), accounts: () => [], fetchImpl: (async () => new Response("{}")) as unknown as typeof fetch } });
+  const A = { authorization: `Bearer ${readFileSync(join(dir, "tok"), "utf8").trim()}` };
+  try {
+    const set = await http(gw.url, "PUT", "/settings/engineer", { headers: A, body: { todoModel: "ollama/ornith-1.5:122b" } });
+    assert.equal(set.status, 200);
+    assert.equal(JSON.parse(set.body).todoModel, "ollama/ornith-1.5:122b");
+    assert.equal(JSON.parse((await http(gw.url, "GET", "/settings/engineer", { headers: A })).body).todoModel, "ollama/ornith-1.5:122b");
+    assert.equal(JSON.parse(readFileSync(join(dir, "engineer", "state.json"), "utf8")).todoModel, "ollama/ornith-1.5:122b");
+    assert.equal((await http(gw.url, "PUT", "/settings/engineer", { headers: A, body: { todoModel: "not a model!!" } })).status, 400);
+    assert.equal((await http(gw.url, "PUT", "/settings/engineer", { headers: A, body: { todoModel: 5 } })).status, 400);
+    const cleared = JSON.parse((await http(gw.url, "PUT", "/settings/engineer", { headers: A, body: { todoModel: null } })).body);
+    assert.equal(cleared.todoModel, undefined);
+    assert.equal(JSON.parse((await http(gw.url, "GET", "/settings/engineer", { headers: A })).body).enabled, true, "setting the model leaves the switch alone");
+  } finally { await gw.close(); }
+});

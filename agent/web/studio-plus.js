@@ -8,8 +8,12 @@
 //  - Today: what each bot and person did in the last day, newest first.
 //  - The phone office: the islands as swipeable cards with the bots' faces, instead of the isometric floor.
 // DOM only (createElement, textContent): no innerHTML anywhere. Pure helpers are exported for tests.
+import { reportsToPicker } from "./studio-org.js";
+import { facePicker } from "./studio-editor.js";
 import { mascotFor } from "./mbadge.js";
+import { hireCard } from "./studio-hire.js";
 import { proofChips } from "./board.js";
+import { isleFolded, setIsleFolded } from "./studio-alert-fold.js";
 
 export const PERSON_COLORS = ["#ff8a65", "#4fc3f7", "#aed581", "#ba68c8", "#ffd54f", "#4db6ac", "#f06292", "#9fa8da"];
 export const STATUS_TEXT = { idle: "Idle", working: "Working", blocked: "Needs you" };
@@ -93,10 +97,11 @@ export function timeline(view, now = Date.now(), max = 60) {
   const color = new Map(((view && view.bots) || []).map((b) => [b.id, b.color]));
   for (const t of (view && view.tasks) || []) {
     if (!t || now - t.updatedAt > day) continue;
-    rows.push({ at: t.updatedAt, kind: t.status, who: t.botName, whoId: t.bot, color: color.get(t.bot), text: t.title, verb: t.status === "ready_to_test" ? "finished" : t.status === "in_progress" ? "is working on" : t.status === "stopped" ? "is waiting on you for" : t.status === "cancelled" ? "dropped" : "picked up", sessionId: t.sessionId, project: t.project });
+    rows.push({ at: t.updatedAt, kind: t.closed ? "ready_to_test" : t.status, who: t.botName, whoId: t.bot, color: color.get(t.bot), text: t.title, verb: t.closed ? "finished" : t.status === "ready_to_test" ? "finished" : t.status === "in_progress" ? "is working on" : t.status === "stopped" ? "is waiting on you for" : t.status === "cancelled" ? "dropped" : "picked up", sessionId: t.sessionId, taskId: t.id, project: t.project, ...(t.closed ? { closed: true } : {}) });
   }
   for (const m of (view && view.meetings) || []) {
     if (!m || !m.last || now - m.last.at > day) continue;
+    if (m.hiddenAt && m.last.at <= m.hiddenAt) continue; // trashed in the Today room (a newer message brings it back)
     const to = m.last.from === m.a ? m.bName : m.aName;
     rows.push({ at: m.last.at, kind: "talk", who: m.last.fromName, whoId: m.last.from, color: color.get(m.last.from), text: m.last.text, verb: `told ${to}`, meeting: m.id });
   }
@@ -295,6 +300,7 @@ export function botSheet(ctx, bot) {
   fact("last seen", bot.lastSeen ? ago(bot.lastSeen) : "never");
   for (const c of (bot.counters || []).slice(0, 2)) fact(c.name, String(c.value));
   out.push(facts);
+  if (ctx.liveBits) out.push(...ctx.liveBits(bot));
   const needs = view.needsYou.filter((n) => n.bot === bot.id);
   if (bot.task && !(bot.status === "blocked" && needs.some((n) => n.sessionId === bot.task.sessionId))) {
     const now = h("div", "sp-now");
@@ -323,6 +329,8 @@ export function botSheet(ctx, bot) {
   talk.addEventListener("click", () => app.pickBot(bot.id));
   acts.append(talk);
   if (bot.task && ctx.people.length) acts.append(handoffPicker(ctx, bot.task.sessionId, `Share ${bot.name}'s current task`));
+  if (bot.id !== "main" && ctx.setReportsTo) out.push(reportsToPicker(h, view, bot, (slug) => ctx.setReportsTo(bot, slug)));
+  if (ctx.setFace) out.push(facePicker(h, bot, (face) => ctx.setFace(bot, face)));
   out.push(acts);
   return out;
 }
@@ -348,6 +356,7 @@ export function handoffPicker(ctx, sessionId, label = "Hand to a teammate") {
 
 /** One thing that waits on you, answered in place. */
 export function needCard(ctx, n) {
+  if (n.kind === "hire" && n.hire) return hireCard(ctx, n, avatarFor); // a hiring proposal: Approve / Decline (studio-hire.js)
   const { h, ago, app, json } = ctx;
   const card = h("div", `sp-need ${n.kind}`);
   const top = h("div", "sp-need-top");
@@ -480,7 +489,7 @@ export function phoneOffice(ctx, onBot, onDept) {
     here.sort((x, y) => (rank[x.status] ?? 3) - (rank[y.status] ?? 3));
     for (const b of here.slice(0, PHONE_DESKS)) {
       const desk = h("button", `sp-desk ${b.status}`); desk.type = "button"; desk.setAttribute("aria-label", `${b.name}: ${STATUS_TEXT[b.status]}${b.task ? `, ${b.task.title}` : ""}`);
-      const info = h("span", "sp-desk-info"); info.append(h("strong", "", b.name), h("span", "", b.task ? b.task.title : STATUS_TEXT[b.status]));
+      const info = h("span", "sp-desk-info"); info.append(h("strong", "", b.name), h("span", b.activity && b.status !== "idle" ? "sp-desk-now" : "", b.activity && b.status !== "idle" ? b.activity.doing : b.task ? b.task.title : STATUS_TEXT[b.status]));
       desk.append(avatarFor(h, b, 40), info);
       if (b.needs) desk.append(h("b", "sp-desk-need", String(b.needs)));
       desk.addEventListener("click", () => onBot(b));
@@ -490,8 +499,23 @@ export function phoneOffice(ctx, onBot, onDept) {
     if (!d.bots.length) desks.append(h("p", "sp-hint", "No bots here yet."));
     const flow = h("div", "sp-isle-flow");
     for (const [k, n] of [["doing", d.counts.working], ["next", d.counts.next], ["done", d.counts.done]]) { const x = h("span", ""); x.append(h("b", "", String(n)), document.createTextNode(` ${k}`)); flow.append(x); }
-    c.append(head, desks, flow);
+    // Every card folds to its name row (and its "waiting on you" button), remembered per viewer; the Manager office too.
+    const top = h("div", "sp-isle-top");
+    const chev = h("button", "sp-isle-fold"); chev.type = "button";
+    top.append(head, chev);
+    c.append(top, desks, flow);
+    const spend = ctx.isleSpend && ctx.isleSpend(d); if (spend) c.append(spend);
     if (d.needsYou) { const w = h("button", "sp-isle-wait", `${d.needsYou} waiting on you`); w.type = "button"; w.addEventListener("click", () => ctx.openNeeds(d.slug)); c.append(w); }
+    let store = null; try { store = window.localStorage; } catch { /* none */ }
+    const owner = view.name || "";
+    const fold = (on) => {
+      c.classList.toggle("folded", on);
+      for (const el of [desks, flow, spend]) if (el) el.hidden = on;
+      chev.textContent = on ? "Show" : "Hide";
+      chev.setAttribute("aria-expanded", String(!on)); chev.setAttribute("aria-label", `${on ? "Show" : "Hide"} ${d.name}`);
+    };
+    chev.addEventListener("click", (e) => { e.stopPropagation(); const on = !c.classList.contains("folded"); setIsleFolded(store, owner, d.slug, on); fold(on); });
+    fold(isleFolded(store, owner, d.slug));
     rail.append(c);
   }
   wrap.append(rail);
