@@ -143,3 +143,18 @@ test("dedupe guard, owner group: the owner's second company notes the request on
   assert.ok(fresh);
   assert.equal(reg.ask("andrew", "analytics")?.company, "YSF");
 });
+
+test("dedupe guard: an ask the group knows but the approval key does not (an older or reclassified ask) still takes the note", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ap-v4h-"));
+  const reg = new OwnerGroups(root);
+  const f = fake("cc");
+  const store = new AutopilotStore(root, "u_astra");
+  const g: GroupCtx = { reg, group: "anthony", owner: "u_astra", company: "AstraHQ", now: () => NOW };
+  // an ask filed before v4 (no "setup:support-mailbox" key in the store), registered when the company joined the group
+  const old = await f.mind("todos", { action: "create", project_id: "board", title: "Approval needed: Set up a support inbox", spec: { autopilot: { kind: "approval", action: "Set up a support inbox", theme: "setup" } } }) as { todo_id: string };
+  f.todos.get(old.todo_id)!.status = "blocked";
+  reg.register("anthony", "support-mailbox", { owner: "u_astra", company: "AstraHQ", todoId: old.todo_id, at: NOW });
+  assert.equal(await queueApprovalTodo({ mind: f.mind, store, projectId: "board", group: g }, { id: "r", title: "routine" }, BOTS[2], ask("Connect a support mailbox so triage can read it"), "routine:2026-12-02T11"), undefined);
+  assert.equal(setupTodos(f).length, 1, "no second ask on the same board");
+  assert.match((f.comments.get(old.todo_id) ?? []).join(""), /also needs this: Connect a support mailbox/);
+});
