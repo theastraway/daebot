@@ -104,7 +104,9 @@ export function initUsage({ json, notify, locale, onUpgrade, canUpgrade }) {
     sw.classList.toggle("on", e.on);
     note.textContent = e.note;
     const pl = planLinks(u, canUpgrade ? canUpgrade() : false);
-    link.hidden = !pl.manage;
+    // The iPhone app never links out to billing (App Store rule 3.1.1): no Manage plan link there either.
+    const iosApp = !!document.documentElement?.classList?.contains("ios-app");
+    link.hidden = iosApp || !pl.manage;
     if (pl.manage) link.href = pl.manage;
     const up = $("plan-upgrade");
     if (up) { up.hidden = !pl.upgrade; up.textContent = pl.upgradeLabel; }
