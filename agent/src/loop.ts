@@ -12,6 +12,7 @@ import type {
   AgentEvent, AgentSession, CallRecord, Config, DecisionReceipt, GateVerdict, Kernel, Message, Provider,
   DeviceBridge, SessionState, SessionSync, StreamEvent, Tool, ToolCall, ToolResult, TurnState, Usage, Violation, Effort, RouteDecision, TurnProof, ModelTier, ToolProgressEvent } from "./types.ts";
 import { clipToolOutputs, compactMessages, estimateTokens, needsCompaction } from "./compact.ts";
+import { HANDOFF_FALLBACK } from "./kernel/coder-safety.ts";
 import { describeCall, factsOf } from "./permissions/rules.ts";
 import type { CallFacts } from "./permissions/rules.ts";
 import type { PermissionService, SessionPermMode } from "./permissions/index.ts";
@@ -456,7 +457,10 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
               if (enforced()) {
                 shown = "";
                 withheldDrafts.push(text);
-                withheldNudge = `[kernel:${nverdict.gate}] Your last message was withheld. ${nverdict.reason} ${RESTATE_IN_FULL}\n${withheldCopy(text)}`;
+                // A terminal handoff must not be copied back into the next prompt. The receipt gate still restates in full.
+                withheldNudge = nverdict.gate === "coder-safety"
+                  ? `[kernel:coder-safety] Your last message was withheld. ${nverdict.reason} The user saw NONE of it. Do not restate it, and do not include a command or a raw key. Ask in one line if you need a yes, then call the tool.`
+                  : `[kernel:${nverdict.gate}] Your last message was withheld. ${nverdict.reason} ${RESTATE_IN_FULL}\n${withheldCopy(text)}`;
               }
             }
           }
@@ -493,10 +497,20 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         if (regenerations < MAX_REGENERATIONS) {
           regenerations++;
           withheldDrafts.push(text);
-          messages.push({ role: "assistant", content: `${WITHHELD_MARK}\n${text}` });
-          messages.push({ role: "system", content: `[kernel:${verdict.gate}] Your draft was withheld. ${verdict.reason} Revise your answer (call tools to get receipts if needed). ${RESTATE_IN_FULL}` });
+          const handoff = verdict.gate === "coder-safety";
+          messages.push({ role: "assistant", content: handoff ? WITHHELD_MARK : `${WITHHELD_MARK}\n${text}` });
+          messages.push({ role: "system", content: handoff
+            ? `[kernel:coder-safety] Your draft was withheld. ${verdict.reason} The user saw NONE of it. Do not restate it. Ask in one line if you need a yes, then call the tool. Never include a command or a raw key.`
+            : `[kernel:${verdict.gate}] Your draft was withheld. ${verdict.reason} Revise your answer (call tools to get receipts if needed). ${RESTATE_IN_FULL}` });
           yield* emitUsage();
           continue;
+        }
+        // A handoff never ships, even out of regenerations. The receipt gate still ships its draft, marked unverified.
+        if (verdict.gate === "coder-safety") {
+          finalText = HANDOFF_FALLBACK;
+          yield { type: "text", delta: finalText };
+          yield* emitUsage();
+          break;
         }
         // Out of regenerations: ship, but visibly marked, and make sure the violation is on record.
         localViolations.push({

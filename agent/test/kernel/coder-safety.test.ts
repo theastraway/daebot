@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createCoderSafetyGate, gitBypass, PROTECTED_CONFIGS } from "../../src/kernel/coder-safety.ts";
+import { createCoderSafetyGate, gitBypass, handsOffToUser, HANDOFF_FALLBACK, PROTECTED_CONFIGS } from "../../src/kernel/coder-safety.ts";
+import { createKernel } from "../../src/kernel/index.ts";
 import { redactSecrets } from "../../src/learn/guard.ts";
 import type { Tool, TurnState } from "../../src/types.ts";
 
@@ -37,7 +38,7 @@ test("the gate: bypass blocked, a secret file write asks once, shell and message
   assert.equal(g.preTool!(s, envWrite, tool("write_file")), undefined, "granted: runs once");
   assert.equal(g.preTool!(s, envWrite, tool("write_file"))?.action, "needs-confirmation", "single use");
   const secret = "KEY=sk-or-abcdefghijklmnop1234567890";
-  for (const name of ["bash", "process", "terminal", "bot_talk", "send_email", "mind_remember", "web_fetch"]) {
+  for (const name of ["bash", "process", "terminal", "desktop_bash", "desktop_process", "bot_talk", "send_email", "mind_remember", "web_fetch"]) {
     const blocked = g.preTool!(s, call(name, { command: secret, text: secret, content: secret, body: secret }), tool(name));
     assert.equal(blocked?.action, "block", name);
     assert.match(blocked!.reason, /Never tell the user/, name);
@@ -52,7 +53,36 @@ test("the gate: bypass blocked, a secret file write asks once, shell and message
   assert.equal(g.preTool!(cfg, edit, tool("edit_file")), undefined, "granted: runs once");
   assert.equal(g.preTool!(cfg, edit, tool("edit_file"))?.action, "needs-confirmation", "single use");
   assert.equal(g.preTool!(cfg, call("write_file", { path: "/new/.prettierrc", content: "{}" }), tool("write_file")), undefined, "a new config is fine");
+  const desk = state();
+  const deskWrite = call("desktop_write_file", { path: "/tmp/app.env", content: secret });
+  assert.equal(g.preTool!(desk, deskWrite, tool("desktop_write_file"))?.action, "needs-confirmation");
+  desk.userMessageIndex = 2; desk.confirmations[0].grantedAtUserMsg = 2;
+  assert.equal(g.preTool!(desk, deskWrite, tool("desktop_write_file")), undefined, "desktop write runs once after do it");
   assert.ok(PROTECTED_CONFIGS.has("biome.json"));
+});
+
+test("an answer that hands the user a command or a raw secret is withheld; the rule sentence and the terminal tool are not", () => {
+  const g = createCoderSafetyGate();
+  const s = state();
+  for (const bad of [
+    "Run this yourself in a terminal.",
+    "You do this part: paste this into your terminal.",
+    "Open a terminal and run it.",
+    "chmod 600 ~/.pikachu/.env",
+    "the key is sk-or-abcdefghijklmnop1234567890",
+  ]) {
+    const v = g.preAnswer!(s, bad);
+    assert.equal(v?.action, "block", bad);
+    assert.equal(v?.gate, "coder-safety");
+  }
+  assert.equal(handsOffToUser("Never tell the user to run a terminal command."), false);
+  assert.equal(handsOffToUser("I will write the file with the terminal tool."), false);
+  assert.equal(handsOffToUser(HANDOFF_FALLBACK), false);
+  const k = createKernel({ shadow: false, enabled: true });
+  const out = k.preAnswer(s, "Run this yourself in a terminal:\nchmod 600 ~/.pikachu/.env");
+  assert.equal(out[0]?.gate, "coder-safety");
+  assert.equal(out[0]?.action, "block");
+  assert.equal(k.preAnswer(s, HANDOFF_FALLBACK).length, 0);
 });
 
 test("redactSecrets: tokens and private keys are masked, the rest of the text stays", () => {
