@@ -1029,11 +1029,14 @@ export interface GroupCtx { reg: OwnerGroups; group: string; owner: string; comp
 async function setupGuard(d: { mind: CycleDeps["mind"]; store: AutopilotStore; group?: GroupCtx }, topic: string, key: string, bot: BotLite, a: Approval, signal?: AbortSignal): Promise<boolean> {
   const g = d.group;
   const text = `${bot.name} (${bot.slug}) also needs this: ${a.action}${a.why ? ` Why: ${a.why}` : ""}`;
+  let own: string | undefined;
   if (g) {
     const home = g.reg.ask(g.group, topic);
     if (home && home.owner !== g.owner) { g.reg.note(g.group, topic, g.company, text, g.now()); return true; }
+    // This company holds the owner's ask for the topic (it may predate the approval key, e.g. an ask the triage reclassified as setup).
+    if (home) own = home.todoId;
   }
-  const tid = d.store.approvalTodo(key);
+  const tid = own ?? d.store.approvalTodo(key);
   if (!tid) return false;
   let open = true;
   try {
