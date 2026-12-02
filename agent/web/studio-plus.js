@@ -13,6 +13,7 @@ import { facePicker } from "./studio-editor.js";
 import { mascotFor } from "./mbadge.js";
 import { hireCard } from "./studio-hire.js";
 import { proofChips } from "./board.js";
+import { isleFolded, setIsleFolded } from "./studio-alert-fold.js";
 
 export const PERSON_COLORS = ["#ff8a65", "#4fc3f7", "#aed581", "#ba68c8", "#ffd54f", "#4db6ac", "#f06292", "#9fa8da"];
 export const STATUS_TEXT = { idle: "Idle", working: "Working", blocked: "Needs you" };
@@ -497,9 +498,23 @@ export function phoneOffice(ctx, onBot, onDept) {
     if (!d.bots.length) desks.append(h("p", "sp-hint", "No bots here yet."));
     const flow = h("div", "sp-isle-flow");
     for (const [k, n] of [["doing", d.counts.working], ["next", d.counts.next], ["done", d.counts.done]]) { const x = h("span", ""); x.append(h("b", "", String(n)), document.createTextNode(` ${k}`)); flow.append(x); }
-    c.append(head, desks, flow);
+    // Every card folds to its name row (and its "waiting on you" button), remembered per viewer; the Manager office too.
+    const top = h("div", "sp-isle-top");
+    const chev = h("button", "sp-isle-fold"); chev.type = "button";
+    top.append(head, chev);
+    c.append(top, desks, flow);
     const spend = ctx.isleSpend && ctx.isleSpend(d); if (spend) c.append(spend);
     if (d.needsYou) { const w = h("button", "sp-isle-wait", `${d.needsYou} waiting on you`); w.type = "button"; w.addEventListener("click", () => ctx.openNeeds(d.slug)); c.append(w); }
+    let store = null; try { store = window.localStorage; } catch { /* none */ }
+    const owner = view.name || "";
+    const fold = (on) => {
+      c.classList.toggle("folded", on);
+      for (const el of [desks, flow, spend]) if (el) el.hidden = on;
+      chev.textContent = on ? "Show" : "Hide";
+      chev.setAttribute("aria-expanded", String(!on)); chev.setAttribute("aria-label", `${on ? "Show" : "Hide"} ${d.name}`);
+    };
+    chev.addEventListener("click", (e) => { e.stopPropagation(); const on = !c.classList.contains("folded"); setIsleFolded(store, owner, d.slug, on); fold(on); });
+    fold(isleFolded(store, owner, d.slug));
     rail.append(c);
   }
   wrap.append(rail);

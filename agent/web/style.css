@@ -3000,3 +3000,17 @@ button.sp-tile { cursor: pointer; }
 .mf-actions { flex-wrap: wrap; gap: 8px; }
 .mf-how, .up-free { justify-self: start; }
 .mm-free { margin: 2px 12px 6px; font-size: 12px; color: var(--ink-2); }
+
+/* An island's waiting card folds down to its name chip with a "N waiting" pill (studio-alert-fold.js). */
+.oc-alert-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.oc-alert-fold { flex: none; border: 0; border-radius: 6px; padding: 2px 7px; background: transparent; color: var(--o-ink-2, var(--ink-2)); font: 600 11px var(--sans); cursor: pointer; }
+.oc-alert-fold:hover { background: var(--warn-soft); color: var(--o-ink, var(--ink)); }
+.oc-alert-fold:focus-visible, .oc-alert-pill:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.oc-alert-pill { margin-left: 6px; border: 0; border-radius: 999px; padding: 1px 8px; background: var(--warn-soft); color: var(--warn); font: 700 10.5px var(--mono); cursor: pointer; white-space: nowrap; }
+.oc-alert-pill[hidden] { display: none; }
+.oc-card.alert.alert-folded { width: auto; max-width: 240px; padding: 6px 10px; box-shadow: 0 0 0 1px var(--warn), 0 14px 30px -12px var(--o-drop-2); }
+.oc-card.alert.alert-folded .oc-card-head { cursor: pointer; }
+.sp-isle-top { display: flex; align-items: center; gap: 8px; }
+.sp-isle-top .sp-isle-head { flex: 1; min-width: 0; }
+.sp-isle-fold { flex: none; min-height: 32px; padding: 0 10px; border: 0; border-radius: 10px; background: none; box-shadow: inset 0 0 0 1px var(--o-line-2); color: var(--o-ink-2); font: 600 12.5px var(--sans); cursor: pointer; }
+.sp-isle.folded { gap: 8px; padding-block: 10px; }

@@ -9,6 +9,7 @@
 // pills with counts, cards with a progress pill) or the bot talk log. Everything is built with createElement/createElementNS and
 // textContent: no innerHTML anywhere. Pure helpers are exported for tests; the DOM lives in initStudio.
 import { faceSvg } from "./faces.js";
+import { isFolded, setFolded } from "./studio-alert-fold.js";
 import { roomOrg, commonPrefix, shortName } from "./studio-org.js";
 import { createAuditRoom } from "./studio-audit.js";
 import { outsideBots, outsideDept, outsideSheet, connectBox, OUTSIDE_SLUG } from "./studio-outside.js";
@@ -1004,6 +1005,7 @@ export function initStudio({ json, h, ago, app, els }) {
     }
     return g;
   }
+  function safeStore() { try { return window.localStorage; } catch { return null; } }
   function card(d, v, p, hot) {
     const pal = palOf(d.palette);
     const c = h("div", `oc-card${hot ? " hot" : ""}`);
@@ -1042,7 +1044,22 @@ export function initStudio({ json, h, ago, app, els }) {
       c.classList.add("alert");
       const needs = (v.needsYou || []).filter((n) => n.department === d.slug);
       const al = h("div", "oc-alert");
-      al.append(h("p", "oc-alert-head", `${d.needsYou} waiting on you`));
+      // The card can fold down to its name chip (per viewer, per island). A new item on the island opens it again by itself.
+      const top = h("div", "oc-alert-top");
+      const hide = h("button", "oc-alert-fold", "Hide"); hide.type = "button";
+      hide.setAttribute("aria-label", `Hide ${d.name}'s waiting card`);
+      top.append(h("p", "oc-alert-head", `${d.needsYou} waiting on you`), hide);
+      al.append(top);
+      const pill = h("button", "oc-alert-pill", `${d.needsYou} waiting`); pill.type = "button";
+      pill.setAttribute("aria-label", `Show what ${d.name} is waiting on you for`);
+      const fold = (on, save = true) => {
+        if (save) setFolded(safeStore(), v.name, d.slug, needs, on);
+        c.classList.toggle("alert-folded", on); al.hidden = on; pill.hidden = !on;
+        applyZoom();
+      };
+      hide.addEventListener("click", (e) => { e.stopPropagation(); fold(true); pill.focus({ preventScroll: true }); });
+      pill.addEventListener("click", (e) => { e.stopPropagation(); fold(false); });
+      head.append(pill);
       for (const n of needs.slice(0, 3)) {
         const row = h("div", "oc-alert-item");
         const btn = h("button", "oc-alert-row"); btn.type = "button"; btn.setAttribute("aria-expanded", "false");
@@ -1059,6 +1076,7 @@ export function initStudio({ json, h, ago, app, els }) {
       }
       if (needs.length > 3) { const all = h("button", "oc-alert-all", `All ${needs.length}`); all.type = "button"; all.addEventListener("click", () => openNeeds()); al.append(all); }
       c.append(al);
+      fold(isFolded(safeStore(), v.name, d.slug, needs), false);
     }
     c.title = `${d.name}: double-click the island to open its workspace`;
     c.addEventListener("dblclick", () => { st.dept = d.slug; st.room = "workspaces"; paintRooms(); paintStage(); });
