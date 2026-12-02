@@ -4,13 +4,22 @@
 // Free Forever (your own key AND your own database) is not offered here yet: it could not be verified end to end on a test account.
 // Every price shown comes from MIND (GET /billing/mode storage_pricing); nothing here is a hard-coded claim. DOM is createElement only.
 
-/** "Free up to 512 MB of storage, then $5/month with 1 GB included, then $0.85 per GB-month." from MIND's live numbers. */
+/** "Free up to 512 MB of storage, then $9/month with 1 GB included, then $0.95 per GB-month." from MIND's live numbers. */
 export function storageLine(sp) {
   if (!sp || typeof sp.freeMb !== "number") return "";
   const parts = [`Free up to ${sp.freeMb} MB of storage`];
   if (typeof sp.basePriceUsd === "number" && sp.basePriceUsd > 0) parts.push(`then $${sp.basePriceUsd}/month with ${sp.baseIncludedGb ?? 1} GB included`);
   if (typeof sp.perGbMonthUsd === "number" && sp.perGbMonthUsd > 0) parts.push(`then $${sp.perGbMonthUsd} per GB-month`);
   return `${parts.join(", ")}.`;
+}
+
+/** When the weekly free usage comes back, in words: "on Tuesday, Dec 9". "" when unknown. */
+export function refillLine(iso, now = new Date()) {
+  const d = iso ? new Date(iso) : null;
+  if (!d || isNaN(d.getTime())) return "";
+  if (d.getTime() <= now.getTime()) return "Your free usage refills the next time you use a premium model.";
+  const day = d.toLocaleDateString(undefined, { weekday: "long", month: "short", day: "numeric" });
+  return `Your free usage refills every week. Next refill: ${day}.`;
 }
 
 /** The free usage notice from the server (provider/mind.ts FREE_USAGE_UP_NOTICE). */
@@ -42,7 +51,10 @@ export function initMindFree({ json, h, notify, upgrade, canUpgrade, onContinueF
   function freeUsageUp() {
     if (open && document.getElementById("free-up")) return;
     const { card, done } = modal("free-up", "Your free usage is up.");
-    card.append(h("p", "up-sub", "Premium models need a plan now. Free models stay unlimited on MIND Free, and your memory stays yours either way."));
+    card.append(h("p", "up-sub", "Premium models are paused until your weekly refill, or upgrade now. Free models stay unlimited on MIND Free, and your memory stays yours either way."));
+    const when = h("p", "mf-line", "");
+    card.append(when);
+    json("/billing/mode").then((v) => { const t = refillLine(v && v.freeUsage && v.freeUsage.refillsAt); if (t) when.textContent = t; }).catch(() => { /* the date is a nicety */ });
     const row = h("div", "row mf-actions");
     if (canUpgrade()) {
       const up = h("button", "btn-primary", "Upgrade"); up.type = "button";

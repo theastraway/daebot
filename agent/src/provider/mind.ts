@@ -15,11 +15,11 @@ export const CREDITS_TTL_MS = 5 * 60 * 1000;
 const isFreeModel = (id: string | undefined): id is string => !!id && (id.endsWith(":free") || id === "openrouter/free");
 
 // model_not_available: MIND answered 400, the model is not in its list. endpoint_disabled: MIND answered 404, the LLM proxy flag is off.
-// free_usage_exhausted: a Free account's one-time free usage can no longer cover a paid model (MIND's Daebot proxy gate).
+// free_usage_exhausted: a Free account's weekly free usage can no longer cover a paid model (MIND's Daebot proxy gate).
 export type BillingCode = "insufficient_credits" | "model_not_in_plan" | "model_not_available" | "endpoint_disabled" | "spend_cap_reached" | "free_usage_exhausted";
 
 /** The line shown when free usage runs out. The web app recognises it and opens the "Your free usage is up" screen. */
-export const FREE_USAGE_UP_NOTICE = "Your free usage is up. Upgrade for premium models, or continue with MIND Free: free models stay unlimited.";
+export const FREE_USAGE_UP_NOTICE = "Your free usage is up. It refills every week. Upgrade for premium models now, or continue with MIND Free: free models stay unlimited.";
 
 export interface MindBilling {
   tier: string;              // MIND plan id ("free", "starter", ...)
@@ -38,7 +38,7 @@ export interface MindBilling {
 
 /** True when the account's own key serves the call: plan tier and credits do not limit it, so the free-plan model swap must not apply. */
 export const usesOwnKey = (b: Pick<MindBilling, "keySource"> | undefined): boolean => b?.keySource === "byo";
-/** Free plan with its one-time free usage left: paid models run (metered against that usage) until it is spent. */
+/** Free plan with its weekly free usage left: paid models run (metered against that usage) until it is spent. */
 export const hasFreeUsage = (b: Pick<MindBilling, "tier" | "creditsRemaining"> | undefined): boolean => b?.tier === FREE_TIER && (b.creditsRemaining ?? 0) > 0;
 /** Only free models may run: a MIND Free account on MIND's key whose free usage is spent. */
 export const freeModelsOnly = (b: Pick<MindBilling, "tier" | "creditsRemaining" | "keySource"> | undefined): boolean =>
@@ -247,7 +247,7 @@ export function createMindProvider(cfg: Config, o: MindProviderOptions): Provide
       // fallback list (`free` has none); a billing refusal still surfaces as MindBillingError for the caller to word.
       if (req.pinModel) { yield* free.stream(req); return; }
       const b = await o.credits.get(o.getKey());
-      // Free plan: while its one-time free usage lasts, the picked model runs (paid ones are metered against that usage). Once it is
+      // Free plan: while its weekly free usage lasts, the picked model runs (paid ones are metered against that usage). Once it is
       // spent, only free models run. An own key is not limited by the MIND plan.
       const onFree = freeModelsOnly(b);
       // Free usage spent: a free model the user picked runs as picked. A paid model for the person's own turn is refused with

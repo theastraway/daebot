@@ -126,7 +126,7 @@ export function pickFreeModel(rows, preferred) {
 export function freeUsageLine(fu) {
   if (!fu || typeof fu.left !== "number") return "";
   const pct = fu.granted ? Math.max(0, Math.min(100, Math.round((fu.left / fu.granted) * 100))) : null;
-  if (fu.left <= 0) return "Free usage is up · free models stay unlimited";
+  if (fu.left <= 0) return "Free usage is up until the weekly refill · free models stay unlimited";
   return `Free usage: ${pct !== null ? `${pct}% left` : "some left"} for premium models · free models unlimited`;
 }
 

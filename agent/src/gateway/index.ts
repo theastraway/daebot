@@ -2791,7 +2791,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     return auth ? auth.billingKey(p) : opts.cfg?.mindApiKey || undefined;
   }
 
-  /** free: only free models may run (MIND Free with its one-time free usage spent). freeUsage: a MIND Free account's free usage left. */
+  /** free: only free models may run (MIND Free with its weekly free usage spent). freeUsage: a MIND Free account's free usage left. */
   async function planOf(p: Principal): Promise<{ free: boolean; upgradeUrl?: string; freeUsage?: { left: number; granted: number | null } }> {
     const key = billingKeyOf(p);
     if (!auth?.credits || !key) return { free: false };
