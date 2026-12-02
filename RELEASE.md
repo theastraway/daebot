@@ -49,6 +49,11 @@ npm run dist:linux                                          # AppImage + deb
 Output is `agent/desktop/dist/`. Bump `version` in `agent/package.json` and `agent/desktop/package.json` first.
 Check a Mac build before publishing: `spctl -a -vv dist/mac-universal/Daebot.app` must say `accepted`, `source=Notarized Developer ID`;
 `xcrun stapler validate dist/mac-universal/Daebot.app` must pass. An `adhoc` signature means signing did not run: do not publish it.
+The disk image is notarized and stapled too: `dist:mac` ends with `node scripts/notarize-dmg.mjs dist`, which submits the signed DMG
+to Apple, staples it and re-hashes the DMG entry in `latest-mac.yml` (stapling changes its bytes). Check it before publishing:
+`xcrun stapler validate dist/Daebot-<v>-mac-universal.dmg` must pass and `spctl -a -t open --context context:primary-signature -vv dist/Daebot-<v>-mac-universal.dmg`
+must say `accepted`, `source=Notarized Developer ID`. Releases up to 0.3.80 shipped a notarized app inside an unstapled DMG.
+After the `--prepackaged` recovery below, run `DAEBOT_SIGN=1 node scripts/notarize-dmg.mjs dist` yourself.
 
 **If the build dies at the DMG step after notarization succeeded** (for example `codesign: no identity found`), do not re-notarize. The app in `dist/mac-universal/Daebot.app` is already notarized and stapled, so re-package from it (point at the `.app`, not the folder):
 ```
