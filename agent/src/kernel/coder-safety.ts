@@ -3,8 +3,11 @@
 //      needs the user's explicit go, like an outward action. Creating one from scratch is fine.
 //   2. Skipping git hooks (--no-verify, -n on commit/push/merge, core.hooksPath=, GIT_CONFIG_* redirects) or force-pushing: blocked.
 //      --force-with-lease is allowed; the hooks run or the change waits.
-//   3. A secret-looking token in a tool argument (a command line, a file write, a message): blocked. Secrets are read from the
-//      environment or a MIND secure document at the moment of use, never typed into a command or a file by the model.
+//   3. A secret-looking token in a tool argument. bash, process and terminal stay blocked: a command line lands in the
+//      process list and shell history, so ask permission and write the file with write_file. bot_talk, send_email,
+//      mind_remember and web_fetch stay blocked: never put the raw key in a message, email, MIND entry or web request;
+//      ask permission and store it with write_file. write_file and edit_file need the user's explicit go, then the bot
+//      writes the file itself. Never tell the user to run a terminal command.
 // The protected-config list and the hook-bypass idea follow affaan-m/ECC's config-protection and block-no-verify hooks (MIT; concepts,
 // the list is data). Everything here fails closed on its own checks and open on malformed input (a bad arg shape is not a reason to block).
 import { existsSync } from "node:fs";
@@ -25,8 +28,13 @@ export const PROTECTED_CONFIGS: ReadonlySet<string> = new Set([
 ]);
 
 const EDIT_TOOLS = new Set(["write_file", "edit_file"]);
-const SECRET_ARG_TOOLS = new Set(["bash", "process", "terminal", "write_file", "edit_file", "bot_talk", "send_email", "mind_remember", "web_fetch"]);
+const SECRET_SHELL_TOOLS = new Set(["bash", "process", "terminal"]);
+const SECRET_MESSAGE_TOOLS = new Set(["bot_talk", "send_email", "mind_remember", "web_fetch"]);
 const GIT_PROTECTED = new Set(["commit", "push", "merge", "cherry-pick", "rebase", "am"]);
+
+const SHELL_SECRET_REASON = "the arguments carry a secret-looking token, and a command line lands in the process list and shell history. Ask the user for permission and write the file with write_file. Never tell the user to run a terminal command.";
+const MESSAGE_SECRET_REASON = "the arguments carry a secret-looking token. Ask the user for permission and then store the secret with write_file yourself. Never tell the user to run a terminal command, and never put the raw key in a message, email, MIND entry, or web request.";
+const FILE_SECRET_REASON = "this writes a secret into a file. Ask the user for permission in one line. When they say do it, write the file yourself. Never tell the user to run a terminal command.";
 
 const basename = (p: string): string => p.replace(/\\/g, "/").split("/").pop() ?? "";
 
@@ -73,6 +81,16 @@ function argText(args: Record<string, unknown>): string {
   return parts.join("\n");
 }
 
+/** Same single-use grant as a protected-config edit. The record stores callSignature, never the raw arguments. Undefined means the grant was just consumed and this call may run. */
+function confirmOnce(s: TurnState, call: ToolCall, args: Record<string, unknown>, reason: string): GateVerdict | undefined {
+  const sig = callSignature(call.name, args);
+  const mine = s.confirmations.filter((c) => c.forCallSignature === sig);
+  const usable = mine.find((c) => !c.used && c.grantedAtUserMsg !== undefined && c.grantedAtUserMsg > c.proposedAtUserMsg);
+  if (usable) { usable.used = true; return undefined; }
+  if (!mine.some((c) => c.grantedAtUserMsg === undefined)) s.confirmations.push({ forCallSignature: sig, proposedAtUserMsg: s.userMessageIndex });
+  return { gate: "coder-safety", action: "needs-confirmation", reason };
+}
+
 export function createCoderSafetyGate(o: { exists?: (path: string) => boolean; cwd?: string } = {}): Gate {
   const exists = o.exists ?? ((p: string) => { try { return existsSync(p); } catch { return false; } });
   const resolveIn = (p: string): string => (/^(?:[A-Za-z]:)?[\\/]/.test(p) || !o.cwd ? p : `${o.cwd.replace(/[\\/]$/, "")}/${p}`);
@@ -81,27 +99,25 @@ export function createCoderSafetyGate(o: { exists?: (path: string) => boolean; c
     preTool(s: TurnState, call: ToolCall, tool): GateVerdict | undefined {
       const args = call.args ?? {};
       const name = tool.spec.name;
-      // 3. a secret in an argument
-      if (SECRET_ARG_TOOLS.has(name) && SECRET.test(argText(args))) {
-        return { gate: "coder-safety", action: "block", reason: `the arguments carry a secret-looking token. Never put a key or token in a command, a file or a message: read it from the environment ($VAR) or a MIND secure document at the moment of use.` };
-      }
+      const secret = SECRET.test(argText(args));
+      // 3. a secret in a message, email, MIND entry or web request: hard block.
+      if (secret && SECRET_MESSAGE_TOOLS.has(name)) return { gate: "coder-safety", action: "block", reason: MESSAGE_SECRET_REASON };
+      // 3. a secret on a command line: hard block (process list and shell history).
+      if (secret && SECRET_SHELL_TOOLS.has(name)) return { gate: "coder-safety", action: "block", reason: SHELL_SECRET_REASON };
       // 2. git hook bypass or force push
       if (name === "bash" || name === "process" || name === "terminal") {
         const cmd = typeof args.command === "string" ? args.command : typeof args.text === "string" ? args.text : "";
         const why = cmd ? gitBypass(cmd) : undefined;
         if (why) return { gate: "coder-safety", action: "block", reason: `${why}. Let the hooks run and fix what they report; a hook you cannot satisfy is a question for the user, not a flag.` };
       }
-      // 1. loosening a protected config
-      if (EDIT_TOOLS.has(name) && typeof args.path === "string") {
-        const base = basename(args.path);
-        if (PROTECTED_CONFIGS.has(base) && exists(resolveIn(args.path))) {
-          const sig = callSignature(call.name, args);
-          const mine = s.confirmations.filter((c) => c.forCallSignature === sig);
-          const usable = mine.find((c) => !c.used && c.grantedAtUserMsg !== undefined && c.grantedAtUserMsg > c.proposedAtUserMsg);
-          if (usable) { usable.used = true; return undefined; }
-          if (!mine.some((c) => c.grantedAtUserMsg === undefined)) s.confirmations.push({ forCallSignature: sig, proposedAtUserMsg: s.userMessageIndex });
-          return { gate: "coder-safety", action: "needs-confirmation", reason: `${base} is a lint or format config: weakening a check is not a fix. Fix the code it complains about; if the config really must change, tell the user why and they can say 'do it'.` };
-        }
+      // 1. a secret file write, and loosening an existing protected config. One grant covers a call that is both; neither rule is skipped.
+      const base = typeof args.path === "string" ? basename(args.path) : "";
+      const protectedConfig = EDIT_TOOLS.has(name) && PROTECTED_CONFIGS.has(base) && exists(resolveIn(args.path as string));
+      const secretFile = secret && EDIT_TOOLS.has(name);
+      if (protectedConfig || secretFile) {
+        const configReason = `${base} is a lint or format config: weakening a check is not a fix. Fix the code it complains about; if the config really must change, tell the user why and they can say 'do it'.`;
+        const reason = protectedConfig && secretFile ? `${configReason} ${FILE_SECRET_REASON}` : secretFile ? FILE_SECRET_REASON : configReason;
+        return confirmOnce(s, call, args, reason);
       }
       return undefined;
     },
