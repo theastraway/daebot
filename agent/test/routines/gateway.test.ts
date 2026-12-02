@@ -254,10 +254,11 @@ test("company autopilot over the real gateway: enable puts the cycle and report 
     assert.equal(en.json.ceo.slug, "co-ceo");
     assert.equal(en.json.cycle.expression, "0 8,12,16 * * *");
     const rs = (await r.j("GET", `/bots/${ceo.id}/routines`)).json.routines;
-    assert.deepEqual(rs.filter((x: any) => x.autopilot).map((x: any) => [x.name, x.autopilot, x.enabled]), [["Company autopilot", "cycle", true], ["End-of-day report", "report", true]]);
-    // enabling twice does not add a second pair
+    assert.deepEqual(rs.filter((x: any) => x.autopilot).map((x: any) => [x.name, x.autopilot, x.enabled]), [["Company autopilot", "cycle", true], ["End-of-day report", "report", true], ["Weekly KPI scorecard", "scorecard", true]]);
+    // enabling twice does not add a second set
     await r.j("POST", "/autopilot/enable", {});
-    assert.equal((await r.j("GET", `/bots/${ceo.id}/routines`)).json.routines.filter((x: any) => x.autopilot).length, 2);
+    assert.equal((await r.j("GET", `/bots/${ceo.id}/routines`)).json.routines.filter((x: any) => x.autopilot).length, 3);
+    assert.equal((await r.j("POST", "/autopilot/run", { mode: "scorecard" })).status, 202);
     assert.equal((await r.j("GET", "/autopilot")).json.enabled, true);
     assert.equal((await r.j("POST", "/autopilot/run", { mode: "report" })).status, 202);
     assert.equal((await r.j("POST", "/autopilot/approvals/not-a-uuid!", { decision: "approve" })).status, 404);

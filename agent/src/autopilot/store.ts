@@ -120,7 +120,7 @@ export class AutopilotStore {
     this.save();
   }
 
-  lastDone(mode: "cycle" | "report"): CycleRecord | undefined {
+  lastDone(mode: "cycle" | "report" | "scorecard"): CycleRecord | undefined {
     return [...this.data.cycles].reverse().find((c) => c.status === "done" && c.key.startsWith(`${mode}:`));
   }
 
