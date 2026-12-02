@@ -49,4 +49,6 @@ MIND's core technology is protected by multiple pending US patent applications.
 
 ## License
 
-MIT. Built by [Astra AI](https://www.m-i-n-d.ai).
+[Functional Source License, Version 1.1, ALv2 Future License](LICENSE) (FSL-1.1-ALv2). You may use, copy, modify and redistribute Daebot for any purpose except a Competing Use (offering it, or a substantially similar product, as a commercial service). Each version becomes available under Apache 2.0 two years after its release. Versions released before Dec 2, 2026 remain under the MIT License. Third-party code keeps its own license; see [agent/THIRD-PARTY-NOTICES.md](agent/THIRD-PARTY-NOTICES.md).
+
+Built by [Astra AI](https://www.m-i-n-d.ai).

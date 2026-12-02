@@ -1,4 +1,4 @@
-// Owner groups (autopilot v4): one person often owns several company accounts (Andrew owns Hook & Half, Wick & Edge, Kobe AI, YSF and
+// Owner groups (autopilot v4): one person often owns several company accounts (Jordan owns Initech, Umbrella Edge, Hooli AI, Vandelay and
 // AC Squared). Each company runs its own autopilot with its own MIND key, so before v4 every company's bots asked the same person to
 // "connect a support mailbox" or "connect analytics" once per company, and the setup queue grew every cycle (22 to 33, Dec 1-2 2026).
 //

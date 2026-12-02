@@ -7,8 +7,8 @@ import { composeSystemPrompt } from "../../src/runtime.ts";
 import type { Tool } from "../../src/types.ts";
 import { state } from "./helpers.ts";
 
-const VALUE = '{"andrewcastaldi":{"repos":["theastraway/castaldi-*","theastraway/ysf-*"]}}';
-const grant = parseCoders(VALUE).coders.get("andrewcastaldi")!;
+const VALUE = '{"jdoe":{"repos":["theastraway/globex-*","theastraway/vandelay-*"]}}';
+const grant = parseCoders(VALUE).coders.get("jdoe")!;
 
 function gh(tool: string, over: Partial<Tool> = {}, host = "api.githubcopilot.com"): Tool {
   return {
@@ -21,32 +21,32 @@ function gh(tool: string, over: Partial<Tool> = {}, host = "api.githubcopilot.co
 test("parseCoders: the exact value to set parses; bad input grants nothing", () => {
   const ok = parseCoders(VALUE);
   assert.deepEqual(ok.problems, []);
-  assert.deepEqual(ok.coders.get("andrewcastaldi")?.repos, ["theastraway/castaldi-*", "theastraway/ysf-*"]);
-  for (const bad of [undefined, "", "   ", "not json", "[]", '"x"', '{"a":{}}', '{"a":{"repos":[]}}', '{"a":{"repos":["*"]}}', '{"a":{"repos":["*/*"]}}', '{"a":{"repos":["theastraway/*"]}}', '{"a":{"repos":["*/castaldi-x"]}}', '{"a":{"repos":["../x"]}}']) {
+  assert.deepEqual(ok.coders.get("jdoe")?.repos, ["theastraway/globex-*", "theastraway/vandelay-*"]);
+  for (const bad of [undefined, "", "   ", "not json", "[]", '"x"', '{"a":{}}', '{"a":{"repos":[]}}', '{"a":{"repos":["*"]}}', '{"a":{"repos":["*/*"]}}', '{"a":{"repos":["theastraway/*"]}}', '{"a":{"repos":["*/globex-x"]}}', '{"a":{"repos":["../x"]}}']) {
     assert.equal(parseCoders(bad).coders.size, 0, String(bad));
   }
   assert.ok(parseCoders("not json").problems.length === 1);
   // usernames are case-insensitive; a good pattern survives next to a bad one
-  const mixed = parseCoders('{"AndrewCastaldi":{"repos":["TheAstraWay/Castaldi-*","*"]}}');
-  assert.deepEqual(mixed.coders.get("andrewcastaldi")?.repos, ["theastraway/castaldi-*"]);
+  const mixed = parseCoders('{"JDoe":{"repos":["TheAstraWay/Globex-*","*"]}}');
+  assert.deepEqual(mixed.coders.get("jdoe")?.repos, ["theastraway/globex-*"]);
 });
 
 test("repoAllowed: globs match inside the owner, case-insensitively, and nothing else", () => {
-  assert.equal(repoAllowed(grant, "theastraway", "castaldi-site"), true);
-  assert.equal(repoAllowed(grant, "TheAstraWay", "Castaldi-Site"), true);
-  assert.equal(repoAllowed(grant, "theastraway", "ysf-portal"), true);
-  assert.equal(repoAllowed(grant, "theastraway", "castaldi-"), true, "empty * part still matches the prefix");
+  assert.equal(repoAllowed(grant, "theastraway", "globex-site"), true);
+  assert.equal(repoAllowed(grant, "TheAstraWay", "Globex-Site"), true);
+  assert.equal(repoAllowed(grant, "theastraway", "vandelay-portal"), true);
+  assert.equal(repoAllowed(grant, "theastraway", "globex-"), true, "empty * part still matches the prefix");
   // outside the globs
   assert.equal(repoAllowed(grant, "theastraway", "daebot"), false);
   assert.equal(repoAllowed(grant, "theastraway", "MINDapp"), false);
-  assert.equal(repoAllowed(grant, "someone-else", "castaldi-site"), false, "right repo name, wrong owner");
-  assert.equal(repoAllowed(grant, "theastraway", "xcastaldi-site"), false, "pattern is anchored at the start");
-  assert.equal(repoAllowed(grant, "theastraway", "castaldi"), false);
+  assert.equal(repoAllowed(grant, "someone-else", "globex-site"), false, "right repo name, wrong owner");
+  assert.equal(repoAllowed(grant, "theastraway", "xglobex-site"), false, "pattern is anchored at the start");
+  assert.equal(repoAllowed(grant, "theastraway", "globex"), false);
   // hostile or malformed names never match
-  for (const [o, r] of [["theastraway", "castaldi-x/../daebot"], ["theastraway/castaldi-x", "daebot"], ["theastraway", ""], ["", "castaldi-x"], ["theastraway", "castaldi-x\n"], ["theastraway", undefined], [undefined, "castaldi-x"], ["theastraway", 7]] as const) {
+  for (const [o, r] of [["theastraway", "globex-x/../daebot"], ["theastraway/globex-x", "daebot"], ["theastraway", ""], ["", "globex-x"], ["theastraway", "globex-x\n"], ["theastraway", undefined], [undefined, "globex-x"], ["theastraway", 7]] as const) {
     assert.equal(repoAllowed(grant, o, r), false, JSON.stringify([o, r]));
   }
-  assert.equal(repoAllowed(undefined, "theastraway", "castaldi-site"), false);
+  assert.equal(repoAllowed(undefined, "theastraway", "globex-site"), false);
 });
 
 test("isGithubHost: only GitHub's own hosts", () => {
@@ -56,21 +56,21 @@ test("isGithubHost: only GitHub's own hosts", () => {
 
 test("staff + coder grant: GitHub write tools run on matching repos only", () => {
   for (const t of ["create_branch", "push_files", "create_or_update_file", "create_pull_request", "merge_pull_request", "add_issue_comment", "update_pull_request"]) {
-    assert.equal(tierAllows("staff", gh(t), { owner: "theastraway", repo: "castaldi-site" }, grant), true, `${t} allowed`);
-    assert.equal(tierAllows("staff", gh(t), { owner: "theastraway", repo: "ysf-portal", branch: "x" }, grant), true, `${t} allowed ysf`);
+    assert.equal(tierAllows("staff", gh(t), { owner: "theastraway", repo: "globex-site" }, grant), true, `${t} allowed`);
+    assert.equal(tierAllows("staff", gh(t), { owner: "theastraway", repo: "vandelay-portal", branch: "x" }, grant), true, `${t} allowed vandelay`);
     assert.equal(tierAllows("staff", gh(t), { owner: "theastraway", repo: "daebot" }, grant), false, `${t} blocked outside globs`);
     assert.equal(tierAllows("staff", gh(t), { owner: "theastraway", repo: "MINDapp" }, grant), false, `${t} blocked MINDapp`);
-    assert.equal(tierAllows("staff", gh(t), { owner: "other", repo: "castaldi-site" }, grant), false, `${t} blocked other owner`);
-    assert.equal(tierAllows("staff", gh(t), { repo: "castaldi-site" }, grant), false, `${t} blocked without owner`);
+    assert.equal(tierAllows("staff", gh(t), { owner: "other", repo: "globex-site" }, grant), false, `${t} blocked other owner`);
+    assert.equal(tierAllows("staff", gh(t), { repo: "globex-site" }, grant), false, `${t} blocked without owner`);
     assert.equal(tierAllows("staff", gh(t), {}, grant), false, `${t} blocked without owner and repo`);
-    assert.equal(tierAllows("staff", gh(t), { owner: "theastraway", repo: ["castaldi-site"] }, grant), false, `${t} blocked on a non-string repo`);
+    assert.equal(tierAllows("staff", gh(t), { owner: "theastraway", repo: ["globex-site"] }, grant), false, `${t} blocked on a non-string repo`);
   }
   // listing (no args): offered to the coder so the model can use it
   assert.equal(tierAllows("staff", gh("create_pull_request"), undefined, grant), true);
 });
 
 test("everything else outward stays blocked for a coder", () => {
-  const args = { owner: "theastraway", repo: "castaldi-site" };
+  const args = { owner: "theastraway", repo: "globex-site" };
   assert.equal(tierAllows("staff", gh("create_repository"), args, grant), false, "creating repositories is not coding");
   assert.equal(tierAllows("staff", gh("fork_repository"), args, grant), false);
   assert.equal(tierAllows("staff", gh("delete_repository"), args, grant), false);
@@ -84,7 +84,7 @@ test("everything else outward stays blocked for a coder", () => {
 });
 
 test("no grant, or another tier = today's behaviour", () => {
-  const args = { owner: "theastraway", repo: "castaldi-site" };
+  const args = { owner: "theastraway", repo: "globex-site" };
   assert.equal(tierAllows("staff", gh("create_pull_request"), args), false, "staff without a grant");
   assert.equal(tierAllows("staff", gh("create_pull_request"), args, undefined), false);
   assert.equal(tierAllows("public", gh("create_pull_request"), args, grant), false, "a grant never lifts the public tier");
@@ -96,16 +96,16 @@ test("no grant, or another tier = today's behaviour", () => {
 test("tier gate verdicts: the call is refused outside the globs and passed inside", () => {
   const g = createTierGate("staff", grant);
   const call = (args: Record<string, unknown>) => ({ id: "c", name: "github__merge_pull_request", args });
-  assert.equal(g.preTool!(state(), call({ owner: "theastraway", repo: "castaldi-site", pullNumber: 3 }), gh("merge_pull_request")), undefined);
+  assert.equal(g.preTool!(state(), call({ owner: "theastraway", repo: "globex-site", pullNumber: 3 }), gh("merge_pull_request")), undefined);
   const v = g.preTool!(state(), call({ owner: "theastraway", repo: "daebot", pullNumber: 3 }), gh("merge_pull_request"));
   assert.equal(v?.action, "block");
-  assert.equal(createTierGate("staff").preTool!(state(), call({ owner: "theastraway", repo: "castaldi-site" }), gh("merge_pull_request"))?.action, "block");
+  assert.equal(createTierGate("staff").preTool!(state(), call({ owner: "theastraway", repo: "globex-site" }), gh("merge_pull_request"))?.action, "block");
 });
 
 test("kernel: a coder's allowed call still meets the confirmation gate; an outside call is blocked outright", () => {
   const k = createKernel({ shadow: false, enabled: true, tier: "staff", coder: grant, hosted: true });
   const c = (args: Record<string, unknown>) => ({ id: "c", name: "github__create_pull_request", args });
-  const inside = k.preTool(state(), c({ owner: "theastraway", repo: "castaldi-site", title: "t", head: "a", base: "main" }), gh("create_pull_request"));
+  const inside = k.preTool(state(), c({ owner: "theastraway", repo: "globex-site", title: "t", head: "a", base: "main" }), gh("create_pull_request"));
   assert.ok(inside.every((v) => v.gate !== "tier"), "tier gate passes");
   assert.ok(inside.some((v) => v.gate === "danger" && v.action === "needs-confirmation"), "the user's go is still asked for");
   const outside = k.preTool(state(), c({ owner: "theastraway", repo: "daebot", title: "t", head: "a", base: "main" }), gh("create_pull_request"));
@@ -121,6 +121,6 @@ test("system prompt names the grant for a coder and not for plain staff", () => 
   const base = { tier: "staff" as const, bootContext: "", surface: "web", cwd: "/" };
   const withGrant = composeSystemPrompt({ ...base, coder: grant });
   assert.match(withGrant, /Coder grant/);
-  assert.match(withGrant, /theastraway\/castaldi-\*/);
+  assert.match(withGrant, /theastraway\/globex-\*/);
   assert.doesNotMatch(composeSystemPrompt(base), /Coder grant/);
 });

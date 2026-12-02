@@ -45,7 +45,7 @@ export function lastSeenText(ms, now = Date.now()) {
   return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
-/** One line a person can read about an environment: "Atlas Laptop (computer, Windows, Legion 5), seen 5 min ago". */
+/** One line a person can read about an environment: "Acme Laptop (computer, Windows, Legion 5), seen 5 min ago". */
 export function envDescription(env, now = Date.now()) {
   if (!env) return "";
   const os = env.os === "mac" ? "macOS" : env.os === "windows" ? "Windows" : env.os === "linux" ? "Linux" : "";

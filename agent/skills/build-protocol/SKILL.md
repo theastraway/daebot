@@ -5,7 +5,7 @@ group: build
 tools: bash, write_file, edit_file, github__push_files, github__create_or_update_file, github__create_pull_request
 needs: bash, write_file, github__push_files, github__create_or_update_file
 priority: 10
-license: MIT
+license: FSL-1.1-ALv2
 source: daebot (own text; the plan, TDD and verify shape follows affaan-m/ECC's commands and skills as concepts)
 ---
 # Build protocol

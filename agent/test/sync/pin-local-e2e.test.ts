@@ -120,7 +120,7 @@ test("migration: a local bot with no pin is pinned to its current stable home (o
   const web = await hosted.as(hosted.keys.alice);
   try {
     // two bots turned on before pins existed: made on daebot.live and switched on while no computer carried them (so nothing could be pinned)
-    for (const name of ["Scout", "Atlas Two"]) {
+    for (const name of ["Scout", "Acme Two"]) {
       const made = JSON.parse((await web("POST", "/bots", { name })).body).bot;
       const on = JSON.parse((await web("PATCH", `/bots/${made.id}`, { remote: true })).body).bot;
       assert.equal(on.remote, true); assert.equal(on.remotePin, null, "no computer carried it: nothing to pin");
@@ -129,23 +129,23 @@ test("migration: a local bot with no pin is pinned to its current stable home (o
     await sleep(30);
     const line = await deskRig(hosted, hosted.keys.alice, { deviceId: D2, deviceName: "Texting Line", kind: "server" });
     try {
-      for (const d of [legion, line]) { await d.api("POST", "/bots", { slug: "scout", name: "Scout" }); await d.api("POST", "/bots", { slug: "atlas-two", name: "Atlas Two" }); }
-      await until(async () => { const bs = JSON.parse((await web("GET", "/bots")).body).bots; return ["scout", "atlas-two"].every((sl) => bs.find((b: any) => b.slug === sl)?.remoteDevices?.length === 2); });
+      for (const d of [legion, line]) { await d.api("POST", "/bots", { slug: "scout", name: "Scout" }); await d.api("POST", "/bots", { slug: "acme-two", name: "Acme Two" }); }
+      await until(async () => { const bs = JSON.parse((await web("GET", "/bots")).body).bots; return ["scout", "acme-two"].every((sl) => bs.find((b: any) => b.slug === sl)?.remoteDevices?.length === 2); });
       const call = (body: unknown) => hosted.admin("POST", "/api/admin/envs", { owner: "alice", ...(body as object) });
       const dry = JSON.parse((await call({ pinBots: "dry" })).body).result;
-      assert.deepEqual(dry.pins.map((p: any) => [p.slug, p.device]).sort(), [["atlas-two", "Legion"], ["scout", "Legion"]], "the computer before the server, the first registered");
+      assert.deepEqual(dry.pins.map((p: any) => [p.slug, p.device]).sort(), [["acme-two", "Legion"], ["scout", "Legion"]], "the computer before the server, the first registered");
       assert.equal(JSON.parse((await web("GET", "/bots")).body).bots.filter((b: any) => b.remotePin).length, 0, "a dry run pinned nothing");
-      const real = JSON.parse((await call({ pinBots: true, devices: { "atlas-two": D2 } })).body).result;
-      assert.deepEqual(real.pins.map((p: any) => [p.slug, p.device, p.deviceId.length > 0]).sort(), [["atlas-two", "Texting Line", true], ["scout", "Legion", true]], "every pin made is reported; the named device wins");
+      const real = JSON.parse((await call({ pinBots: true, devices: { "acme-two": D2 } })).body).result;
+      assert.deepEqual(real.pins.map((p: any) => [p.slug, p.device, p.deviceId.length > 0]).sort(), [["acme-two", "Texting Line", true], ["scout", "Legion", true]], "every pin made is reported; the named device wins");
       const bs = JSON.parse((await web("GET", "/bots")).body).bots;
       assert.equal(bs.find((b: any) => b.slug === "scout").remotePin.name, "Legion");
-      assert.equal(bs.find((b: any) => b.slug === "atlas-two").remotePin.name, "Texting Line");
+      assert.equal(bs.find((b: any) => b.slug === "acme-two").remotePin.name, "Texting Line");
       const again = JSON.parse((await call({ pinBots: true })).body).result;
       assert.deepEqual(again.pins, []); assert.equal(again.kept.length, 2, "a second run pins nothing new");
       // and the device learns its bot is pinned (so a window on the other computer will not run it)
       await until(async () => JSON.parse((await line.api("GET", "/bots")).body).bots.find((b: any) => b.slug === "scout")?.remotePin?.name === "Legion");
       assert.equal(JSON.parse((await line.api("GET", "/bots")).body).bots.find((b: any) => b.slug === "scout").pinnedHere, false);
-      assert.equal(JSON.parse((await line.api("GET", "/bots")).body).bots.find((b: any) => b.slug === "atlas-two").pinnedHere, true);
+      assert.equal(JSON.parse((await line.api("GET", "/bots")).body).bots.find((b: any) => b.slug === "acme-two").pinnedHere, true);
     } finally { await legion.close(); await line.close(); }
   } finally { await hosted.close(); }
 });

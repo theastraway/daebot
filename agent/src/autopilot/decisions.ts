@@ -39,7 +39,7 @@ const PRODUCTION = /\b(merge|merging|deploy|redeploy|go-?live|env(ironment)? (va
 const DOMAINS = /\b(domains?|registrar|afternic|hugedomains|porkbun|namecheap|godaddy|\.(com|ai|app|io)\b|handles?|social accounts?|facebook page|x account)\b/i;
 const SOCIAL = /\b(post|posts|carousel|pin|stage for|instagram|pinterest|linkedin|tiktok|youtube|threads|facebook|bluesky|twitter|x\.com|show hn|hacker news|article|blog)\b/i;
 const OUTREACH = /\b(outreach|intro|introduction|pitch|partner\w*|apply to|application|influencer|prospects?|sponsor|cross-?promo|editor|press)\b/i;
-const QUESTION = /^\W*(answer|reply with|supply|provide|confirm|tell|name|send (the )?(\d+ |nine |eight )?(funnel |pricing |formation |entity[- ]documents )?(questions|request|inputs)|send the .{0,60}\bto andrew|send the .{0,60}\bto anthony|hand the .{0,80}\bto andrew|book (a |the )?\d+-minute)/i;
+const QUESTION = /^\W*(answer|reply with|supply|provide|confirm|tell|name|send (the )?(\d+ |nine |eight )?(funnel |pricing |formation |entity[- ]documents )?(questions|request|inputs)|send the .{0,60}\bto jordan|send the .{0,60}\bto anthony|hand the .{0,80}\bto jordan|book (a |the )?\d+-minute)/i;
 
 const REVIEW = /^\W*(\*\*\s*)?(review|approve|confirm|accept|sign[- ]off on|amend|edit|okay|ok)\b/i;
 const ARTIFACT = /\b(monthly close(?! blockers)|(monthly )?finance summary|calendar|roadmap|plan|goals?|kpis?|spec|checklist|stand-?up|standup note|blocker list|brief|snapshot|direction|priorities|strategy|report|sheet|keyword strategy|content plan|article briefs|config spec)\b/i;
@@ -49,7 +49,9 @@ const OUTSIDE_TO = /@[a-z0-9_.]{2,}|\b(substack|contact form|via .{0,30}contact|
 // "To:" names only the company's own bots (its CTO, CEO, Dae, an engineer): a question between team members, not an owner decision
 // (Dec 1: EarthMind's desktop engineer asked its CTO which repo and CI to use, and it sat in the owner queue).
 const TEAM_TO = /\b(daebot|main session|[a-z-]+`? bot|ceo|cto|cfo|coo|cmo|cpo|dae|chief [a-z]+ officer|director of [a-z]+|engineer|manager|analyst|team)\b/i;
-const OWNER_TO = /\b(owner|founder|anthony|andrew|castaldi|conti|you|human|board)\b/i;
+// Owner words, plus the owners' own names from DAEBOT_OWNER_NAMES (comma-separated, set per deployment so no customer name lives in this repo).
+const ownerNames = (): string[] => (process.env.DAEBOT_OWNER_NAMES ?? "").split(",").map((n) => n.trim().toLowerCase()).filter((n) => /^[a-z][a-z' -]{1,40}$/.test(n)).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+const OWNER_TO = { test: (to: string): boolean => new RegExp(`\\b(${["owner", "founder", "you", "human", "board", ...ownerNames()].join("|")})\\b`, "i").test(to) };
 
 const MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 

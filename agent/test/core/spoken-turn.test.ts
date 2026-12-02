@@ -6,11 +6,11 @@ import { baseCfg, call, FakeKernel, FakeProvider, FakeSync, fakeTool } from "./h
 async function run(caps: string[]) {
   // The model keeps searching; it would go on for every round it is offered tools.
   const rounds = Array.from({ length: 8 }, (_, i) => ({ calls: [call(`c${i}`, "mind_query", { query: `q${i}` })] }));
-  const provider = new FakeProvider([...rounds, { text: "Two things need you: the Ilyven tiers and Andrew's reply." }]);
+  const provider = new FakeProvider([...rounds, { text: "Two things need you: the Strata tiers and Jordan's reply." }]);
   // A real model can still emit a call when offered none; the loop must drop it. Script: always a call, plus answer text when offered no tools.
   const inner = provider.stream.bind(provider);
   provider.stream = async function* (req: any) {
-    if (!req.tools.length) { provider.requests.push(req); yield { type: "text", delta: "Two things need you: the Ilyven tiers and Andrew's reply." }; yield { type: "toolCall", call: call("x", "mind_query", {}) }; yield { type: "done", usage: { promptTokens: 1, completionTokens: 1, costUsd: 0 }, finishReason: "tool_calls" }; return; }
+    if (!req.tools.length) { provider.requests.push(req); yield { type: "text", delta: "Two things need you: the Strata tiers and Jordan's reply." }; yield { type: "toolCall", call: call("x", "mind_query", {}) }; yield { type: "done", usage: { promptTokens: 1, completionTokens: 1, costUsd: 0 }, finishReason: "tool_calls" }; return; }
     yield* inner(req);
   } as any;
   const tool = fakeTool("mind_query", "read", "result", "mind");

@@ -13,7 +13,7 @@
 import { spawnSync } from "node:child_process";
 import { existsSync, statSync, readFileSync } from "node:fs";
 import { homedir, platform as hostPlatform } from "node:os";
-import { join } from "node:path";
+import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const args = process.argv.slice(2);
@@ -38,6 +38,12 @@ add("toolchain", "node >= 22.18", nodeMajor > 22 || (nodeMajor === 22 && nodeMin
 const here = fileURLToPath(new URL("..", import.meta.url));
 add("toolchain", "dependencies installed (electron-builder)", existsSync(join(here, "node_modules", "electron-builder")) ? "ok" : "missing", here, `cd ${here} && npm install`);
 add("toolchain", "bun (gateway binary staging)", run("bun", ["--version"]).status === 0 ? "ok" : "missing", "", "Install bun: curl -fsSL https://bun.sh/install | bash (scripts/stage-bin.mjs compiles the gateway with it).");
+{ const cp = run(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "check-public.mjs"), "--strict"]);
+  add("toolchain", "public tree clean (check-public.mjs)", cp.status === 0 ? "ok" : "missing", cp.status === 0 ? (cp.stdout || "").trim() : (cp.stderr || "").trim().split("\n").slice(0, 4).join(" | "),
+    "Remove the secrets / private hosts / client names it lists. Denylist: DAEBOT_PUBLIC_DENYLIST or ~/code/daebot-skills-private/public-denylist.txt."); }
+{ const pd = (process.env.DAEBOT_PRIVATE_SKILLS_DIR ?? "").trim();
+  add("toolchain", "private skills (DAEBOT_PRIVATE_SKILLS_DIR)", pd && existsSync(pd) ? "ok" : "missing", pd || "unset",
+    "export DAEBOT_PRIVATE_SKILLS_DIR=~/code/daebot-skills-private/skills (gh repo clone theastraway/daebot-skills-private). Without it the release drops the private client skills."); }
 
 // ---- mac
 if (platforms.includes("mac")) {
@@ -117,15 +123,19 @@ if (platforms.includes("linux")) add("linux", "AppImage + deb signing", "ok", "u
   const st = needUpload ? "missing" : "warn";
   const candidates = [env.DAEBOT_SSH_KEY, join(homedir(), ".ssh", "droplet_170_key"), join(homedir(), ".ssh", "dae-daebot-release"), join(homedir(), ".ssh", "daebot_release_ed25519")].filter(Boolean);
   const key = candidates.find((k) => { try { return statSync(k).isFile(); } catch { return false; } });
-  if (!key) {
-    add("publish", "SSH key for root@45.55.204.209", st, "none of DAEBOT_SSH_KEY, ~/.ssh/droplet_170_key, ~/.ssh/dae-daebot-release found",
+  const host = (env.DAEBOT_RELEASE_HOST ?? "").trim();
+  add("publish", "release host (DAEBOT_RELEASE_HOST)", host ? "ok" : st, host ? "set" : "not set", "Source the release kit env.sh; it exports DAEBOT_RELEASE_HOST=user@host for the download droplet.");
+  if (!host) {
+    // nothing to probe without a host
+  } else if (!key) {
+    add("publish", "SSH key for the release host", st, "none of DAEBOT_SSH_KEY, ~/.ssh/droplet_170_key, ~/.ssh/dae-daebot-release found",
       "Put the droplet key at ~/.ssh/droplet_170_key (chmod 600) or set DAEBOT_SSH_KEY=<path>. Key location: MIND doc \"Daebot release signing kit\".");
   } else if (skipNetwork) {
-    add("publish", "SSH key for root@45.55.204.209", "ok", `${key} (not probed: --skip-network)`);
+    add("publish", "SSH key for the release host", "ok", `${key} (not probed: --skip-network)`);
   } else {
-    const s = run("ssh", ["-i", key, "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=accept-new", "root@45.55.204.209", "test -d /var/www/evie/download/daebot && echo reachable"]);
+    const s = run("ssh", ["-i", key, "-o", "BatchMode=yes", "-o", "ConnectTimeout=8", "-o", "StrictHostKeyChecking=accept-new", host, "test -d /var/www/evie/download/daebot && echo reachable"]);
     const ok = s.status === 0 && /reachable/.test(s.stdout || "");
-    add("publish", "SSH to droplet 45.55.204.209 and /var/www/evie/download/daebot", ok ? "ok" : st, ok ? `via ${key}` : `ssh failed with ${key}`, "Check the key is the droplet key (MIND doc \"Daebot release signing kit\"), chmod 600, and that your IP can reach port 22.");
+    add("publish", "SSH to the release host and /var/www/evie/download/daebot", ok ? "ok" : st, ok ? `via ${key}` : `ssh failed with ${key}`, "Check the key is the droplet key (MIND doc \"Daebot release signing kit\"), chmod 600, and that your IP can reach port 22.");
   }
   const gh = run("gh", ["auth", "status"]);
   add("publish", "gh CLI logged in (releases.json PR)", gh.status === 0 ? "ok" : st, "", "gh auth login (account needs push to theastraway/daebot).");

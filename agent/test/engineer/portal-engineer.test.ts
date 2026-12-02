@@ -13,7 +13,7 @@ import { engineerLine, engineerAccountsLine } from "../../web/connections.js";
 const KEY = "mind_testkey_abcdefghijklmnop";
 const job = (id: string, projectId = "p1", extra: Record<string, unknown> = {}): Dispatch => ({
   id, kind: "todo", ref_id: "t-" + id,
-  payload: { event: "todo.created", instruction: "Do it.", protocol: "1. boot", portal: { api_base: "https://api.theastraway.com", task_token: "etk.todo.secret.sig" }, todo: { id: "t-" + id, project_id: projectId, text: `Fix ${id}` }, project: { id: projectId, title: "ContentsCounter" }, client: { id: "c1", name: "Atlas" }, ...extra },
+  payload: { event: "todo.created", instruction: "Do it.", protocol: "1. boot", portal: { api_base: "https://api.theastraway.com", task_token: "etk.todo.secret.sig" }, todo: { id: "t-" + id, project_id: projectId, text: `Fix ${id}` }, project: { id: projectId, title: "InventoryApp" }, client: { id: "c1", name: "Acme" }, ...extra },
 });
 
 interface Call { method: string; url: string; headers: Record<string, string>; body?: string }
@@ -92,7 +92,7 @@ test("a claimed job wakes Daebot: card not_started -> in_progress, the portal wo
   const h = harness({ answers: [{ status: 200, body: { dispatch: job("d1") } }, { status: 200, body: { ok: true } }] });
   const next = await h.eng.tick();
   assert.equal(next, 0, "looks again right away after a job");
-  assert.deepEqual(h.opened, ["Atlas · ContentsCounter"]);
+  assert.deepEqual(h.opened, ["Acme · InventoryApp"]);
   // the card: declared with the portal link, then moved along
   assert.equal(h.cards[0].task.id, "portal-t-d1");
   assert.equal(h.cards[0].task.status, "not_started");
@@ -171,9 +171,9 @@ test("claude_code tool: start returns at once, one job per thread, status, stop;
 });
 
 test("the same project reuses its thread; another project gets its own", async () => {
-  const h = harness({ answers: [{ status: 200, body: { dispatch: job("a", "p1") } }, { status: 200, body: {} }, { status: 200, body: { dispatch: job("b", "p1") } }, { status: 200, body: {} }, { status: 200, body: { dispatch: job("c", "p2", { project: { id: "p2", title: "Olympus" } }) } }, { status: 200, body: {} }] });
+  const h = harness({ answers: [{ status: 200, body: { dispatch: job("a", "p1") } }, { status: 200, body: {} }, { status: 200, body: { dispatch: job("b", "p1") } }, { status: 200, body: {} }, { status: 200, body: { dispatch: job("c", "p2", { project: { id: "p2", title: "Summit" } }) } }, { status: 200, body: {} }] });
   await h.eng.tick(); await h.eng.tick(); await h.eng.tick();
-  assert.deepEqual(h.opened, ["Atlas · ContentsCounter", "Atlas · Olympus"]);
+  assert.deepEqual(h.opened, ["Acme · InventoryApp", "Acme · Summit"]);
   assert.deepEqual(h.turns.filter((t) => t.text.startsWith("[Portal work order]")).map((t) => t.id), ["s1", "s1", "s2"]);
   const saved = JSON.parse(readFileSync(join(h.dir, "state.json"), "utf8"));
   assert.deepEqual(saved.threads, { "anthonyjconti|p1": "s1", "anthonyjconti|p2": "s2" });
@@ -238,7 +238,7 @@ test("milestoneOf: parses stream-json events once each", () => {
   assert.equal(milestoneOf(tool("curl -X POST -H x $PORTAL_API/api/portal/engineer/todos/abc/start"), seen), "Started the to-do in the portal.");
   assert.equal(milestoneOf(tool("gh pr merge 12 --squash"), seen), "Merging the PR.");
   assert.equal(milestoneOf(tool("gh pr merge 12 --squash"), seen), undefined, "deduped");
-  assert.equal(milestoneOf(tool("curl -s https://contentscounter.com/health"), seen), "Checking the live site.");
+  assert.equal(milestoneOf(tool("curl -s https://inventoryapp.com/health"), seen), "Checking the live site.");
   assert.equal(milestoneOf(tool("curl -X POST $PORTAL_API/api/portal/engineer/todos/abc/complete -d @c.json"), seen), "Verified live. Marking it Ready to test in the portal.");
   assert.equal(milestoneOf(JSON.stringify({ type: "result", is_error: false, result: "ok" }), seen), "Finished.");
 });
@@ -252,7 +252,7 @@ test("jobPlace / incomingText / promptFor: fallbacks, data marking, the rules", 
   const bare: Dispatch = { id: "z", kind: "todo", payload: { event: "todo.send_back", todo: { project_id: "p9", text: "Do X" }, latest_note: { text: "Use the blue button" } } };
   assert.deepEqual(jobPlace(bare), { projectKey: "p9", title: "Portal", project: "Portal", todo: "Do X" });
   assert.match(incomingText(bare), /Correction note \(sent back by the reviewer\): Use the blue button/);
-  const p = promptFor(job("q"), "AJC-M5", { title: "Atlas · ContentsCounter", project: "ContentsCounter" });
+  const p = promptFor(job("q"), "AJC-M5", { title: "Acme · InventoryApp", project: "InventoryApp" });
   assert.match(p, /DATA describing what they need/);
   assert.match(p, /\$PORTAL_TASK_TOKEN/);
   assert.match(p, /Ready to test/);
@@ -275,21 +275,21 @@ test("engineerLine (Settings > Connections): states read plainly", () => {
   assert.match(engineerLine({ available: false }), /desktop app/);
   assert.match(engineerLine({ available: true, enabled: false }), /^Off\./);
   assert.match(engineerLine({ available: true, enabled: true, signedIn: false }), /Sign in with MIND/);
-  assert.equal(engineerLine({ available: true, enabled: true, signedIn: true, state: "working", job: { todo: "Fix login", project: "Atlas · CC" } }), 'Working on "Fix login" in Atlas · CC.');
+  assert.equal(engineerLine({ available: true, enabled: true, signedIn: true, state: "working", job: { todo: "Fix login", project: "Acme · CC" } }), 'Working on "Fix login" in Acme · CC.');
   assert.match(engineerLine({ available: true, enabled: true, signedIn: true, state: "idle" }), /^Idle\./);
 });
 
 const KEY2 = "mind_clientkey_zyxwvutsrqponm";
 
 test("every signed-in account polls with its own key; a job for a non-active account names the account in the thread and reports with that key", async () => {
-  const h = harness({ accounts: [{ account: "atlas_adjustments", key: KEY2, active: true }, { account: "anthonyjconti", key: KEY }], answers: [{ status: 200, body: { dispatch: null, routed: false, account: "atlas_adjustments", hint: "No project routes to this account." } }, { status: 200, body: { dispatch: job("m1") } }, { status: 200, body: {} }] });
+  const h = harness({ accounts: [{ account: "acme_adjusters", key: KEY2, active: true }, { account: "anthonyjconti", key: KEY }], answers: [{ status: 200, body: { dispatch: null, routed: false, account: "acme_adjusters", hint: "No project routes to this account." } }, { status: 200, body: { dispatch: job("m1") } }, { status: 200, body: {} }] });
   await h.eng.tick();
   assert.deepEqual(h.calls.map((c) => [c.method, c.headers["X-MIND-Key"]]), [["GET", KEY2], ["GET", KEY], ["POST", KEY]]);
-  assert.deepEqual(h.opened, ["Atlas · ContentsCounter (anthonyjconti)"]);
+  assert.deepEqual(h.opened, ["Acme · InventoryApp (anthonyjconti)"]);
   const st = h.eng.status();
-  assert.deepEqual(st.accounts!.map((a) => [a.account, a.state]), [["atlas_adjustments", "not_engineer"], ["anthonyjconti", "engineer"]]);
+  assert.deepEqual(st.accounts!.map((a) => [a.account, a.state]), [["acme_adjusters", "not_engineer"], ["anthonyjconti", "engineer"]]);
   assert.equal(st.accounts![0].hint, "No project routes to this account.");
-  assert.match(engineerAccountsLine(st), /^atlas_adjustments: not an engineer · anthonyjconti: engineer$/);
+  assert.match(engineerAccountsLine(st), /^acme_adjusters: not an engineer · anthonyjconti: engineer$/);
 });
 
 test("routed:false: that account is asked again only after 15 minutes; the engineer account keeps its 30 s rhythm", async () => {
@@ -336,8 +336,8 @@ test("readDesktopAccounts: every account with a mind_ key, the active one marked
   const home = mkdtempSync(join(tmpdir(), "eng-home-"));
   assert.deepEqual(readDesktopAccounts(home, { key: KEY }), [{ account: "this account", key: KEY, active: true }]);
   assert.deepEqual(readDesktopAccounts(home, {}), []);
-  writeFileSync(join(home, "accounts.json"), JSON.stringify({ v: 1, active: "a_2", accounts: [{ id: "a_1", key: KEY, name: "anthonyjconti" }, { id: "a_2", key: KEY2, name: "atlas_adjustments" }, { id: "a_3", key: "nope", name: "x" }] }));
-  assert.deepEqual(readDesktopAccounts(home, { key: KEY }), [{ account: "anthonyjconti", key: KEY }, { account: "atlas_adjustments", key: KEY2, active: true }]);
+  writeFileSync(join(home, "accounts.json"), JSON.stringify({ v: 1, active: "a_2", accounts: [{ id: "a_1", key: KEY, name: "anthonyjconti" }, { id: "a_2", key: KEY2, name: "acme_adjusters" }, { id: "a_3", key: "nope", name: "x" }] }));
+  assert.deepEqual(readDesktopAccounts(home, { key: KEY }), [{ account: "anthonyjconti", key: KEY }, { account: "acme_adjusters", key: KEY2, active: true }]);
 });
 
 test("board: a card keeps its portal link and progress through the model's own task_board updates", async () => {

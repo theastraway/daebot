@@ -5,7 +5,7 @@ group: build
 triggers: \b(?:review (?:this|the|my|that)?\s*(?:code|diff|pr|change|changes|branch|plan|design)?|code ?review|second (?:pair of eyes|opinion|look)|silent failures?|find (?:bugs|problems|issues) in|adversarial|refute)\b
 tools: bot_talk
 priority: 15
-license: MIT
+license: FSL-1.1-ALv2
 source: daebot (own text; the stance follows affaan-m/ECC's code-reviewer and silent-failure-hunter agents as concepts)
 ---
 # Review

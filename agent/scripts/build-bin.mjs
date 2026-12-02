@@ -81,7 +81,11 @@ function main(argv) {
   mkdirSync(outdir, { recursive: true });
   const version = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).version;
   const files = collectSite(join(root, "web"));
-  const skills = collectSkills(join(root, "skills"));
+  // Private skills (client-specific, never in the public repo) are merged in on the release machine from DAEBOT_PRIVATE_SKILLS_DIR,
+  // a checkout of the private theastraway/daebot-skills-private repo. Unset = public skills only.
+  const privDir = (process.env.DAEBOT_PRIVATE_SKILLS_DIR ?? "").trim();
+  const skills = { ...collectSkills(join(root, "skills")), ...(privDir ? collectSkills(privDir) : {}) };
+  if (privDir) console.log(`private skills from ${privDir}`);
   console.log(`embedding ${Object.keys(files).length} web files and ${Object.keys(skills).length} skills, version ${version}`);
   writeFileSync(GENERATED, renderModule(version, files, skills));
   let code = 0;

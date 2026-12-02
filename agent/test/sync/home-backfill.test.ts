@@ -135,13 +135,13 @@ test("end to end on the hosted gateway: pushes are MIND Cloud unless the person 
   try {
     const key = hosted.keys.alice;
     const reg = (id: string, name: string, host?: string, kind?: string) => hosted.host(key, "POST", "/api/sync/device/poll", { deviceId: id, name, host, kind, bots: [], wait: 0 });
-    for (const x of [reg("d_" + "a".repeat(16), "Anthonys-MBP-7.mynetworksettings.com"), reg("d_" + "b".repeat(16), "Anthonys MBP 7.mynetworksettings.com"), reg("d_" + "c".repeat(16), "Anthonys MacBook Pro", "Anthonys-MBP-7.mynetworksettings.com"), reg("d_" + "e".repeat(16), "Atlas-PC.local"), reg("d_" + "f".repeat(16), "droplet-45", undefined, "server")]) assert.equal((await x).status, 200);
+    for (const x of [reg("d_" + "a".repeat(16), "Anthonys-MBP-7.mynetworksettings.com"), reg("d_" + "b".repeat(16), "Anthonys MBP 7.mynetworksettings.com"), reg("d_" + "c".repeat(16), "Anthonys MacBook Pro", "Anthonys-MBP-7.mynetworksettings.com"), reg("d_" + "e".repeat(16), "Acme-PC.local"), reg("d_" + "f".repeat(16), "droplet-45", undefined, "server")]) assert.equal((await x).status, 200);
     const as = await hosted.as(key);
     const wire = (r: StoredSession) => (({ owner, tier, run, ...w }) => w)(r as any);
     const push = (rs: StoredSession[], device?: object) => hosted.host(key, "POST", "/api/sync/sessions", { records: rs.map(wire), ...(device ? { device } : {}) });
-    const atlasPc = { id: "d_" + "e".repeat(16), name: "Atlas PC", kind: "machine" };
+    const acmePc = { id: "d_" + "e".repeat(16), name: "Acme PC", kind: "machine" };
     // a record new to the server, pushed by a computer that did not tag it: MIND Cloud, the standard (a computer is only ever the person's choice)
-    let res = JSON.parse((await push([withHistory("from-pc", "web", [])], atlasPc)).body).results;
+    let res = JSON.parse((await push([withHistory("from-pc", "web", [])], acmePc)).body).results;
     assert.equal(res[0].status, "ok");
     assert.equal(hosted.store.load("from-pc")!.env!.kind, "cloud", "the pushing computer is not a reason to put it there");
     // a tool that ran, or surface desktop, are no longer reasons either
@@ -163,7 +163,7 @@ test("end to end on the hosted gateway: pushes are MIND Cloud unless the person 
     const macs = l.envs.filter((e: any) => /mbp|macbook pro/i.test(e.name));
     assert.equal(macs.length, 1, JSON.stringify(l.envs));
     assert.equal(macs[0].name, "Anthonys MacBook Pro");
-    assert.ok(l.envs.some((e: any) => e.name === "Atlas PC"), "a .local hostname is tidied");
+    assert.ok(l.envs.some((e: any) => e.name === "Acme PC"), "a .local hostname is tidied");
     assert.equal(l.envs.filter((e: any) => e.kind === "server").length, 1);
     assert.equal(l.sessions.find((s: any) => s.id === "chosen-local").env.id, macs[0].id, "a session stored under an old registration shows under the one place");
     // rename: kept on the account, shown on every list, an empty name puts the automatic one back

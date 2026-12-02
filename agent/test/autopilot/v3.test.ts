@@ -86,26 +86,26 @@ test("triage: the CEO decides internal working documents; meta asks, passed post
     const cls = classifyApproval({ action, to });
     return triage({ action, to }, { setupTopic: cls === "setup" ? setupTopic(action) : undefined, today });
   };
-  assert.equal(t("Approve or amend the Dec 1-6 calendar above", "Andrew Castaldi (owner)").kind, "ceo");
+  assert.equal(t("Approve or amend the Dec 1-6 calendar above", "Jordan Doe (owner)").kind, "ceo");
   assert.equal(t("Review and approve this roadmap as the current product direction").kind, "ceo");
-  assert.equal(t("Confirm this snapshot is accurate and close the daily revenue cycle", "Andrew").kind, "ceo");
+  assert.equal(t("Confirm this snapshot is accurate and close the daily revenue cycle", "Jordan").kind, "ceo");
   assert.equal(t("Approve or batch-reject the 6 stalled approval items in the Company Autopilot board").kind, "meta");
   assert.equal(t("Split routine \"Partner refresh and intro drafts\" into two smaller ones", "EarthMind owner").kind, "internal");
-  assert.equal(t("Post Instagram carousel (Week 4 item 27)", "Instagram @hookandhalf — 2026-11-29 10:01 ET").kind, "expired");
+  assert.equal(t("Post Instagram carousel (Week 4 item 27)", "Instagram @initech — 2026-11-29 10:01 ET").kind, "expired");
   assert.equal(t("Connect a support mailbox", "Owner").kind, "setup");
   // a question between the company's own bots is the team's call, never the owner's
   assert.equal(t("Decide the Electron desktop app's starting point and infrastructure", "EarthMind CTO").kind, "internal");
   assert.notEqual(t("Decide the Electron desktop app's starting point and infrastructure", "EarthMind CTO and the owner").kind, "internal");
   assert.notEqual(t("Approve MIND plan storage upgrade", "Anthony Conti (owner); Dae for the PostHog access").kind, "internal");
-  assert.notEqual(t("Buy the Apple Developer membership ($99)", "Kobe AI CTO").kind, "internal");
+  assert.notEqual(t("Buy the Apple Developer membership ($99)", "Hooli AI CTO").kind, "internal");
   assert.notEqual(t("Merge the desktop scaffold PR", "EarthMind CTO").kind, "internal");
   const owner = (action: string, to = "") => { const x = t(action, to); return x.kind === "owner" ? x.theme : x.kind; };
   assert.equal(owner("Approve the AC2 holding-LLC formation budget — $250 in New York Department of State fees"), "legal");
-  assert.equal(owner("Buy the domain wickandedge.ai", "Andrew"), "spend");
+  assert.equal(owner("Buy the domain umbrellaedge.ai", "Jordan"), "spend");
   assert.equal(owner("Send outreach email (partnership ask)", "Option Alpha (via optionalpha.com contact)"), "outward");
-  assert.equal(owner("Post to Pinterest", "@hookandhalf (Pinterest)"), "outward");
-  assert.equal(owner("Merge Ilyven PR 127 after CI is green"), "production");
-  assert.equal(owner("Send the 8 funnel questions in section 6 to Andrew Castaldi"), "questions");
+  assert.equal(owner("Post to Pinterest", "@initech (Pinterest)"), "outward");
+  assert.equal(owner("Merge Strata PR 127 after CI is green"), "production");
+  assert.equal(owner("Send the 8 funnel questions in section 6 to Jordan Doe"), "questions");
   // a calendar that spends or posts is never the CEO's call
   assert.notEqual(t("Approve the campaign brief and email sequence", "Registered non-paying MIND users").kind, "ceo");
   assert.notEqual(t("Decide the storage tier — Professional (1 GB, $199/mo)").kind, "ceo");
@@ -320,13 +320,13 @@ test("v3.4: a packet's steps are re-triaged each cycle: past posts dropped, team
 
 test("v3.4 classifier: reconnects, connector requests and monitoring are setup; 'until launch' is a time; a bundled legal ask stays the owner's", () => {
   assert.equal(classifyApproval({ action: "Reconnect GitHub Actions connector in MIND Apps", to: "user" }), "setup");
-  assert.equal(classifyApproval({ action: "Request Discord connector setup for theastraway account", to: "YSF team" }), "setup");
-  assert.equal(classifyApproval({ action: "Connect a support mailbox or channel so inbox triage has a source, or tell me to stand this routine down until launch.", to: "Andrew (owner)" }), "setup");
+  assert.equal(classifyApproval({ action: "Request Discord connector setup for theastraway account", to: "Vandelay team" }), "setup");
+  assert.equal(classifyApproval({ action: "Connect a support mailbox or channel so inbox triage has a source, or tell me to stand this routine down until launch.", to: "Jordan (owner)" }), "setup");
   assert.equal(classifyApproval({ action: "Set up CI visibility and uptime monitoring", to: "web-engineer bot" }), "setup");
-  assert.notEqual(classifyApproval({ action: "Confirm legal entity name, supply Ilyven UUIDs, and reconnect Stripe", to: "Anthony" }), "setup");
+  assert.notEqual(classifyApproval({ action: "Confirm legal entity name, supply Strata UUIDs, and reconnect Stripe", to: "Anthony" }), "setup");
   const today = "2026-12-01";
-  assert.equal(triage({ action: "Review and approve the November 2026 monthly finance summary for filing", to: "Andrew (owner)" }, { today }).kind, "ceo");
+  assert.equal(triage({ action: "Review and approve the November 2026 monthly finance summary for filing", to: "Jordan (owner)" }, { today }).kind, "ceo");
   assert.equal(triage({ action: "Review and clear the November 2026 monthly close blockers", to: "Anthony (owner)" }, { today }).kind, "owner");
   assert.equal(triage({ action: "Tag and consolidate loose MIND items", to: "main Daebot session" }, { today }).kind, "internal");
-  assert.equal(triage({ action: "Set workspace_id to ws_personal_Co on both MIND projects", to: "Andrew (owner) or the main Daebot session" }, { today }).kind, "internal");
+  assert.equal(triage({ action: "Set workspace_id to ws_personal_Co on both MIND projects", to: "Jordan (owner) or the main Daebot session" }, { today }).kind, "internal");
 });

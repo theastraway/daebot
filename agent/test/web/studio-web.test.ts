@@ -172,7 +172,7 @@ test("Studio 5: island cards never collide, even when every island wants the sam
   for (let i = 0; i < rects.length; i++) { assert.ok(!hit(rects[i], pill), `${items[i].id} sits on the Brain label`); for (let j = i + 1; j < rects.length; j++) assert.ok(!hit(rects[i], rects[j]), `${items[i].id} collides with ${items[j].id}`); }
   assert.equal(spots.manager.side, "above", "the top island keeps its card above it");
   assert.equal(spots.finance.side, "below", "the bottom island keeps its card below it");
-  const t = tagText("Atlas Adjustment Ontologist", 0.6, 62);
+  const t = tagText("Acme Adjustment Ontologist", 0.6, 62);
   assert.ok(t.text.endsWith("…") && t.w <= 62, "a long name is clipped to the room between desks");
   assert.equal(tagText("Kai", 1, 200).text, "Kai");
 });

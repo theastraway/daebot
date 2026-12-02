@@ -202,7 +202,7 @@ test("mind_decision_record: kernel owner gate blocks a missing or mismatched own
   const k = createKernel({ shadow: false, enabled: true });
   const args = { subject: "Pricing", decision: "Hold the price." };
   assert.equal(k.preTool(state(), call("mind_decision_record", args), tool)[0]?.gate, "owner");
-  assert.equal(k.preTool(state(), call("mind_decision_record", { ...args, owner_check: "pricing belongs to Astra AI; Anthony asked about Atlas; A == B" }), tool)[0]?.gate, "owner");
+  assert.equal(k.preTool(state(), call("mind_decision_record", { ...args, owner_check: "pricing belongs to Astra AI; Anthony asked about Acme; A == B" }), tool)[0]?.gate, "owner");
   assert.deepEqual(k.preTool(state(), call("mind_decision_record", { ...args, owner_check: "pricing belongs to Astra AI; Anthony asked about Astra AI; A == B" }), tool), []);
 });
 

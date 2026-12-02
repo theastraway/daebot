@@ -236,7 +236,7 @@ test("URL normalisation: bare address, n8n page address and the MCP address all 
   assert.equal(presetAddress(n8n, "https://n8n.example.test/"), "https://n8n.example.test/mcp-server/http");
   assert.equal(presetAddress(n8n, "https://n8n.example.test/home/workflows"), "https://n8n.example.test/mcp-server/http");
   assert.equal(presetAddress(n8n, "https://n8n.example.test/mcp-server/http"), "https://n8n.example.test/mcp-server/http");
-  assert.equal(n8nAddress("https://n8n.srv996174.hstgr.cloud/home/workflows"), "https://n8n.srv996174.hstgr.cloud/mcp-server/http");
+  assert.equal(n8nAddress("https://n8n.srv000000.hstgr.cloud/home/workflows"), "https://n8n.srv000000.hstgr.cloud/mcp-server/http");
   assert.equal(n8nAddress("https://flows.acme.test/mcp-server/http"), "https://flows.acme.test/mcp-server/http");
   assert.equal(n8nAddress("https://flows.acme.test/home/workflows"), undefined, "an unnamed host with a page address is not guessed at");
   assert.equal(n8nAddress("http://n8n.example.test/home"), undefined);

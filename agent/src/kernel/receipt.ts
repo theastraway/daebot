@@ -6,7 +6,7 @@ export interface ReceiptCheck { line: string; id: string; kind: "mind" | "surfac
 
 // "complete"/"operational" only count as claims in status form ("is complete", "fully operational"), not as ordinary adjectives.
 const COMPLETION = /\b(done|built|shipped|live(?!\s+(?:in|with|on|from)\b|\s+at\s+\d)|deployed|merged|working(?!\s+(?:on|with|through|towards|from)\b)|fixed|ready(?!\s+to\b)|(?<!\b(?:no|any|not|without)\s)verified|passing|completed|launched|finished|(?:is|are|was|were|now|fully|been)\s+complete|(?:is|are|now|fully|be|been)\s+operational|(?<=\b(?:I|we|it|email|message|reply|mail|has been|have been|was|were|just|already|now)\s)sent)\b/i;
-// Status adjectives are claims only in status form ("it is live", "tests passing", "went live"), never attributive ("the live ILYVEN re-run", "passing checks").
+// Status adjectives are claims only in status form ("it is live", "tests passing", "went live"), never attributive ("the live STRATA re-run", "passing checks").
 const ADJECTIVE_CLAIMS = new Set(["live", "working", "passing", "ready", "verified"]);
 const STATUS_LEAD = /(?:\b(?:is|are|was|were|been|be|now|just|already|fully|all|went|goes|go|still|currently|seems?|looks?|stays?|remains?)|['\u2019](?:s|re)|[:\u2014-])\s*(?:\*\*|_)?$/i;
 const STATUS_TRAIL = /^\s*(?:\*\*|_)?(?:[.,;:!)\u2014-]|$|at\b|now\b|again\b|and\b|for\b)/i;

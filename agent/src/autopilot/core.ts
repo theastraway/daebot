@@ -201,7 +201,7 @@ export function parsePlan(text: string, max = PLAN_MAX): PlannedItem[] {
     const description = block(r.description ?? r.why ?? "", 1500);
     const p = String(r.priority ?? "").toLowerCase();
     const priority = (["low", "medium", "high", "urgent"].includes(p) ? p : "medium") as PlannedItem["priority"];
-    // Outward only when the words say so: the CEO tends to flag anything "for Andrew" as outward, and under-flagging is safe
+    // Outward only when the words say so: the CEO tends to flag anything "for Jordan" as outward, and under-flagging is safe
     // (a worker can never perform an outward act; the kernel and the prompt both stop it).
     const outward = looksOutward(title) || (r.outward === true && looksOutward(description));
     out.push({ title, description, done, role, value: clampInt(r.value, 1, 5, 3), effort: clampInt(r.effort, 1, 5, 3), outward, priority });
