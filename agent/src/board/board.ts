@@ -40,6 +40,9 @@ export interface BoardTask {
   progress?: string;
   /** The owner approved this finished task on the Deliverables shelf (epoch ms). Only on a ready-to-test task; set by the owner, never the model. */
   acceptedAt?: number;
+  /** The owner closed this task from Studio's Today room (epoch ms): "done" = finished without a review, "trash" = dismissed. Set by the owner, never the model. */
+  closedAt?: number;
+  closedAs?: "done" | "trash";
 }
 /** The portal to-do a card belongs to: its id, the dispatch, the account it was routed to and a link to it. */
 export interface BoardPortal { todoId: string; dispatchId: string; account?: string; url?: string }
@@ -79,6 +82,7 @@ function extrasOf(src: unknown): Partial<BoardTask> {
   }
   if (typeof r.progress === "string" && r.progress.trim()) out.progress = oneLine(r.progress, 200);
   if (typeof r.acceptedAt === "number" && Number.isFinite(r.acceptedAt) && r.acceptedAt > 0) out.acceptedAt = Math.floor(r.acceptedAt);
+  if (typeof r.closedAt === "number" && Number.isFinite(r.closedAt) && r.closedAt > 0 && (r.closedAs === "done" || r.closedAs === "trash")) { out.closedAt = Math.floor(r.closedAt); out.closedAs = r.closedAs; }
   if (d && typeof d === "object" && oneLine(d.id, 120) && oneLine(d.winner, 200)) out.decision = { id: oneLine(d.id, 120), subject: oneLine(d.subject, 120), winner: oneLine(d.winner, 200), ...(d.local === true ? { local: true } : {}) };
   return out;
 }
@@ -95,6 +99,7 @@ export function checkTask(raw: unknown, now: number, prev?: BoardTask, trustedPe
   if (typeof status !== "string" || !BOARD_STATUSES.includes(status as BoardStatus)) return { ok: false, error: `task ${id}: status must be one of ${MODEL_STATUSES.join(", ")}` };
   const out: BoardTask = { id, title, status: status as BoardStatus, updatedAt: now, ...extrasOf(trusted ?? prev) };
   if (out.status !== "ready_to_test") delete out.acceptedAt; // reopened work is no longer approved
+  if (prev && out.closedAt && out.status !== prev.status) { delete out.closedAt; delete out.closedAs; } // the model picked a closed task up again: it is open again
   if (status === "stopped") {
     const q = r.question === undefined && prev?.status === "stopped" ? prev.question ?? "" : multiLine(r.question, MAX_QUESTION);
     if (!q) return { ok: false, error: `task ${id}: a stopped task needs "question": the exact question or decision the user must answer` };
@@ -147,6 +152,15 @@ export function reviewTask(t: BoardTask, verdict: "approve" | "send_back", now: 
   if (verdict === "approve") return { ok: true, value: { ...t, acceptedAt: now, updatedAt: now } };
   const { acceptedAt: _a, ...rest } = t;
   return { ok: true, value: { ...rest, status: "in_progress", updatedAt: now } };
+}
+
+/**
+ * The owner closes a task from Studio's Today room, with no review: "done" = finished (its LIFE item goes to completed; no approval is
+ * recorded and nothing is sent to the thread), "trash" = dismissed (hidden from Studio; MIND is left as it is). "restore" undoes either.
+ */
+export function closeTask(t: BoardTask, action: "done" | "trash" | "restore", now: number): BoardTask {
+  if (action === "restore") { const { closedAt: _c, closedAs: _a, ...rest } = t; return { ...rest, updatedAt: now }; }
+  return { ...t, closedAt: now, closedAs: action, updatedAt: now };
 }
 
 /** Reads a stored board defensively (a hand-edited or old record never breaks the listing). */

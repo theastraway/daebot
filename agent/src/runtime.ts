@@ -95,7 +95,7 @@ import { PhotoStore, messageWithPhotos } from "./photos.ts";
 import { HistoryRecorder, messageWithQuote, withMessageIds } from "./events.ts";
 import { createMcpLoader, parseMcpServers } from "./mcp/client.ts";
 import { createMcpConnectTool } from "./mcpconnect/tool.ts";
-import { BOARD_PROMPT, DECISION_PROMPT, MAX_TASKS, cancelTask, checkTask, createTaskBoardTool, deleteLinked, loadTasks, pushTask, resumeStopped, reviewTask, rowsFor } from "./board/board.ts";
+import { BOARD_PROMPT, DECISION_PROMPT, MAX_TASKS, cancelTask, checkTask, closeTask, createTaskBoardTool, deleteLinked, loadTasks, pushTask, resumeStopped, reviewTask, rowsFor } from "./board/board.ts";
 import type { BoardRow, BoardTask } from "./board/board.ts";
 import { boardStatusOf, createBoardMind } from "./board/mind.ts";
 import { createTaskDecisionTool } from "./board/decision.ts";
@@ -1353,6 +1353,18 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         const c = reviewTask(t, verdict, Date.now());
         if (!c.ok) return { result: { error: c.error } };
         const next = await pushTask(boardMind, c.value);
+        return { tasks: tasks.map((x) => (x.id === taskId ? next : x)), result: "ok" };
+      }, true, true);
+      return r.found ? r.result : "nosession";
+    },
+    async boardClose(sid, taskId, action) {
+      const r = await editBoard<"ok" | "notask">(sid, async (tasks) => {
+        const t = tasks.find((x) => x.id === taskId);
+        if (!t) return { result: "notask" };
+        const was = t.closedAs;
+        let next = closeTask(t, action, Date.now());
+        // Done moves the LIFE item to completed; restoring a done task moves it back. Trash leaves MIND alone.
+        if (action === "done" || (action === "restore" && was === "done")) next = await pushTask(boardMind, next);
         return { tasks: tasks.map((x) => (x.id === taskId ? next : x)), result: "ok" };
       }, true, true);
       return r.found ? r.result : "nosession";

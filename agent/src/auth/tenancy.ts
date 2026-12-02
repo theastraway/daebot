@@ -173,6 +173,8 @@ export function createRuntimeHub(o: HubOptions): { runtimeFor(p: Principal): Run
       boardPut: (sid, t) => inner.boardPut?.(sid, t) ?? Promise.resolve(false),
       boardCancel: (sid, tid) => inner.boardCancel?.(sid, tid) ?? Promise.resolve("nosession" as const),
       boardDelete: (sid, tid) => inner.boardDelete?.(sid, tid) ?? Promise.resolve("nosession" as const),
+      boardReview: (sid, tid, v) => inner.boardReview?.(sid, tid, v) ?? Promise.resolve("nosession" as const),
+      boardClose: (sid, tid, a) => inner.boardClose?.(sid, tid, a) ?? Promise.resolve("nosession" as const),
       boardSync: () => inner.boardSync?.() ?? Promise.resolve(0),
       mindReconcile: (o) => inner.mindReconcile?.(o) ?? Promise.resolve(undefined),
       decisionDoc: (id) => inner.decisionDoc?.(id) ?? Promise.resolve(undefined),

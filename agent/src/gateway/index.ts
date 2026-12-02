@@ -2635,7 +2635,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       const list = exchangeHub.list(me.id).map((s) => ({ ...s, a: party(s.a), b: party(s.b) }));
       return sendJson(res, 200, { exchanges: list, unread: list.reduce((n, x) => n + (x.unread ? 1 : 0), 0) });
     }
-    const m = /^\/exchanges\/([^/]+)(?:\/(seen))?$/.exec(path);
+    const m = /^\/exchanges\/([^/]+)(?:\/(seen|hide|unhide))?$/.exec(path);
     if (!m) return sendJson(res, 404, { error: "not found" });
     let id: string;
     try { id = decodeURIComponent(m[1]); } catch { return sendJson(res, 400, { error: "bad exchange id" }); }
@@ -2644,6 +2644,13 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (m[2] === "seen") {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
       exchangeHub.markSeen(me.id, id);
+      return sendJson(res, 200, { ok: true });
+    }
+    if (m[2] === "hide" || m[2] === "unhide") {
+      // Studio's Today room: trash a bot conversation (it comes back when a newer message arrives), or undo that.
+      if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+      exchangeHub.setHidden(me.id, id, m[2] === "hide");
+      studioBus.notify(me.id, "exchange");
       return sendJson(res, 200, { ok: true });
     }
     if (method !== "GET") return sendJson(res, 405, { error: "method not allowed", message: "exchanges are read-only" });
@@ -3277,7 +3284,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       const rt = manager.runtimeOf(me.id);
       if (!rt.studio) return sendJson(res, 404, { error: "the studio is not available on this deployment" });
       try { await Promise.race([rt.boardSync?.(), new Promise((r) => setTimeout(r, 4000))]); } catch { /* the floor shows what it has */ }
-      const exchanges = botsOn() && exchangeHub ? exchangeHub.list(me.id).map((x) => ({ id: x.id, a: x.a, b: x.b, updatedAt: x.updatedAt, count: x.count, ...(x.last ? { last: { from: x.last.from, text: x.last.text, at: x.last.at, kind: x.last.kind } } : {}) })) : [];
+      const exchanges = botsOn() && exchangeHub ? exchangeHub.list(me.id).map((x) => ({ id: x.id, a: x.a, b: x.b, updatedAt: x.updatedAt, count: x.count, ...(x.hiddenAt ? { hiddenAt: x.hiddenAt } : {}), ...(x.last ? { last: { from: x.last.from, text: x.last.text, at: x.last.at, kind: x.last.kind } } : {}) })) : [];
       const view = withActivity(await rt.studio({ exchanges }), activity.forOwner(me.id));
       // The company autopilot's MIND projects (Company Autopilot, the Launch checklist) join the Projects board.
       if (routines && botsOn() && view && Array.isArray((view as { projects?: unknown }).projects)) {
@@ -3324,10 +3331,19 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         res.writeHead(doc ? 200 : 404, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": "default-src 'none'; style-src 'unsafe-inline'", ...BASE_HEADERS });
         return void res.end(page);
       }
-      // POST /board/tasks/:sessionId/:taskId/cancel | approve | send-back  ·  DELETE /board/tasks/:sessionId/:taskId
-      const tm = /^\/board\/tasks\/([^/]+)\/([^/]+?)(?:\/(cancel|approve|send-back))?$/.exec(path);
+      // POST /board/tasks/:sessionId/:taskId/cancel | approve | send-back | done | trash | restore  ·  DELETE /board/tasks/:sessionId/:taskId
+      const tm = /^\/board\/tasks\/([^/]+)\/([^/]+?)(?:\/(cancel|approve|send-back|done|trash|restore))?$/.exec(path);
       if (tm) {
         const sid = decodeURIComponent(tm[1]), tid = decodeURIComponent(tm[2]);
+        if (tm[3] === "done" || tm[3] === "trash" || tm[3] === "restore") {
+          // Studio's Today room: close a task without a review (done), dismiss it (trash), or undo either. Stored with the session's board.
+          if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+          const r = await rt.boardClose?.(sid, tid, tm[3]) ?? "nosession";
+          if (r === "nosession") return sendJson(res, 404, { error: "no such session" });
+          if (r === "notask") return sendJson(res, 404, { error: "no such task" });
+          studioBus.notify(me.id, "board");
+          return sendJson(res, 200, { ok: true });
+        }
         if (tm[3] === "approve" || tm[3] === "send-back") {
           // The Deliverables shelf: the owner's verdict on a finished task (main or bot thread). A send-back's note goes to the thread as a
           // normal message from the page (POST /sessions/:id/send), so the bot picks the work up again in its own context.

@@ -167,12 +167,24 @@ export function sendBackForm(h, t, onSend) {
 }
 
 /** The Deliverables shelf (top of the Today room). ctx: { h, ago, view, openSession(sessionId), approve(t), sendBack(t) }. */
+/** A small icon button: "done" (a check) or "trash", with its own label for screen readers and a tooltip. */
+export function closeBtn(kind, title) {
+  const b = document.createElement("button"); b.type = "button";
+  b.className = `sp-btn ghost gl-close ${kind}`;
+  const label = kind === "done" ? `Mark ${title} done` : `Trash ${title}`;
+  b.setAttribute("aria-label", label); b.title = kind === "done" ? "Mark done (no review)" : "Trash (you can undo)";
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.setAttribute("class", "ic"); svg.setAttribute("aria-hidden", "true");
+  const use = document.createElementNS("http://www.w3.org/2000/svg", "use"); use.setAttribute("href", kind === "done" ? "#i-check" : "#i-trash");
+  svg.append(use); b.append(svg);
+  return b;
+}
+
 export function deliverablesShelf(ctx) {
   const { h, ago } = ctx;
   const items = shelfItems(ctx.view);
   const box = h("section", "gl-shelf"); box.setAttribute("aria-label", "Deliverables");
   const head = h("div", "gl-shelf-head");
-  head.append(h("h3", "sp-h", `Deliverables · ${items.length}`), h("span", "gl-hint", items.length ? "Finished work waiting for you: approve it, or send it back with a note." : "Nothing waiting. Finished work lands here for your OK."));
+  head.append(h("h3", "sp-h", `Deliverables · ${items.length}`), h("span", "gl-hint", items.length ? "Finished work waiting for you: approve it, send it back with a note, mark it done or trash it." : "Nothing waiting. Finished work lands here for your OK."));
   box.append(head);
   if (!items.length) return box;
   const list = h("ul", "gl-shelf-list");
@@ -191,7 +203,26 @@ export function deliverablesShelf(ctx) {
       catch (e) { state.textContent = (e && e.message) || "Not saved"; ok.disabled = false; back.disabled = false; }
     });
     back.addEventListener("click", () => ctx.sendBack(t));
-    acts.append(state, back, ok);
+    const all = [ok, back];
+    if (ctx.done) {
+      const dn = closeBtn("done", t.title); all.push(dn);
+      dn.addEventListener("click", async () => {
+        for (const b of all) b.disabled = true; state.textContent = "Marking done…";
+        try { await ctx.done(t); state.textContent = "Done"; li.classList.add("done"); }
+        catch (e) { state.textContent = (e && e.message) || "Not saved"; for (const b of all) b.disabled = false; }
+      });
+      acts.append(state, dn);
+    } else acts.append(state);
+    if (ctx.trash) {
+      const tr = closeBtn("trash", t.title); all.push(tr);
+      tr.addEventListener("click", async () => {
+        for (const b of all) b.disabled = true; state.textContent = "Trashing…";
+        try { await ctx.trash(t); li.classList.add("gone"); }
+        catch (e) { state.textContent = (e && e.message) || "Not saved"; for (const b of all) b.disabled = false; }
+      });
+      acts.append(tr);
+    }
+    acts.append(back, ok);
     li.append(main, acts);
     list.append(li);
   }
