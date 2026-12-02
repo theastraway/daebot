@@ -5,7 +5,8 @@
 //   POST /autopilot/enable             {cycle?: cron, report?: cron, tz?} creates or turns on the two routines on the CEO bot
 //   POST /autopilot/disable            turns both off (nothing is deleted)
 //   POST /autopilot/run                {mode?: "cycle"|"report", force?: true} runs one now (recorded like any routine run)
-//   PUT  /autopilot/config             {goalsDocId?, perCycle?, kpi?: {sites?, health?, flags?: [{label, url}], repos?: ["owner/name"], missing?: [..]}}
+//   PUT  /autopilot/config             {goalsDocId?, perCycle?, ownerGroup?, kpi?: {sites?, health?, flags?: [{label, url}], repos?: ["owner/name"], missing?: [..]}}
+//                                      (ownerGroup, v4: the companies of one owner share ONE setup ask per topic; "" leaves the group)
 //                                      (the measure step's read-only KPI sources; public https URLs only)
 //   POST /autopilot/approvals/<todo>   {decision: "approve"|"reject", note?} records the owner's decision (the next cycle acts on it)
 //   GET  /autopilot/digest             the owner's decisions today: top 5 with a recommended pick, setup asks, the rest (?format=html:
@@ -19,6 +20,9 @@ import type { BotLite, CycleReport } from "../autopilot/core.ts";
 import { queueApprovalTodo, runCycle } from "../autopilot/cycle.ts";
 import { AutopilotStore } from "../autopilot/store.ts";
 import { cleanSources } from "../autopilot/kpi.ts";
+import { OwnerGroups, cleanGroup } from "../autopilot/owner.ts";
+import type { GroupCtx } from "../autopilot/cycle.ts";
+import { classifyApproval, setupTopic } from "../autopilot/core.ts";
 import type { RoutineRunner, TurnResult } from "../routines/runner.ts";
 import { RoutineError } from "../routines/store.ts";
 import type { RoutineHub, Routine } from "../routines/store.ts";
@@ -59,6 +63,12 @@ export function createAutopilot(d: AutopilotDeps) {
   const stores = new Map<string, AutopilotStore>();
   const forced = new Set<string>();
   const storeOf = (owner: string): AutopilotStore => { let s = stores.get(owner); if (!s) { s = new AutopilotStore(d.hub.dir, owner); stores.set(owner, s); } return s; };
+  const groups = new OwnerGroups(d.hub.dir);
+  /** v4: the owner group of a company (PUT /autopilot/config {ownerGroup}), or none. */
+  const groupOf = (owner: string): GroupCtx | undefined => {
+    const g = storeOf(owner).data.ownerGroup;
+    return g ? { reg: groups, group: g, owner, company: d.username(owner), now } : undefined;
+  };
   const mind = (owner: string) => async (tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<unknown> => {
     if (!d.mindCall) throw new Error("this deployment has no MIND access for the autopilot");
     return parse(await d.mindCall(owner, tool, args, signal));
@@ -74,6 +84,7 @@ export function createAutopilot(d: AutopilotDeps) {
       turnTimeoutMs: d.turnTimeoutMs, gate: d.gate ?? true,
       kpi: d.kpi ?? true, fetchImpl: d.fetchImpl,
       mindRest: d.mindRest ? (method, path, body, sig) => d.mindRest!(owner, method, path, body, sig) : undefined,
+      group: groupOf(owner),
     }, mode, signal, force);
   }
 
@@ -92,7 +103,7 @@ export function createAutopilot(d: AutopilotDeps) {
       let n = 0;
       const key = cycleKey("cycle", now(), tz).replace(/^cycle:/, "routine:");
       for (const a of approvals) {
-        const id = await queueApprovalTodo({ mind: mind(owner), store: storeOf(owner), projectId }, { id: `routine:${thread}`.slice(0, 120), title: `routine "${thread}"` }, bot, a, key, signal).catch(() => undefined);
+        const id = await queueApprovalTodo({ mind: mind(owner), store: storeOf(owner), projectId, group: groupOf(owner) }, { id: `routine:${thread}`.slice(0, 120), title: `routine "${thread}"` }, bot, a, key, signal).catch(() => undefined);
         if (id) n++;
       }
       return n;
@@ -144,6 +155,26 @@ export function createAutopilot(d: AutopilotDeps) {
     const children: Record<string, { action: string; to?: string }[]> = {};
     for (const i of board) if (i.auto.packet && Array.isArray(i.auto.children)) children[i.id] = i.auto.children.map((c) => ({ action: c.action, to: c.to }));
     return { date: st.digestDate ?? "", top: decisions.slice(0, 5), setup: all.filter((e) => e.theme === "setup"), rest: decisions.slice(5), ownerOpen: decisions.length, docId: st.digestDocId ?? null, children };
+  }
+
+  /** Registers the company's open setup asks (one per topic, oldest first) as its group's asks; returns the topics now held. */
+  async function registerAsks(owner: string, signal?: AbortSignal): Promise<string[]> {
+    const g = groupOf(owner);
+    const pid = storeOf(owner).data.projectId;
+    if (!g || !pid || !d.mindCall) return [];
+    const j = await mind(owner)("todos", { action: "list", project_id: pid, limit: BOARD_LIMIT }, signal) as Record<string, unknown>;
+    const board = (Array.isArray(j?.todos) ? j.todos : []).map(toBoardItem).filter((i): i is NonNullable<typeof i> => !!i)
+      .filter((i) => isApproval(i) && i.status !== "done" && !i.auto.decided && !i.auto.dismissed && !i.auto.handled && i.auto.theme === "setup")
+      .sort((x, y) => (x.createdAt ?? 0) - (y.createdAt ?? 0));
+    const held: string[] = [];
+    for (const i of board) {
+      const action = i.auto.action ?? i.title.replace(APPROVAL_PREFIX, "");
+      if (classifyApproval({ action }) !== "setup" && !/^\W*(connect|reconnect|share)\b/i.test(action)) continue;
+      const topic = setupTopic(action);
+      const a = groups.register(g.group, topic, { owner, company: g.company, todoId: i.id, at: now() });
+      if (a.owner === owner && !held.includes(topic)) held.push(topic);
+    }
+    return held;
   }
 
   function ceoOf(owner: string): BotLite | undefined { return findCeo(d.bots(owner) ?? []); }
@@ -200,6 +231,8 @@ export function createAutopilot(d: AutopilotDeps) {
           enabled: !!rs.cycle?.enabled, ceo: ceo ?? null, cycle: view(rs.cycle), report: view(rs.report),
           projectId: st.projectId ?? null, goalsDocId: st.goalsDocId ?? null, perCycle: st.perCycle ?? 3,
           kpi: st.kpi ?? null, kpiLast: st.kpiLast ?? null,
+          ownerGroup: st.ownerGroup ?? null, groupAsks: st.ownerGroup ? groups.view(st.ownerGroup) : null,
+          scorecardWeek: st.scorecardWeek ?? null, scorecardDocId: st.scorecardDocId ?? null,
           cycles: st.cycles.slice(-10).reverse(), approvals: await pendingApprovals(owner),
         }), true;
       }
@@ -246,8 +279,12 @@ export function createAutopilot(d: AutopilotDeps) {
           ...(typeof b.goalsDocId === "string" ? { goalsDocId: b.goalsDocId.slice(0, 80) } : {}),
           ...(typeof b.perCycle === "number" ? { perCycle: b.perCycle } : {}),
           ...(b.kpi !== undefined ? { kpi: cleanSources(b.kpi) } : {}),
+          ...(b.ownerGroup !== undefined ? { ownerGroup: cleanGroup(b.ownerGroup) ?? "" } : {}),
         });
-        return d.sendJson(res, 200, { ok: true, ...storeOf(owner).data, cycles: undefined, approvals: undefined }), true;
+        // Joining a group registers this company's open setup asks at once, so a sibling's cycle that runs first sees them.
+        const registered = b.ownerGroup !== undefined ? await registerAsks(owner).catch(() => [] as string[]) : undefined;
+        const g = storeOf(owner).data.ownerGroup;
+        return d.sendJson(res, 200, { ok: true, ...storeOf(owner).data, cycles: undefined, approvals: undefined, registered, group: g ? groups.view(g) : undefined }), true;
       }
       const m = /^\/autopilot\/approvals\/([0-9a-f-]{8,64})$/i.exec(path);
       if (m) {

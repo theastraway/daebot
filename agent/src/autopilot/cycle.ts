@@ -19,6 +19,7 @@ import {
 } from "./core.ts";
 import type { Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
 import type { AutopilotStore } from "./store.ts";
+import type { OwnerGroups } from "./owner.ts";
 import { THEME_LABEL, digestDoc, digestEntries, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, triage } from "./decisions.ts";
 import type { PacketChild, Theme, Triage } from "./decisions.ts";
 import { gradeNote, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt } from "./quality.ts";
@@ -53,6 +54,8 @@ export interface CycleDeps {
   mindRest?: KpiDeps["mindRest"];
   /** DNS for the KPI step's public-host check (tests pass a fake). */
   resolve?: KpiDeps["resolve"];
+  /** v4: the owner group (one setup ask per topic across the owner's companies). Absent: setup asks are deduped per company only. */
+  group?: GroupCtx;
 }
 
 /** The whole measure step (all reads side by side) gets this long; a slow source is a note in the snapshot, never a stuck cycle. */
@@ -363,6 +366,7 @@ export class Cycle {
     // rest are reopened and go through the triage below like any new step. Repeats inside a packet collapse into one step.
     // (Dec 1 16:00 ET: 14 such steps sat in 8 companies' packets, e.g. Nov 29-30 posts still waiting on the owner.)
     const byId = new Map(board.map((i) => [i.id, i]));
+    await this.groupAsks(byId, signal);
     for (const [theme, p] of [...packets]) {
       const kids = Array.isArray(p.auto.children) ? p.auto.children : [];
       const keep: PacketChild[] = [];
@@ -423,6 +427,17 @@ export class Cycle {
         const k = `setup:${t.topic}`;
         const first = kept.get(k);
         if (first) { await close(a, "duplicate", `same ask as "${first.title}" (to-do ${first.id}), which stays in the queue`); continue; }
+        // v4: one setup ask per topic per OWNER. Another company of the owner's group holds the open ask: this one becomes a note on it.
+        const g = this.d.group;
+        if (g) {
+          const home = g.reg.ask(g.group, t.topic);
+          if (home && home.owner !== g.owner) {
+            g.reg.note(g.group, t.topic, g.company, `${a.auto.bot ? `${a.auto.bot}: ` : ""}${action}`, this.d.now());
+            await close(a, "duplicate", `same connection as the owner-wide ask in ${home.company} (to-do ${home.todoId}), which stays in the owner's queue; this request was added to it as a note`, { mergedInto: home.todoId });
+            continue;
+          }
+          g.reg.register(g.group, t.topic, { owner: g.owner, company: g.company, todoId: a.id, at: this.d.now() });
+        }
         kept.set(k, a);
         if (a.auto.theme !== "setup") {
           await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: { ...a.auto, theme: "setup", recommend: { pick: "decide", why: "only the account owner can connect this (a sign-in); until then the team works without it" } } } }, signal).catch(() => undefined);
@@ -461,6 +476,24 @@ export class Cycle {
       }
     }
     return changed > 0;
+  }
+
+  /**
+   * v4: the owner-wide setup asks this company is home to. A closed one (connected, rejected, merged) leaves the group, so the next company
+   * that needs the connection files a fresh ask; an open one gets the other companies' requests as one comment.
+   */
+  private async groupAsks(byId: Map<string, BoardItem>, signal: AbortSignal): Promise<void> {
+    const g = this.d.group;
+    if (!g) return;
+    for (const [topic, ask] of g.reg.homeOf(g.group, g.owner)) {
+      const i = byId.get(ask.todoId);
+      if (!i || i.status === "done" || i.auto.decided || i.auto.dismissed || i.auto.handled) { g.reg.drop(g.group, topic, g.owner); continue; }
+      const notes = g.reg.takeNotes(g.group, topic, g.owner);
+      if (!notes.length) continue;
+      const body = `${AUTO_TAG} The same connection was asked for by ${[...new Set(notes.map((n) => n.company))].join(", ")} (one ask per owner covers them all):\n${notes.map((n) => `- ${n.company}: ${n.text}`).join("\n")}`;
+      await this.d.mind("todos", { action: "comment", todo_id: i.id, body: body.slice(0, 4000) }, signal).catch(() => undefined);
+      this.report.setupNoted = (this.report.setupNoted ?? 0) + notes.length;
+    }
   }
 
   private child(a: BoardItem): PacketChild {
@@ -503,7 +536,7 @@ export class Cycle {
   }
 
   private async queueApproval(source: BoardItem, bot: BotLite, a: Approval, signal: AbortSignal): Promise<boolean> {
-    const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId }, { id: source.id, title: source.title }, bot, a, this.report.key, signal);
+    const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId, group: this.d.group }, { id: source.id, title: source.title }, bot, a, this.report.key, signal);
     if (id) this.report.queuedForApproval.push(a.action);
     return !!id;
   }
@@ -564,7 +597,7 @@ export class Cycle {
       } else {
         const setupKey = approvalKey({ action: "setup:analytics", to: "", draft: "", why: "" }, "setup");
         if (st.hasApproval(setupKey)) st.forgetApproval(setupKey);
-        const id = await queueApprovalTodo({ mind: this.d.mind, store: st, projectId: this.projectId }, { id: "kpi-measure", title: "the KPI measure step" }, ceo, ask, r.key, signal).catch(() => undefined);
+        const id = await queueApprovalTodo({ mind: this.d.mind, store: st, projectId: this.projectId, group: this.d.group }, { id: "kpi-measure", title: "the KPI measure step" }, ceo, ask, r.key, signal).catch(() => undefined);
         if (id) { r.queuedForApproval.push(ask.action); changed = true; }
       }
     }
@@ -824,7 +857,7 @@ export class Cycle {
  * or undefined when it was already queued or could not be made.
  */
 export async function queueApprovalTodo(
-  d: { mind: CycleDeps["mind"]; store: AutopilotStore; projectId: string },
+  d: { mind: CycleDeps["mind"]; store: AutopilotStore; projectId: string; group?: GroupCtx },
   source: { id: string; title: string }, bot: BotLite, a: Approval, cycle: string, signal?: AbortSignal,
 ): Promise<string | undefined> {
   const cls = classifyApproval(a);
@@ -841,6 +874,7 @@ export async function queueApprovalTodo(
   }
   // A setup ask (connect a mailbox, GitHub, a community channel) is one queue item per topic, whoever asks and however it is worded.
   const key = cls === "setup" ? approvalKey({ action: `setup:${setupTopic(a.action)}`, to: "", draft: "", why: "" }, "setup") : approvalKey(a, source.id);
+  if (cls === "setup" && await setupGuard(d, setupTopic(a.action), key, bot, a, signal)) return undefined;
   if (d.store.hasApproval(key)) return undefined;
   const title = cleanTitle(`${APPROVAL_PREFIX}${a.action}`).slice(0, 140);
   const description = [`Requested by ${bot.name} (${bot.slug}) while working on: ${source.title}`, a.to ? `To: ${a.to}` : "", a.why ? `Why: ${a.why}` : "", a.draft ? `Draft:\n${a.draft}` : "", "", "Approve: mark this to-do done. Reject: comment \"reject\". The autopilot never performs it without your approval."].filter((x) => x !== undefined).join("\n");
@@ -850,7 +884,44 @@ export async function queueApprovalTodo(
   if (!id) return undefined;
   await d.mind("todos", { action: "update", todo_id: id, status: "blocked" }, signal).catch(() => undefined);
   d.store.noteApproval(key, id);
+  if (cls === "setup" && d.group) d.group.reg.register(d.group.group, setupTopic(a.action), { owner: d.group.owner, company: d.group.company, todoId: id, at: d.group.now() });
   return id;
+}
+
+/** The owner group a company belongs to (owner.ts), as the cycle and the routine hook see it. */
+export interface GroupCtx { reg: OwnerGroups; group: string; owner: string; company: string; now(): number }
+
+/**
+ * v4 dedupe guard, run BEFORE a setup ask is filed. A setup ask is one per provider topic per OWNER:
+ * - another company of the owner's group already has the open ask: the request becomes a note on it (that company's next cycle adds it
+ *   to the ask as a comment); nothing is filed here
+ * - this company already has the open ask for the topic: the request is added to it as a comment (once per wording)
+ * - the remembered ask was closed (connected, rejected, merged): the key is dropped, so the caller files a fresh one
+ * Returns true when the request was folded into an open ask (the caller files nothing).
+ */
+async function setupGuard(d: { mind: CycleDeps["mind"]; store: AutopilotStore; group?: GroupCtx }, topic: string, key: string, bot: BotLite, a: Approval, signal?: AbortSignal): Promise<boolean> {
+  const g = d.group;
+  const text = `${bot.name} (${bot.slug}) also needs this: ${a.action}${a.why ? ` Why: ${a.why}` : ""}`;
+  if (g) {
+    const home = g.reg.ask(g.group, topic);
+    if (home && home.owner !== g.owner) { g.reg.note(g.group, topic, g.company, text, g.now()); return true; }
+  }
+  const tid = d.store.approvalTodo(key);
+  if (!tid) return false;
+  let open = true;
+  try {
+    const j = await d.mind("todos", { action: "get", todo_id: tid }, signal) as Record<string, unknown>;
+    const item = toBoardItem((j && typeof j === "object" && (j as { todo?: unknown }).todo) || j);
+    open = !!item && item.status !== "done" && !item.auto.decided && !item.auto.dismissed && !item.auto.handled;
+  } catch { /* unknown: treat as open, the safe side (never a second ask) */ }
+  if (!open) { d.store.forgetApproval(key); if (g) g.reg.drop(g.group, topic, g.owner); return false; }
+  const noteKey = approvalKey({ action: `setup-note:${normTitle(a.action)}`, to: "", draft: "", why: "" }, `note:${tid}`);
+  if (!d.store.hasApproval(noteKey)) {
+    await d.mind("todos", { action: "comment", todo_id: tid, body: `${AUTO_TAG} Asked again, added here instead of a new ask: ${text}` }, signal).catch(() => undefined);
+    d.store.noteApproval(noteKey, tid);
+  }
+  if (g) g.reg.register(g.group, topic, { owner: g.owner, company: g.company, todoId: tid, at: g.now() });
+  return true;
 }
 
 export function runCycle(d: CycleDeps, mode: "cycle" | "report", signal: AbortSignal, force = false): Promise<CycleReport> {

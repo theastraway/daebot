@@ -312,7 +312,7 @@ const PLATFORM = /\b(instagram|pinterest|linkedin|tiktok|youtube|threads|faceboo
 const MEETING = /\b(book|schedule)\b[^.]{0,30}\b(call|meeting|screen-?share)\b|\bscreen-?share\b|\bmeeting with\b/i;
 const ACCOUNTS = /\b(create|open|register|claim|reserve)\b[^.]{0,30}\b(accounts?|handles?|domains?)\b/i;
 const SETUP_START = /^\W*(connect|reconnect|configure|request\b[^.]{0,40}\b(?:connector|integration)|set ?up|link|authori[sz]e|grant|provide|restore|wire|unblock|unlock|enable|resolve the inbox|create\/confirm|confirm \(or stand up\)|stand up|name and connect|pick\b[^.]{0,40}\bread path)\b|\b(connect|authori[sz]e)\b/i;
-const SETUP_WHAT = /\b(mailbox|inbox|gmail|microsoft 365|outlook|support|community|discord|channels?|github|stripe|analytics|data source|social|scheduler|connector|read path|reader|crm|access|vercel|error track\w*|uptime|monitoring)\b/i;
+const SETUP_WHAT = /\b(mailbox|inbox|gmail|microsoft 365|outlook|support|community|discord|channels?|github|stripe|analytics|data source|social|scheduler|connector|read path|reader|crm|access|vercel|error track\w*|uptime|monitoring|billing|financial data|payment source)\b/i;
 const INTERNAL = /\b(routines?|prompts?|instructions|DAEBOT\.md|guard|acknowledg\w*|triage (report|run|acknowledg\w*)|log the|file the|record the|route (this|it|to)|supersede|weekly review|kpi baseline|produce|draft|stage|seed|re-?time|narrow|request [a-z0-9-]+ to|faq)\b/i;
 
 export function classifyApproval(a: { action: string; to?: string; why?: string }): ApprovalClass {
@@ -328,17 +328,35 @@ export function classifyApproval(a: { action: string; to?: string; why?: string 
   return "owner";
 }
 
-/** The one thing a "setup" approval asks the owner to connect: every ask about the same thing is one queue item. */
+/**
+ * The one thing a "setup" approval asks the owner to connect (v4: one provider family per topic). Every ask about the same thing is one
+ * queue item, whoever asks, however it is worded, and (with an owner group, owner.ts) whichever of the owner's companies asks.
+ * Order matters: build and store consoles before GitHub ("connect GitHub and grant EAS / App Store Connect read" is a monitoring ask once
+ * GitHub is connected), social readers with community, "analytics" before money ("analytics ... or a read-only Stripe key" is analytics).
+ */
 export function setupTopic(action: string): string {
   const t = action.toLowerCase();
+  if (/\b(ci|uptime|monitoring|error[- ]track\w*|sentry|crashlytics|eas|app store connect|play console|build health|vercel api|render status|actions read)\b/.test(t)) return "dev-monitoring";
   if (/\b(mailbox|inbox|gmail|microsoft 365|outlook|support)\b/.test(t)) return "support-mailbox";
-  if (/\b(community|discord|read path|reader)\b/.test(t)) return "community-channel";
+  if (/\b(community|discord|read path|reader|social|scheduler|blotato|buffer|linkedin|twitter|instagram|tiktok|bluesky)\b/.test(t)) return "community-channel";
+  if (/\b(analytics|posthog)\b/.test(t)) return "analytics";
+  if (/\b(stripe|billing|payments?|financial|finance|revenue|zeffy|aplos|invoices?)\b/.test(t)) return "finance-data";
+  if (/\bdata source\b/.test(t)) return "analytics";
   if (/\bgithub\b/.test(t)) return "github";
-  if (/\b(stripe|analytics|data source|posthog)\b/.test(t)) return "analytics";
-  if (/\b(social|scheduler|blotato|buffer)\b/.test(t)) return "social-accounts";
   if (/\bcrm\b/.test(t)) return "crm";
   return `other:${normTitle(action).split(" ").slice(0, 6).join(" ")}`;
 }
+
+/** What each setup topic asks the owner for, in a few words (the owner-wide ask's title). */
+export const SETUP_LABEL: Record<string, string> = {
+  "support-mailbox": "Connect a support mailbox",
+  "community-channel": "Connect community and social accounts (read access)",
+  analytics: "Connect a read-only analytics source",
+  "finance-data": "Connect read-only finance data (Stripe, billing, donations)",
+  github: "Connect GitHub",
+  "dev-monitoring": "Connect build, store and error monitoring (read-only)",
+  crm: "Connect the CRM",
+};
 
 /** Every "APPROVAL NEEDED" block of a worker reply: action, to, draft (multi-line), why. A block without an action is dropped. */
 export function parseApprovals(text: string): Approval[] {
@@ -723,6 +741,8 @@ export interface CycleReport {
   retriaged?: number;
   ownerOpen?: number;
   setupOpen?: number;
+  /** v4: other companies' setup requests added to this company's owner-wide asks as notes this cycle */
+  setupNoted?: number;
   digestDocId?: string;
   /** measure step: the KPI snapshot document, how many KPIs were read, today's KPI priority and the board item planned for it */
   kpiDocId?: string;
@@ -753,6 +773,7 @@ export function summarize(r: CycleReport): string {
   const graded = r.items.filter((i) => typeof i.grade === "number");
   if (graded.length) parts.push(`graded ${graded.length} (avg ${(graded.reduce((s, i) => s + (i.grade ?? 0), 0) / graded.length).toFixed(1)}, ${graded.filter((i) => i.held).length} held)`);
   if (typeof r.ownerOpen === "number") parts.push(`${r.ownerOpen} owner decision${r.ownerOpen === 1 ? "" : "s"} open${r.setupOpen ? ` + ${r.setupOpen} setup` : ""}`);
+  if (r.setupNoted) parts.push(`${r.setupNoted} setup request${r.setupNoted === 1 ? "" : "s"} from the owner's other companies noted on the open asks`);
   return parts.join("; ") || "nothing to do";
 }
 
