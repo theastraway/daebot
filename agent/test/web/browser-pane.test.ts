@@ -53,3 +53,12 @@ test("browser pane is built with textContent, and the page wires the chip, the b
   assert.match(js, /daebot\.browserPaneWidth/);
   assert.match(html, /id="browser-resize"/);
 });
+
+test("viewportRect rounds the hole and sameViewport spots a repeat, so the desktop is only told about real changes", async () => {
+  const m: any = await import(new URL("../../web/browser-pane.js", import.meta.url).href);
+  const r = m.viewportRect({ x: 799.6, y: 56.2, width: 640.4, height: 843.5 });
+  assert.deepEqual(r, { x: 800, y: 56, width: 640, height: 844 });
+  assert.equal(m.sameViewport(r, { x: 800, y: 56, width: 640, height: 844 }), true);
+  assert.equal(m.sameViewport(r, { ...r, width: 641 }), false);
+  assert.equal(m.sameViewport(null, r), false);
+});
