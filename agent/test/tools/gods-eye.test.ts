@@ -139,7 +139,7 @@ test("wiring: builtin, hosted allowlist, untrusted for learning, outward osint i
   const bot = botSessionTools(tools).find((t) => t.spec.name === "gods_eye")!;
   assert.equal(bot.classFor?.({ action: "osint", kind: "whois", q: "x" }), "outward");
   assert.equal(bot.classFor?.({ action: "layer", layer: "flights" }), "read");
-  assert.equal(GODSEYE_DEFAULT_URL, "https://earthmind-demo.vercel.app");
+  assert.equal(GODSEYE_DEFAULT_URL, "https://earth.m-i-n-d.ai");
   assert.equal(godsEyeViewUrl("https://x.y", []), "https://x.y/world.html?godseye=1");
   assert.equal(godsEyeViewUrl("https://x.y", [], undefined, true), "https://x.y/world.html?godseye=globe");
 });

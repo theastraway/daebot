@@ -9,7 +9,7 @@ import { quoteUntrusted } from "./untrusted.ts";
 import { screenUntrustedText, withScreenNotice } from "./text-screen.ts";
 import { GODS_EYE_SUMMARY, noteGodsEyeBalance, setGodsEyePrices } from "./gods-eye-cost.ts";
 
-export const GODSEYE_DEFAULT_URL = "https://earthmind-demo.vercel.app";
+export const GODSEYE_DEFAULT_URL = "https://earth.m-i-n-d.ai";
 export const GODSEYE_LAYERS = ["flights", "ships", "satellites", "quakes", "fires", "cameras", "news", "space-weather"] as const;
 export const GODSEYE_OSINT = ["whois", "dns", "ip", "sanctions", "cve"] as const;
 const ACTIONS = ["layer", "osint", "health", "view"] as const;
