@@ -2,7 +2,9 @@
 
 Daebot is a public AI agent from [Astra AI](https://www.m-i-n-d.ai) with [MIND](https://www.m-i-n-d.ai) built in: persistent memory, your knowledge graph, and the MIND protocols enforced as code instead of suggested in a prompt.
 
-Live at **https://daebot.live**.
+Live at **https://daebot.live**. Downloads for Mac, Windows, Linux and Android: **https://daebot.live/download**.
+
+Daebot is one of the MIND apps. All of them, plus the MIND MCP server, are listed at **[github.com/theastraway/MIND](https://github.com/theastraway/MIND)**.
 
 ## Sign in with MIND
 
