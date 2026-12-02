@@ -1,6 +1,6 @@
 // Daebot desktop shell (Electron main process). Thin: it starts the gateway as a child, waits for /health,
 // and shows the existing web UI. All decisions live in src/lib/* (unit-tested); this file is glue.
-import { app, BrowserWindow, WebContentsView, Tray, Menu, powerSaveBlocker, globalShortcut, Notification, ipcMain, shell, nativeImage, nativeTheme, screen, session, dialog, systemPreferences, desktopCapturer } from "electron";
+import { app, BrowserWindow, WebContentsView, Tray, Menu, powerSaveBlocker, globalShortcut, Notification, ipcMain, shell, nativeImage, nativeTheme, screen, session, dialog, systemPreferences, desktopCapturer, powerMonitor } from "electron";
 import { createRequire } from "node:module";
 import { spawn, execFileSync } from "node:child_process";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -25,7 +25,7 @@ import { isOverlayPlatform, windowChromeOptions, titleBarOverlayFor, shortcutAct
 import { buildLoadUrl, classifyUrl, originOf, redactUrl } from "./lib/allowlist.mjs";
 import { buildConfirmNotification, createRateLimiter, shouldNotify, validateNotifyPayload } from "./lib/notify.mjs";
 import { ConfirmWatcher } from "./lib/watcher.mjs";
-import { createUpdater } from "./lib/updater.mjs";
+import { createUpdater, flushSyncBeforeRelaunch, idleInstallEnabled, makeWhenIdle } from "./lib/updater.mjs";
 import { ScreenCapture } from "./lib/screen-capture.mjs";
 import { createMacScreenGrab } from "./lib/screen-grab-mac.mjs";
 import { createSurfaceGuard } from "./lib/surface-guard.mjs";
@@ -748,11 +748,16 @@ const updater = createUpdater({
   // ourselves, and the window "close" / "before-quit" guards then step aside.
   prepareForInstall: async () => {
     quitting = true;
+    await flushSyncBeforeRelaunch({ gateway: () => gatewayInfo, log }); // queued sync goes up before the gateway stops
     stopWatcher();
     saveBounds();
     await Promise.race([gateway.stop(), new Promise((r) => setTimeout(r, 5000))]);
   },
   onInstallAborted: () => { quitting = false; void loadUi(); },
+  // Always-on machines never quit, so a staged update would wait forever: with Keep working on (or DAEBOT_IDLE_INSTALL=1) it installs itself
+  // once nothing is running and nobody has used the machine for a while (lib/updater.mjs).
+  idleInstall: () => !SMOKE && idleInstallEnabled({ keepWorking: config.keepWorking, env: process.env }),
+  whenIdle: makeWhenIdle({ idleSeconds: () => powerMonitor.getSystemIdleTime(), gateway: () => gatewayInfo }),
   onChange: (s) => { refreshTray(); applyAppMenu(); sendUpdateState(s); },
 });
 

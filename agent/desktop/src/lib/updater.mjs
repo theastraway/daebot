@@ -7,10 +7,23 @@
 // Behaviour: background download (autoDownload), install on quit (autoInstallOnAppQuit), a check ~20 s after launch and then
 // every hour, a "Check for updates..." menu item plus the same control inside the window (preload `updates`), and a
 // "Restart now / Later" dialog once an update is downloaded.
+// Always-on machines (Nov 2026: the Atlas Legion box downloaded 0.3.61 on Nov 27, stopped checking because an update was staged, and stayed on
+// 0.3.60 for days because a 24/7 box never quits): a staged update does not stop the hourly check (a newer feed version replaces it), and with
+// install-when-idle on (Keep working in the background, or DAEBOT_IDLE_INSTALL=1) a staged update is applied with a clean relaunch once nothing is
+// running and nobody has touched the machine for IDLE_INSTALL_MINUTES.
 
 export const FEED_URL = "https://download.m-i-n-d.ai/download/daebot/";
 export const FIRST_CHECK_DELAY_MS = 20_000;
 export const CHECK_INTERVAL_MS = 60 * 60 * 1000;
+export const IDLE_POLL_MS = 5 * 60 * 1000;
+export const IDLE_INSTALL_MINUTES = 15;
+
+/** Whether a staged update may install itself when the machine is idle: on with Keep working in the background (an always-on box), or when
+ *  DAEBOT_IDLE_INSTALL=1; DAEBOT_IDLE_INSTALL=0 turns it off. */
+export function idleInstallEnabled({ keepWorking, env = {} }) {
+  if (env.DAEBOT_IDLE_INSTALL === "0") return false;
+  return env.DAEBOT_IDLE_INSTALL === "1" || !!keepWorking;
+}
 
 /** electron-updater channel for this machine: latest.yml everywhere, latest-arm64.yml for Windows on ARM. */
 export function feedChannel({ platform, arch }) {
@@ -29,6 +42,42 @@ export function updaterDisabledReason({ isPackaged, smoke, platform, env = {} })
 
 const noopLog = () => {};
 
+/**
+ * The shell's idle check for install-when-idle: the person has been away `minutes` (system idle time) and the local gateway reports nothing running
+ * (GET /desktop/idle: no turn, routine run, MIND Cloud turn or remote job). `gateway()` is { url, token } or null.
+ */
+export function makeWhenIdle({ idleSeconds, gateway, fetchImpl = globalThis.fetch, minutes = IDLE_INSTALL_MINUTES }) {
+  return async () => {
+    const away = Number(idleSeconds()) || 0;
+    if (away < minutes * 60) return { idle: false, reason: `user active ${Math.floor(away / 60)} min ago (needs ${minutes})` };
+    const g = gateway();
+    if (!g) return { idle: false, reason: "gateway not running" };
+    const r = await fetchImpl(new URL("/desktop/idle", g.url), { headers: { authorization: `Bearer ${g.token}` }, signal: AbortSignal.timeout(10_000) });
+    if (!r.ok) return { idle: false, reason: `gateway idle check HTTP ${r.status}` };
+    const j = await r.json();
+    return j?.idle === true ? { idle: true, reason: "nothing running" } : { idle: false, reason: String(j?.reason ?? "busy") };
+  };
+}
+
+/**
+ * Before a relaunch: push queued session sync now (POST /sync/now, bounded) so nothing waits in memory. What cannot go now is not lost: the
+ * sessions and pending deletes are on disk, and the first full round after launch finds every session that differs from daebot.live again.
+ */
+export async function flushSyncBeforeRelaunch({ gateway, fetchImpl = globalThis.fetch, log = noopLog, timeoutMs = 20_000 }) {
+  const g = gateway();
+  if (!g) return { ok: false, reason: "gateway not running" };
+  try {
+    const r = await fetchImpl(new URL("/sync/now", g.url), { method: "POST", headers: { authorization: `Bearer ${g.token}` }, signal: AbortSignal.timeout(timeoutMs) });
+    if (r.status === 404) return { ok: true, reason: "sync off" };
+    const j = await r.json().catch(() => ({}));
+    log(`sync flushed before relaunch: ${j?.dirty ?? "?"} session(s) still to send${j?.lastError ? ` (${String(j.lastError).slice(0, 120)})` : ""}`);
+    return { ok: r.ok, dirty: j?.dirty, lastError: j?.lastError };
+  } catch (e) {
+    log(`sync flush before relaunch failed: ${e?.message ?? e} (sessions are on disk; the next launch resends them)`);
+    return { ok: false, reason: String(e?.message ?? e) };
+  }
+}
+
 export function createUpdater({
   loadAutoUpdater, // async () => electron-updater's autoUpdater (loaded only when enabled)
   dialog, // { showMessageBox(opts) -> Promise<{ response }> }
@@ -39,6 +88,11 @@ export function createUpdater({
   log = noopLog,
   timers = { setTimeout, clearTimeout, setInterval, clearInterval },
   feedUrl = FEED_URL,
+  // Install when idle. idleInstall(): is it on right now (see idleInstallEnabled). whenIdle(): resolves { idle, reason } — idle only when no turn,
+  // routine or remote job is running, the user has been away IDLE_INSTALL_MINUTES, and queued sync work is safely pushed.
+  idleInstall = () => false,
+  whenIdle = async () => ({ idle: false, reason: "no idle check" }),
+  idlePollMs = IDLE_POLL_MS,
 }) {
   const disabledReason = updaterDisabledReason({ isPackaged, smoke, platform, env });
   const enabled = disabledReason === null;
@@ -48,6 +102,9 @@ export function createUpdater({
   let promptedVersion = null;
   let firstTimer = null;
   let intervalTimer = null;
+  let idleTimer = null;
+  let idleChecking = false;
+  let staged = null; // the version sitting downloaded in the updater cache (survives a re-check that finds nothing newer)
   const state = { status: enabled ? "idle" : "disabled", currentVersion: version, nextVersion: null, percent: 0, error: null, lastCheckedAt: null };
 
   const set = (patch) => { Object.assign(state, patch); try { onChange({ ...state }); } catch { /* menus must never break updates */ } };
@@ -72,12 +129,21 @@ export function createUpdater({
     au.autoRunAppAfterInstall = true;
     au.setFeedURL({ provider: "generic", url: feedUrl, channel: feedChannel({ platform, arch }) });
     au.logger = { info: (m) => log(`info ${m}`), warn: (m) => log(`warn ${m}`), error: (m) => log(`error ${m}`), debug: () => {} };
-    au.on("checking-for-update", () => set({ status: "checking", error: null }));
-    au.on("update-available", (i) => { log(`update-available ${i?.version}`); set({ status: "available", nextVersion: i?.version ?? null, percent: 0, lastCheckedAt: Date.now() }); });
-    au.on("update-not-available", () => { set({ status: "not-available", nextVersion: null, percent: 0, lastCheckedAt: Date.now() }); });
+    // While an update is staged, a re-check stays "downloaded" unless the feed has something newer (then it downloads that one instead).
+    au.on("checking-for-update", () => { if (!staged) set({ status: "checking", error: null }); });
+    au.on("update-available", (i) => {
+      log(`update-available ${i?.version}`);
+      if (staged && i?.version === staged) { set({ lastCheckedAt: Date.now() }); return; } // the one already downloaded: nothing new
+      set({ status: "available", nextVersion: i?.version ?? null, percent: 0, lastCheckedAt: Date.now() });
+    });
+    au.on("update-not-available", () => {
+      if (staged) { set({ status: "downloaded", nextVersion: staged, lastCheckedAt: Date.now() }); return; }
+      set({ status: "not-available", nextVersion: null, percent: 0, lastCheckedAt: Date.now() });
+    });
     au.on("download-progress", (p) => set({ status: "downloading", percent: Math.round(p?.percent ?? 0) }));
     au.on("update-downloaded", (i) => {
-      log(`update-downloaded ${i?.version}`);
+      log(`update-downloaded ${i?.version}${staged && staged !== i?.version ? ` (replaces staged ${staged})` : ""}`);
+      staged = i?.version ?? state.nextVersion ?? staged;
       set({ status: "downloaded", nextVersion: i?.version ?? state.nextVersion, percent: 100, lastCheckedAt: Date.now() });
       void promptRestart();
     });
@@ -86,8 +152,8 @@ export function createUpdater({
       log(`error ${message}`);
       const wasInstalling = installing;
       installing = false;
-      // A failed download leaves nothing to install; a failed install leaves the app running with an update still staged.
-      set({ status: wasInstalling ? "downloaded" : "error", error: message, lastCheckedAt: Date.now() });
+      // A failed download leaves nothing new to install (an older staged one still can be); a failed install leaves the update staged.
+      set({ status: wasInstalling || staged ? "downloaded" : "error", ...(staged && !wasInstalling ? { nextVersion: staged } : {}), error: message, lastCheckedAt: Date.now() });
       if (wasInstalling) { try { onInstallAborted(message); } catch { /* ignore */ } }
     });
   }
@@ -95,10 +161,7 @@ export function createUpdater({
   /** Check now. `manual` (menu click) reports the outcome in a dialog; the scheduled checks stay silent. */
   async function check(reason = "timer", { manual = false } = {}) {
     if (!enabled || !au) return { ...state };
-    if (state.status === "downloaded") {
-      if (manual) { promptedVersion = null; await promptRestart(); }
-      return { ...state };
-    }
+    if (state.status === "downloaded" && manual) { promptedVersion = null; await promptRestart(); return { ...state }; }
     if (state.status === "checking" || state.status === "downloading" || installing) return { ...state };
     log(`check (${reason}) from ${state.currentVersion}`);
     try {
@@ -107,7 +170,7 @@ export function createUpdater({
     } catch (e) {
       const message = String(e?.message ?? e);
       log(`check failed: ${message}`);
-      set({ status: "error", error: message, lastCheckedAt: Date.now() });
+      set({ status: staged ? "downloaded" : "error", ...(staged ? { nextVersion: staged } : {}), error: message, lastCheckedAt: Date.now() });
     }
     if (manual) {
       if (state.status === "not-available") await say({ type: "info", buttons: ["OK"], title: "Check for updates", message: "Daebot is up to date", detail: `You have the latest version (${state.currentVersion}).` });
@@ -135,6 +198,23 @@ export function createUpdater({
     }
   }
 
+  /** One idle-install pass: a staged update, install-when-idle on, and the machine idle (nothing running, nobody there, sync pushed) → relaunch into it. */
+  async function idleTick() {
+    if (!enabled || !au || installing || idleChecking || state.status !== "downloaded") return false;
+    let on = false;
+    try { on = !!idleInstall(); } catch { on = false; }
+    if (!on) return false;
+    idleChecking = true;
+    try {
+      let r;
+      try { r = await whenIdle(); } catch (e) { r = { idle: false, reason: String(e?.message ?? e) }; }
+      if (!r?.idle) { log(`idle install of ${state.nextVersion} waits: ${r?.reason ?? "busy"}`); return false; }
+      if (state.status !== "downloaded" || installing) return false; // a newer download started meanwhile
+      log(`idle install ${state.nextVersion} (from ${state.currentVersion}): nothing running, user away; relaunching`);
+      return await install();
+    } finally { idleChecking = false; }
+  }
+
   /** Called from the app's before-quit once it has stopped the gateway: apply a downloaded update on the way out. */
   function installOnQuit() {
     if (!enabled || !au || state.status !== "downloaded" || installing) return false;
@@ -152,14 +232,16 @@ export function createUpdater({
     log(`ready: v${version} ${platform}-${arch} channel ${feedChannel({ platform, arch })}, first check in ${FIRST_CHECK_DELAY_MS / 1000}s, then every ${CHECK_INTERVAL_MS / 3_600_000}h`);
     firstTimer = timers.setTimeout(() => { void check("launch"); }, FIRST_CHECK_DELAY_MS);
     intervalTimer = timers.setInterval(() => { void check("timer"); }, CHECK_INTERVAL_MS);
-    firstTimer?.unref?.(); intervalTimer?.unref?.();
+    idleTimer = timers.setInterval(() => { void idleTick(); }, idlePollMs);
+    firstTimer?.unref?.(); intervalTimer?.unref?.(); idleTimer?.unref?.();
     return true;
   }
 
   function stop() {
     if (firstTimer) timers.clearTimeout(firstTimer);
     if (intervalTimer) timers.clearInterval(intervalTimer);
-    firstTimer = intervalTimer = null;
+    if (idleTimer) timers.clearInterval(idleTimer);
+    firstTimer = intervalTimer = idleTimer = null;
   }
 
   /** The menu entry for the current state, or null when updates are off (smoke, dev, a .deb). Same shape the menu builders take. */
@@ -173,5 +255,5 @@ export function createUpdater({
     }
   }
 
-  return { enabled, disabledReason, start, stop, check, install, installOnQuit, menuItem, getState: () => ({ ...state }) };
+  return { enabled, disabledReason, start, stop, check, install, installOnQuit, idleTick, menuItem, getState: () => ({ ...state }) };
 }

@@ -57,6 +57,7 @@ export class RunRegistry {
   get(sessionId: string): Run | undefined { return this.runs.get(sessionId); }
   active(sessionId: string): Run | undefined { const r = this.runs.get(sessionId); return r && r.status === "running" ? r : undefined; }
   drop(sessionId: string): void { this.runs.delete(sessionId); }
+  activeCount(): number { let n = 0; for (const r of this.runs.values()) if (r.status === "running") n++; return n; }
   sweep(now = Date.now()): void {
     for (const [k, r] of this.runs) if (r.status === "done" && now - r.endedAt > RUN_KEEP_MS) this.runs.delete(k);
   }

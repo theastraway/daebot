@@ -104,6 +104,9 @@ export class SessionManager {
     return ls;
   }
 
+  /** Live sessions mid-turn right now (a person's turn or a routine run): the desktop's install-when-idle waits for none. */
+  busyCount(): number { let n = 0; for (const ls of this.live.values()) if (ls.busy) n++; return n; }
+
   get(id: string): LiveSession | undefined {
     return this.live.get(id);
   }
