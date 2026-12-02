@@ -78,8 +78,12 @@ test("MIND Free: the storage price line is MIND's live numbers, and says Databas
   assert.equal(refillLine(null, now), "");
   const src = read("mindfree.js");
   assert.match(src, /Database Only is not free past \$\{v\.storage\.freeMb\} MB\./);
-  assert.doesNotMatch(src, /Set up Free Forever|free-forever/, "Free Forever is not offered until it is verified end to end");
-  assert.doesNotMatch(src, /your own server|IP address|local on your Mac/i, "no option the shipped product could not be verified to deliver");
+  // Free Forever with a MIND server address was verified end to end on Dec 2 2026; the own-Postgres bridge was not.
+  assert.match(src, /option\("Free Forever", \[/);
+  assert.match(src, /form\("free-forever"\)/);
+  assert.match(src, /payload\.serverUrl = server\.value\.trim\(\)/, "the server address goes to MIND, which verifies it");
+  assert.match(src, /"\$0\. Your own AI key, and MIND running on your own Mac \(MIND for Mac in local mode\) or your own server\."/);
+  assert.doesNotMatch(src, /useDbBridge|option\("[^"\n]*(bridge|own database)/i, "the database bridge is not offered: it was not verified end to end");
 });
 
 test("free usage: the server's notice opens the screen; the picker shows what is left", () => {

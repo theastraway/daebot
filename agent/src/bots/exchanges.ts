@@ -137,7 +137,9 @@ export class ExchangeHub {
   append(owner: string, x: Party, y: Party, m: { from: Party; text: string; kind: "message" | "reply"; tools?: ExTool[]; decisions?: ExDecision[] }): ExchangeMessageResult {
     const rec = this.ensure(owner, x, y);
     const last = rec.messages[rec.messages.length - 1];
-    const at = Math.max(this.now(), (last?.at ?? 0) + 1);
+    // Past seenAt too: a new exchange starts with seenAt = its creation time, and a first message written in the same
+    // millisecond (a fast machine, a loaded test run) must still count as unread (Dec 2 2026 flaky "unread" tests).
+    const at = Math.max(this.now(), Math.max(last?.at ?? 0, rec.seenAt) + 1);
     const text = m.text.length > MAX_MESSAGE_CHARS ? `${m.text.slice(0, MAX_MESSAGE_CHARS)}\n[truncated ${m.text.length - MAX_MESSAGE_CHARS} chars]` : m.text;
     const msg: ExMessage = {
       id: "m_" + createHash("sha256").update(`${rec.id}|${at}|${rec.messages.length}`).digest("hex").slice(0, 12),
