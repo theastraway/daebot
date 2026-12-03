@@ -29,7 +29,7 @@ test("zdrFetch: only OpenRouter completion POSTs are rewritten; MIND's proxy and
   const f = zdrFetch(base);
   await f("https://openrouter.ai/api/v1/chat/completions", { method: "POST", body: JSON.stringify({ model: "z-ai/glm-5.2:free" }) });
   const sent = JSON.parse(seen[0].body!);
-  assert.equal(sent.model, "qwen/qwen3.8-flash");
+  assert.equal(sent.model, "deepseek/deepseek-v4-flash", "the built-in ZDR fallback has ZDR endpoints with tools");
   assert.deepEqual(sent.provider, { data_collection: "deny", zdr: true });
   await f("https://mindapp.onrender.com/developer/v1/llm/chat/completions", { method: "POST", body: '{"model":"z-ai/glm-5.2:free"}' });
   assert.equal(seen[1].body, '{"model":"z-ai/glm-5.2:free"}', "MIND enforces ZDR on its own side");

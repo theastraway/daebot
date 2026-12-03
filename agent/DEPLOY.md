@@ -19,7 +19,7 @@ It differs from local use on purpose:
 | `MIND_API_KEY` | yes | MIND key for the agent's tenant |
 | `MIND_SESSION_API_KEY` | yes | key with `chat:write` for Agent Session sync (falls back to `MIND_API_KEY`) |
 | `OPENROUTER_API_KEY` | yes | OpenRouter key |
-| `MINDCLAW_MODEL` | no | main model, read from the environment only. Built-in default `qwen/qwen3.8-flash`; fallback `deepseek/deepseek-v4-flash`. `/health` reports the active model as `model` (provider `openrouter`). The service logs a warning if this is unset. |
+| `MINDCLAW_MODEL` | no | main model, read from the environment only. Built-in default `deepseek/deepseek-v4-flash`; fallback `deepseek/deepseek-v4.1-flash`. It must have an OpenRouter Zero Data Retention endpoint that supports tools (MIND is ZDR-only and the chat loop always sends tools); hosted startup logs a WARNING when it does not. `/health` reports the active model as `model` (provider `openrouter`). The service logs a warning if this is unset. |
 | `MINDCLAW_CHEAP_MODEL` | no | cheap model for light work |
 | `DATA_DIR` | no | where chats are saved as JSON (`<DATA_DIR>/sessions/<id>.json`). `/data` on Render (the 1 GB persistent disk in `render.yaml`). Default locally: `~/.daebot/data`. |
 | `MINDCLAW_CONTEXT_WINDOW` | no | model context window in tokens for compaction (default 128000). At 60% (`MINDCLAW_COMPACT_AT=0.6`) older turns are summarized by the cheap model; the last 8 turns and all receipt lines stay verbatim. |

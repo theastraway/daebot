@@ -21,7 +21,7 @@ export const TIER_ORDER: readonly ModelTier[] = ["local", "reflex", "light", "co
 export const DEFAULT_POLICY: Record<ModelTier, TierSpec> = {
   local:    { tier: "local",    model: "ollama/qwen3.8-flash-next:125b-mlx", use: "the user's own machine (desktop and self-host only): free chat and lookups", priceIn: 0, priceOut: 0 },
   reflex:   { tier: "reflex",   model: "qwen/qwen3.7-flash",     use: "compaction, reflection, reply suggestions, classifying", effort: "low", priceIn: 0.03, priceOut: 0.13 },
-  light:    { tier: "light",    model: "qwen/qwen3.8-flash",     use: "chat, lookups, MIND reads, small edits of text", priceIn: 0.15, priceOut: 0.47 },
+  light:    { tier: "light",    model: "deepseek/deepseek-v4-flash", use: "chat, lookups, MIND reads, small edits of text", priceIn: 0.14, priceOut: 0.28 },
   coder:    { tier: "coder",    model: "qwen/qwen3-coder-next",  use: "trivial and small builds: one module, a clear fix, tests exist", priceIn: 0.12, priceOut: 0.80 },
   reasoner: { tier: "reasoner", model: "deepseek/deepseek-v4-pro", use: "standard builds, debugging, review, multi-file changes", effort: "high", priceIn: 0.90, priceOut: 1.50 },
   frontier: { tier: "frontier", model: "anthropic/claude-fable-5.2", use: "large builds, Gate 1 plans, adversarial verification, repeated failures", effort: "medium", priceIn: 8, priceOut: 40 },
