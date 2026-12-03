@@ -5,7 +5,7 @@ import { join as joinPath } from "node:path";
 import { tmpdir as osTmpdir } from "node:os";
 import { DailyCostCap, filterHostedTools } from "./hosted.ts";
 import { createDesktopRelayTools, DESKTOP_RELAY_NAMES } from "./tools/desktop-relay.ts";
-import { createComputerTool } from "./tools/computer.ts";
+import { createComputerTool, desktopPid } from "./tools/computer.ts";
 import { createKernel, parseTier } from "./kernel/index.ts";
 import type { Tier } from "./kernel/index.ts";
 import { tierAllows } from "./kernel/tier.ts";
@@ -76,6 +76,7 @@ import { BOT_SKILL_PROMPT, BOT_TOOLKIT_PROMPT } from "./bots/skill.ts";
 import type { BotRecord, BotsContext, RosterEntry } from "./bots/types.ts";
 import { MAX_INSTRUCTIONS_BYTES } from "./bots/types.ts";
 import { createSettings, validModelId } from "./settings.ts";
+import { modelLine, runtimeLabel } from "./identity.ts";
 import { pickDefaultModel, resolveTurnModel } from "./bots/model.ts";
 import { botsEnabled } from "./bots/flag.ts";
 import { BootCache } from "./mind/boot-cache.ts";
@@ -255,6 +256,8 @@ export function handoffMemoryArgs(title: string, c: HandoffCard): { type: "entry
 
 export function composeSystemPrompt(o: {
   identity?: string; tier?: Tier; bootContext: string; surface: string; cwd: string; now?: Date; model?: string; via?: string;
+  /** The runtime this turn runs in, e.g. "Daebot CLI 0.3.84" (identity.ts runtimeLabel). Goes on the model line. */
+  runtime?: string;
   /** Set for a bot session: the DAEBOT.md text and the bot's own slug (the roster marks it as you). */
   bot?: { slug: string; instructions: string; base?: string; face?: string };
   /** The user's bots (sessions and bots alike see them). */
@@ -313,7 +316,7 @@ export function composeSystemPrompt(o: {
     "When a tool result says blocked or not executed, follow its instruction instead of retrying the same call.",
     ...USER_WINS,
     ...(o.focus ? FOCUSED_PEER_RULES : DECISION_PROTOCOL_LEGACY),
-    ...(o.model ? [`Model: you run on ${o.model} via ${o.via ?? "OpenRouter"}, inside Daebot (Astra AI). Say so plainly if asked.`] : []),
+    ...(o.model ? [modelLine({ model: o.model, via: o.via, runtime: o.runtime })] : []),
     ...(o.focus ? [] : [SURFACE_LINE(o)]),
   ];
   if (o.tier === "public") lines.push("Identity: public. You can read and answer only. You cannot write, send, post, run a shell or change anything; say so plainly if asked.");
@@ -524,6 +527,8 @@ function reconcileDelayMs(env: NodeJS.ProcessEnv): number | undefined {
 
 export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Runtime {
   const hosted = overrides.hosted;
+  // The runtime named on the model line (identity.ts): MIND Cloud when hosted, the desktop app when it launched this gateway, else the surface.
+  const runtimeOf = (surface: string): string => runtimeLabel({ surface, hosted: !!hosted, desktopApp: !hosted && !!desktopPid(overrides.env ?? process.env) });
   // Hosted: the kernel is always on and always enforcing, whatever the env says.
   if (hosted) cfg = { ...cfg, kernel: true, shadow: false };
   const exempt = hosted?.exempt === true;
@@ -1031,12 +1036,12 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         const kit = (task.kind === "build" && canBuild ? buildTools : helperTools).filter((t) => !SECRET_TOOLS.has(t.spec.name) || parentOn.has(t.spec.name));
         const helper = createAgentSession({
           id: `${id}:helper-${o.index + 1}-${randomUUID().slice(0, 8)}`, surface: "helper", provider: botRec ? withBot(provider, botRec.slug) : provider,
-          kernel: kernelFor(tier), tools: helperSafeTools(kit), sync: noSync, cfg, cwd: o.cwd, bootContext, model,
+          kernel: kernelFor(tier), tools: helperSafeTools(kit), sync: noSync, cfg, cwd: o.cwd, bootContext, model, identity: { via: mindBilled ? "MIND" : undefined, runtime: runtimeOf("helper") },
           // The user's own permission rules bind helpers too (a "never" rule is never lifted inside one). Helper turns are not interactive, so no cards.
           permissions, permMode: () => curPerm,
           systemPrompt: composeSystemPrompt({
             identity: live ? botIdentity(live, hosted?.username) : hosted?.persona, tier, bootContext, surface: "helper", cwd: o.cwd,
-            model: model ?? cfg.models.default, via: mindBilled ? "MIND" : undefined, toolNames: kit.map((t) => t.spec.name),
+            model: model ?? cfg.models.default, via: mindBilled ? "MIND" : undefined, runtime: runtimeOf("helper"), toolNames: kit.map((t) => t.spec.name),
           }),
         });
         const calls: HelperRun["calls"] = [];
@@ -1127,6 +1132,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         // Servers the user connects mid-chat appear on the next round, without reopening the session. A tier only ever sees the classes it may run.
         dynamicTools: overrides.mcpConnect ? () => overrides.mcpConnect!.tools(ownerKey).filter((t) => tier === "admin" || tierAllows(tier, t, undefined, coderGrant())) : undefined,
         model: explicitModel ?? userDefault(),
+        identity: { via: mindBilled ? "MIND" : undefined, runtime: runtimeOf(opts.surface) },
         // A function: DAEBOT.md edits, renames and roster changes apply on the very next message.
         focus: focusedOn,
         skills: fileSkills,
@@ -1161,8 +1167,9 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           const used = resolveTurnModel({ botModel: live?.model, sessionModel: curModel, userDefault: userDefault() });
           return composeSystemPrompt({
             identity: live ? botIdentity(live, hosted?.username) : hosted?.persona, tier, bootContext, surface: opts.surface, cwd,
-            model: used ?? (mindBilled ? `${cfg.models.default} on paid MIND plans and ${cfg.freeModel} on the free MIND plan (Explorer)` : cfg.models.default),
-            via: mindBilled ? "MIND" : undefined,
+            // The loop rewrites this line before every model call with the model that serves it (identity.ts withServedModel).
+            model: used ?? cfg.models.default,
+            via: mindBilled ? "MIND" : undefined, runtime: runtimeOf(opts.surface),
             bot: live && botId ? { slug: live.slug, instructions: botStore!.instructions(botId), base: botBase(live.version), face: live.face } : undefined,
             roster: botsOn() ? botStore?.roster() : undefined,
             mcp: !!overrides.mcpConnect?.enabled() && !botId,

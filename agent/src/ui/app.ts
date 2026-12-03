@@ -123,7 +123,7 @@ export class TuiApp {
       maxRows: this.rows() - 1,
       hint: this.hint || (this.running ? "ctrl+c abort" : "enter send  shift+enter newline  /help"),
       status: {
-        model: this.info.model, sessionId: this.sessionId, costUsd: this.folder.totalCostUsd, kernel: this.info.kernel,
+        model: this.folder.servedModel ?? this.info.model, sessionId: this.sessionId, costUsd: this.folder.totalCostUsd, kernel: this.info.kernel,
         connected: this.client.connected(), running: this.running ? { elapsedMs: now - this.turnStartedAt, frame: this.frame } : undefined,
         queued: this.queue.length, awaitingConfirm: !!this.folder.pendingConfirm && !this.running, expand: this.renderer.expand,
       },
@@ -372,7 +372,7 @@ export class TuiApp {
         }
         case "model": {
           this.info = { ...this.info, ...(await this.client.info()) };
-          this.pushRow({ kind: "info", text: `model: ${this.info.model ?? "(runtime default; the gateway does not report it)"}\nThe model is chosen by the runtime config (MINDCLAW_MODEL / ~/.daebot/config.json); change it there and restart.` });
+          this.pushRow({ kind: "info", text: `model: ${this.info.model ?? "(runtime default; the gateway does not report it)"}${this.folder.servedModel && this.folder.servedModel !== this.info.model ? `\nlast turn served by: ${this.folder.servedModel}` : ""}\nThe model is chosen by the runtime config (MINDCLAW_MODEL / ~/.daebot/config.json); change it there and restart.` });
           break;
         }
         case "shadow": {

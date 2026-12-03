@@ -25,6 +25,8 @@ export class TurnFolder {
   running = new Map<string, RunningTool>();
   toolLog: { receiptId: string; tool: string; args: Record<string, unknown>; ok: boolean; preview: string }[] = [];
   totalCostUsd = 0;
+  /** The model that served the last model call (from usage events): what the status line shows once a turn has run. */
+  servedModel: string | undefined;
   promptTokens = 0;
   completionTokens = 0;
   pendingConfirm: PendingConfirm | undefined;
@@ -77,6 +79,7 @@ export class TurnFolder {
         return [{ kind: "notice", level: "warn", text: `the text above was withdrawn by a gate, rewriting: ${ev.reason}` }];
       case "usage":
         this.totalCostUsd = ev.totalCostUsd;
+        if (ev.model) this.servedModel = ev.model;
         this.addUsage(ev.usage);
         return [];
       case "done": {
