@@ -75,7 +75,7 @@
           "label": "Get Daebot for iPhone",
           "kind": "testflight",
           "action": "Open in TestFlight",
-          "version": "1.0.0 (build 5)",
+          "version": "1.0.0 (build 6)",
           "file": "",
           "url": "https://testflight.apple.com/join/q2Qy6MDK",
           "size": 0,
