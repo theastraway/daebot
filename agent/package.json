@@ -1,6 +1,6 @@
 {
   "name": "@astramindapp/mindclaw-agent",
-  "version": "0.3.82",
+  "version": "0.3.83",
   "description": "MINDClaw agent: our own agent runtime with MIND built in and the MIND protocols enforced as code.",
   "license": "FSL-1.1-ALv2",
   "type": "module",
