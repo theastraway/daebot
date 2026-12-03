@@ -48,7 +48,7 @@ export function changedLines(before: string, after: string): string {
 
 /**
  * The re-grade section (v6, Dec 3 2026). The second grade used to be a fresh grade of the revision: it checked a new set of claims, so a
- * draft that fixed every finding was held for claims the first grader had read and not flagged (AstraHQ 8.5 -> 5.5, 9 -> 5.5, YSF 8 -> 6,
+ * draft that fixed every finding was held for claims the first grader had read and not flagged (AstraHQ 8.5 -> 5.5, 9 -> 5.5, a client goals doc 8 -> 6,
  * EarthMind 8 -> 6 in the Dec 3 cycles). The bar is unchanged; the re-grade now checks that each first finding was fixed, and looks for
  * new unverified claims only in what the revision added or changed. A factual error anywhere still fails it.
  */
