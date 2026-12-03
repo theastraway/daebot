@@ -13,7 +13,7 @@ import { RunRegistry } from "./runs.ts";
 import type { SessionManager } from "./sessions.ts";
 import { checkFilter, describeTiming, filterWords, nextRuns, parseTiming, summarizeTiming, TimingError, validTz } from "../routines/clock.ts";
 import { RoutineRunner } from "../routines/runner.ts";
-import type { FireResult, TurnResult } from "../routines/runner.ts";
+import type { FireResult, RunActivity, TurnResult } from "../routines/runner.ts";
 import { MAIN_BOT_ID, RoutineError, RoutineHub, secretMatches } from "../routines/store.ts";
 import { DEFS, catalogFor, checkTrigger, isGithub } from "../routines/triggers.ts";
 import { checkSetup } from "../routines/setup.ts";
@@ -71,19 +71,29 @@ const homeOf = (s: { env?: EnvTag; envBy?: string }): EnvTag | undefined => (s.e
 const realBot = (botId: string): string | undefined => (botId === MAIN_BOT_ID ? undefined : botId);
 const threadIdOf = (owner: string, botId: string, thread: string): string => "rt_" + createHash("sha256").update(`${owner}|${botId}|${thread}`).digest("hex").slice(0, 32);
 
+/** A turn event as the routine runner's progress check sees it. */
+export function activityOf(ev: any, on: (e: RunActivity) => void): void {
+  if (!ev || typeof ev !== "object") return;
+  if (ev.type === "toolStart") on({ type: "toolStart", tool: String(ev.tool ?? ""), sig: `${ev.tool} ${JSON.stringify(ev.args ?? {}).slice(0, 400)}` });
+  else if (ev.type === "toolEnd") on({ type: "toolEnd", tool: String(ev.tool ?? ""), ok: ev.ok === true, preview: String(ev.preview ?? "") });
+  else if (ev.type === "text" || ev.type === "thinking") on({ type: "text" });
+  else if (ev.type === "usage" && typeof ev.model === "string" && ev.model) on({ type: "model", model: ev.model });
+}
+
 export function createRoutineGateway(d: RoutineGatewayDeps) {
   const { manager, runs } = d;
   const hookLimit = new TurnRateLimiter({ max: 12, windowMs: 60_000 });   // per routine
   const ipLimit = new TurnRateLimiter({ max: 60, windowMs: 60_000 });     // per caller address, any routine
   const nudges = new Map<string, { n: number; at: number }>();
 
-  async function pump(id: string, text: string, signal: AbortSignal | undefined, origin: "user" | "bot", client?: { peerReceipt?: string }): Promise<{ final: string; failed: string }> {
+  async function pump(id: string, text: string, signal: AbortSignal | undefined, origin: "user" | "bot", client?: { peerReceipt?: string }, onActivity?: (e: RunActivity) => void): Promise<{ final: string; failed: string }> {
     const run = runs.start(id, text);
     let final = "", failed = "";
     try {
       await manager.turn(id, text, (ev) => {
         run.publish(ev);
         d.broadcast(id, ev);
+        if (onActivity) try { activityOf(ev, onActivity); } catch { /* watching never breaks the turn */ }
         if (ev.type === "done") final = ev.finalText;
         else if (ev.type === "notice" && /^Turn failed/.test(ev.text)) failed = ev.text;
       }, signal, origin, false, undefined, client);
@@ -94,7 +104,7 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
     return { final, failed };
   }
 
-  async function runTurn(a: { owner: string; botId: string; thread: string; text: string; signal: AbortSignal; fresh?: boolean }): Promise<TurnResult> {
+  async function runTurn(a: { owner: string; botId: string; thread: string; text: string; signal: AbortSignal; fresh?: boolean; onActivity?: (e: RunActivity) => void }): Promise<TurnResult> {
     const p = d.principalOf(a.owner);
     const id = threadIdOf(a.owner, a.botId, a.thread);
     const bad = (error: string): TurnResult => ({ ok: false, threadId: "", finalText: "", error });
@@ -108,7 +118,7 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
     // A routine of the MAIN Daebot was written by its owner: that authorship is the requester's side of the two-receipt rule, so an outward act
     // the heartbeat decides on (a re-prompt to the owner's own agent session) needs only the turn's own decision receipt. It still goes through
     // the confirmation gate (a task-board "awaiting decision" card unless the owner saved an allow rule). Bot routines keep the old behaviour.
-    const r = await pump(id, a.text, a.signal, "bot", a.botId === MAIN_BOT_ID ? { peerReceipt: `routine:${a.thread}`.slice(0, 200) } : undefined);
+    const r = await pump(id, a.text, a.signal, "bot", a.botId === MAIN_BOT_ID ? { peerReceipt: `routine:${a.thread}`.slice(0, 200) } : undefined, a.onActivity);
     return r.failed ? { ok: false, threadId: id, finalText: r.final, error: r.failed } : { ok: true, threadId: id, finalText: r.final };
   }
 

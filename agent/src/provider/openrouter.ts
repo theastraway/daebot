@@ -248,7 +248,15 @@ export function createOpenRouterProvider(cfg: Config, fetchImpl: typeof fetch = 
         // model. Once an event is out we are committed to this model and mid-stream errors propagate.
         let emitted = false;
         try {
-          for await (const ev of consume(res, req.signal)) { emitted = true; yield ev; }
+          for await (const ev of consume(res, req.signal)) {
+            emitted = true;
+            // The usage and the transcript name the model that really answered. Another model standing in is never silent:
+            // the chosen one failed (often a request it rejects, like a tool schema), and the user must see that.
+            if (ev.type === "done") {
+              const why = model !== req.model && lastErr ? String((lastErr as Error)?.message ?? lastErr).replace(/\s+/g, " ").slice(0, 240) : "";
+              yield { ...ev, model, ...(model !== req.model ? { notice: `${req.model} could not answer${why ? ` (${why})` : ""}; this answer came from ${model}.` } : {}) };
+            } else yield ev;
+          }
           return;
         } catch (e) {
           if (emitted || (e as Error)?.name === "AbortError") throw e;

@@ -59,6 +59,8 @@ export interface Routine {
   nextDueAt?: number;
   lastSlot?: number;
   lastRunAt?: number;
+  /** The last progress check a live run passed (runner, every 10 minutes). A long run is live while these keep coming. */
+  runBeatAt?: number;
   lastStatus?: RunStatus;
   lastResult?: string;
   lastThreadId?: string;
@@ -168,7 +170,7 @@ export class RoutineBook {
     for (const r of this.routines) {
       if (r.lastStatus !== "running" || live(r.id) || r.foreign) continue; // a foreign routine's run is another device's to finish
       const at = r.lastRunAt ?? 0;
-      if (t - at < minAgeMs) continue;
+      if (t - Math.max(at, r.runBeatAt ?? 0) < minAgeMs) continue;
       const rec: RunRecord = { at, source: "interrupted", status: "interrupted", model: false, ms: Math.max(0, t - at), result: INTERRUPTED_TEXT };
       r.runs = [...(r.runs ?? []), rec].slice(-RUN_KEEP);
       r.lastStatus = "interrupted";
@@ -182,7 +184,7 @@ export class RoutineBook {
   /** What readers see: a stale "running" mark is shown as interrupted even before the next reap pass writes it down. */
   private view(r: Routine): Routine {
     const c = structuredClone(r);
-    if (c.lastStatus === "running" && this.now() - (c.lastRunAt ?? 0) > STALE_RUN_MS) { c.lastStatus = "interrupted"; c.lastResult = INTERRUPTED_TEXT; }
+    if (c.lastStatus === "running" && this.now() - Math.max(c.lastRunAt ?? 0, c.runBeatAt ?? 0) > STALE_RUN_MS) { c.lastStatus = "interrupted"; c.lastResult = INTERRUPTED_TEXT; }
     return c;
   }
 
@@ -468,7 +470,7 @@ export class RoutineBook {
   recordRun(id: string, rec: RunRecord): void {
     const r = this.routines.find((x) => x.id === id);
     if (!r) return;
-    const clean = { ...rec, ...(rec.result ? { result: rec.result.slice(0, 400) } : {}) };
+    const clean = { ...rec, ...(rec.result ? { result: rec.result.slice(0, 1500) } : {}) };
     r.runs = [...(r.runs ?? []), clean].slice(-RUN_KEEP);
     r.lastRunAt = rec.at;
     r.lastStatus = rec.status;
@@ -496,7 +498,16 @@ export class RoutineBook {
     if (!r) return;
     r.lastStatus = "running";
     r.lastRunAt = at;
+    delete r.runBeatAt;
     this.save();
+  }
+
+  /** A live run passed a progress check: it stays "running" for readers however long it takes. */
+  beat(id: string, at: number): void {
+    const r = this.routines.find((x) => x.id === id);
+    if (!r || r.lastStatus !== "running") return;
+    r.runBeatAt = at;
+    try { this.save(); } catch { /* the in-memory mark still counts */ } 
   }
 
   // ---------------------------------------------------------------- polled triggers
