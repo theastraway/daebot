@@ -49,8 +49,8 @@ function denylist() {
   return { path: p, rules };
 }
 
-const files = execFileSync("git", ["-C", root, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 << 20 })
-  .split("\0").filter((f) => f && !SKIP.some((r) => r.test(f)));
+const tracked = new Set(execFileSync("git", ["-C", root, "ls-files", "-z"], { encoding: "utf8", maxBuffer: 64 << 20 }).split("\0").filter(Boolean));
+const files = [...tracked].filter((f) => !SKIP.some((r) => r.test(f)));
 const deny = denylist();
 const findings = [];
 for (const f of files) {
@@ -81,6 +81,8 @@ else if (gl.status === 3) {
   try { arr = JSON.parse(rep.stdout.slice(rep.stdout.indexOf("["))); } catch { /* unparsable: ignore */ }
   for (const x of arr) {
     const rel = String(x.File).replace(root + "/", "");
+    // Only what git publishes counts: gitignored local caches (an npm _cacache under agent/desktop/.cache) are never pushed.
+    if (!tracked.has(rel)) continue;
     if (/(^|\/)(test|tests|__tests__|fixtures)\//.test(rel) || /\.test\.(m?[jt]s)$/.test(rel) || SKIP.some((r) => r.test(rel))) continue;
     findings.push(`${rel}:${x.StartLine}  gitleaks: ${x.RuleID}`);
   }

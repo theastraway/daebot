@@ -1,5 +1,5 @@
 // The wire envelope that keeps chat text away from daebot.live's edge firewall, and the per-record quarantine that keeps one poisoned session from
-// blocking a whole push (the Atlas Legion desktop was stuck from 2026-11-25: every push answered "403 Blocked" because a chat held "../../etc/passwd").
+// blocking a whole push (a client's desktop was stuck from 2026-11-25: every push answered "403 Blocked" because a chat held "../../etc/passwd").
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { gunzipSync, gzipSync } from "node:zlib";
