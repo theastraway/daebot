@@ -56,6 +56,8 @@ export interface AutopilotDeps {
   gate?: boolean;
   /** Measure step: real KPIs each cycle, read-only (default on). */
   kpi?: boolean;
+  /** v5 execution lane: filed internal deliverables carried out, outcomes checked (default on; DAEBOT_AUTOPILOT_EXECUTE=0 turns it off). */
+  execute?: boolean;
   fetchImpl?: typeof fetch;
 }
 
@@ -87,6 +89,7 @@ export function createAutopilot(d: AutopilotDeps) {
       turn: (botId, thread, text, sig) => d.runTurn({ owner, botId, thread, text, signal: sig, fresh: true }),
       turnTimeoutMs: d.turnTimeoutMs, gate: d.gate ?? true,
       kpi: d.kpi ?? true, fetchImpl: d.fetchImpl,
+      execute: d.execute ?? process.env.DAEBOT_AUTOPILOT_EXECUTE !== "0",
       mindRest: d.mindRest ? (method, path, body, sig) => d.mindRest!(owner, method, path, body, sig) : undefined,
       group: groupOf(owner),
     }, mode, signal, force);
@@ -254,6 +257,7 @@ export function createAutopilot(d: AutopilotDeps) {
           enabled: !!rs.cycle?.enabled, ceo: ceo ?? null, cycle: view(rs.cycle), report: view(rs.report), scorecard: view(rs.scorecard),
           projectId: st.projectId ?? null, goalsDocId: st.goalsDocId ?? null, perCycle: st.perCycle ?? 3,
           kpi: st.kpi ?? null, kpiLast: st.kpiLast ?? null,
+          execution: { enabled: d.execute ?? process.env.DAEBOT_AUTOPILOT_EXECUTE !== "0", gap: st.gapLast ?? null },
           ownerGroup: st.ownerGroup ?? null, groupAsks: st.ownerGroup ? groups.view(st.ownerGroup) : null,
           scorecardWeek: st.scorecardWeek ?? null, scorecardDocId: st.scorecardDocId ?? null,
           cycles: st.cycles.slice(-10).reverse(), approvals: await pendingApprovals(owner),

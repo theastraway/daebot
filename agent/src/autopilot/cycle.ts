@@ -15,7 +15,7 @@ import {
   APPROVAL_PREFIX, AUTO_TAG, BOARD_LIMIT, GOALS_TITLE, classifyApproval, normTitle, sameWork, setupTopic, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
   FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
   isApproval, isOpenWork, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
-  continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch,
+  continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch, REPLY_FORMAT,
 } from "./core.ts";
 import type { AutopilotMode, Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
 import type { AutopilotStore } from "./store.ts";
@@ -28,6 +28,8 @@ import { compareGoals, kpiBrief, measure, missingOf, priorityOf, setupAskAction,
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
 import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
 import type { Snap } from "./scorecard.ts";
+import { EXEC_ATTEMPTS_MAX, EXEC_BUDGET_MS, EXEC_TURN_MS, executePrompt, executionBacklog, executionGuard, executionState, gapLine, gapSection, gapTable, handBackState, outcomeDue, outcomeVerdict, parseExecution } from "./execution.ts";
+import type { ExecRecord, GapTable, RecordCheck } from "./execution.ts";
 
 export interface TurnOut { ok: boolean; finalText: string; threadId: string; error?: string }
 
@@ -58,6 +60,12 @@ export interface CycleDeps {
   resolve?: KpiDeps["resolve"];
   /** v4: the owner group (one setup ask per topic across the owner's companies). Absent: setup asks are deduped per company only. */
   group?: GroupCtx;
+  /**
+   * v5 execution lane (execution.ts): a filed internal deliverable is carried out by the bot that wrote it (one short turn; the cycle
+   * makes the follow-on to-dos and working records it prescribes), approved hand-backs are recorded, and the next cycle checks outcomes.
+   * Off in old tests; the gateway turns it on (DAEBOT_AUTOPILOT_EXECUTE=0 turns it off).
+   */
+  execute?: boolean;
 }
 
 /** The whole measure step (all reads side by side) gets this long; a slow source is a note in the snapshot, never a stuck cycle. */
@@ -122,6 +130,10 @@ export class Cycle {
   private titles = new Set<string>();
   /** The measure step's brief for the planning CEO (empty when the step is off or failed). */
   private kpiText = "";
+  /** v5: the rolling 7-day execution gap table (measure step). */
+  private gap?: GapTable;
+  /** When this cycle started (the execution lane starts no inline turn late in the cycle). */
+  private started = 0;
 
   constructor(d: CycleDeps, mode: AutopilotMode) {
     this.d = d;
@@ -133,6 +145,7 @@ export class Cycle {
 
   async run(signal: AbortSignal, force = false): Promise<CycleReport> {
     const r = this.report;
+    this.started = this.d.now();
     const claim = this.d.store.begin(r.key, this.d.now(), force);
     if (!claim.ok) { r.skipped = claim.why; r.summary = summarize(r); return r; }
     try {
@@ -174,6 +187,10 @@ export class Cycle {
       const busy = new Set(chosen.map((i) => i.id));
       const results = await Promise.allSettled(chosen.map((i) => isRework(i) ? this.rework(i, board, bots, busy, signal) : this.work(i, pick(i)!, signal)));
       results.forEach((x, n) => { if (x.status === "rejected") r.items.push({ todoId: chosen[n].id, title: chosen[n].title, bot: pick(chosen[n])?.slug ?? "?", status: "error", summary: String((x.reason as Error)?.message ?? x.reason).slice(0, 200), approvals: 0 }); });
+      // v5: deliverables filed earlier and not carried out yet (a cycle that ran out of time, or work from before the execution lane).
+      if (this.d.execute && this.execTime()) {
+        try { await this.executeBacklog(await this.board(signal), bots, new Set([...busy, ...r.items.map((x) => x.todoId)]), signal); } catch { /* the backlog is extra; it is picked up again next cycle */ }
+      }
       // The steps this cycle's work queued join the theme decisions too, so the owner never sees a raw queue; then the daily digest.
       try {
         board = await this.board(signal);
@@ -296,7 +313,10 @@ export class Cycle {
     for (const x of pick.values()) snaps.push({ id: x.id, at: x.at, title: `KPI snapshot ${company} ${x.at}`, rows: parseSnapshot(await this.docText(x.id, signal)) });
     const sc = buildScorecard(company, week, snaps);
     if (!sc) { r.summary = "weekly KPI scorecard: no KPI snapshot found yet (the measure step files one every cycle)"; return; }
-    const docId = await this.saveDoc(scorecardTitle(company, week), scorecardDoc(sc), ["autopilot", "kpi-scorecard"], signal).catch(() => undefined);
+    // v5: the execution gap beside the KPI movement (produced / approved / executed / outcome, with an Executed and Outcome column).
+    let gapText = "";
+    try { gapText = gapSection(gapTable(await this.board(signal), this.d.now())); } catch { /* the board read is extra */ }
+    const docId = await this.saveDoc(scorecardTitle(company, week), `${scorecardDoc(sc)}${gapText ? `\n\n${gapText}` : ""}`, ["autopilot", "kpi-scorecard"], signal).catch(() => undefined);
     if (docId) st.set({ scorecardWeek: week, scorecardDocId: docId });
     const moved = sc.rows.filter((x) => x.direction === "up" || x.direction === "down");
     r.scorecardDocId = docId;
@@ -351,14 +371,17 @@ export class Cycle {
         const kids = a.auto.children.filter((_, n) => !pickN || pickN.includes(n + 1));
         const done = new Set(a.auto.handedIds ?? []);
         const todo = kids.filter((k) => !done.has(k.id)).slice(0, HANDBACK_MAX);
+        const outs: TurnOut[] = [];
+        let slug = "";
         await Promise.allSettled(todo.map(async (k) => {
           const bot = bots.find((b) => b.slug === k.bot) ?? findCeo(bots);
-          if (bot) await this.timedTurn(bot.id, threadFor(k.action), this.handBackText(k.action, k.to, k.draft, by), signal, HANDBACK_MS).catch(() => undefined);
+          if (bot) { const out = await this.timedTurn(bot.id, threadFor(k.action), this.handBackText(k.action, k.to, k.draft, by), signal, HANDBACK_MS).catch(() => undefined); if (out) outs.push(out); slug ||= bot.slug; }
           done.add(k.id);
           this.report.handedBack.push(k.action);
         }));
         const finished = kids.every((k) => done.has(k.id));
         spec = { ...spec, handedIds: [...done], handled: finished };
+        if (this.d.execute && outs.length) spec = { ...spec, ...this.handBackFields(a, by, slug, outs) };
         await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: spec } }, signal).catch(() => undefined);
         if (finished && a.status !== "done") await this.d.mind("todos", { action: "complete", todo_id: a.id, notes: `${AUTO_TAG} approved by the ${by}${pickN ? ` (steps ${pickN.join(", ")} only)` : ""}` }, signal).catch(() => undefined);
         continue;
@@ -366,7 +389,8 @@ export class Cycle {
       if (decision === "approved") {
         const bot = bots.find((b) => b.slug === a.auto.bot) ?? findCeo(bots);
         // Hand-backs run side by side (bounded), never one after another: a busy queue must not eat the cycle's time limit.
-        if (bot) handbacks.push(this.timedTurn(bot.id, threadFor(a.title.replace(APPROVAL_PREFIX, "")), this.handBackText(a.auto.action ?? a.title.replace(APPROVAL_PREFIX, ""), a.auto.to, a.auto.draft, by), signal, HANDBACK_MS).catch(() => undefined));
+        if (bot) handbacks.push(this.timedTurn(bot.id, threadFor(a.title.replace(APPROVAL_PREFIX, "")), this.handBackText(a.auto.action ?? a.title.replace(APPROVAL_PREFIX, ""), a.auto.to, a.auto.draft, by), signal, HANDBACK_MS)
+          .then((out) => this.d.execute ? this.recordHandBack(a, spec, bot.slug, by, [out]) : undefined).catch(() => undefined));
         this.report.handedBack.push(a.title);
       }
       await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: spec } }, signal).catch(() => undefined);
@@ -375,12 +399,35 @@ export class Cycle {
     await Promise.allSettled(handbacks);
   }
 
+  /** v5: what the hand-back turns of one approved item did (executed, prepared, ...), as the item's execution fields. */
+  private handBackFields(a: BoardItem, by: "owner" | "ceo", slug: string, outs: TurnOut[]): Partial<AutoSpec> {
+    const states = outs.map((o) => handBackState(by, o));
+    const state = states.every((x) => x.state === "executed") ? "executed" : states.some((x) => x.state === "prepared") ? "prepared" : states.some((x) => x.state === "refused") ? "refused" : states.some((x) => x.state === "executed" || x.state === "partial") ? "partial" : states.some((x) => x.state === "blocked") ? "blocked" : "failed";
+    const summary = states.map((x) => x.summary).filter(Boolean).join("; ").slice(0, 300);
+    const now = this.d.now();
+    this.report.executions = [...(this.report.executions ?? []), { todoId: a.id, title: a.title.replace(APPROVAL_PREFIX, "").slice(0, 120), bot: slug || "?", state, summary, records: 0 }];
+    return {
+      executed: state === "executed", executionState: state, executedResult: summary, executedBy: slug || undefined, execAttempts: (a.auto.execAttempts ?? 0) + 1,
+      // An approved step is carried out in the bot's own thread: there are no company records to look up, so no outcome verdict is claimed.
+      ...(state === "executed" ? { executedAt: now, outcome: `carried out in ${slug}'s thread; no company records to check` } : {}),
+      ...(state === "prepared" ? { executionNotes: "an owner-approved outward step: the bot prepared it; the final send or post is the owner's go in the bot's thread (never automatic)" } : {}),
+    };
+  }
+
+  /** v5: one approved item's hand-back result, written onto its to-do after the hand-back turn ends. */
+  private async recordHandBack(a: BoardItem, spec: AutoSpec, slug: string, by: "owner" | "ceo", outs: TurnOut[]): Promise<void> {
+    const fields = this.handBackFields(a, by, slug, outs);
+    await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: { ...spec, ...fields } } }).catch(() => undefined);
+    await this.d.mind("todos", { action: "comment", todo_id: a.id, body: `${AUTO_TAG} Execution lane: ${String(fields.executionState).toUpperCase()}. ${fields.executedResult ?? ""}${fields.executionNotes ? ` ${fields.executionNotes}.` : ""}`.slice(0, 4000) }).catch(() => undefined);
+  }
+
   private handBackText(action: string, to: string | undefined, draft: string | undefined, by: "owner" | "ceo"): string {
     if (by === "ceo") {
       return [
         `[Company autopilot] The CEO approved this as the working direction for ${this.d.company} (internal, reversible, $0; nothing is sent or posted):`,
         `action: ${action}`,
         "Carry on with it as internal work. Anything in it that would send, post, spend or commit the company legally still goes to the owner as an APPROVAL NEEDED block. Do nothing outward.",
+        ...(this.d.execute ? ["", "HARD RULE: NEVER perform an outward action. If carrying this out would send, post, email, call, spend money or contact a person, stop and report RESULT: blocked with SUMMARY: Outward action detected - not executed.", "", REPLY_FORMAT] : []),
       ].join("\n");
     }
     return [
@@ -678,6 +725,12 @@ export class Cycle {
     const r = this.report;
     const st = this.d.store;
     const src = st.data.kpi ?? {};
+    // v5: the outcome of earlier executions first, so the gap table and the execution KPI read today's verdicts.
+    if (this.d.execute) { try { await this.checkOutcomes(board, signal); } catch { /* checked again next cycle */ } }
+    const gap = gapTable(board, this.d.now());
+    this.gap = gap;
+    r.gapLine = gapLine(gap);
+    st.set({ gapLast: { at: this.d.now(), produced: gap.produced, approved: gap.approved, executed: gap.executed, prepared: gap.prepared, refused: gap.refused, outcomes: gap.outcomes, pending: gap.pending, line: r.gapLine } });
     const ac = new AbortController();
     const stop = () => ac.abort();
     signal.addEventListener("abort", stop, { once: true });
@@ -693,7 +746,7 @@ export class Cycle {
     const stamp = `${z.date} ${String(z.hour).padStart(2, "0")}:${String(z.minute).padStart(2, "0")}`;
     // The snapshot doc is best-effort (the plan still runs on the values), but a lost doc must not be silent: retry once, then say so in the summary.
     const snapTitle = `KPI snapshot ${cleanTitle(this.d.company)} ${stamp}`;
-    const snapBody = snapshotDoc(snap, `${stamp} ${this.d.tz}`, checks, pri, missing, st.data.kpiLast);
+    const snapBody = snapshotDoc(snap, `${stamp} ${this.d.tz}`, checks, pri, missing, st.data.kpiLast, gap);
     let docErr = "";
     let docId: string | undefined;
     for (let attempt = 0; attempt < 2 && !docId && !signal.aborted; attempt++) {
@@ -706,7 +759,7 @@ export class Cycle {
     r.kpiDocId = docId;
     r.kpiCount = snap.values.length;
     r.kpiPriority = pri?.line;
-    this.kpiText = kpiBrief(snap, pri, docId);
+    this.kpiText = kpiBrief(snap, pri, docId, gap);
     let changed = false;
     const ceo = findCeo(bots);
     // Missing business sources: one setup ask (topic "analytics"), deduped for good by the approval key. Never a blocker.
@@ -851,6 +904,12 @@ export class Cycle {
     } else if (res.status === "blocked" && (attempts >= 2 || o.rework)) {
       await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked" }, signal).catch(() => undefined);
     }
+    // v5 execution lane: a deliverable that passed the gate and was filed (an internal item, completed above) is carried out now by the
+    // bot that wrote it, while the cycle has time; otherwise a later cycle's backlog pass carries it out.
+    if (this.d.execute && res.status === "done" && !held && row.docId && !i.auto.outward && !i.auto.execOf && this.execTime()) {
+      const x = await this.execute({ ...i, status: "done", auto: spec, spec: { ...i.spec, autopilot: spec } }, bot, res.body, row.docId, signal).catch(() => undefined);
+      if (x) row.execution = x;
+    }
     r.items.push(row);
     return row;
   }
@@ -905,6 +964,122 @@ export class Cycle {
       ? `Reworked "${target.title}" (board item ${target.id}) with ${bot.name}: now ${typeof row.grade === "number" ? `${row.grade}/10` : "done"}, filed as MIND document ${row.docId}.${row.status === "partial" ? ` The deliverable's card stays in progress for what is left: ${row.summary}` : ""}`
       : `Reworked "${target.title}" (board item ${target.id}) with ${bot.name}: ${row.summary}. Not shipped; the deliverable's card has the grade and reasons.`;
     await close(passed ? "done" : "blocked", note, target);
+  }
+
+  // ---------------------------------------------------------------- execution lane (v5)
+  /** Time left in this cycle for one more execution turn. */
+  private execTime(): boolean {
+    return this.d.now() - this.started + EXEC_TURN_MS <= EXEC_BUDGET_MS;
+  }
+
+  /**
+   * v5: carry out one filed deliverable. The guard refuses outward items before any turn. The bot that wrote it gets one short turn
+   * and answers with the records the deliverable prescribes; the cycle makes them in the company MIND (follow-on to-dos on the board,
+   * working documents, entries) and nothing else, so an execution can never reach outside the company. Returns the state.
+   */
+  private async execute(i: BoardItem, bot: BotLite, deliverable: string, docId: string | undefined, signal: AbortSignal): Promise<string> {
+    const r = this.report;
+    const now = this.d.now();
+    const save = async (fields: Partial<AutoSpec>, note: string) => {
+      i.auto = { ...i.auto, ...fields };
+      await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: i.auto } }, signal).catch(() => undefined);
+      await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} ${note}`.slice(0, 4000) }, signal).catch(() => undefined);
+    };
+    const refused = executionGuard(i);
+    if (refused) {
+      await save({ autoExecute: false, executed: false, executionState: "refused", executionNotes: refused.slice(0, 300) }, `Execution lane: NOT carried out. ${refused}. It stays a filed deliverable; any outward step goes through the owner's approval queue.`);
+      r.executions = [...(r.executions ?? []), { todoId: i.id, title: i.title, bot: bot.slug, state: "refused", summary: refused.slice(0, 200), records: 0 }];
+      return "refused";
+    }
+    const out = await this.timedTurn(bot.id, threadFor(`do ${i.title}`), executePrompt(this.company, i, deliverable, { cycle: r.key, docId }), signal, EXEC_TURN_MS);
+    const x = out.ok ? parseExecution(out.finalText) : undefined;
+    const ids: NonNullable<AutoSpec["outcomeIds"]> = [];
+    if (x && !x.outwardRefused && !x.kernelStopped && x.status !== "blocked") {
+      for (const rec of x.records) { const id = await this.makeRecord(i, bot, rec, signal).catch(() => undefined); if (id) ids.push({ kind: rec.kind, id, title: rec.title }); }
+    }
+    // Outward steps the execution found go to the owner, exactly like a deliverable's.
+    let queued = 0;
+    if (x) for (const a of x.approvals) if (await this.queueApproval(i, bot, a, signal).catch(() => false)) queued++;
+    const state = x ? executionState(x, ids.length) : "failed";
+    const summary = x ? `${x.summary || "no summary"}${x.dropped.length ? ` (dropped: ${x.dropped.join("; ")})` : ""}`.slice(0, 300) : `the execution turn failed: ${(out.error ?? "no reply").slice(0, 200)}`;
+    const executed = state === "executed" || state === "partial";
+    await save({
+      autoExecute: true, executed, executionState: state, executedResult: summary, executedBy: bot.slug, execAttempts: (i.auto.execAttempts ?? 0) + 1,
+      ...(executed ? { executedAt: now, outcomeIds: ids, expected: x?.expected || undefined, outcomeChecked: false, outcome: "check next cycle" } : {}),
+      ...(state === "refused" || state === "blocked" ? { executionNotes: summary } : {}),
+    }, `Execution lane: ${state.toUpperCase()} by ${bot.name}. ${summary}${ids.length ? `\nMade in the company MIND: ${ids.map((d) => `${d.kind} "${d.title}" (${d.id})`).join("; ")}.` : ""}${x?.expected ? `\nExpected outcome (checked next cycle): ${x.expected}` : ""}${queued ? `\n${queued} outward step${queued === 1 ? "" : "s"} queued for the owner's approval; not performed.` : ""}${!executed && state === "failed" && (i.auto.execAttempts ?? 0) + 1 < EXEC_ATTEMPTS_MAX ? "\nIt is tried once more in a later cycle." : ""}`);
+    r.executions = [...(r.executions ?? []), { todoId: i.id, title: i.title, bot: bot.slug, state, summary: summary.slice(0, 200), records: ids.length }];
+    return state;
+  }
+
+  /** One record an execution prescribed, made in the company MIND by the cycle (internal only: a board to-do, a document, an entry). */
+  private async makeRecord(src: BoardItem, bot: BotLite, rec: ExecRecord, signal: AbortSignal): Promise<string | undefined> {
+    const tags = ["autopilot", "execution", bot.slug];
+    if (rec.kind === "document") return this.saveDoc(rec.title, `# ${cleanTitle(rec.title)}\n\n${this.d.company} - made by the execution lane from "${cleanTitle(src.title)}" (board to-do ${src.id}), ${bot.name}, cycle ${this.report.key}.\n\n${rec.content}`, tags, signal);
+    if (rec.kind === "entry") return this.remember(rec.title, `${rec.content}\n\n(${this.d.company} - execution of "${cleanTitle(src.title)}", board to-do ${src.id}, ${bot.name}, cycle ${this.report.key}.)`, tags, signal);
+    if (this.titles.has(cleanTitle(rec.title).toLowerCase())) return undefined;
+    const role = rec.role || bot.slug;
+    const done = rec.done || `The next action written out in the company MIND as done, with what it produced.`;
+    const spec: AutoSpec = { kind: "work", role, done, value: 4, effort: 2, outward: false, attempts: 0, cycle: this.report.key, execOf: src.id };
+    const description = `${rec.content}\n\nDefinition of done: ${done}\nRole: ${role} · value 4/5 · effort 2/5\nFollow-on of "${cleanTitle(src.title)}" (board to-do ${src.id}), made by the execution lane, cycle ${this.report.key}. Internal work only.`;
+    const made = await this.d.mind("todos", { action: "create", project_id: this.projectId, title: cleanTitle(rec.title), description: description.slice(0, 5000), priority: "high", spec: { autopilot: spec } }, signal);
+    const id = idOf(made);
+    if (id) { this.titles.add(cleanTitle(rec.title).toLowerCase()); this.report.created.push(rec.title); }
+    return id;
+  }
+
+  /** v5: filed deliverables not carried out yet, a few per cycle, side by side. */
+  private async executeBacklog(board: BoardItem[], bots: BotLite[], busy: Set<string>, signal: AbortSignal): Promise<void> {
+    const due = executionBacklog(board, this.d.now(), undefined, busy);
+    await Promise.allSettled(due.map(async (i) => {
+      const bot = (i.auto.bot ? bots.find((b) => b.slug === i.auto.bot) : undefined) ?? pickBot(i.auto.role ?? "", `${i.title} ${i.description ?? ""}`, bots) ?? findCeo(bots);
+      if (!bot || !i.auto.draftDoc) return;
+      let body = await this.docText(i.auto.draftDoc, signal);
+      if (!body.trim()) return;
+      // The filed document carries a header the cycle wrote; the bot needs the deliverable itself.
+      const h = body.indexOf("\n\n", body.indexOf("Board to-do"));
+      if (/^# /.test(body) && h > 0) body = body.slice(h + 2);
+      await this.execute(i, bot, body, i.auto.draftDoc, signal);
+    }));
+  }
+
+  /**
+   * v5 outcome check (measure step, next cycle): every record an earlier execution made is looked up again in the company MIND, and its
+   * follow-on to-dos must be finished. Writes the verdict onto the executed item. Returns true when it changed the board.
+   */
+  private async checkOutcomes(board: BoardItem[], signal: AbortSignal): Promise<boolean> {
+    const now = this.d.now();
+    const due = outcomeDue(board, now);
+    const byId = new Map(board.map((i) => [i.id, i]));
+    const tally = { achieved: 0, missed: 0, pending: 0 };
+    let changed = false;
+    for (const i of due) {
+      const checks: RecordCheck[] = [];
+      for (const rec of i.auto.outcomeIds ?? []) {
+        if (rec.kind === "todo") {
+          const onBoard = byId.get(rec.id);
+          if (onBoard) { checks.push({ ...rec, found: true, status: onBoard.status }); continue; }
+          const j = await this.d.mind("todos", { action: "get", todo_id: rec.id }, signal).catch(() => undefined);
+          const t = toBoardItem((j && typeof j === "object" && (j as { todo?: unknown }).todo) || j);
+          checks.push({ ...rec, found: !!t, status: t?.status });
+        } else if (rec.kind === "document") {
+          checks.push({ ...rec, found: (await this.docText(rec.id, signal)).length > 0 });
+        } else {
+          const j = await this.d.mind("remember", { action: "get", item_id: rec.id }, signal).catch(() => undefined);
+          checks.push({ ...rec, found: !!j && typeof j === "object" && !("error" in (j as Record<string, unknown>)) });
+        }
+      }
+      const v = outcomeVerdict(checks, i.auto.executedAt ?? now, now);
+      if (!v.checked) { tally.pending++; if (v.outcome === i.auto.outcome) continue; }
+      else if (v.achieved) tally.achieved++; else tally.missed++;
+      const auto: AutoSpec = { ...i.auto, outcome: `${v.outcome}${i.auto.expected ? ` (expected: ${i.auto.expected})` : ""}`.slice(0, 600), ...(v.checked ? { outcomeChecked: true, outcomeAchieved: !!v.achieved, outcomeAt: now } : {}) };
+      await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: auto } }, signal).catch(() => undefined);
+      if (v.checked) await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Outcome check: ${v.achieved ? "ACHIEVED" : "NOT ACHIEVED"}. ${auto.outcome}` }, signal).catch(() => undefined);
+      i.auto = auto; i.spec = { ...i.spec, autopilot: auto };
+      changed = true;
+    }
+    if (due.length) this.report.outcomesChecked = tally;
+    return changed;
   }
 
   /** A reply the model's output limit cut off (an open ```markdown draft, no trailer) gets a continuation turn, stitched on. */

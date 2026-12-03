@@ -12,6 +12,8 @@ import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import type { BoardItem } from "./core.ts";
 import { isApproval } from "./core.ts";
+import { executedPct, gapBrief, gapSection, gapTable } from "./execution.ts";
+import type { GapTable } from "./execution.ts";
 
 // ------------------------------------------------------------------------------------------------ config
 export interface KpiUrl { label: string; url: string }
@@ -92,12 +94,12 @@ export interface KpiValue {
 export interface KpiSnapshot { at: number; company: string; values: KpiValue[]; errors: string[] }
 
 /** The bars the built-in KPIs are held to (the goals document may add its own targets; those are compared row by row). */
-export const BARS = { deliverables7d: 5, grade: 8, decisions: 5, commits7d: 1 } as const;
+export const BARS = { deliverables7d: 5, grade: 8, decisions: 5, commits7d: 1, executedPct: 50 } as const;
 /** Order of importance when two KPIs are behind: a site that is down beats everything. */
 const SEVERITY: Record<string, number> = { site: 100, health: 90, grade: 70, decisions: 60, deliverables: 50, commits: 40, flags: 30 };
 /** At most this many KPIs per snapshot (the to-do: 3 to 5). */
 export const KPI_MAX = 5;
-const KPI_ORDER = ["site", "health", "flags", "commits", "deliverables", "grade", "decisions"];
+const KPI_ORDER = ["site", "health", "flags", "commits", "deliverables", "grade", "decisions", "executed"];
 const DAY = 86_400_000;
 
 /** The read-only GitHub MCP tools the KPI step may call. Anything else (create, merge, write, delete) is refused before any request. */
@@ -243,8 +245,20 @@ export function boardKpis(board: BoardItem[], now: number): KpiValue[] {
       ? { key: "grade", label: "Average quality grade, last 7 days", value: null, display: "nothing graded this week", target: `${BARS.grade}/10 or better`, source: "quality gate grades on the board" }
       : { key: "grade", label: "Average quality grade, last 7 days", value: avg, display: `${avg}/10 over ${graded.length} graded`, target: `${BARS.grade}/10 or better`, ok: avg >= BARS.grade, behindBy: avg < BARS.grade ? (() => { const gap = Math.round((BARS.grade - avg) * 10) / 10; return `${gap} point${gap === 1 ? "" : "s"}`; })() : undefined, source: "quality gate grades on the board" },
     { key: "decisions", label: "Owner decisions waiting", value: waiting.length, display: String(waiting.length), target: `${BARS.decisions} or fewer (the daily top 5)`, ok: waiting.length <= BARS.decisions, behindBy: waiting.length > BARS.decisions ? `${waiting.length - BARS.decisions} over` : undefined, source: "approval queue on the board" },
+    executionKpi(gapTable(board, now)),
   ];
   return out;
+}
+
+/**
+ * v5: the share of produced and approved work the execution lane carried out over the last 7 days, with the outcomes achieved beside it
+ * (the gap table in one cell). No target status when there was nothing to carry out.
+ */
+export function executionKpi(g: GapTable): KpiValue {
+  const pct = executedPct(g);
+  const base = { key: "executed", label: "Work carried out, last 7 days", target: `${BARS.executedPct}%+ of produced and approved work executed`, source: "execution lane on the board" };
+  if (pct === null) return { ...base, value: null, display: "nothing produced or approved this week" };
+  return { ...base, value: pct, display: `${pct}% executed (${g.executed} of ${g.produced + g.approved}: produced ${g.produced}, approved ${g.approved}; outcome achieved ${g.outcomes}${g.pending ? `, ${g.pending} pending` : ""})`, ok: pct >= BARS.executedPct, behindBy: pct < BARS.executedPct ? `${BARS.executedPct - pct} points` : undefined };
 }
 
 /** Reads every KPI the company has a source for, in parallel, bounded; a source that fails is a note, never an exception. */
@@ -261,7 +275,7 @@ export async function measure(d: KpiDeps, company: string, src: KpiSources, boar
   // At most KPI_MAX: drop what could not be read first, then board KPIs on target, then other KPIs on target; a KPI that is behind stays.
   const values = all.sort((a, b) => KPI_ORDER.indexOf(a.key) - KPI_ORDER.indexOf(b.key));
   const dropLast = (pred: (v: KpiValue) => boolean): boolean => { for (let i = values.length - 1; i >= 0; i--) if (pred(values[i])) { values.splice(i, 1); return true; } return false; };
-  const fromBoard = new Set(["deliverables", "grade", "decisions"]);
+  const fromBoard = new Set(["deliverables", "grade", "decisions", "executed"]);
   while (values.length > KPI_MAX) if (!dropLast((v) => v.value === null) && !dropLast((v) => fromBoard.has(v.key) && v.ok !== false) && !dropLast((v) => v.ok !== false)) values.pop();
   return { at: d.now(), company, values, errors };
 }
@@ -366,7 +380,7 @@ export function priorityOf(snap: KpiSnapshot, checks: GoalCheck[]): KpiPriority 
 }
 
 // ------------------------------------------------------------------------------------------------ text
-export function snapshotDoc(snap: KpiSnapshot, stamp: string, checks: GoalCheck[], pri: KpiPriority | undefined, missing: string[], prev?: { at: number; values: { key: string; value: number | null }[] }): string {
+export function snapshotDoc(snap: KpiSnapshot, stamp: string, checks: GoalCheck[], pri: KpiPriority | undefined, missing: string[], prev?: { at: number; values: { key: string; value: number | null }[] }, gap?: GapTable): string {
   const was = new Map((prev?.values ?? []).map((v) => [v.key, v.value]));
   const delta = (v: KpiValue) => { const p = was.get(v.key); return typeof p === "number" && typeof v.value === "number" && p !== v.value ? ` (was ${p})` : ""; };
   return [
@@ -379,17 +393,19 @@ export function snapshotDoc(snap: KpiSnapshot, stamp: string, checks: GoalCheck[
     `## Goals vs reality (Company goals document)\n${checks.length ? checks.map((c) => `- ${c.line}`).join("\n") : "- The goals document has no KPI table or Measure lines to compare."}`,
     `## Today's priority\n${pri ? pri.line : "Every measured KPI is on target; plan from the goals as usual."}`,
     missing.length ? `## Not measurable yet\nNo read-only source for: ${missing.join(", ")}. One setup ask is in the owner's daily digest.` : "",
+    gap ? gapSection(gap) : "",
     snap.errors.length ? `## Read notes\n${snap.errors.slice(0, 8).map((e) => `- ${e}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
 }
 
 /** What the planning CEO reads: the snapshot in a few lines and today's priority. */
-export function kpiBrief(snap: KpiSnapshot, pri: KpiPriority | undefined, docId?: string): string {
+export function kpiBrief(snap: KpiSnapshot, pri: KpiPriority | undefined, docId?: string, gap?: GapTable): string {
   return [
     `KPI snapshot${docId ? ` (MIND document ${docId})` : ""}, read this cycle:`,
     ...snap.values.map((v) => `- ${v.label}: ${v.display}; target ${v.target}${v.ok === false ? `; BEHIND${v.behindBy ? ` by ${v.behindBy}` : ""}` : ""}`),
     pri ? `Today's KPI priority: ${pri.line}` : "Every measured KPI is on target.",
-  ].join("\n");
+    gap ? gapBrief(gap) : "",
+  ].filter(Boolean).join("\n");
 }
 
 /** The setup ask for the business numbers no source covers (classified "setup", topic "analytics": one per company, deduped). */

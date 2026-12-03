@@ -27,6 +27,8 @@ export interface AutopilotData {
   scorecardDocId?: string;
   /** the last KPI snapshot: when, its MIND document, the values (for the "was" column) */
   kpiLast?: { at: number; docId?: string; values: { key: string; value: number | null }[]; priority?: string };
+  /** v5: the last execution gap table (rolling 7 days), as GET /autopilot shows it */
+  gapLast?: { at: number; produced: number; approved: number; executed: number; prepared: number; refused: number; outcomes: number; pending: number; line: string };
 }
 
 /** A cycle that has been "running" longer than this died with its process; the same key may run again. */
@@ -59,6 +61,7 @@ export class AutopilotStore {
       if (j && j.v === 1 && typeof j.scorecardWeek === "string") this.data.scorecardWeek = j.scorecardWeek;
       if (j && j.v === 1 && typeof j.scorecardDocId === "string") this.data.scorecardDocId = j.scorecardDocId;
       if (j && j.v === 1 && j.kpiLast && typeof j.kpiLast === "object" && Number.isFinite(j.kpiLast.at) && Array.isArray(j.kpiLast.values)) this.data.kpiLast = j.kpiLast;
+      if (j && j.v === 1 && j.gapLast && typeof j.gapLast === "object" && Number.isFinite(j.gapLast.at) && typeof j.gapLast.line === "string") this.data.gapLast = j.gapLast;
     } catch { /* absent or torn: start empty */ }
   }
 
@@ -143,7 +146,7 @@ export class AutopilotStore {
   /** Drops a queued-approval key whose to-do is gone or closed, so the same ask can be queued again. */
   forgetApproval(key: string): void { if (this.data.approvals[key]) { delete this.data.approvals[key]; this.save(); } }
 
-  set(p: { projectId?: string; goalsDocId?: string; perCycle?: number; digestDate?: string; digestDocId?: string; kpi?: KpiSources; kpiLast?: AutopilotData["kpiLast"]; ownerGroup?: string; scorecardWeek?: string; scorecardDocId?: string }): void {
+  set(p: { projectId?: string; goalsDocId?: string; perCycle?: number; digestDate?: string; digestDocId?: string; kpi?: KpiSources; kpiLast?: AutopilotData["kpiLast"]; ownerGroup?: string; scorecardWeek?: string; scorecardDocId?: string; gapLast?: AutopilotData["gapLast"] }): void {
     if (p.projectId !== undefined) this.data.projectId = p.projectId || undefined;
     if (p.goalsDocId !== undefined) this.data.goalsDocId = p.goalsDocId || undefined;
     if (p.perCycle !== undefined) this.data.perCycle = p.perCycle > 0 ? Math.min(6, Math.round(p.perCycle)) : undefined;
@@ -151,6 +154,7 @@ export class AutopilotStore {
     if (p.digestDocId !== undefined) this.data.digestDocId = p.digestDocId || undefined;
     if (p.kpi !== undefined) this.data.kpi = Object.keys(p.kpi).length ? p.kpi : undefined;
     if (p.kpiLast !== undefined) this.data.kpiLast = p.kpiLast;
+    if (p.gapLast !== undefined) this.data.gapLast = p.gapLast;
     if (p.ownerGroup !== undefined) this.data.ownerGroup = p.ownerGroup || undefined;
     if (p.scorecardWeek !== undefined) this.data.scorecardWeek = p.scorecardWeek || undefined;
     if (p.scorecardDocId !== undefined) this.data.scorecardDocId = p.scorecardDocId || undefined;

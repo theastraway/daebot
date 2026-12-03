@@ -56,6 +56,22 @@ export interface AutoSpec {
   reworkOf?: string;        // on a rework item: the to-do id of the deliverable it reworked
   reworkBlocked?: string;   // this deliverable cannot pass without the owner (the reason): never picked for rework again
   draftDoc?: string;        // MIND document id of the last draft (deliverable or held draft), so a rework can read it
+  // execution lane (v5, execution.ts): a filed internal deliverable (or an approved step) is carried out, then its outcome is checked
+  autoExecute?: boolean;    // the execution guard passed: internal-only, safe for the bot to carry out itself (false: refused, never run)
+  executed?: boolean;       // the deliverable was carried out (the records it prescribes were made), not just filed
+  executedAt?: number;
+  executedBy?: string;      // bot slug
+  executedResult?: string;  // one-line outcome summary of the execution turn
+  executionState?: "executed" | "prepared" | "partial" | "blocked" | "refused" | "failed";
+  executionNotes?: string;  // why it was refused, blocked or only prepared
+  execAttempts?: number;    // execution turns spent on it (at most 2)
+  expected?: string;        // what the execution said it would produce (checked next cycle)
+  outcomeIds?: { kind: "todo" | "document" | "entry"; id: string; title: string }[];   // the records the execution made in the company MIND
+  outcome?: string;         // what actually happened (the next cycle's outcome check)
+  outcomeChecked?: boolean; // the outcome check reached a verdict
+  outcomeAchieved?: boolean;
+  outcomeAt?: number;
+  execOf?: string;          // on a follow-on to-do an execution made: the to-do it carries out
 }
 
 export interface BoardItem {
@@ -317,6 +333,25 @@ const ACCOUNTS = /\b(create|open|register|claim|reserve)\b[^.]{0,30}\b(accounts?
 const SETUP_START = /^\W*(connect|reconnect|configure|request\b[^.]{0,40}\b(?:connector|integration)|set ?up|link|authori[sz]e|grant|provide|restore|wire|unblock|unlock|enable|resolve the inbox|create\/confirm|confirm \(or stand up\)|stand up|name and connect|pick\b[^.]{0,40}\bread path)\b|\b(connect|authori[sz]e)\b/i;
 const SETUP_WHAT = /\b(mailbox|inbox|gmail|microsoft 365|outlook|support|community|discord|channels?|github|stripe|analytics|data source|social|scheduler|connector|read path|reader|crm|access|vercel|error track\w*|uptime|monitoring|billing|financial data|payment source)\b/i;
 const INTERNAL = /\b(routines?|prompts?|instructions|DAEBOT\.md|guard|acknowledg\w*|triage (report|run|acknowledg\w*)|log the|file the|record the|route (this|it|to)|supersede|weekly review|kpi baseline|produce|draft|stage|seed|re-?time|narrow|request [a-z0-9-]+ to|faq)\b/i;
+
+/**
+ * v5 execution guard: every reason a text names an outward act (the same signals the approval classifier treats as owner decisions:
+ * a send or post, money, a production change, a legal act, an outside person, a public platform, a meeting, an account sign-up).
+ * Empty: nothing outward was found. Over-refusing is the safe side: a refused item is simply not carried out by a bot.
+ */
+export function outwardReasons(text: string): string[] {
+  const t = text ?? "";
+  const out: string[] = [];
+  if (looksOutward(t)) out.push("a send, post, call or other outward act");
+  if (SPEND.test(t)) out.push("money (spend, purchase, fees, a subscription)");
+  if (PRODUCTION.test(t)) out.push("a production change (deploy, merge, publish, launch, env)");
+  if (LEGAL.test(t)) out.push("a legal act");
+  if (OUTSIDE.test(t)) out.push("an outside person (client, customer, partner, press)");
+  if (PLATFORM.test(t)) out.push("a public platform");
+  if (MEETING.test(t)) out.push("a meeting");
+  if (ACCOUNTS.test(t)) out.push("an account, handle or domain sign-up");
+  return out;
+}
 
 export function classifyApproval(a: { action: string; to?: string; why?: string }): ApprovalClass {
   const action = a.action.replace(/^[\s*#>-]+/, "").trim();
@@ -682,7 +717,9 @@ export interface CycleItemReport { todoId: string; title: string; bot: string; s
   /** quality gate: the final grade, the factual errors and unverified claims it found, whether the draft was sent back, held (never shipped) */
   grade?: number; gradeErrors?: number; gradeUnverified?: number; revised?: boolean; held?: string;
   /** a rework item: the title of the deliverable it reworked (the grade is that deliverable's, not a separate one) */
-  rework?: string }
+  rework?: string;
+  /** v5: what the execution lane did with this deliverable (executed, refused, blocked, ...) */
+  execution?: string }
 
 // ------------------------------------------------------------------------------------------------ fact-check
 export const FACT_CHECK_PREFIX = "Fact-check: ";
@@ -761,6 +798,12 @@ export interface CycleReport {
   kpiCount?: number;
   kpiPriority?: string;
   kpiItem?: string;
+  /** v5 execution lane: what was carried out this cycle (inline, backlog and approved hand-backs) */
+  executions?: { todoId: string; title: string; bot: string; state: NonNullable<AutoSpec["executionState"]>; summary: string; records: number }[];
+  /** v5: outcome checks of earlier executions (achieved / not achieved / still pending) */
+  outcomesChecked?: { achieved: number; missed: number; pending: number };
+  /** v5: the rolling 7-day gap line: produced, approved, executed, outcome achieved */
+  gapLine?: string;
   summary: string;
   logId?: string;
   reportDocId?: string;
@@ -783,6 +826,8 @@ export function summarize(r: CycleReport): string {
   const graded = r.items.filter((i) => typeof i.grade === "number");
   if (graded.length) parts.push(`graded ${graded.length} (avg ${(graded.reduce((s, i) => s + (i.grade ?? 0), 0) / graded.length).toFixed(1)}, ${graded.filter((i) => i.held).length} held)`);
   if (typeof r.ownerOpen === "number") parts.push(`${r.ownerOpen} owner decision${r.ownerOpen === 1 ? "" : "s"} open${r.setupOpen ? ` + ${r.setupOpen} setup` : ""}`);
+  if (r.executions?.length) { const x = r.executions; parts.push(`execution lane: ${x.filter((e) => e.state === "executed").length} executed, ${x.filter((e) => e.state === "prepared").length} prepared for the owner, ${x.filter((e) => e.state === "refused").length} refused (outward), ${x.filter((e) => e.state !== "executed" && e.state !== "prepared" && e.state !== "refused").length} not done`); }
+  if (r.outcomesChecked && (r.outcomesChecked.achieved || r.outcomesChecked.missed)) parts.push(`outcomes checked: ${r.outcomesChecked.achieved} achieved, ${r.outcomesChecked.missed} missed`);
   if (r.setupNoted) parts.push(`${r.setupNoted} setup request${r.setupNoted === 1 ? "" : "s"} from the owner's other companies noted on the open asks`);
   return parts.join("; ") || "nothing to do";
 }
@@ -795,6 +840,8 @@ export function cycleLog(company: string, r: CycleReport): string {
     r.created.length ? `New board items: ${r.created.join("; ")}.` : "",
     rows.length ? `Delegated work:\n${rows.join("\n")}` : "",
     r.items.some((i) => i.rework) ? "Rework items: a \"rework the lowest-graded deliverable\" item is not a deliverable of its own. Its work is the reworked deliverable, graded under that deliverable's title (the new grade replaces the old one on the board, so it counts once in the weekly average, failures included). A rework that needs the owner's input is blocked with the reason and never shipped." : "",
+    r.executions?.length ? `Execution lane (v5):\n${r.executions.map((e) => `- ${e.title} -> ${e.bot}: ${e.state.toUpperCase()}. ${e.summary}${e.records ? ` (${e.records} record${e.records === 1 ? "" : "s"} made in the company MIND)` : ""}`).join("\n")}` : "",
+    r.gapLine ? `Execution gap, last 7 days: ${r.gapLine}.` : "",
     r.queuedForApproval.length ? `Waiting on the owner (approval queue, project ${PROJECT_TITLE}): ${r.queuedForApproval.join("; ")}.` : "",
     "Nothing outward was sent, posted or spent by the autopilot.",
   ].filter(Boolean).join("\n\n");
