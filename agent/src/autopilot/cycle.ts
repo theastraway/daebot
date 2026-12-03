@@ -28,7 +28,7 @@ import { compareGoals, ghRead, githubServer, kpiBrief, measure, missingOf, prior
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
 import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
 import type { Snap } from "./scorecard.ts";
-import { EXEC_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, ROUTINES_MAX, ROUTINES_PER_CYCLE, TODOS_PER_CYCLE, execSection, execStats, executionLane, outcomeOf, parseExecute } from "./execute.ts";
+import { EXEC_PER_CYCLE, HANDBACK_RETRIES, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, ROUTINES_MAX, ROUTINES_PER_CYCLE, TODOS_PER_CYCLE, execSection, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute } from "./execute.ts";
 import type { ExecRecord, ExecStep, OutcomeFacts } from "./execute.ts";
 
 export interface TurnOut { ok: boolean; finalText: string; threadId: string; error?: string }
@@ -182,6 +182,8 @@ export class Cycle {
       }
       // CLOSE THE LOOP (v5): every step an earlier cycle executed gets its outcome checked and written back to its deliverable.
       try { if (await this.checkOutcomes(board, signal)) board = await this.board(signal); } catch { /* the outcome check is extra; never costs the cycle */ }
+      // v5: an approved step whose hand-back failed on an earlier cycle is handed back again, once.
+      try { if (await this.retryHandbacks(board, bots, signal)) board = await this.board(signal); } catch { /* extra; never costs the cycle */ }
       if (await this.tidyApprovals(board, bots, signal)) board = await this.board(signal);
       await this.decideApprovals(board, bots, signal);
       board = await this.board(signal);
@@ -1109,18 +1111,64 @@ export class Cycle {
    * and one "prepared" record logs what the hand-back itself produced. An outward step is prepared, never sent by the loop: the kernel
    * holds any send for the owner's own "send it" in that thread.
    */
-  private async afterHandback(src: { id: string; title: string }, action: string, to: string | undefined, bot: BotLite, out: TurnOut | undefined, by: "owner" | "ceo", signal: AbortSignal): Promise<ExecRecord[]> {
+  private async afterHandback(src: { id: string; title: string }, action: string, to: string | undefined, bot: BotLite, out: TurnOut | undefined, by: "owner" | "ceo", signal: AbortSignal, retry = false): Promise<ExecRecord[]> {
     const lane = by === "owner" ? "approved" : "auto";
     const recs: ExecRecord[] = [];
-    if (out?.ok) recs.push(...await this.executeSteps(src, bot, parseExecute(out.finalText), lane, signal));
+    if (!out?.ok) {
+      // Nothing was carried out: a failed record, never counted as executed; the next cycle retries it (once).
+      const result = `the hand-back turn failed (${(out?.error ?? "no reply").slice(0, 120)}); ${retry ? "the retry failed too, it is not retried again" : "the next cycle retries it once"}; the thread "${threadFor(action)}" has the step`;
+      recs.push({ kind: "prepared", title: cleanTitle(action), ref: threadFor(action), at: new Date(this.d.now()).toISOString(), cycle: this.report.key, lane, outward: false, result, failed: true,
+        outcome: { status: "failed", note: result, at: new Date(this.d.now()).toISOString(), final: true } });
+      this.report.handbackFailed = (this.report.handbackFailed ?? 0) + 1;
+      return recs;
+    }
+    recs.push(...await this.executeSteps(src, bot, parseExecute(out.finalText), lane, signal));
     const outward = by === "owner" && classifyApproval({ action, to }) === "owner";
-    const res = out?.ok ? parseResult(out.finalText) : undefined;
-    const result = out?.ok
-      ? `${bot.name} prepared it: ${(res?.summary || out.finalText.replace(/\s+/g, " ")).slice(0, 240)}${outward ? `. Any send waits on the owner's own "send it" in the thread "${threadFor(action)}"; the loop sent nothing.` : ""}`
-      : `the hand-back turn failed (${(out?.error ?? "no reply").slice(0, 120)}); the next cycle does not retry it, the thread "${threadFor(action)}" has the step`;
+    const res = parseResult(out.finalText);
+    const result = `${bot.name} prepared it: ${(res?.summary || out.finalText.replace(/\s+/g, " ")).slice(0, 240)}${outward ? `. Any send waits on the owner's own "send it" in the thread "${threadFor(action)}"; the loop sent nothing.` : ""}`;
     recs.push({ kind: "prepared", title: cleanTitle(action), ref: threadFor(action), at: new Date(this.d.now()).toISOString(), cycle: this.report.key, lane, outward, result, kpi: this.kpiNow() });
     this.report.executed = [...(this.report.executed ?? []), { kind: "prepared", title: cleanTitle(action), ref: threadFor(action), lane, source: src.title.slice(0, 120) }];
     return recs;
+  }
+
+  /**
+   * Retry failed hand-backs: an approved step (owner or CEO) whose hand-back turn failed on an earlier cycle (a failed "prepared"
+   * record, not yet retried, no later success for the same step) is handed back again, at most HANDBACK_RETRIES times and
+   * HANDBACK_MAX per cycle, side by side. Same rules as the first hand-back: outward steps are only prepared, never sent.
+   */
+  private async retryHandbacks(board: BoardItem[], bots: BotLite[], signal: AbortSignal): Promise<boolean> {
+    const jobs: (() => Promise<void>)[] = [];
+    for (const a of board) {
+      if (!isApproval(a) || a.auto.decided !== "approved" || !Array.isArray(a.auto.executed)) continue;
+      const ex = a.auto.executed;
+      for (let n = ex.length - 1; n >= 0; n--) {
+        const r = ex[n];
+        if (jobs.length >= HANDBACK_MAX) break;
+        if (!isFailedRecord(r) || r.retried || r.cycle === this.report.key || this.d.now() - Date.parse(r.at) > OUTCOME_WINDOW_MS) continue;
+        const same = ex.filter((x) => x.kind === "prepared" && x.title === r.title);
+        if (same.slice(same.indexOf(r) + 1).length || same.filter(isFailedRecord).length > HANDBACK_RETRIES) continue;   // a later record exists, or retries used up
+        const kid = a.auto.children?.find((k) => cleanTitle(k.action) === r.title);
+        if (a.auto.packet && !kid) continue;
+        const action = kid?.action ?? a.auto.action ?? a.title.replace(APPROVAL_PREFIX, "");
+        const by: "owner" | "ceo" = a.auto.decidedBy ?? (r.lane === "approved" ? "owner" : "ceo");
+        const bot = bots.find((b) => b.slug === (kid?.bot ?? a.auto.bot)) ?? findCeo(bots);
+        if (!bot) continue;
+        r.retried = true;
+        jobs.push(async () => {
+          const out = await this.timedTurn(bot.id, threadFor(action), this.handBackText(action, kid?.to ?? a.auto.to, kid?.draft ?? a.auto.draft, by), signal, HANDBACK_MS).catch(() => undefined);
+          const recs = await this.afterHandback({ id: a.id, title: a.title }, action, kid?.to ?? a.auto.to, bot, out, by, signal, true).catch(() => [] as ExecRecord[]);
+          a.auto.executed = [...(a.auto.executed ?? []), ...recs];
+          this.report.handbackRetried = (this.report.handbackRetried ?? 0) + 1;
+        });
+      }
+    }
+    if (!jobs.length) return false;
+    await Promise.allSettled(jobs.map((j) => j()));
+    for (const a of board) {
+      if (!a.auto.executed?.some((r) => r.retried)) continue;
+      await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: { ...a.auto } } }, signal).catch(() => undefined);
+    }
+    return true;
   }
 
   /**
@@ -1141,7 +1189,7 @@ export class Cycle {
       const notes: string[] = [];
       let dirty = false;
       for (const r of ex) {
-        if (n >= OUTCOME_PER_CYCLE || signal.aborted || r.outcome?.final || r.cycle === this.report.key || now - Date.parse(r.at) > OUTCOME_WINDOW_MS + 86_400_000) { next.push(r); continue; }
+        if (n >= OUTCOME_PER_CYCLE || signal.aborted || r.outcome?.final || isFailedRecord(r) || r.cycle === this.report.key || now - Date.parse(r.at) > OUTCOME_WINDOW_MS + 86_400_000) { next.push(r); continue; }
         const f: OutcomeFacts = { board: fb, now, kpi };
         if (r.kind === "doc" && r.ref) f.docExists = (await this.docText(r.ref, signal)) ? true : undefined;
         if (r.kind === "routine" && r.ref) f.routine = this.d.routines ? this.d.routines.status(r.ref, Date.parse(r.at)) : undefined;

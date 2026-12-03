@@ -781,6 +781,9 @@ export interface CycleReport {
   executed?: { kind: string; title: string; ref?: string; lane: "auto" | "approved"; source: string }[];
   /** v5: EXECUTE steps the lane sent to the owner's approval queue instead (outward or not provably internal) */
   execToApproval?: number;
+  /** v5: hand-backs of an approved step that failed this cycle (not counted as executed), and failed ones retried this cycle */
+  handbackFailed?: number;
+  handbackRetried?: number;
   /** v5: outcome checks written back to earlier executed steps this cycle, and how many of them settled */
   outcomes?: number;
   outcomesFinal?: number;
@@ -798,6 +801,8 @@ export function summarize(r: CycleReport): string {
   if (r.items.length) parts.push(`delegated ${r.items.length} (${done} done, ${r.items.filter((i) => i.status === "partial").length} partial, ${r.items.filter((i) => i.status === "blocked" || i.status === "error").length} blocked)`);
   if (r.queuedForApproval.length) parts.push(`${r.queuedForApproval.length} waiting on owner approval`);
   if (r.executed?.length) parts.push(`executed ${r.executed.length} (${r.executed.filter((x) => x.lane === "auto").length} internal, ${r.executed.filter((x) => x.lane === "approved").length} owner-approved)`);
+  if (r.handbackRetried) parts.push(`retried ${r.handbackRetried} failed hand-back${r.handbackRetried === 1 ? "" : "s"}`);
+  if (r.handbackFailed) parts.push(`${r.handbackFailed} hand-back${r.handbackFailed === 1 ? "" : "s"} failed (not executed)`);
   if (r.execToApproval) parts.push(`${r.execToApproval} step${r.execToApproval === 1 ? "" : "s"} sent to the approval queue by the execution lane`);
   if (r.outcomes) parts.push(`${r.outcomes} outcome check${r.outcomes === 1 ? "" : "s"} (${r.outcomesFinal ?? 0} settled)`);
   if (r.tidied) parts.push(`${r.tidied} approval item${r.tidied === 1 ? "" : "s"} closed as not needing the owner`);

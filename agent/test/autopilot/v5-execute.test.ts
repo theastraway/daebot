@@ -11,7 +11,7 @@ import type { CycleDeps, RoutineAccess, TurnOut } from "../../src/autopilot/cycl
 import { AutopilotStore } from "../../src/autopilot/store.ts";
 import { parseApprovals, parseResult } from "../../src/autopilot/core.ts";
 import type { BotLite } from "../../src/autopilot/core.ts";
-import { EXEC_KINDS, execSection, execStats, executionLane, outcomeOf, outwardWords, parseExecute } from "../../src/autopilot/execute.ts";
+import { EXEC_KINDS, HANDBACK_RETRIES, execSection, execStats, executionLane, isFailedRecord, outcomeOf, outwardWords, parseExecute } from "../../src/autopilot/execute.ts";
 import type { ExecRecord, ExecStep } from "../../src/autopilot/execute.ts";
 
 const OWN = { ownRepos: ["theastraway/hook-and-half"], company: "HookAndHalf" };
@@ -380,4 +380,86 @@ test("cycle: the next cycle checks each outcome and writes it back; an owner-app
 
 test("cycle: EXEC kinds are exactly the internal set", () => {
   assert.deepEqual([...EXEC_KINDS].sort(), ["doc", "draft", "pr", "routine", "todo"]);
+});
+
+test("cycle: a failed hand-back is not counted as executed, the next cycle retries it once, then never again", async () => {
+  const r = rig();
+  let fail = 99;   // every hand-back this cycle fails
+  const base = r.deps.turn.bind(r.deps);
+  let handbacks = 0;
+  r.deps.turn = async (b, thread, text, ...rest) => {
+    if (/APPROVED this step/.test(text)) { handbacks++; if (fail > 0) { fail--; return { ok: false, finalText: "", threadId: "h", error: "ran past the 5-minute turn limit" } as TurnOut; } }
+    return base(b, thread, text, ...rest);
+  };
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  const post = [...r.m.todos.values()].find((t) => t.spec.autopilot?.packet)!;
+  post.status = "done";   // the owner approves the theme decision
+  r.setClock(T0 + 4 * 60 * 60_000);
+  const rep2 = await runCycle(r.deps, "cycle", new AbortController().signal);
+  assert.ok(handbacks >= 1);
+  let pex: ExecRecord[] = post.spec.autopilot.executed;
+  assert.ok(pex.length >= 1 && pex.every((x) => x.failed && x.outcome?.status === "failed" && x.outcome.final), "only failed records, settled as failed");
+  assert.ok(!(rep2.executed ?? []).some((x) => x.kind === "prepared"), "a failed hand-back is not reported as executed");
+  assert.equal(rep2.handbackFailed, pex.length);
+  assert.match(rep2.summary, /hand-backs? failed \(not executed\)/);
+  assert.match(pex[0].result, /the next cycle retries it once/);
+  const s = execStats([{ status: "done", isApproval: true, updatedAt: r.deps.now(), auto: post.spec.autopilot }], T0 - 86_400_000);
+  assert.equal(s.executed, 0);
+  assert.equal(s.failed, pex.length);
+  assert.match(execSection(s), /Hand-backs that failed/);
+
+  // next cycle: each failed step is handed back again, and now succeeds
+  const failedN = pex.length;
+  r.setClock(T0 + 8 * 60 * 60_000);
+  fail = 0;
+  const rep3 = await runCycle(r.deps, "cycle", new AbortController().signal);
+  assert.equal(rep3.handbackRetried, failedN);
+  pex = post.spec.autopilot.executed;
+  assert.ok(pex.filter((x) => x.failed).every((x) => x.retried), "each failed record is marked retried");
+  const ok = pex.filter((x) => x.kind === "prepared" && !x.failed);
+  assert.equal(ok.length, failedN);
+  assert.ok(ok.every((x) => x.lane === "approved" && /prepared it/.test(x.result)));
+  assert.match(rep3.summary, /retried \d+ failed hand-backs?/);
+
+  // after a success, never again
+  const before = handbacks;
+  r.setClock(T0 + 12 * 60 * 60_000);
+  const rep4 = await runCycle(r.deps, "cycle", new AbortController().signal);
+  assert.equal(rep4.handbackRetried ?? 0, 0);
+  assert.equal(handbacks, before);
+  assert.ok(!r.m.calls.some((c) => /send|post|publish|email/i.test(c.tool)));
+});
+
+test("cycle: a retry that fails too is not retried again", async () => {
+  const r = rig();
+  const base = r.deps.turn.bind(r.deps);
+  let handbacks = 0;
+  r.deps.turn = async (b, thread, text, ...rest) => {
+    if (/APPROVED this step/.test(text)) { handbacks++; return { ok: false, finalText: "", threadId: "h", error: "no reply" } as TurnOut; }
+    return base(b, thread, text, ...rest);
+  };
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  const post = [...r.m.todos.values()].find((t) => t.spec.autopilot?.packet)!;
+  post.status = "done";
+  r.setClock(T0 + 4 * 60 * 60_000);
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  const first = handbacks;
+  r.setClock(T0 + 8 * 60 * 60_000);
+  const rep3 = await runCycle(r.deps, "cycle", new AbortController().signal);
+  assert.equal(handbacks, first * 2);
+  assert.match(post.spec.autopilot.executed.at(-1).result, /the retry failed too, it is not retried again/);
+  assert.equal(rep3.handbackFailed, first);
+  r.setClock(T0 + 12 * 60 * 60_000);
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  assert.equal(handbacks, first * 2, "no third attempt");
+  assert.equal(execStats([{ status: "done", isApproval: true, updatedAt: r.deps.now(), auto: post.spec.autopilot }], T0 - 86_400_000).executed, 0);
+});
+
+test("isFailedRecord: flagged or legacy failed hand-backs; HANDBACK_RETRIES is 1", () => {
+  const base = { title: "x", at: new Date(T0).toISOString(), cycle: "c", lane: "approved" as const, outward: false };
+  assert.equal(isFailedRecord({ ...base, kind: "prepared", result: "the hand-back turn failed (ran past the 5-minute turn limit)" }), true);
+  assert.equal(isFailedRecord({ ...base, kind: "prepared", result: "CEO prepared it: ok", failed: true }), true);
+  assert.equal(isFailedRecord({ ...base, kind: "prepared", result: "CEO prepared it: ok" }), false);
+  assert.equal(isFailedRecord({ ...base, kind: "doc", result: "the hand-back turn failed" }), false);
+  assert.equal(HANDBACK_RETRIES, 1);
 });
