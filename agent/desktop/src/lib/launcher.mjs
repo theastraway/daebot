@@ -45,6 +45,8 @@ export function findBundledBinary({ resourcesPath, platform = process.platform, 
  * @param {Record<string,string|undefined>} o.baseEnv
  * @param {string} [o.mindKey] MIND API key for DAEBOT_BILLING=mind; goes into the child's env only
  * @param {string} [o.dataDir] DATA_DIR for this account's sessions/bots/permissions (absent = the default directory)
+ * @param {string} [o.model] default model chosen in setup (MINDCLAW_MODEL)
+ * @param {"cloud"|"computer"} [o.defaultHome] where new chats live, chosen in setup (DAEBOT_DEFAULT_HOME)
  * @param {boolean} [o.fake] use the scripted fake runtime (smoke test only; node path)
  * @param {string} [o.devicesShotsPane] smoke-only: which device pane the fake gateway should seed (ignored unless fake)
  * @param {string} [o.tokenPath] override token file (smoke test only; node path)
@@ -56,6 +58,9 @@ export function buildSpawnPlan(o) {
   const env = { ...o.baseEnv, ...envForKernelMode(o.kernelMode), MINDCLAW_AGENT_ROOT: o.agentRoot, MINDCLAW_PARENT_PIPE: "1", DAEBOT_DESKTOP_PID: String(o.desktopPid ?? process.pid) };
   if (o.mindKey) { env.DAEBOT_BILLING = "mind"; env.MIND_API_KEY = o.mindKey; }
   if (o.dataDir) env.DATA_DIR = o.dataDir;
+  // First-run setup's choices (desktop.json setup): the default model and where new chats live. An explicit value in the environment still wins.
+  if (o.model && !env.MINDCLAW_MODEL) env.MINDCLAW_MODEL = o.model;
+  if (o.defaultHome && !env.DAEBOT_DEFAULT_HOME) env.DAEBOT_DEFAULT_HOME = o.defaultHome;
   // Match daebot.live: Bots (Sessions | Bots toggle, bot_talk) is on in the app. An explicit value in the environment still wins.
   if (env.DAEBOT_BOTS_ENABLED === undefined) env.DAEBOT_BOTS_ENABLED = "1";
   if (o.fake) env.MINDCLAW_DESKTOP_FAKE = "1";

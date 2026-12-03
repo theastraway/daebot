@@ -67,6 +67,9 @@ contextBridge.exposeInMainWorld("mindclawDesktop", Object.freeze({
     portfolio: () => ipcRenderer.invoke("desktop:accounts-portfolio"),   // counts per saved account; never switches the active one
     open: (id) => ipcRenderer.invoke("desktop:account-open", typeof id === "string" ? id.slice(0, 64) : ""), // that account in its own window
   }),
+  setup: Object.freeze({        // Settings > Setup and terminal: model, where chats live, the `daebot` terminal command (src/setup/)
+    open: () => ipcRenderer.invoke("desktop:setup-open"),
+  }),
   shortcuts: Object.freeze({   // the global "Summon Daebot" shortcut (an Electron accelerator, e.g. CommandOrControl+Shift+Space)
     get: () => ipcRenderer.invoke("desktop:shortcut-get"),
     set: (acc) => ipcRenderer.invoke("desktop:shortcut-set", typeof acc === "string" ? acc.slice(0, 40) : null),

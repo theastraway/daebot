@@ -46,6 +46,16 @@ export const isLocalHome = (e: { kind?: string } | undefined | null): boolean =>
  */
 export function defaultHome(own: EnvTag): EnvTag { return own.kind === "server" ? own : CLOUD_ENV; }
 
+/**
+ * Where a NEW plain session starts, and who decided. DAEBOT_DEFAULT_HOME=computer is the person's own choice from the desktop app's setup
+ * ("Where should your chats live? This computer"), so on a computer it starts there and is stamped as the person's decision (envBy "user",
+ * which the MIND Cloud migration never moves). Anything else is the standard: defaultHome.
+ */
+export function newSessionHome(own: EnvTag, env: NodeJS.ProcessEnv = process.env): { env: EnvTag; by: EnvBy } {
+  if (own.kind === "machine" && (env.DAEBOT_DEFAULT_HOME ?? "").trim().toLowerCase() === "computer") return { env: own, by: "user" };
+  return { env: defaultHome(own), by: "default" };
+}
+
 const KINDS: ReadonlySet<string> = new Set(["cloud", "machine", "server"]);
 
 /** "Anthonys-MacBook-Pro.local" -> "Anthonys MacBook Pro". A name we are willing to show. */
