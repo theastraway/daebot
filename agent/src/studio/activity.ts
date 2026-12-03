@@ -69,6 +69,7 @@ export function actionLine(tool: unknown, args: unknown): string {
     case "web_fetch": case "browser": { const u = shortUrl(a.url ?? a.to); return u ? `Reading ${u}` : t === "browser" ? "Using the browser" : "Reading a web page"; }
     case "view_photo": return "Looking at a photo";
     case "image_generate": return "Making an image";
+    case "video_generate": return "Making a video";
     case "screen": case "computer": return "Using the computer";
     case "simulator": return "Testing on the simulator";
     case "advisor": return "Asking the advisor";

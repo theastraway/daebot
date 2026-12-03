@@ -91,6 +91,7 @@ import { createReadDocumentTool } from "./tools/document.ts";
 import { createWebSearchTool } from "./tools/search.ts";
 import { llmEndpoint } from "./tools/llm-call.ts";
 import { createImageGenerateTool } from "./tools/image.ts";
+import { createVideoGenerateTool, MediaClient } from "./tools/media.ts";
 import { PhotoStore, messageWithPhotos } from "./photos.ts";
 import { HistoryRecorder, messageWithQuote, withMessageIds } from "./events.ts";
 import { createMcpLoader, parseMcpServers } from "./mcp/client.ts";
@@ -655,11 +656,25 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   const searchTool = createWebSearchTool({ endpoint: (sid) => { const bid = sid ? sessions.get(sid)?.bot : undefined; return llmEndpoint(cfg, billingKey, bid ? botStore?.get(bid)?.slug : undefined); }, fetchImpl: overrides.fetchImpl, model: (overrides.env ?? process.env).DAEBOT_SEARCH_MODEL?.trim() || undefined });
   // image_generate: an image-output model, billed through the same path as the chat; the picture is stored as a chat photo (synced with the chat).
   // Every user is billed through MIND (the image model is on MIND's list, MINDapp PR 3002); no session ever spends the server's own OpenRouter key.
+  // Media studio (tools/media.ts): catalog image models and video through MIND's media API, always with the user's own MIND key (never a server key).
+  const mediaClient = new MediaClient({
+    fetchImpl: overrides.fetchImpl,
+    endpoint: (sid) => {
+      const key = billingKey();
+      if (!key || !cfg.mindBaseUrl) return undefined;
+      const bid = sid ? sessions.get(sid)?.bot : undefined;
+      const slug = bid ? botStore?.get(bid)?.slug : undefined;
+      return { base: cfg.mindBaseUrl.replace(/\/+$/, ""), headers: () => ({ "X-API-Key": billingKey(), ...(slug ? { "X-Daebot-Bot": slug } : {}) }) };
+    },
+  });
   const imageTool = photoStore
     ? createImageGenerateTool({
         store: photoStore, endpoint: (sid) => llmEndpoint(cfg, billingKey, sid ? sessions.get(sid)?.bot : undefined), fetchImpl: overrides.fetchImpl, model: (overrides.env ?? process.env).DAEBOT_IMAGE_MODEL?.trim() || undefined,
+        media: mediaClient,
       })
     : undefined;
+  // video_generate: the clip stays on MIND and plays in the chat through GET /sessions/:id/videos/:job (Runtime.mediaOutput).
+  const videoTool = createVideoGenerateTool({ media: mediaClient, store: photoStore });
   // Every session of this owner is logged to their own MIND as an Agent Session, from every device (see mind/session-log.ts). Off only when
   // there is no data dir to remember the cursors in, or the host says so (tests).
   const sessionLog = overrides.store?.subscribe && stateDir && overrides.sessionLog !== false && cfg.mindApiKey
@@ -881,7 +896,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         return b ? { name: b.name, purpose: b.purpose, owner: hosted?.username } : { name: settings?.get().main?.name || hosted?.username || "Daebot", purpose: "The account's main memory: the person's work, decisions, people, projects and what their agents learn.", owner: hosted?.username };
       },
     });
-    const every = [...builtinTools, ...codeMap, kgTool, ...(claudeCodeTool ? [claudeCodeTool] : []), searchTool, advisorTool, ...studioTools, ...(photoTool ? [photoTool] : []), ...(documentTool ? [documentTool] : []), ...(imageTool ? [imageTool] : []), ...createMindTools({
+    const every = [...builtinTools, ...codeMap, kgTool, ...(claudeCodeTool ? [claudeCodeTool] : []), searchTool, advisorTool, ...studioTools, ...(photoTool ? [photoTool] : []), ...(documentTool ? [documentTool] : []), ...(imageTool ? [imageTool] : []), videoTool, ...createMindTools({
       home, clientFor: clientForMind, roster: () => botStore?.roster() ?? [],
       refresh: botStore ? async () => { await botStore.list(); } : undefined,
     }, { user: hosted?.username }).filter((t) => on || t.spec.name !== "mind_tenants"),
@@ -1548,6 +1563,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     settings,
     permissions,
     photos: photoStore,
+    mediaOutput: (jobId, index) => mediaClient.output(jobId, index),
     async suggestReplies(id, signal) {
       const e = sessions.get(id);
       if (!e || !suggestStore) return { replies: [] };

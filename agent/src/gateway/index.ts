@@ -3,6 +3,7 @@ import { MAX_GUARDS_BYTES, parseGuards } from "../permissions/guards.ts";
 import { parseTenantRepos } from "../kernel/coder.ts";
 import type { IncomingHttpHeaders, IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
+import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { existsSync } from "node:fs";
@@ -845,6 +846,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   const SESSION_ROUTE = /^\/sessions\/([^/]+)(?:\/(send|abort|violations|history|events|suggest|suggest-feedback|device-result|lessons))?$/;
   const MSG_ROUTE = /^\/sessions\/([^/]+)\/messages\/([^/]+)\/(react|feedback|report)$/;
   const PHOTO_ROUTE = /^\/sessions\/([^/]+)\/photos\/([^/]+)$/;
+  const VIDEO_ROUTE = /^\/sessions\/([^/]+)\/videos\/([^/]+)(?:\/(\d{1,2}))?$/;
   let photoBodies = 0; // sends with a body over MAX_BODY being read or decoded right now: each holds tens of MB briefly
   // Which LLM answers (shown in the UI). Absent when the gateway was started without a Config (tests, fakes).
   const modelInfo = (): { model?: string; provider?: string } => (opts.cfg ? { model: opts.cfg.models.default, provider: opts.cfg.billing === "mind" ? "MIND" : "openrouter" } : {});
@@ -3463,6 +3465,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
 
     const pm = PHOTO_ROUTE.exec(path);
     if (pm) return photoApi(res, method, pm[1], pm[2], me);
+    const vm = VIDEO_ROUTE.exec(path);
+    if (vm) return videoApi(req, res, method, vm[1], vm[2], vm[3], me);
     const mm = MSG_ROUTE.exec(path);
     if (mm) return messageApi(req, res, method, mm, me);
     const m = SESSION_ROUTE.exec(path);
@@ -3912,6 +3916,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     const pm = PHOTO_ROUTE.exec(path);
     if (sm) { id = decodeSeg(sm[1]); action = sm[2] ?? (method === "PATCH" ? "patch" : method === "DELETE" ? "delete" : "root"); }
     else if (pm) { id = decodeSeg(pm[1]); action = "photos"; }
+    else if (VIDEO_ROUTE.test(path)) { id = decodeSeg(VIDEO_ROUTE.exec(path)![1]); action = "photos"; }
     else if (MSG_ROUTE.test(path)) { id = decodeSeg(MSG_ROUTE.exec(path)![1]); action = "message"; }
     else if (path === "/sessions" && method === "POST") { try { id = optStr((await readJson(req)).resumeId, 200); } catch { return undefined; } action = "open"; }
     else return undefined;
@@ -4000,6 +4005,30 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       ...BASE_HEADERS,
     });
     res.end(method === "HEAD" ? undefined : hit.data);
+  }
+
+  // GET /sessions/:id/videos/:job[/:n] -> a clip video_generate made (tools/media.ts). The bytes stay on MIND: the owner's runtime reads the job with
+  // the owner's own MIND key (so nobody can play another account's job) and this route streams the output through, so the chat never shows an
+  // outside URL and the page's media-src 'self' policy holds. Range is passed through for seeking.
+  async function videoApi(req: IncomingMessage, res: ServerResponse, method: string, rawId: string, job: string, n: string | undefined, me: Principal): Promise<void> {
+    if (method !== "GET" && method !== "HEAD") return sendJson(res, 405, { error: "method not allowed" });
+    let id: string, jobId: string;
+    try { id = decodeURIComponent(rawId); jobId = decodeURIComponent(job); } catch { return sendJson(res, 400, { error: "bad id" }); }
+    if (manager.access(id, me.id) === "forbidden") return sendJson(res, 403, { error: "forbidden" });
+    const rt = manager.runtimeOf(me.id);
+    const out = await rt.mediaOutput?.(jobId, n ? Number(n) : 0).catch(() => undefined);
+    if (!out) return sendJson(res, 404, { error: "no such video" });
+    let up: Response;
+    try {
+      const range = typeof req.headers.range === "string" && /^bytes=\d*-\d*$/.test(req.headers.range) ? req.headers.range : undefined;
+      up = await fetch(out.url, { method, headers: { ...out.headers, ...(range ? { range } : {}) }, signal: AbortSignal.timeout(120_000) });
+    } catch { return sendJson(res, 502, { error: "the video could not be fetched" }); }
+    if (!up.ok && up.status !== 206) return sendJson(res, 502, { error: "the video could not be fetched" });
+    const headers: Record<string, string> = { "content-type": (up.headers.get("content-type") ?? out.mime).split(";")[0].trim() || "video/mp4", "content-disposition": `inline; filename="video-${jobId.replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40)}.mp4"`, "cache-control": "private, no-store", "accept-ranges": "bytes", ...BASE_HEADERS };
+    for (const h of ["content-length", "content-range"]) { const v = up.headers.get(h); if (v) headers[h] = v; }
+    res.writeHead(up.status === 206 ? 206 : 200, headers);
+    if (method === "HEAD" || !up.body) { res.end(); return; }
+    Readable.fromWeb(up.body as any).on("error", () => res.destroy()).pipe(res);
   }
 
   // ---------- WebSocket ----------
