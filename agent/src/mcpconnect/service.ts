@@ -273,12 +273,28 @@ const SUB_ONE = new Set(["items", "additionalProperties", "not", "if", "then", "
 const SUB_MAP = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]);
 const SUB_LIST = new Set(["anyOf", "oneOf", "allOf", "prefixItems"]);
 const SCHEMA_DEPTH = 8;
+// Keywords whose value has a fixed JSON type. A value of the wrong type (MIND's stored n8n schemas carry "pattern": {}, "maximum": {} and
+// "maxLength": {} deep in create_agent and mutate_agent) makes the whole schema invalid, so it is dropped rather than sent.
+const isNum = (x: unknown): boolean => typeof x === "number" && Number.isFinite(x);
+const isCount = (x: unknown): boolean => Number.isInteger(x) && (x as number) >= 0;
+const KEYWORD_OK: Record<string, (x: unknown) => boolean> = {
+  minimum: isNum, maximum: isNum, exclusiveMinimum: (x) => isNum(x) || typeof x === "boolean", exclusiveMaximum: (x) => isNum(x) || typeof x === "boolean",
+  multipleOf: (x) => isNum(x) && (x as number) > 0,
+  minLength: isCount, maxLength: isCount, minItems: isCount, maxItems: isCount, minProperties: isCount, maxProperties: isCount, minContains: isCount, maxContains: isCount,
+  uniqueItems: (x) => typeof x === "boolean",
+  format: (x) => typeof x === "string", $ref: (x) => typeof x === "string", $id: (x) => typeof x === "string", $schema: (x) => typeof x === "string",
+  $anchor: (x) => typeof x === "string", $comment: (x) => typeof x === "string", contentEncoding: (x) => typeof x === "string", contentMediaType: (x) => typeof x === "string",
+  readOnly: (x) => typeof x === "boolean", writeOnly: (x) => typeof x === "boolean", deprecated: (x) => typeof x === "boolean",
+  examples: Array.isArray,
+  pattern: (x) => { if (typeof x !== "string") return false; try { new RegExp(x, "u"); return true; } catch { return false; } }, // validators compile it in unicode mode
+};
 
 /**
  * A connected server's input schema, made safe to send: text is cleaned and clipped, size is bounded, and nesting deeper than
  * SCHEMA_DEPTH schema levels becomes {} ("anything"), which is still a valid schema. The cut is made only where a SCHEMA stands,
  * never inside a keyword's value: cutting there once turned "type": "string" into "type": {}, an invalid schema that Claude models
- * reject for the whole request (Daebot then fell back to a text-only model and dropped every screenshot).
+ * reject for the whole request (Daebot then fell back to a text-only model and dropped every screenshot). Keywords with a fixed type
+ * (pattern, maximum, maxLength...) keep their value only when it has that type.
  */
 export function cleanSchema(schema: unknown): Record<string, unknown> {
   const fallback = { type: "object", properties: {}, additionalProperties: true };
@@ -305,6 +321,9 @@ export function cleanSchema(schema: unknown): Record<string, unknown> {
       else if (k === "type") { if (typeof x === "string" || (Array.isArray(x) && x.every((t) => typeof t === "string"))) o[k] = x; }
       else if (k === "enum") { if (Array.isArray(x) && x.length) o[k] = value(x, 0); }
       else if (k === "required") { if (Array.isArray(x)) o[k] = x.filter((n) => typeof n === "string").slice(0, 200); }
+      else if (k === "dependentRequired") {
+        if (x && typeof x === "object" && !Array.isArray(x)) { const m: Record<string, string[]> = {}; for (const [n, y] of Object.entries(x as Record<string, unknown>).slice(0, 200)) if (Array.isArray(y)) m[n] = y.filter((z) => typeof z === "string"); o[k] = m; }
+      } else if (k in KEYWORD_OK) { if (KEYWORD_OK[k](x)) o[k] = typeof x === "string" ? x.slice(0, 2000) : value(x, 0); }
       else o[k] = value(x, 0);
     }
     return o;
