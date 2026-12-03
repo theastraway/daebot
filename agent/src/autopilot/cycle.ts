@@ -19,6 +19,7 @@ import {
 } from "./core.ts";
 import type { AutopilotMode, Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
 import type { AutopilotStore } from "./store.ts";
+import { CREDIT_MARK } from "./store.ts";
 import type { OwnerGroups } from "./owner.ts";
 import { THEME_LABEL, digestDoc, digestEntries, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, triage } from "./decisions.ts";
 import type { PacketChild, Theme, Triage } from "./decisions.ts";
@@ -62,7 +63,24 @@ export interface CycleDeps {
   group?: GroupCtx;
   /** v5: the company bots' routines (the execution lane adds internal routines and checks that they ran). Absent: routine steps are not executed. */
   routines?: RoutineAccess;
+  /**
+   * The company MIND's credit balance (GET /developer/v1/credits with the owner's key; free). null or undefined: unknown. Absent: no
+   * credit gate (old tests). A balance at or below 0 pauses the cycle before any model turn: see Cycle.creditGate.
+   */
+  credits?(signal: AbortSignal): Promise<number | null | undefined>;
 }
+
+/**
+ * A MIND refusal for credits (Dec 3 2026: MINDforScience at -0.3 of 350 answered every write with HTTP 402 usage_limit_reached, and every
+ * delegated turn ended without an answer). Matches the MIND client's error text and the provider's billing codes.
+ */
+export function isCreditError(e: unknown): boolean {
+  const t = String((e as Error)?.message ?? e ?? "");
+  return /insufficient_credits|usage_limit_reached|free_usage_exhausted|spend_cap_reached|plan has no credits|no credits left|out of (?:MIND )?credits|HTTP 402\b/i.test(t);
+}
+/** How long the credit read may take before the cycle goes on without it. */
+const CREDIT_READ_MS = 15_000;
+const CREDIT_CARD_TITLE = "Autopilot paused: the company MIND is out of credits";
 
 /** v5: what the execution lane may do with routines: add one on a company bot, count the ones it added, read one's runs. */
 export interface RoutineAccess {
@@ -142,9 +160,17 @@ export class Cycle {
   private execCount = 0;
   private routinesAdded = 0;
   private todosAdded = 0;
+  /** The first credit refusal (HTTP 402) any MIND call hit this cycle: the cycle then ends "blocked", not "done" or "error". */
+  private creditHit = "";
+  /** One credit read after a failed turn (memoized per cycle). */
+  private creditCheck?: Promise<boolean>;
 
   constructor(d: CycleDeps, mode: AutopilotMode) {
-    this.d = d;
+    // Every MIND call goes through here, so a credit refusal anywhere (a board write, a document, the execution lane) is noticed.
+    const mind = d.mind;
+    this.d = { ...d, mind: async (tool, args, signal) => {
+      try { return await mind(tool, args, signal); } catch (e) { if (!this.creditHit && isCreditError(e)) this.creditHit = String((e as Error)?.message ?? e).replace(/\s+/g, " ").slice(0, 160); throw e; }
+    } };
     this.report = { key: cycleKey(mode, d.now(), d.tz), mode, created: [], queuedForApproval: [], items: [], handedBack: [], summary: "" };
     this.company.name = d.company;
   }
@@ -155,6 +181,7 @@ export class Cycle {
     const r = this.report;
     const claim = this.d.store.begin(r.key, this.d.now(), force);
     if (!claim.ok) { r.skipped = claim.why; r.summary = summarize(r); return r; }
+    if (await this.creditGate(signal)) return r;
     try {
       const bots = this.d.bots();
       const ceo = findCeo(bots);
@@ -206,9 +233,20 @@ export class Cycle {
       } catch { /* the digest is extra; the cycle's work is already filed */ }
       r.summary = summarize(r);
       r.logId = await this.remember(`Company autopilot cycle ${cleanTitle(this.d.company)} ${r.key.slice(6).replace("T", " ")}:00`, cycleLog(this.d.company, r), ["autopilot", "cycle"], signal).catch(() => undefined);
+      if (this.creditHit) {
+        r.summary = `blocked: company MIND ${CREDIT_MARK} during this cycle (${this.creditHit}). Add credits at m-i-n-d.ai. ${r.summary}`;
+        this.d.store.finish(r.key, this.d.now(), "blocked", r.summary);
+        return r;
+      }
       this.d.store.finish(r.key, this.d.now(), "done", r.summary);
       return r;
     } catch (e) {
+      // A failed turn (planning, the goals) whose real cause is the credit balance: say so instead of "error".
+      if (this.creditHit || isCreditError(e) || await this.outOfCredits(signal).catch(() => false)) {
+        r.summary = `blocked: company MIND ${CREDIT_MARK}: no MIND API work this cycle (${this.creditHit || String((e as Error)?.message ?? e).replace(/\s+/g, " ").slice(0, 160)}). Add credits at m-i-n-d.ai.`;
+        this.d.store.finish(r.key, this.d.now(), "blocked", r.summary);
+        return r;
+      }
       // A failed step (the CEO could not plan, a turn died) never costs the owner the decision load and the digest.
       if (this.projectId && r.mode === "cycle" && r.ownerOpen === undefined) {
         try { const board = await this.board(signal); const bots = this.d.bots(); if (await this.tidyApprovals(board, bots, signal)) await this.digest(await this.board(signal), signal); else await this.digest(board, signal); } catch { /* best effort */ }
@@ -217,6 +255,67 @@ export class Cycle {
       this.d.store.finish(r.key, this.d.now(), "error", r.summary);
       return r;
     }
+  }
+
+  /**
+   * Credit gate, before any MIND call or model turn. The company MIND at or below 0 credits: the cycle ends "blocked" (the first time;
+   * the owner gets one board card) or "skipped" (still out, inside CREDIT_BLOCK_WINDOW_MS of the last block). Nothing else runs, so no
+   * delegation burns an attempt and no board item is pushed to blocked for a reason that is not its own. When the balance cannot be
+   * read, a block inside the window still skips; past it the cycle tries again. Credits back: the card is closed and the cycle runs.
+   * True when the cycle stopped here.
+   */
+  private async creditGate(signal: AbortSignal): Promise<boolean> {
+    if (!this.d.credits) return false;
+    const r = this.report;
+    const st = this.d.store;
+    const bal = await this.readCredits(signal);
+    const last = st.lastCreditBlock(this.d.now(), r.key);
+    if (typeof bal === "number" && bal > 0) {
+      if (st.data.creditCardId) {
+        const id = st.data.creditCardId;
+        await this.d.mind("todos", { action: "complete", todo_id: id, notes: `${AUTO_TAG} Credits are back (balance ${bal}); the autopilot resumed in cycle ${r.key}.` }, signal).catch(() => undefined);
+        st.set({ creditCardId: "" });
+      }
+      return false;
+    }
+    if (typeof bal !== "number" && !last) return false;
+    const when = last ? new Date(last.finishedAt ?? last.startedAt).toISOString().slice(0, 16).replace("T", " ") + "Z" : "";
+    const balNote = typeof bal === "number" ? `balance ${bal}` : "balance could not be read";
+    if (last) {
+      r.summary = `skipped: company MIND still ${CREDIT_MARK} (${balNote}; last blocked at ${when}). Nothing was run. Add credits at m-i-n-d.ai.`;
+      st.finish(r.key, this.d.now(), "skipped", r.summary);
+      return true;
+    }
+    r.summary = `blocked: company MIND ${CREDIT_MARK} (${balNote}): no delegations, model turns or MIND writes this cycle. Add credits at m-i-n-d.ai; the autopilot resumes by itself on the first cycle after.`;
+    await this.creditCard(bal as number, signal).catch(() => undefined);
+    st.finish(r.key, this.d.now(), "blocked", r.summary);
+    return true;
+  }
+
+  private async readCredits(signal: AbortSignal): Promise<number | null | undefined> {
+    if (!this.d.credits) return undefined;
+    let timer: NodeJS.Timeout | undefined;
+    try {
+      return await Promise.race([this.d.credits(signal), new Promise<undefined>((ok) => { timer = setTimeout(() => ok(undefined), CREDIT_READ_MS); })]);
+    } catch { return undefined; } finally { clearTimeout(timer); }
+  }
+
+  /** One open card on the board says why the autopilot is paused (board writes still work at 0 credits). Best effort. */
+  private async creditCard(bal: number, signal: AbortSignal): Promise<void> {
+    const st = this.d.store;
+    const pid = st.data.projectId;
+    if (!pid || st.data.creditCardId) return;
+    const made = await this.d.mind("todos", { action: "create", project_id: pid, title: CREDIT_CARD_TITLE, priority: "high",
+      description: `The company MIND has no credits left (balance ${bal}), so the CEO autopilot cannot run model turns or file documents. It pauses instead of failing every delegation: each cycle checks the balance first and does nothing while it is 0 or below.\n\nTo resume: add credits to this MIND account at m-i-n-d.ai (or move it to a plan with more). The first cycle after that closes this card and runs as normal.\n\nAdded by the CEO autopilot, cycle ${this.report.key}.` }, signal);
+    const id = idOf(made);
+    if (id) st.set({ creditCardId: id });
+  }
+
+  /** After a failed turn: is the company MIND out of credits? (one read per cycle) */
+  private outOfCredits(signal: AbortSignal): Promise<boolean> {
+    if (this.creditHit) return Promise.resolve(true);
+    this.creditCheck ??= this.readCredits(signal).then((b) => typeof b === "number" && b <= 0);
+    return this.creditCheck.then((out) => { if (out && !this.creditHit) this.creditHit = "credit balance 0 or below after a failed turn"; return out; });
   }
 
   private dayStart(): number {
@@ -825,7 +924,9 @@ export class Cycle {
     await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} ${o.rework ? `Rework (board item ${o.rework.id}, the KPI grade priority): sent back to` : "Delegated to"} ${bot.name} (${bot.slug}) in cycle ${r.key}${o.rework ? " with the held draft and every grader finding" : ""}.` }, signal).catch(() => undefined);
     const text = workPrompt(this.company, i, { cycle: r.key, previous: o.rework ? undefined : i.auto.last }) + (i.auto.outward ? "\n\nThis item ends in an outward step: prepare everything (the full draft, the recipient) and put that step in an APPROVAL NEEDED block. Do not perform it." : "") + (o.extra ? `\n\n${o.extra}` : "");
     let out = await this.finishCut(bot.id, threadFor(i.title), text, await this.timedTurn(bot.id, threadFor(i.title), text, signal), signal);
-    let res: WorkResult = out.ok ? parseResult(out.finalText) : { status: "blocked", summary: `the turn failed: ${(out.error ?? "no reply").slice(0, 200)}`, body: "", approvals: [], kernelStopped: false };
+    // A turn that failed because the company MIND is out of credits is not the item's fault: no attempt is counted for it.
+    const noCredit = !out.ok && await this.outOfCredits(signal);
+    let res: WorkResult = out.ok ? parseResult(out.finalText) : { status: "blocked", summary: noCredit ? `not run: the company MIND is ${CREDIT_MARK} (no attempt counted)` : `the turn failed: ${(out.error ?? "no reply").slice(0, 200)}`, body: "", approvals: [], kernelStopped: false };
     const row: CycleItemReport = { todoId: i.id, title: i.title, bot: bot.slug, status: res.status, summary: res.summary, approvals: 0, ...(o.rework ? { rework: i.title } : {}) };
     // A rework the author says needs the owner (NEEDS OWNER: ...) is blocked with that reason: never graded, never shipped.
     const needsOwner = o.rework && res.status === "blocked" && /NEEDS OWNER/i.test(`${res.summary}\n${out.finalText}`) ? (/NEEDS OWNER:?\s*(.+)/i.exec(`${res.summary}\n${out.finalText}`)?.[1] ?? res.summary).trim().slice(0, 300) : "";
@@ -894,7 +995,7 @@ export class Cycle {
     if (!held && res.kernelStopped && !res.approvals.length) {
       if (await this.queueApproval(i, bot, { action: `Outward step held by the kernel in ${bot.name}'s thread`, to: "", draft: "", why: `${res.summary}. Open the thread "${threadFor(i.title)}" to see it and answer there.` }, signal).catch(() => false)) row.approvals++;
     }
-    const attempts = (i.auto.attempts ?? 0) + 1;
+    const attempts = (i.auto.attempts ?? 0) + (noCredit ? 0 : 1);
     draftDoc ??= row.docId;
     const spec: AutoSpec = { ...i.auto, kind: "work", attempts, bot: bot.slug, last: `${res.status}: ${res.summary}`.slice(0, 300),
       ...(draftDoc ? { draftDoc } : {}), ...(needsOwner ? { reworkBlocked: needsOwner } : {}), ...(recs.length ? { executed: [...(i.auto.executed ?? []), ...recs] } : {}),
@@ -909,7 +1010,7 @@ export class Cycle {
       await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: `Held by the quality gate, not shipped: ${held}. The grade and reasons are in the comments.` }, signal).catch(() => undefined);
     } else if (needsOwner) {
       await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: `Needs the owner before it can pass the quality gate: ${needsOwner}` }, signal).catch(() => undefined);
-    } else if (res.status === "blocked" && (attempts >= 2 || o.rework)) {
+    } else if (res.status === "blocked" && !noCredit && (attempts >= 2 || o.rework)) {
       await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked" }, signal).catch(() => undefined);
     }
     r.items.push(row);
