@@ -101,3 +101,21 @@ test("plainSpeech keeps the meaning of ordinary prose", () => {
   assert.equal(plainSpeech("It's a well-known, up-to-date plan."), "It's a well-known, up-to-date plan.");
   assert.equal(plainSpeech("See src/gateway/voice.ts, then ~/code/daebot."), "See voice, then daebot.");
 });
+
+test("stripSlop: assistant filler never reaches the ear; real content and real questions stay", async () => {
+  const { stripSlop, plainSpeech } = await import("../../src/voice/speech.ts");
+  assert.equal(stripSlop("Certainly! The deploy passed and the site is live."), "The deploy passed and the site is live.");
+  assert.equal(stripSlop("Great question! You have three meetings tomorrow."), "You have three meetings tomorrow.");
+  assert.equal(stripSlop("I'd be happy to help with that. Your next call is at three thirty."), "Your next call is at three thirty.");
+  assert.equal(stripSlop("As an AI, I don't sleep. Your inbox is clear."), "I don't sleep. Your inbox is clear.");
+  assert.equal(stripSlop("Your invoice went out at noon. Let me know if you need anything else!"), "Your invoice went out at noon.");
+  assert.equal(stripSlop("Done, the reminder is set. I hope this helps!"), "Done, the reminder is set.");
+  assert.equal(stripSlop("Two flights fit. Is there anything else I can help you with?"), "Two flights fit.");
+  assert.equal(stripSlop("It's worth noting that the bank closes at five."), "The bank closes at five.");
+  // A real ask stays: only the generic sign-off goes.
+  assert.equal(stripSlop("I found two venues. Let me know which one you want."), "I found two venues. Let me know which one you want.");
+  assert.equal(stripSlop("Okay"), "Okay", "a reply that is only filler is kept, never silence");
+  assert.equal(stripSlop(""), "");
+  // plainSpeech carries it on every spoken path.
+  assert.equal(plainSpeech("**Sure!** Here's the summary: the PR merged."), "The PR merged.");
+});

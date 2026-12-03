@@ -11,14 +11,17 @@ import type { Message, Provider, StreamEvent, Usage } from "../types.ts";
 export const MAX_SPOKEN_CHARS = 700;      // about 45 seconds of speech: a reply on a call, not a reading
 const MAX_ANSWER_CHARS = 12_000;          // what the writer sees of the written answer
 const MAX_QUESTION_CHARS = 1_500;
-export const SPEECH_TIMEOUT_MS = 6_000;   // the user is waiting in silence: a slow writer loses to the fallback
+export const SPEECH_TIMEOUT_MS = 3_500;   // the user is waiting in silence: a slow writer loses to the (good) deterministic fallback
 
 export const SPEECH_SYSTEM = [
   "You are the voice of an assistant on a live voice call. You get the user's last words and the assistant's WRITTEN answer, which is also on the user's screen.",
   "Write ONLY the words the assistant should SAY out loud right now. It must sound like a sharp, warm person talking on the phone, not like text being read.",
   "",
+  "Personality: calm, quick and quietly witty, like a brilliant chief of staff who has worked with this person for years. Confident and warm, never gushing, never servile. A light touch of dry humour when the moment allows it, never at the user's expense.",
+  "",
   "Rules:",
   "- Lead with the answer or the outcome in the first sentence. No preamble (\"Sure!\", \"Great question\", \"Here is\").",
+  "- Never use assistant filler: \"Certainly\", \"Absolutely\", \"I'd be happy to\", \"As an AI\", \"I hope this helps\", \"Let me know if you need anything else\", \"Feel free to\", \"It's worth noting\", \"delve\". End when the point is made.",
   "- One to three short sentences. Up to five only when the user asked for an explanation. Use contractions.",
   "- Never say symbols, markdown, emoji, file paths, URLs, code or commands. Name the thing in plain words (\"the voice settings file\", \"the latest release\").",
   "- Leave out ids, hashes, build numbers, commit codes and long version strings entirely; never spell them out. Say \"the latest build\" or \"version zero point three sixty-one\" only when the user asked about the version.",
@@ -104,12 +107,52 @@ export function plainSpeech(md: string, max = MAX_SPOKEN_CHARS): string {
     .replace(/\( ?\)/g, "")
     .replace(/ {2,}/g, " ")
     .trim();
+  t = stripSlop(t);
   if (t.length > max) {
     const cut = t.slice(0, max);
     const end = Math.max(cut.lastIndexOf(". "), cut.lastIndexOf("! "), cut.lastIndexOf("? "));
     t = (end > max * 0.4 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, "") + ".").trim();
   }
   return t;
+}
+
+/** Assistant filler that never belongs in speech: openers, sign-offs and hedges. Each pattern is anchored and bounded (linear time). */
+const SLOP_OPENERS: RegExp[] = [
+  /^(?:sure|certainly|absolutely|of course|great question|good question|excellent question|great|perfect|awesome|got it|okay|ok|alright|no problem|happy to help)(?:[,!.]+ ?| (?:thing|so)[,!.]* ?)(?=\S)/i,
+  /^(?:i'?d be (?:happy|glad|delighted) to(?: help)?(?: with that)?|i(?: can|'ll) (?:certainly |definitely )?help(?: you)?(?: with that)?)[,.!:]* ?(?=\S)/i,
+  /^as an ai(?: language model| assistant)?,? ?/i,
+  /^(?:here(?:'s| is) (?:what i found|the (?:answer|summary|breakdown|rundown))|let me (?:explain|break (?:it|this) down))[:.,!]* ?(?=\S)/i,
+];
+const SLOP_CLOSERS: RegExp[] = [
+  /(?:^|[.!?] ?)(?:i hope (?:this|that) helps|hope (?:this|that) helps)[^.!?]{0,60}[.!?]?$/i,
+  /(?:^|[.!?] ?)(?:just )?(?:let me know|feel free to (?:ask|reach out|let me know)) if (?:you (?:need|have|want|'d like)|there'?s) (?:anything|any (?:other |more |further )?(?:questions?|help))[^.!?]{0,60}[.!?]?$/i,
+  /(?:^|[.!?] ?)feel free to (?:ask|reach out)[^.!?]{0,80}[.!?]?$/i,
+  /(?:^|[.!?] ?)(?:is there anything else|anything else (?:i can|you'?d like))[^.!?]{0,80}[.!?]?$/i,
+  /(?:^|[.!?] ?)(?:happy to help(?: further)?|i'?m here (?:to help|if you need))[^.!?]{0,60}[.!?]?$/i,
+];
+const SLOP_INLINE: [RegExp, string][] = [
+  [/\b(?:it'?s|it is) (?:worth noting|important to note) that /gi, ""],
+  [/\bas an ai(?: language model| assistant)?,? /gi, ""],
+  [/\b(?:delve|delving) into\b/gi, "look at"],
+  [/\bin today'?s fast-paced world,? /gi, ""],
+];
+
+/** Removes assistant filler from words about to be spoken (or shown as a spoken line). Keeps the content; never empties a real answer. */
+export function stripSlop(text: string): string {
+  let t = String(text || "").trim();
+  if (!t) return t;
+  const before = t;
+  for (let i = 0; i < 3; i++) { const was = t; for (const re of SLOP_OPENERS) t = t.replace(re, ""); if (t === was) break; }
+  for (const [re, to] of SLOP_INLINE) t = t.replace(re, to);
+  for (let i = 0; i < 3; i++) {
+    const was = t;
+    for (const re of SLOP_CLOSERS) t = t.replace(re, (m) => (/^[.!?]/.test(m) ? m[0] : ""));
+    t = t.trim();
+    if (t === was) break;
+  }
+  t = t.replace(/^[,;:\s]+/, "").replace(/\s{2,}/g, " ").trim();
+  if (t.length < 2) return before; // nothing but filler: keep it rather than go silent
+  return t.charAt(0).toUpperCase() + t.slice(1);
 }
 
 /** The fallback when no writer ran: the first couple of sentences, plus a pointer to the screen when the details live there. */
@@ -146,9 +189,9 @@ export async function writeForSpeech(o: {
 }): Promise<{ text: string; usage?: Usage; skipped?: boolean } | undefined> {
   const answer = String(o.answer || "").trim();
   if (!answer) return undefined;
-  // Already speech: one or two plain sentences with nothing to strip. No model call, no latency, no cost.
+  // Already speech: a few plain sentences with nothing to strip. No model call, no latency, no cost (plainSpeech still strips the filler).
   const plain = plainSpeech(answer);
-  if (answer.length <= 220 && !hasVisualDetail(answer) && !/[`*#|\[\]\\/{}<>=]|https?:/.test(answer) && plain.length >= answer.length * 0.9) return { text: plain, skipped: true };
+  if (answer.length <= 420 && !hasVisualDetail(answer) && !/[`*#|\[\]\\/{}<>=]|https?:/.test(answer) && plain.length >= answer.length * 0.9) return { text: plain, skipped: true };
   const ac = new AbortController();
   const onAbort = () => ac.abort();
   if (o.signal) { if (o.signal.aborted) ac.abort(); else o.signal.addEventListener("abort", onAbort, { once: true }); }
