@@ -7,7 +7,12 @@ import { join } from "node:path";
 import { cleanSources } from "./kpi.ts";
 import type { KpiSources } from "./kpi.ts";
 
-export interface CycleRecord { key: string; status: "running" | "done" | "error"; startedAt: number; finishedAt?: number; summary?: string; /** which process ran it */ boot?: string }
+/**
+ * How a cycle ended. "blocked": the company MIND is out of credits, so the cycle stopped before any model turn (or a 402 hit it
+ * mid-cycle). "skipped": a later cycle inside CREDIT_BLOCK_WINDOW_MS found it still out of credits and did nothing at all.
+ */
+export type CycleStatus = "running" | "done" | "error" | "blocked" | "skipped";
+export interface CycleRecord { key: string; status: CycleStatus; startedAt: number; finishedAt?: number; summary?: string; /** which process ran it */ boot?: string }
 export interface AutopilotData {
   v: 1;
   projectId?: string;
@@ -27,11 +32,17 @@ export interface AutopilotData {
   scorecardDocId?: string;
   /** the last KPI snapshot: when, its MIND document, the values (for the "was" column) */
   kpiLast?: { at: number; docId?: string; values: { key: string; value: number | null }[]; priority?: string };
+  /** the board card that tells the owner the autopilot is paused for credits (closed when credits are back) */
+  creditCardId?: string;
 }
 
 /** A cycle that has been "running" longer than this died with its process; the same key may run again. */
 export const STALE_CYCLE_MS = 95 * 60_000; // a little over the 90-minute cycle limit (routines/runner.ts)
 const KEEP = 60;
+/** After a cycle is blocked for credits, later cycles inside this window that still find no credits are recorded as "skipped". */
+export const CREDIT_BLOCK_WINDOW_MS = 6 * 60 * 60_000;
+/** The words a credit block's summary carries (lastCreditBlock finds them). */
+export const CREDIT_MARK = "out of credits";
 /** An interrupted cycle resumes on its own when it was started at most this long ago. */
 export const RESUME_WINDOW_MS = 3 * 60 * 60_000;
 /** This process. A "running" cycle stamped by another process died with it (a deploy or restart): its key may run again at once. */
@@ -58,6 +69,7 @@ export class AutopilotStore {
       if (j && j.v === 1 && typeof j.ownerGroup === "string") this.data.ownerGroup = j.ownerGroup;
       if (j && j.v === 1 && typeof j.scorecardWeek === "string") this.data.scorecardWeek = j.scorecardWeek;
       if (j && j.v === 1 && typeof j.scorecardDocId === "string") this.data.scorecardDocId = j.scorecardDocId;
+      if (j && j.v === 1 && typeof j.creditCardId === "string") this.data.creditCardId = j.creditCardId;
       if (j && j.v === 1 && j.kpiLast && typeof j.kpiLast === "object" && Number.isFinite(j.kpiLast.at) && Array.isArray(j.kpiLast.values)) this.data.kpiLast = j.kpiLast;
     } catch { /* absent or torn: start empty */ }
   }
@@ -88,7 +100,7 @@ export class AutopilotStore {
     return { ok: true };
   }
 
-  finish(key: string, now: number, status: "done" | "error", summary: string): void {
+  finish(key: string, now: number, status: Exclude<CycleStatus, "running">, summary: string): void {
     const c = this.data.cycles.find((x) => x.key === key);
     if (!c) return;
     c.status = status; c.finishedAt = now; c.summary = summary.slice(0, 400);
@@ -124,6 +136,13 @@ export class AutopilotStore {
     return [...this.data.cycles].reverse().find((c) => c.status === "done" && c.key.startsWith(`${mode}:`));
   }
 
+  /** The newest cycle blocked or skipped for credits that finished inside `windowMs` (default CREDIT_BLOCK_WINDOW_MS), other than `exceptKey`. */
+  lastCreditBlock(now: number, exceptKey?: string, windowMs: number = CREDIT_BLOCK_WINDOW_MS): CycleRecord | undefined {
+    const last = [...this.data.cycles].reverse().find((c) => c.key !== exceptKey && c.status !== "running");
+    if (!last || (last.status !== "blocked" && last.status !== "skipped") || !(last.summary ?? "").includes(CREDIT_MARK)) return undefined;
+    return now - (last.finishedAt ?? last.startedAt) < windowMs ? last : undefined;
+  }
+
   cyclesOn(date: string): CycleRecord[] {
     return this.data.cycles.filter((c) => c.key.startsWith(`cycle:${date}`) && c.status === "done");
   }
@@ -143,7 +162,7 @@ export class AutopilotStore {
   /** Drops a queued-approval key whose to-do is gone or closed, so the same ask can be queued again. */
   forgetApproval(key: string): void { if (this.data.approvals[key]) { delete this.data.approvals[key]; this.save(); } }
 
-  set(p: { projectId?: string; goalsDocId?: string; perCycle?: number; digestDate?: string; digestDocId?: string; kpi?: KpiSources; kpiLast?: AutopilotData["kpiLast"]; ownerGroup?: string; scorecardWeek?: string; scorecardDocId?: string }): void {
+  set(p: { projectId?: string; goalsDocId?: string; perCycle?: number; digestDate?: string; digestDocId?: string; kpi?: KpiSources; kpiLast?: AutopilotData["kpiLast"]; ownerGroup?: string; scorecardWeek?: string; scorecardDocId?: string; creditCardId?: string }): void {
     if (p.projectId !== undefined) this.data.projectId = p.projectId || undefined;
     if (p.goalsDocId !== undefined) this.data.goalsDocId = p.goalsDocId || undefined;
     if (p.perCycle !== undefined) this.data.perCycle = p.perCycle > 0 ? Math.min(6, Math.round(p.perCycle)) : undefined;
@@ -154,6 +173,7 @@ export class AutopilotStore {
     if (p.ownerGroup !== undefined) this.data.ownerGroup = p.ownerGroup || undefined;
     if (p.scorecardWeek !== undefined) this.data.scorecardWeek = p.scorecardWeek || undefined;
     if (p.scorecardDocId !== undefined) this.data.scorecardDocId = p.scorecardDocId || undefined;
+    if (p.creditCardId !== undefined) this.data.creditCardId = p.creditCardId || undefined;
     this.save();
   }
 }

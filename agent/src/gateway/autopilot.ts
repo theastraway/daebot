@@ -105,6 +105,12 @@ export function createAutopilot(d: AutopilotDeps) {
       mindRest: d.mindRest ? (method, path, body, sig) => d.mindRest!(owner, method, path, body, sig) : undefined,
       group: groupOf(owner),
       routines: laneRoutines(owner),
+      // The credit gate: GET /credits with the owner's key (free). No balance in the answer: unknown, and the cycle runs.
+      credits: d.mindRest ? async (sig) => {
+        const j = await d.mindRest!(owner, "GET", "/credits", undefined, sig) as Record<string, unknown> | undefined;
+        const v = j?.credits_balance ?? j?.credits_remaining;
+        return v !== undefined && v !== null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : null;
+      } : undefined,
     }, mode, signal, force);
   }
 
@@ -273,6 +279,8 @@ export function createAutopilot(d: AutopilotDeps) {
           ownerGroup: st.ownerGroup ?? null, groupAsks: st.ownerGroup ? groups.view(st.ownerGroup) : null,
           scorecardWeek: st.scorecardWeek ?? null, scorecardDocId: st.scorecardDocId ?? null,
           cycles: st.cycles.slice(-10).reverse(), approvals: await pendingApprovals(owner),
+          // Paused for credits: the newest finished cycle was blocked or skipped because the company MIND is out of credits.
+          paused: (() => { const c = storeOf(owner).lastCreditBlock(now(), undefined, Number.MAX_SAFE_INTEGER); return c ? { reason: "credits", since: c.finishedAt ?? c.startedAt, status: c.status, summary: c.summary ?? "", cardId: st.creditCardId ?? null } : null; })(),
         }), true;
       }
       if (path === "/autopilot/digest") {

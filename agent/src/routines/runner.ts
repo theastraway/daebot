@@ -303,7 +303,8 @@ export class RoutineRunner {
     catch (e) { res = { ok: false, summary: String((e as Error)?.message ?? e).slice(0, 300) }; }
     finally { clearTimeout(timer); }
     this.stats.modelRuns++;
-    const skipped = res.ok && /^skipped:/.test(res.summary);
+    // "blocked:" is a cycle paused before any model turn (the company MIND is out of credits): recorded as skipped, not a model run.
+    const skipped = res.ok && /^(?:skipped|blocked):/.test(res.summary);
     book.recordRun(r.id, { at: t0, source, status: timedOut || !res.ok ? "error" : skipped ? "skipped" : "ok", model: !skipped, ms: this.now() - t0, result: (timedOut ? `stopped after ${Math.round(limit / 60_000)} minutes. ` : "") + res.summary });
   }
 
