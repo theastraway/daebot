@@ -45,7 +45,7 @@ export interface AutoSpec {
   ownerWide?: { companies: string[]; steps: number }; // on the owner-wide decision: the sibling companies and steps it also carries
   recommend?: { pick: string; why: string; by?: "ceo" | "rule" };
   // quality gate (v3)
-  grade?: { score: number; errors: number; unverified: number; reasons: string[]; attempt: number; passed: boolean };
+  grade?: { score: number; errors: number; unverified: number; reasons: string[]; attempt: number; passed: boolean; flagged?: boolean };
   // launch checklist items (project "Launch", written by launch-a-business)
   human?: boolean;          // the owner does this one himself: never delegated, never counted as open work
   phase?: number;           // checklist phase 1-9: an earlier phase goes first when scores tie
@@ -59,6 +59,9 @@ export interface AutoSpec {
   draftDoc?: string;        // MIND document id of the last draft (deliverable or held draft), so a rework can read it
   // execution lane (v5, execute.ts)
   executed?: ExecRecord[];  // what the loop carried out for this item (its EXECUTE steps, or the owner-approved step), with each outcome
+  // v6
+  ownerAskOf?: string;      // on an approval converted from a board work item that was really an owner decision: that item's id
+  fromApproval?: string;    // on board work made from a CEO-approved step: the approval to-do id (it is work, whatever its title says)
 }
 
 export interface BoardItem {
@@ -137,6 +140,20 @@ export function toBoardItem(row: unknown): BoardItem | undefined {
 export const isApproval = (i: BoardItem): boolean => i.auto.kind === "approval" || i.title.startsWith(APPROVAL_PREFIX);
 export const isOpenWork = (i: BoardItem): boolean => !isApproval(i) && !i.auto.human && (i.status === "open" || i.status === "in_progress");
 
+/**
+ * v6 (Dec 3 2026): a title that asks someone to DECIDE (approve, reject, accept, sign off): only the owner can do that, so it is never
+ * work for a bot. The 16:00 ET Dec 3 cycles delegated "Review and approve LAB guest pitch", "Approve or edit reject the Company Goals
+ * doc v3", "Accept the all-unknown dashboard" and "Andrew Castaldi approve reject Dec 1 LinkedIn post" to bots (the v5 lane filed them
+ * as board to-dos); a bot cannot approve, so each was graded 5.5-6 and held, and took a delegation slot from real work. Anchored at the
+ * start (or an "approve ... reject" pair anywhere), so "Carry out the approved step: ..." or "Draft the approval memo" are still work.
+ */
+const OWNER_ASK = /^\W*(?:review (?:and|&) (?:approve|accept|sign off)|approve|reject|accept|sign[- ]off|sign off)\b|\bapprove\s*(?:\/|,|or|and)?\s*(?:edit\s*(?:\/|,|or|and)?\s*)?(?:\/|,|or)?\s*reject\b|\b(?:owner|founder)\s+(?:to\s+)?(?:approves?|decides?|signs? off)\b/i;
+export const isOwnerAsk = (title: string): boolean => OWNER_ASK.test(title.replace(/^[\s*#>-]+/, ""));
+/** A board work item that is really an owner decision (work made from a CEO-approved step is work, whatever it quotes). */
+export const isOwnerAskItem = (i: BoardItem): boolean => !isApproval(i) && !i.auto.fromApproval && isOwnerAsk(i.title);
+/** The title of board work made from a CEO-approved step (v6). */
+export const CEO_STEP_PREFIX = "Carry out the approved step: ";
+
 const PRIORITY_WEIGHT: Record<string, number> = { urgent: 3, high: 2, medium: 1.2, low: 0.7, none: 1 };
 
 /** Value per effort, weighted by priority; work already started gets a small push so it gets finished; every failed attempt costs. */
@@ -155,7 +172,8 @@ export function scoreItem(i: BoardItem): number {
  * in one cycle would queue behind each other in one thread).
  */
 export function selectNext(items: BoardItem[], k: number, botOf?: (i: BoardItem) => string | undefined): BoardItem[] {
-  const pool = items.filter((i) => isOpenWork(i) && clampInt(i.auto.attempts, 0, 99, 0) < MAX_ATTEMPTS);
+  // v6: an owner decision on the board is never delegated (the cycle turns it into an approval for the owner).
+  const pool = items.filter((i) => isOpenWork(i) && !isOwnerAskItem(i) && clampInt(i.auto.attempts, 0, 99, 0) < MAX_ATTEMPTS);
   const phase = (i: BoardItem): number => clampInt(i.auto.phase, 0, 99, 0);
   pool.sort((a, b) => scoreItem(b) - scoreItem(a) || phase(a) - phase(b) || (a.createdAt ?? 0) - (b.createdAt ?? 0) || a.id.localeCompare(b.id));
   const out: BoardItem[] = [];
@@ -325,6 +343,8 @@ export function classifyApproval(a: { action: string; to?: string; why?: string 
   const action = a.action.replace(/^[\s*#>-]+/, "").trim();
   const all = `${action} ${a.to ?? ""}`;
   if (!action || NOOP_START.test(action) || NOOP_ANY.test(action)) return "noop";
+  // v6: "approve / reject / accept X" is a decision, never internal team work (it once read as internal for "KPI baseline").
+  if (isOwnerAsk(action)) return "owner";
   // Connecting a mailbox mentions email; only money or a production change makes a connect ask more than setup.
   // "...or stand this routine down until launch" names the launch as a time, not a production change (v3.4).
   if (!SPEND.test(all) && !PRODUCTION.test(action.replace(/\b(until|before|after|at) (the )?launch\b/gi, "")) && SETUP_START.test(action) && SETUP_WHAT.test(action)) return "setup";
@@ -692,6 +712,8 @@ export function documentFrom(reply: string): string {
 export interface CycleItemReport { todoId: string; title: string; bot: string; status: WorkResult["status"] | "error"; summary: string; docId?: string; approvals: number; /** figures with legal or tax meaning that had no primary source next to them */ factCheck?: number;
   /** quality gate: the final grade, the factual errors and unverified claims it found, whether the draft was sent back, held (never shipped) */
   grade?: number; gradeErrors?: number; gradeUnverified?: number; revised?: boolean; held?: string;
+  /** v6: shipped at the bar under a yellow flag with this many unverified claims (not held) */
+  flagged?: number;
   /** a rework item: the title of the deliverable it reworked (the grade is that deliverable's, not a separate one) */
   rework?: string;
   /** v5: steps the execution lane carried out for this deliverable in this cycle */
@@ -784,6 +806,10 @@ export interface CycleReport {
   /** v5: hand-backs of an approved step that failed this cycle (not counted as executed), and failed ones retried this cycle */
   handbackFailed?: number;
   handbackRetried?: number;
+  /** v6: board work items that were owner decisions, converted to approvals this cycle */
+  ownerAsksConverted?: number;
+  /** v6: CEO-approved steps put on the board as ordinary work (instead of a 5-minute hand-back turn) */
+  ceoStepsQueued?: number;
   /** v5: outcome checks written back to earlier executed steps this cycle, and how many of them settled */
   outcomes?: number;
   outcomesFinal?: number;
@@ -801,6 +827,8 @@ export function summarize(r: CycleReport): string {
   if (r.items.length) parts.push(`delegated ${r.items.length} (${done} done, ${r.items.filter((i) => i.status === "partial").length} partial, ${r.items.filter((i) => i.status === "blocked" || i.status === "error").length} blocked)`);
   if (r.queuedForApproval.length) parts.push(`${r.queuedForApproval.length} waiting on owner approval`);
   if (r.executed?.length) parts.push(`executed ${r.executed.length} (${r.executed.filter((x) => x.lane === "auto").length} internal, ${r.executed.filter((x) => x.lane === "approved").length} owner-approved)`);
+  if (r.ownerAsksConverted) parts.push(`${r.ownerAsksConverted} owner decision${r.ownerAsksConverted === 1 ? "" : "s"} taken off the bots' work and queued for the owner`);
+  if (r.ceoStepsQueued) parts.push(`${r.ceoStepsQueued} CEO-approved step${r.ceoStepsQueued === 1 ? "" : "s"} put on the board as work`);
   if (r.handbackRetried) parts.push(`retried ${r.handbackRetried} failed hand-back${r.handbackRetried === 1 ? "" : "s"}`);
   if (r.handbackFailed) parts.push(`${r.handbackFailed} hand-back${r.handbackFailed === 1 ? "" : "s"} failed (not executed)`);
   if (r.execToApproval) parts.push(`${r.execToApproval} step${r.execToApproval === 1 ? "" : "s"} sent to the approval queue by the execution lane`);
@@ -811,14 +839,14 @@ export function summarize(r: CycleReport): string {
   if (r.merged) parts.push(`${r.merged} merged into theme decisions`);
   if (r.retriaged) parts.push(`${r.retriaged} packet step${r.retriaged === 1 ? "" : "s"} re-triaged`);
   const graded = r.items.filter((i) => typeof i.grade === "number");
-  if (graded.length) parts.push(`graded ${graded.length} (avg ${(graded.reduce((s, i) => s + (i.grade ?? 0), 0) / graded.length).toFixed(1)}, ${graded.filter((i) => i.held).length} held)`);
+  if (graded.length) parts.push(`graded ${graded.length} (avg ${(graded.reduce((s, i) => s + (i.grade ?? 0), 0) / graded.length).toFixed(1)}, ${graded.filter((i) => i.held).length} held${graded.some((i) => i.flagged) ? `, ${graded.filter((i) => i.flagged).length} shipped under a yellow flag` : ""})`);
   if (typeof r.ownerOpen === "number") parts.push(`${r.ownerOpen} owner decision${r.ownerOpen === 1 ? "" : "s"} open${r.setupOpen ? ` + ${r.setupOpen} setup` : ""}`);
   if (r.setupNoted) parts.push(`${r.setupNoted} setup request${r.setupNoted === 1 ? "" : "s"} from the owner's other companies noted on the open asks`);
   return parts.join("; ") || "nothing to do";
 }
 
 export function cycleLog(company: string, r: CycleReport): string {
-  const rows = r.items.map((i) => `- ${i.rework ? `Rework of "${i.rework}"` : i.title} -> ${i.bot}: ${i.status.toUpperCase()}${typeof i.grade === "number" ? ` (grade ${i.grade}/10${i.gradeErrors ? `, ${i.gradeErrors} factual error${i.gradeErrors === 1 ? "" : "s"}` : ""}${i.gradeUnverified ? `, ${i.gradeUnverified} unverified` : ""}${i.revised ? ", revised once" : ""}${i.held ? ", HELD: not shipped" : ""})` : ""}. ${i.summary}${i.docId ? ` (deliverable doc ${i.docId})` : ""}`);
+  const rows = r.items.map((i) => `- ${i.rework ? `Rework of "${i.rework}"` : i.title} -> ${i.bot}: ${i.status.toUpperCase()}${typeof i.grade === "number" ? ` (grade ${i.grade}/10${i.gradeErrors ? `, ${i.gradeErrors} factual error${i.gradeErrors === 1 ? "" : "s"}` : ""}${i.gradeUnverified ? `, ${i.gradeUnverified} unverified` : ""}${i.revised ? ", revised once" : ""}${i.held ? ", HELD: not shipped" : ""}${i.flagged ? ", shipped under a yellow flag" : ""})` : ""}. ${i.summary}${i.docId ? ` (deliverable doc ${i.docId})` : ""}`);
   return [
     `${company} company autopilot ran cycle ${r.key}. ${summarize(r)}.`,
     r.kpiDocId || r.kpiPriority ? `Measure step: KPI snapshot${r.kpiDocId ? ` MIND document ${r.kpiDocId}` : ""}${r.kpiDocError ? ` (snapshot document not saved: ${r.kpiDocError})` : ""}. ${r.kpiPriority ?? "Every measured KPI is on target."}${r.kpiItem ? ` Planned for it: ${r.kpiItem}.` : ""}` : "",

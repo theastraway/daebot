@@ -22,6 +22,20 @@ export interface Grade {
 }
 
 export const passes = (g: Grade): boolean => g.score >= GRADE_MIN && g.errors.length === 0 && g.unverified.length === 0;
+/**
+ * v6 (Dec 3 2026), the yellow flag: at the bar (8/10 or better) with ZERO factual errors, claims the grader could only leave
+ * "unverified" no longer hold the deliverable after its one revision: it ships with an UNVERIFIED flag listing each claim (Anthony,
+ * Nov 28: "I dont want the gates to be blocks - i want them to be yellow flags"). Dec 3 16:00 ET: MIND's Stripe payments spec (9/10,
+ * 3 unverified) and web app spec (8.5/10, 1 unverified) and YSF's Ops check change (8.5/10, 1 unverified) were all held. The bar and
+ * zero factual errors stay hard.
+ */
+export const shipsFlagged = (g: Grade): boolean => g.score >= GRADE_MIN && g.errors.length === 0 && g.unverified.length > 0;
+
+/** The yellow-flag block at the top of a deliverable that shipped with unverified claims. */
+export function unverifiedFlag(g: Grade): string {
+  const n = g.unverified.length;
+  return `> UNVERIFIED FLAG (yellow flag, not a block): the grader could not confirm ${n} claim${n === 1 ? "" : "s"} in this deliverable. Check ${n === 1 ? "it" : "them"} before relying on ${n === 1 ? "it" : "them"}:\n${g.unverified.map((u) => `> - ${u.claim}`).join("\n")}\n\n`;
+}
 
 export const RUBRIC = [
   "Rubric (score 0-10, one decimal; 8 is the bar to ship):",

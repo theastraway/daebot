@@ -22,6 +22,7 @@
 // There is no "outward" kind at all: the executor below can only write the company's own MIND, its own board, its own bot's routines and
 // a draft PR. Nothing in this lane can send, post, spend or change DNS, even when the owner approved the step (that send stays with the
 // kernel, which holds every outward call for the owner's own "send it").
+import { isOwnerAsk } from "./core.ts";
 
 export type ExecKind = "doc" | "todo" | "routine" | "pr" | "draft";
 export const EXEC_KINDS: readonly ExecKind[] = ["doc", "todo", "routine", "pr", "draft"];
@@ -172,6 +173,8 @@ export function executionLane(s: ExecStep, ctx: { ownRepos?: string[]; company?:
   const loose = kind === "doc" || kind === "todo";
   if (outwardWords(s.title, { platforms: !loose }) || (s.to && outwardWords(s.to))) return { lane: "approval", kind, why: "its title or addressee describes an outward act (a send, post, spend, legal act, public site copy, DNS or production change)" };
   if (PEOPLE.test(s.to ?? "") || (s.to && !internalTo(s.to, ctx.company))) return { lane: "approval", kind, why: `it is addressed to "${line(s.to, 60)}", not to the company's own board, MIND or bots` };
+  // v6: "approve / reject / accept X" is the owner's decision, not a to-do a bot can do: it goes to the owner's queue.
+  if (kind === "todo" && isOwnerAsk(s.title)) return { lane: "approval", kind, why: "a decision only the owner can make (approve, reject, accept, sign off), not work a bot can do" };
   if (kind === "todo" && PEOPLE.test(s.title) && /\b(ask|tell|notify|follow up|chase|remind|thank|meet|book)\b/i.test(s.title)) return { lane: "approval", kind, why: "a to-do to contact an outside person" };
   if (kind === "routine") {
     if (!s.body.trim()) return { lane: "approval", kind, why: "a routine with no prompt" };

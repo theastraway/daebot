@@ -15,7 +15,7 @@ import {
   APPROVAL_PREFIX, AUTO_TAG, BOARD_LIMIT, GOALS_TITLE, classifyApproval, normTitle, sameWork, setupTopic, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
   FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
   isApproval, isOpenWork, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
-  continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch,
+  continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch, isOwnerAskItem, CEO_STEP_PREFIX, MAX_ATTEMPTS,
 } from "./core.ts";
 import type { AutopilotMode, Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
 import type { AutopilotStore } from "./store.ts";
@@ -23,7 +23,7 @@ import { CREDIT_MARK } from "./store.ts";
 import type { OwnerGroups } from "./owner.ts";
 import { THEME_LABEL, digestDoc, digestEntries, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, triage } from "./decisions.ts";
 import type { PacketChild, Theme, Triage } from "./decisions.ts";
-import { gradeNote, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt } from "./quality.ts";
+import { gradeNote, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt, shipsFlagged, unverifiedFlag } from "./quality.ts";
 import type { Grade } from "./quality.ts";
 import { compareGoals, ghRead, githubServer, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc, toolText } from "./kpi.ts";
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
@@ -112,6 +112,8 @@ const DECIDE_MAX = 40;
 const TIDY_MAX = 80;
 /** Packet children handed back per cycle after the owner approves a merged decision (the rest go next cycle). */
 const HANDBACK_MAX = 8;
+/** v6: board work items that are owner decisions, converted to approvals per cycle. */
+const OWNER_ASK_PER_CYCLE = 10;
 /** A hand-back turn only prepares the approved step: 5 minutes. */
 const HANDBACK_MS = 5 * 60_000;
 /**
@@ -211,6 +213,8 @@ export class Cycle {
       try { if (await this.checkOutcomes(board, signal)) board = await this.board(signal); } catch { /* the outcome check is extra; never costs the cycle */ }
       // v5: an approved step whose hand-back failed on an earlier cycle is handed back again, once.
       try { if (await this.retryHandbacks(board, bots, signal)) board = await this.board(signal); } catch { /* extra; never costs the cycle */ }
+      // v6: an owner decision that landed on the board as bot work goes to the owner's queue instead (a bot cannot approve).
+      try { if (await this.convertOwnerAsks(board, signal)) board = await this.board(signal); } catch { /* extra; never costs the cycle */ }
       if (await this.tidyApprovals(board, bots, signal)) board = await this.board(signal);
       await this.decideApprovals(board, bots, signal);
       board = await this.board(signal);
@@ -485,9 +489,13 @@ export class Cycle {
         const recs: ExecRecord[] = [];
         await Promise.allSettled(todo.map(async (k) => {
           const bot = bots.find((b) => b.slug === k.bot) ?? findCeo(bots);
-          const out = bot ? await this.timedTurn(bot.id, threadFor(k.action), this.handBackText(k.action, k.to, k.draft, by), signal, HANDBACK_MS).catch(() => undefined) : undefined;
-          // v5: the hand-back is the execution of an approved step: its reply's EXECUTE steps run, and the result is logged.
-          if (bot) recs.push(...await this.afterHandback({ id: a.id, title: a.title }, k.action, k.to, bot, out, by, signal).catch(() => []));
+          // v6: a CEO-approved step is internal work: it goes on the board for that bot (full work turn + gate), no hand-back turn.
+          if (bot && by === "ceo") recs.push(...await this.queueCeoStep({ id: a.id, title: a.title }, k.action, k.draft, bot, signal).catch(() => []));
+          else {
+            const out = bot ? await this.timedTurn(bot.id, threadFor(k.action), this.handBackText(k.action, k.to, k.draft, by), signal, HANDBACK_MS).catch(() => undefined) : undefined;
+            // v5: the hand-back is the execution of an approved step: its reply's EXECUTE steps run, and the result is logged.
+            if (bot) recs.push(...await this.afterHandback({ id: a.id, title: a.title }, k.action, k.to, bot, out, by, signal).catch(() => []));
+          }
           done.add(k.id);
           this.report.handedBack.push(k.action);
         }));
@@ -505,8 +513,12 @@ export class Cycle {
         // Hand-backs run side by side (bounded), never one after another: a busy queue must not eat the cycle's time limit.
         // v5: the hand-back is the execution of the approved step; its result is written back to this approval as spec.autopilot.executed.
         if (bot) after = async () => {
-          const out = await this.timedTurn(bot.id, threadFor(action), this.handBackText(action, a.auto.to, a.auto.draft, by), signal, HANDBACK_MS).catch(() => undefined);
-          const recs = await this.afterHandback({ id: a.id, title: a.title }, action, a.auto.to, bot, out, by, signal).catch(() => [] as ExecRecord[]);
+          // v6: a CEO-approved step ("carry on with it as internal work") is a whole piece of work, not a 5-minute hand-back: Dec 3 12:00
+          // and 16:00 ET, every one (AstraHQ cmo, EarthMind web-engineer, Wick social) ran past the hand-back limit. It goes on the board
+          // as ordinary work for that bot instead: a full work turn, the quality gate, the execution lane, an outcome check.
+          const recs = by === "ceo"
+            ? await this.queueCeoStep({ id: a.id, title: a.title }, action, a.auto.draft, bot, signal).catch(() => [] as ExecRecord[])
+            : await this.afterHandback({ id: a.id, title: a.title }, action, a.auto.to, bot, await this.timedTurn(bot.id, threadFor(action), this.handBackText(action, a.auto.to, a.auto.draft, by), signal, HANDBACK_MS).catch(() => undefined), by, signal).catch(() => [] as ExecRecord[]);
           if (recs.length) await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: { ...final, executed: [...(a.auto.executed ?? []), ...recs] } } }, signal).catch(() => undefined);
         };
         this.report.handedBack.push(a.title);
@@ -908,8 +920,8 @@ export class Cycle {
     for (const p of items) await this.createItem(p, signal);
   }
 
-  private async createItem(p: PlannedItem, signal: AbortSignal): Promise<string | undefined> {
-    const spec: AutoSpec = { kind: "work", role: p.role, done: p.done, value: p.value, effort: p.effort, outward: p.outward, attempts: 0, cycle: this.report.key };
+  private async createItem(p: PlannedItem, signal: AbortSignal, extra: Partial<AutoSpec> = {}): Promise<string | undefined> {
+    const spec: AutoSpec = { kind: "work", role: p.role, done: p.done, value: p.value, effort: p.effort, outward: p.outward, attempts: 0, cycle: this.report.key, ...extra };
     const description = `${p.description}\n\nDefinition of done: ${p.done}\nRole: ${p.role} · value ${p.value}/5 · effort ${p.effort}/5${p.outward ? " · ends in an outward step (goes to the approval queue)" : ""}\nAdded by the CEO autopilot, cycle ${this.report.key}.`;
     const made = await this.d.mind("todos", { action: "create", project_id: this.projectId, title: cleanTitle(p.title), description: description.slice(0, 5000), priority: p.priority, spec: { autopilot: spec } }, signal);
     const id = idOf(made);
@@ -936,6 +948,8 @@ export class Cycle {
     // Below 8/10, any factual error or any unverified claim: sent back ONCE with the reasons; still failing: held, never shipped.
     let grade: Grade | undefined;
     let held = "";
+    let flagged = false;     // v6: shipped at the bar with unverified claims, under a yellow flag
+    let ungraded = false;    // v6: held only because the grader gave no verdict
     if (this.d.gate && res.status !== "blocked" && res.body.length >= 300) {
       const gw: { error?: string } = {};
       grade = await this.grade(i, res.body, flags, signal, 1, gw);
@@ -952,21 +966,25 @@ export class Cycle {
           flags = factCheckFlags(res.body);
           grade = await this.grade(i, res.body, flags, signal, 2, gw);
         }
-        if (!grade || !passes(grade)) held = grade ? `below the quality bar after one revision: ${grade.score}/10${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ""}${grade.unverified.length ? `, ${grade.unverified.length} unverified claim(s)` : ""}` : `the revision could not be graded (${gw.error || "no reason"})`;
+        if (grade && shipsFlagged(grade)) flagged = true;
+        else if (!grade || !passes(grade)) held = grade ? `below the quality bar after one revision: ${grade.score}/10${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ""}${grade.unverified.length ? `, ${grade.unverified.length} unverified claim(s)` : ""}` : `the revision could not be graded (${gw.error || "no reason"})`;
       } else if (!grade) held = `the grader gave no verdict (${gw.error || "no reason"}); held until it can be graded`;
+      // v6: no verdict is the grader's failure, not the author's: the item stays in progress and is delegated (and graded) again.
+      if (held && !grade) ungraded = true;
       if (grade) { row.grade = grade.score; row.gradeErrors = grade.errors.length; row.gradeUnverified = grade.unverified.length; }
+      if (flagged && grade) row.flagged = grade.unverified.length;
       if (held) { row.held = held; res = { ...res, status: "blocked", summary: `held by the quality gate: ${held}` }; row.status = "blocked"; row.summary = res.summary; }
     }
     if (flags.length) row.factCheck = flags.length;
     const flagNote = flags.length ? `> FACT-CHECK FLAG: ${flags.length} figure${flags.length === 1 ? "" : "s"} with legal or tax meaning ${flags.length === 1 ? "has" : "have"} no primary source next to ${flags.length === 1 ? "it" : "them"}. Do not rely on ${flags.length === 1 ? "it" : "them"} until the fact-check item on the board is done:\n${flags.map((f) => `> - ${f}`).join("\n")}\n\n` : "";
-    const gradeLine = grade ? `Quality gate: ${grade.score}/10${row.revised ? " after one revision" : ""}${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ", 0 factual errors"}${grade.unverified.length ? `, ${grade.unverified.length} unverified` : ""}.\n\n` : "";
+    const gradeLine = grade ? `Quality gate: ${grade.score}/10${row.revised ? " after one revision" : ""}${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ", 0 factual errors"}${grade.unverified.length ? `, ${grade.unverified.length} unverified` : ""}.\n\n${flagged ? unverifiedFlag(grade) : ""}` : "";
     // The deliverable goes into the company MIND (the bot's own writes land in its bot MIND; the company needs it in main).
     // A held draft is kept as a held draft (tagged, titled so), never as a deliverable.
     let draftDoc: string | undefined;
     if (held && res.body.length >= 300) {
       draftDoc = await this.saveDoc(`Held draft ${cleanTitle(i.title)}`, `# Held draft: ${cleanTitle(i.title)}\n\nNOT SHIPPED. ${this.d.company} - written by ${bot.name}, cycle ${r.key}, board to-do ${i.id}. The quality gate held it: ${held}.\n\n${grade ? `${gradeNote(grade)}\n\n` : ""}---\n\n${res.body}`, ["autopilot", "held-draft", bot.slug], signal).catch(() => undefined);
     } else if (res.status !== "blocked" && res.body.length >= 300) {
-      row.docId = await this.saveDoc(cleanTitle(i.title), `# ${cleanTitle(i.title)}\n\n${this.d.company} - produced by ${bot.name} for the company autopilot, cycle ${r.key}. Board to-do ${i.id}.\n\n${gradeLine}${flagNote}${res.body}`, ["autopilot", "deliverable", bot.slug, ...(grade ? ["graded"] : []), ...(flags.length ? ["fact-check-needed"] : [])], signal).catch(() => undefined);
+      row.docId = await this.saveDoc(cleanTitle(i.title), `# ${cleanTitle(i.title)}\n\n${this.d.company} - produced by ${bot.name} for the company autopilot, cycle ${r.key}. Board to-do ${i.id}.\n\n${gradeLine}${flagNote}${res.body}`, ["autopilot", "deliverable", bot.slug, ...(grade ? ["graded"] : []), ...(flagged ? ["unverified-flag"] : []), ...(flags.length ? ["fact-check-needed"] : [])], signal).catch(() => undefined);
     }
     if (!held && flags.length && !i.title.startsWith(FACT_CHECK_PREFIX.trim())) {
       const fc = factCheckItem(cleanTitle(i.title), row.docId, flags);
@@ -991,7 +1009,9 @@ export class Cycle {
       if (recs.length) row.executed = recs.length;
     }
     // A held draft queues nothing: its outward steps would carry the unverified content to the owner.
-    if (!held) for (const a of approvals) if (await this.queueApproval(i, bot, a, signal).catch(() => false)) row.approvals++;
+    // v6: a step from a yellow-flagged deliverable tells the owner which claims are unconfirmed.
+    const flagWhy = flagged && grade ? ` YELLOW FLAG: the deliverable has ${grade.unverified.length} claim(s) the grader could not confirm (${grade.unverified.map((u) => u.claim).join("; ").slice(0, 300)}); check before approving.` : "";
+    if (!held) for (const a of approvals) if (await this.queueApproval(i, bot, flagWhy ? { ...a, why: `${a.why ?? ""}${flagWhy}`.trim() } : a, signal).catch(() => false)) row.approvals++;
     if (!held && res.kernelStopped && !res.approvals.length) {
       if (await this.queueApproval(i, bot, { action: `Outward step held by the kernel in ${bot.name}'s thread`, to: "", draft: "", why: `${res.summary}. Open the thread "${threadFor(i.title)}" to see it and answer there.` }, signal).catch(() => false)) row.approvals++;
     }
@@ -999,13 +1019,16 @@ export class Cycle {
     draftDoc ??= row.docId;
     const spec: AutoSpec = { ...i.auto, kind: "work", attempts, bot: bot.slug, last: `${res.status}: ${res.summary}`.slice(0, 300),
       ...(draftDoc ? { draftDoc } : {}), ...(needsOwner ? { reworkBlocked: needsOwner } : {}), ...(recs.length ? { executed: [...(i.auto.executed ?? []), ...recs] } : {}),
-      ...(grade ? { grade: { score: grade.score, errors: grade.errors.length, unverified: grade.unverified.length, reasons: [...grade.errors.map((e) => `error: ${e.claim}${e.correct ? ` -> ${e.correct}` : ""}`), ...grade.unverified.map((u) => `unverified: ${u.claim}`), ...grade.reasons].slice(0, 12).map((x) => x.slice(0, 300)), attempt: row.revised ? 2 : 1, passed: passes(grade) } } : {}) };
+      ...(grade ? { grade: { score: grade.score, errors: grade.errors.length, unverified: grade.unverified.length, reasons: [...grade.errors.map((e) => `error: ${e.claim}${e.correct ? ` -> ${e.correct}` : ""}`), ...grade.unverified.map((u) => `unverified: ${u.claim}`), ...grade.reasons].slice(0, 12).map((x) => x.slice(0, 300)), attempt: row.revised ? 2 : 1, passed: passes(grade) || flagged, ...(flagged ? { flagged: true } : {}) } } : {}) };
     await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: spec } }, signal).catch(() => undefined);
-    const note = `${AUTO_TAG} ${bot.name}: ${res.status.toUpperCase()}. ${res.summary}${grade ? `\n${gradeNote(grade)}${row.revised ? "\n(after one revision)" : ""}\n` : ""}${row.docId ? ` Deliverable: MIND document ${row.docId}.` : ""}${row.approvals ? ` ${row.approvals} step${row.approvals === 1 ? "" : "s"} queued for the owner's approval.` : ""}${flags.length ? ` Fact-check flag: ${flags.length} legal or tax figure${flags.length === 1 ? "" : "s"} without a primary source; a fact-check item is on the board.` : ""}${recs.length ? `\nExecuted now (internal, no approval needed):\n${recs.map((x) => `- ${x.kind}: ${x.title}${x.ref ? ` (${x.ref})` : ""}`).join("\n")}\nThe next cycle checks each outcome and writes it here.` : ""}`;
+    const note = `${AUTO_TAG} ${bot.name}: ${res.status.toUpperCase()}. ${res.summary}${grade ? `\n${gradeNote(grade)}${row.revised ? "\n(after one revision)" : ""}\n` : ""}${flagged ? "Shipped under a YELLOW FLAG (at the bar, no factual errors): the unverified claims are listed at the top of the deliverable.\n" : ""}${row.docId ? ` Deliverable: MIND document ${row.docId}.` : ""}${row.approvals ? ` ${row.approvals} step${row.approvals === 1 ? "" : "s"} queued for the owner's approval.` : ""}${flags.length ? ` Fact-check flag: ${flags.length} legal or tax figure${flags.length === 1 ? "" : "s"} without a primary source; a fact-check item is on the board.` : ""}${recs.length ? `\nExecuted now (internal, no approval needed):\n${recs.map((x) => `- ${x.kind}: ${x.title}${x.ref ? ` (${x.ref})` : ""}`).join("\n")}\nThe next cycle checks each outcome and writes it here.` : ""}`;
     await this.d.mind("todos", { action: "comment", todo_id: i.id, body: note.slice(0, 4000) }, signal).catch(() => undefined);
     if (res.status === "done" && !(i.auto.outward && !row.approvals)) {
       if (i.auto.outward) await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: "Prepared; waiting on the owner's approval (see the Approval needed to-do)." }, signal).catch(() => undefined);
       else await this.d.mind("todos", { action: "complete", todo_id: i.id, notes: res.summary }, signal).catch(() => undefined);
+    } else if (held && ungraded && attempts < MAX_ATTEMPTS) {
+      // v6: the grader failed, not the author: stays in progress (the draft is kept), delegated and graded again on a later cycle.
+      await this.d.mind("todos", { action: "update", todo_id: i.id, status: "in_progress", notes: `Not shipped yet: ${held}. That is the grader's failure, not the work's: it stays on the board and is graded again (attempt ${attempts} of ${MAX_ATTEMPTS}).` }, signal).catch(() => undefined);
     } else if (held) {
       await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: `Held by the quality gate, not shipped: ${held}. The grade and reasons are in the comments.` }, signal).catch(() => undefined);
     } else if (needsOwner) {
@@ -1233,6 +1256,54 @@ export class Cycle {
   }
 
   /**
+   * v6: a CEO-approved (in policy) step goes on the board as ordinary work for the bot that asked, titled CEO_STEP_PREFIX + the step,
+   * instead of a hand-back turn. Once per step (deduped through the store). Returns the "todo" execution record (counted as executed;
+   * its outcome is the to-do getting done). Internal by construction: only CEO-approved steps come here, and the work turn's own
+   * outward steps still go to the owner's approval queue.
+   */
+  private async queueCeoStep(src: { id: string; title: string }, action: string, draft: string | undefined, bot: BotLite, signal: AbortSignal): Promise<ExecRecord[]> {
+    const key = approvalKey({ action: `ceo-step:${action}`, to: "", draft: "", why: "" }, bot.slug);
+    if (this.d.store.hasApproval(key)) return [];
+    const id = await this.createItem({
+      title: `${CEO_STEP_PREFIX}${cleanTitle(action)}`.slice(0, 140),
+      description: [`The CEO approved this as the working direction for ${this.d.company} (internal, reversible, $0; nothing is sent or posted). Carry it on as internal work and deliver the result. Anything in it that would send, post, spend or commit the company legally goes in an APPROVAL NEEDED block for the owner.`, `Approved step: ${action}`, draft ? `Draft from the earlier work:\n${draft}` : "", `Approval to-do: ${src.id} (${src.title})`].filter(Boolean).join("\n\n"),
+      done: internalDone(action), role: bot.slug, value: 4, effort: 2, priority: "high", outward: false,
+    }, signal, { fromApproval: src.id, bot: bot.slug });
+    if (!id) return [];
+    this.d.store.noteApproval(key, id);
+    this.titles.add(`${CEO_STEP_PREFIX}${cleanTitle(action)}`.slice(0, 140).trim().toLowerCase());
+    const at = new Date(this.d.now()).toISOString();
+    const rec: ExecRecord = { kind: "todo", title: cleanTitle(action), ref: id, at, cycle: this.report.key, lane: "auto", outward: false, kpi: this.kpiNow(),
+      result: `the CEO approved it (in policy): on the board as work for ${bot.name} (to-do ${id}), delegated with a full work turn and the quality gate` };
+    this.report.executed = [...(this.report.executed ?? []), { kind: "todo", title: cleanTitle(action), ref: id, lane: "auto", source: src.title.slice(0, 120) }];
+    this.report.ceoStepsQueued = (this.report.ceoStepsQueued ?? 0) + 1;
+    return [rec];
+  }
+
+  /**
+   * v6: a board work item that is really an owner decision ("Review and approve ...", "Approve or reject ...", "Accept ...") becomes an
+   * approval for the owner: a bot cannot decide it, so delegating it only produced a held 5.5/10 draft and cost a delegation slot.
+   * Same to-do, retitled and re-specced (its history stays). At most OWNER_ASK_PER_CYCLE per cycle.
+   */
+  private async convertOwnerAsks(board: BoardItem[], signal: AbortSignal): Promise<boolean> {
+    let n = 0;
+    for (const i of board) {
+      if (n >= OWNER_ASK_PER_CYCLE || signal.aborted) break;
+      if (i.status === "done" || i.auto.human || i.auto.kind !== "work" || !isOwnerAskItem(i)) continue;
+      const key = approvalKey({ action: i.title, to: "", draft: "", why: "" }, i.id);
+      const spec: AutoSpec = { kind: "approval", action: i.title, to: "", draft: (i.description ?? "").slice(0, 3000), why: "A decision only the owner can make; it was on the board as bot work.",
+        source: i.id, bot: i.auto.bot ?? i.auto.role, key, cycle: this.report.key, ownerAskOf: i.id };
+      await this.d.mind("todos", { action: "update", todo_id: i.id, title: cleanTitle(`${APPROVAL_PREFIX}${i.title}`).slice(0, 140), status: "blocked", spec: { ...i.spec, autopilot: spec } }, signal);
+      await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} This is a decision for the owner (approve, reject, accept), not work a bot can do: moved from the team's work to the owner's approval queue (cycle ${this.report.key}). Approve: mark this to-do done. Reject: comment "reject".` }, signal).catch(() => undefined);
+      this.d.store.noteApproval(key, i.id);
+      this.report.queuedForApproval.push(i.title);
+      this.report.ownerAsksConverted = (this.report.ownerAsksConverted ?? 0) + 1;
+      n++;
+    }
+    return n > 0;
+  }
+
+  /**
    * Retry failed hand-backs: an approved step (owner or CEO) whose hand-back turn failed on an earlier cycle (a failed "prepared"
    * record, not yet retried, no later success for the same step) is handed back again, at most HANDBACK_RETRIES times and
    * HANDBACK_MAX per cycle, side by side. Same rules as the first hand-back: outward steps are only prepared, never sent.
@@ -1247,15 +1318,24 @@ export class Cycle {
         if (jobs.length >= HANDBACK_MAX) break;
         if (!isFailedRecord(r) || r.retried || r.cycle === this.report.key || this.d.now() - Date.parse(r.at) > OUTCOME_WINDOW_MS) continue;
         const same = ex.filter((x) => x.kind === "prepared" && x.title === r.title);
-        if (same.slice(same.indexOf(r) + 1).length || same.filter(isFailedRecord).length > HANDBACK_RETRIES) continue;   // a later record exists, or retries used up
+        const by: "owner" | "ceo" = a.auto.decidedBy ?? (r.lane === "approved" ? "owner" : "ceo");
+        if (same.slice(same.indexOf(r) + 1).length) continue;   // a later record exists
+        // v6: a CEO-approved step whose hand-back turn failed (the 5-minute limit) is put on the board as work once, whatever its retries:
+        // that needs no turn. An owner-approved one is retried as a hand-back at most HANDBACK_RETRIES times.
+        if (by === "ceo" ? ex.some((x) => x.kind === "todo" && x.title === r.title) : same.filter(isFailedRecord).length > HANDBACK_RETRIES) continue;
         const kid = a.auto.children?.find((k) => cleanTitle(k.action) === r.title);
         if (a.auto.packet && !kid) continue;
         const action = kid?.action ?? a.auto.action ?? a.title.replace(APPROVAL_PREFIX, "");
-        const by: "owner" | "ceo" = a.auto.decidedBy ?? (r.lane === "approved" ? "owner" : "ceo");
         const bot = bots.find((b) => b.slug === (kid?.bot ?? a.auto.bot)) ?? findCeo(bots);
         if (!bot) continue;
         r.retried = true;
         jobs.push(async () => {
+          if (by === "ceo") {
+            const recs = await this.queueCeoStep({ id: a.id, title: a.title }, action, kid?.draft ?? a.auto.draft, bot, signal).catch(() => [] as ExecRecord[]);
+            a.auto.executed = [...(a.auto.executed ?? []), ...recs];
+            if (recs.length) this.report.handbackRetried = (this.report.handbackRetried ?? 0) + 1;
+            return;
+          }
           const out = await this.timedTurn(bot.id, threadFor(action), this.handBackText(action, kid?.to ?? a.auto.to, kid?.draft ?? a.auto.draft, by), signal, HANDBACK_MS).catch(() => undefined);
           const recs = await this.afterHandback({ id: a.id, title: a.title }, action, kid?.to ?? a.auto.to, bot, out, by, signal, true).catch(() => [] as ExecRecord[]);
           a.auto.executed = [...(a.auto.executed ?? []), ...recs];
