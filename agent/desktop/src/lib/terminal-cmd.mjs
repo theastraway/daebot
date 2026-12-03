@@ -31,16 +31,23 @@ export function userBinDir({ platform = process.platform, env = process.env } = 
 export const shimName = (platform = process.platform) => (platform === "win32" ? "daebot.cmd" : "daebot");
 
 /** The launcher script. `cliPath` is the absolute path of the cli-path file (baked in, so a DAEBOT_HOME override keeps working). */
-export function shimText({ platform = process.platform, cliPath }) {
+export function shimText({ platform = process.platform, cliPath, userProfile }) {
   if (platform === "win32") {
+    // The file is ASCII: a path under the profile is written as %USERPROFILE%\... so a name like José never has to survive cmd's OEM code page,
+    // and the UTF-8 cli-path file is read with the code page switched to UTF-8 (then put back).
+    const up = (userProfile ?? "").replace(/[\\/]+$/, "");
+    const rel = up && cliPath.toLowerCase().startsWith(up.toLowerCase() + "\\") ? `%USERPROFILE%${cliPath.slice(up.length)}` : cliPath;
     return [
       "@echo off",
       `rem ${SHIM_MARK}. Installed by the Daebot app (Settings, Setup and terminal). Runs the Daebot command bundled in the app,`,
       "rem on the account, model and data location chosen in the app. Delete this file to remove it.",
       "setlocal",
-      `set "DAEBOT_CLI_PATH_FILE=${cliPath}"`,
+      `set "DAEBOT_CLI_PATH_FILE=${rel}"`,
       'set "P="',
+      'for /f "tokens=2 delims=:." %%c in (\'chcp\') do set "DAEBOT_CP=%%c"',
+      "chcp 65001 >nul",
       'if exist "%DAEBOT_CLI_PATH_FILE%" set /p P=<"%DAEBOT_CLI_PATH_FILE%"',
+      'if defined DAEBOT_CP chcp %DAEBOT_CP% >nul',
       'if not defined P goto missing',
       'if not exist "%P%" goto missing',
       '"%P%" %*',
@@ -80,20 +87,23 @@ const isOurs = (path, read = readFileSync) => { try { return read(path, "utf8").
  * Records where the CLI binary is (called on every launch). AppImage: copies the binary out of the temporary mount first (only when it changed).
  * Returns the recorded path, or null when there is no bundled binary (development runs).
  */
-export function recordCliPath({ binaryPath, env = process.env, platform = process.platform, io = { existsSync, mkdirSync, copyFileSync, chmodSync, statSync, writeFileSync, renameSync } } = {}) {
+export function recordCliPath({ binaryPath, version = "", env = process.env, platform = process.platform, io = { existsSync, mkdirSync, copyFileSync, chmodSync, statSync, writeFileSync, renameSync, readFileSync } } = {}) {
   if (!binaryPath) return null;
   let path = binaryPath;
   if (platform === "linux" && env.APPIMAGE) {
     const dir = join(desktopHome(env), "bin");
     const dest = join(dir, basename(binaryPath));
+    // The copy is current only when it came from this exact app version (AppImage file times are not reliable).
+    const stamp = `${dest}.version`;
     let same = false;
-    try { const a = io.statSync(binaryPath), b = io.statSync(dest); same = a.size === b.size && b.mtimeMs >= a.mtimeMs; } catch { /* not copied yet */ }
+    try { same = !!version && io.readFileSync(stamp, "utf8").trim() === version && io.statSync(dest).size === io.statSync(binaryPath).size; } catch { /* not copied yet */ }
     if (!same) {
       io.mkdirSync(dir, { recursive: true, mode: 0o700 });
       const tmp = `${dest}.${process.pid}.tmp`;
       io.copyFileSync(binaryPath, tmp);
       io.chmodSync(tmp, 0o755);
       io.renameSync(tmp, dest);
+      if (version) io.writeFileSync(stamp, `${version}\n`, { mode: 0o644 });
     }
     path = dest;
   }
@@ -110,7 +120,8 @@ export function loginShellPath({ env = process.env, platform = process.platform,
   if (platform === "win32") return Promise.resolve(env.Path ?? env.PATH ?? "");
   const shell = env.SHELL && existsSync(env.SHELL) ? env.SHELL : platform === "darwin" ? "/bin/zsh" : "/bin/sh";
   return new Promise((resolve) => {
-    run(shell, ["-ilc", 'printf "\\n__DAEBOT_PATH__%s\\n" "$PATH"'], { timeout: 6000, env: { ...env, DAEBOT_PATH_PROBE: "1" } }, (err, stdout) => {
+    // stdin is /dev/null so a startup prompt (an "update now?" question) cannot hold the probe until the timeout.
+    run("/bin/sh", ["-c", 'exec "$0" -ilc \'printf "\\n__DAEBOT_PATH__%s\\n" "$PATH"\' </dev/null', shell], { timeout: 6000, env: { ...env, DAEBOT_PATH_PROBE: "1" } }, (err, stdout) => {
       const m = /__DAEBOT_PATH__(.*)/.exec(String(stdout ?? ""));
       resolve(m ? m[1].trim() : env.PATH ?? "");
     });
@@ -147,8 +158,13 @@ export function rcLine(file, dir, home) {
 /** Adds the folder to the Windows user PATH (HKCU\Environment), keeping what is there. Resolves true when it changed. */
 export function addWindowsUserPath(dir, { run = execFile } = {}) {
   // The folder travels in an environment variable, never in the command text.
-  const script = "$d=$env:DAEBOT_BIN_DIR; $p=[Environment]::GetEnvironmentVariable('Path','User'); if(-not $p){$p=''}; " +
-    "$parts=$p.Split(';') | Where-Object { $_ -ne '' }; if($parts -contains $d){ 'present' } else { [Environment]::SetEnvironmentVariable('Path', (($parts + $d) -join ';'), 'User'); 'added' }";
+  // Read and write the raw registry value (REG_EXPAND_SZ) so entries like %USERPROFILE%\... stay variables; a dummy user variable set through
+  // .NET then broadcasts WM_SETTINGCHANGE so new terminals see the change.
+  const script = "$d=$env:DAEBOT_BIN_DIR; $k=Get-Item -LiteralPath 'HKCU:\\Environment'; " +
+    "$p=$k.GetValue('Path','',[Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); if(-not $p){$p=''}; " +
+    "$parts=@($p.Split(';') | Where-Object { $_ -ne '' }); if($parts -contains $d){ 'present' } else { " +
+    "Set-ItemProperty -LiteralPath 'HKCU:\\Environment' -Name 'Path' -Type ExpandString -Value (($parts + $d) -join ';'); " +
+    "[Environment]::SetEnvironmentVariable('DAEBOT_PATH_REFRESH','1','User'); [Environment]::SetEnvironmentVariable('DAEBOT_PATH_REFRESH',$null,'User'); 'added' }";
   return new Promise((resolve, reject) => {
     run("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", script], { timeout: 20000, env: { ...process.env, DAEBOT_BIN_DIR: dir }, windowsHide: true }, (err, stdout) => {
       if (err) return reject(new Error("Could not add Daebot to your PATH."));
@@ -188,7 +204,7 @@ export async function installTerminalCommand({ env = process.env, platform = pro
       if (!io.existsSync(aside)) io.renameSync(target, aside);
     }
     const tmp = `${target}.${process.pid}.tmp`;
-    io.writeFileSync(tmp, shimText({ platform, cliPath: cliPathFile(env) }), { mode: 0o755 });
+    io.writeFileSync(tmp, shimText({ platform, cliPath: cliPathFile(env), userProfile: env.USERPROFILE }), { mode: 0o755 });
     if (platform !== "win32") io.chmodSync(tmp, 0o755);
     io.renameSync(tmp, target);
     const rcFiles = [];

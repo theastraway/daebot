@@ -62,6 +62,19 @@ test("apply fills only unset variables; a key from the app turns on MIND billing
   assert.equal(own.MINDCLAW_MODEL, "deepseek/deepseek-v4-flash");
 });
 
+test("a developer setup (OpenRouter key or billing in config.json) keeps its billing and data folder", () => {
+  const h = home();
+  write(h, "accounts.json", { v: 1, active: "a_00000000000000bb", accounts: [{ id: "a_00000000000000bb", key: B }] });
+  write(h, "config.json", { openrouterKey: "sk-or-x" });
+  const c = readDesktopChoice({ DAEBOT_HOME: h });
+  assert.equal(c.devSetup, true);
+  const env: NodeJS.ProcessEnv = {};
+  assert.deepEqual(applyDesktopChoice(env, { ...c, model: "ollama/llama3.1" }), ["MINDCLAW_MODEL"]);
+  assert.equal(readDesktopChoice({ DAEBOT_HOME: h, OPENROUTER_API_KEY: "x" }).devSetup, true);
+  const h2 = home();
+  assert.equal(readDesktopChoice({ DAEBOT_HOME: h2 }).devSetup, undefined);
+});
+
 test("new plain sessions: MIND Cloud by default, this computer when the person chose it", () => {
   const me = { id: "dev1", kind: "machine" as const, name: "Mac" };
   assert.deepEqual(newSessionHome(me, {}), { env: CLOUD_ENV, by: "default" });

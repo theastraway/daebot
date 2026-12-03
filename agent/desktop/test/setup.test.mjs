@@ -100,7 +100,10 @@ test("chooseDir: /usr/local/bin only when writable and on PATH; else ~/.local/bi
 });
 
 test("windows launcher reads the recorded path and passes every argument", () => {
-  const t = shimText({ platform: "win32", cliPath: "C:\\Users\\x\\.daebot\\cli-path" });
+  const t = shimText({ platform: "win32", cliPath: "C:\\Users\\José\\.daebot\\cli-path", userProfile: "C:\\Users\\José" });
+  assert.ok(/^[\x00-\x7f]*$/.test(t), "the .cmd file is plain ASCII");
+  assert.ok(t.includes('set "DAEBOT_CLI_PATH_FILE=%USERPROFILE%\\.daebot\\cli-path"'));
+  assert.ok(t.includes("chcp 65001 >nul"));
   assert.ok(t.includes(SHIM_MARK));
   assert.ok(t.includes('"%P%" %*'));
   assert.ok(t.includes("\r\n"));
@@ -150,8 +153,14 @@ test("AppImage: the CLI is copied out of the temporary mount and the copy is rec
   const bin = join(home, "mnt", "daebot-linux-x64");
   mkdirSync(dirname(bin), { recursive: true });
   writeFileSync(bin, "#!/bin/sh\necho hi\n", { mode: 0o755 });
-  const p = recordCliPath({ binaryPath: bin, env, platform: "linux" });
+  const p = recordCliPath({ binaryPath: bin, env, platform: "linux", version: "0.3.84" });
   assert.equal(p, join(home, ".daebot", "bin", "daebot-linux-x64"));
   assert.ok(existsSync(p));
   assert.equal(readFileSync(join(home, ".daebot", "cli-path"), "utf8").trim(), p);
+  // an update with the same size (and an old file time) still replaces the copy: the version decides
+  writeFileSync(bin, "#!/bin/sh\necho ho\n", { mode: 0o755 });
+  recordCliPath({ binaryPath: bin, env, platform: "linux", version: "0.3.84" });
+  assert.equal(readFileSync(p, "utf8"), "#!/bin/sh\necho hi\n", "same version: kept");
+  recordCliPath({ binaryPath: bin, env, platform: "linux", version: "0.3.85" });
+  assert.equal(readFileSync(p, "utf8"), "#!/bin/sh\necho ho\n", "new version: replaced");
 });

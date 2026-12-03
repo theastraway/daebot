@@ -49,10 +49,10 @@ m-bot svg { display: block; width: 100%; height: 100%; overflow: visible; }
 /* ---------------- wizard ---------------- */
 .wizard { position: fixed; inset: 0; display: grid; grid-template-columns: 236px 1fr; animation: wiz-in .7s var(--ease) both; }
 @keyframes wiz-in { from { opacity: 0; transform: translateY(14px); } to { opacity: 1; transform: none; } }
-.rail { position: relative; display: flex; flex-direction: column; gap: 22px; padding: 44px 22px 24px; background: var(--plate-2); border-right: 1px solid var(--line);
+.rail { position: relative; display: flex; flex-direction: column; gap: 22px; padding: 52px 22px 24px; background: var(--plate-2); border-right: 1px solid var(--line);
   background-image: radial-gradient(circle at 1px 1px, rgba(248,236,220,.05) 1px, transparent 1.4px); background-size: 14px 14px; }
 .rail-head { display: flex; align-items: center; gap: 10px; font: 720 20px/1 var(--display); letter-spacing: -.035em; }
-.rail-bot { width: 46px; height: 46px; margin: -6px -2px -6px -6px; filter: drop-shadow(0 6px 8px rgba(0,0,0,.45)); }
+.rail-bot { width: 50px; height: 50px; margin: 2px -2px -4px -6px; filter: drop-shadow(0 6px 8px rgba(0,0,0,.45)); }
 .steps { list-style: none; margin: 8px 0 0; padding: 0; display: grid; gap: 4px; counter-reset: s; }
 .steps li { position: relative; display: flex; align-items: center; gap: 12px; padding: 9px 10px; border-radius: 10px; color: var(--cream-3); font-weight: 560; transition: color .3s, background-color .3s; }
 .steps li i { position: relative; flex: none; width: 22px; height: 22px; border-radius: 50%; border: 1.5px solid var(--line-2); transition: border-color .3s, background-color .3s, box-shadow .3s; }

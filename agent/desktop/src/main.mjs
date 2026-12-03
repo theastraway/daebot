@@ -554,6 +554,7 @@ async function ensureSignedIn() {
 let setupWin = null;
 let setupDone = null; // resolves the open setup window's promise
 let setupFlow = null; // AbortController of a running browser sign-in
+let setupMode = "first"; // "settings": opened from Settings while Daebot runs; signing in there would switch accounts, so it is refused
 const fromSetup = (e) => !!setupWin && !setupWin.isDestroyed() && e.sender === setupWin.webContents;
 const computerName = () => { const h = hostname().replace(/\.(local|lan|home)$/i, "").replace(/[-_]+/g, " ").trim(); return h ? h.slice(0, 40) : "This computer"; };
 
@@ -573,6 +574,7 @@ ipcMain.handle("setup:state", async (e) => {
 });
 ipcMain.handle("setup:signin-mind", async (e) => {
   if (!fromSetup(e)) return { ok: false, error: "Sign-in failed." };
+  if (setupMode !== "first") return { ok: false, error: "To use another account, choose Switch account in the account menu." };
   if (setupFlow) return { ok: false, error: "Sign-in is already open in your browser." };
   setupFlow = new AbortController();
   try {
@@ -584,7 +586,7 @@ ipcMain.handle("setup:signin-mind", async (e) => {
     return { ok: false, error: err instanceof Error ? err.message : "Sign-in failed." };
   } finally { setupFlow = null; }
 });
-ipcMain.handle("setup:signin-key", async (e, key) => (fromSetup(e) && typeof key === "string" ? signedInWith(key) : { ok: false, error: "Sign-in failed." }));
+ipcMain.handle("setup:signin-key", async (e, key) => (fromSetup(e) && setupMode === "first" && typeof key === "string" ? signedInWith(key) : { ok: false, error: setupMode !== "first" ? "To use another account, choose Switch account in the account menu." : "Sign-in failed." }));
 ipcMain.handle("setup:models", async (e) => {
   if (!fromSetup(e)) return { local: [], cloud: [] };
   return setupModels({ key: mindKey ?? accounts.active()?.key ?? readKey(), mindBaseUrl: mindBaseUrl() });
@@ -604,7 +606,7 @@ ipcMain.handle("setup:save", async (e, patch) => {
 ipcMain.handle("setup:terminal-status", async (e) => (fromSetup(e) ? terminalStatus() : null));
 ipcMain.handle("setup:terminal-install", async (e) => {
   if (!fromSetup(e)) return { ok: false };
-  try { recordCliPath({ binaryPath: cliBinary() }); } catch (err) { log("could not record the terminal command's path:", String(err?.code ?? err?.message ?? err)); }
+  try { recordCliPath({ binaryPath: cliBinary(), version: app.getVersion() }); } catch (err) { log("could not record the terminal command's path:", String(err?.code ?? err?.message ?? err)); }
   if (!cliBinary()) return { ok: false, error: "This build has no terminal command (development run). Install Daebot from daebot.live/download." };
   return installTerminalCommand();
 });
@@ -617,12 +619,22 @@ ipcMain.handle("desktop:setup-open", async (e) => {
   return true;
 });
 
+async function confirmRestartForSetup() {
+  const r = await dialog.showMessageBox(win && !win.isDestroyed() ? win : undefined, {
+    type: "question", buttons: ["Restart now", "Later"], defaultId: 1, cancelId: 1, noLink: true,
+    message: "Use the new settings now?",
+    detail: "Daebot restarts its engine to switch model or where chats live. Anything it is working on right now stops. Choose Later to switch the next time Daebot opens. The terminal command uses the new settings right away.",
+  }).catch(() => ({ response: 1 }));
+  if (r.response === 0) await restartAsActive().catch((err) => log("restart failed:", String(err?.message ?? err)));
+}
+
 /** The CLI binary this app bundles (packaged builds only). */
 function cliBinary() { return app.isPackaged ? findBundledBinary({ resourcesPath: process.resourcesPath }) : null; }
 
 /** Opens the setup window and resolves when it is finished (true) or closed (false). Settings mode restarts the gateway if a choice changed. */
 function openSetup(mode = "first") {
   if (setupWin && !setupWin.isDestroyed()) { setupWin.show(); setupWin.focus(); return Promise.resolve(false); }
+  setupMode = mode;
   const before = JSON.stringify({ m: config.setup?.model ?? null, h: config.setup?.home ?? null });
   const ses = session.fromPartition("daebot-setup");
   return new Promise((resolve) => {
@@ -643,7 +655,8 @@ function openSetup(mode = "first") {
       resolve(ok);
       const after = JSON.stringify({ m: config.setup?.model ?? null, h: config.setup?.home ?? null });
       // The gateway reads the model and home at start (MINDCLAW_MODEL, DAEBOT_DEFAULT_HOME): a change from Settings restarts it.
-      if (mode === "settings" && after !== before && gatewayInfo) void restartAsActive().catch(() => {});
+      // Restarting stops whatever Daebot is doing (the engineer may be mid-run), so it is the person's call: now, or at the next launch.
+      if (mode === "settings" && after !== before && gatewayInfo) void confirmRestartForSetup();
     };
     setupDone = finish;
     w.webContents.setWindowOpenHandler(({ url }) => { if (/^https:\/\//.test(url)) void shell.openExternal(url); return { action: "deny" }; });
@@ -1177,7 +1190,7 @@ app.whenReady().then(async () => {
   const appRoot = join(here, "setup");
   for (const part of ["daebot-setup", "mindclaw"]) { try { session.fromPartition(part).protocol.handle(APP_SCHEME, appProtocolHandler(appRoot)); } catch (e) { log("setup screens unavailable:", String(e?.message ?? e)); } }
   // Where the terminal command finds the CLI: refreshed every launch, so `daebot` keeps working after an auto-update or an app move.
-  if (!SMOKE) { try { recordCliPath({ binaryPath: cliBinary() }); } catch (e) { log("could not record the terminal command's path:", String(e?.code ?? e?.message ?? e)); } }
+  if (!SMOKE) { try { recordCliPath({ binaryPath: cliBinary(), version: app.getVersion() }); } catch (e) { log("could not record the terminal command's path:", String(e?.code ?? e?.message ?? e)); } }
   if (!(await ensureSignedIn())) return app.quit();
   createWindow();
   const loading = loadUi();

@@ -26,6 +26,8 @@ export interface DesktopChoice {
   dataDir?: string;
   model?: string;
   home?: HomeChoice;
+  /** A developer setup (OPENROUTER_API_KEY, or openrouterKey/billing in config.json): the app's account, billing and data folder are not injected. */
+  devSetup?: boolean;
 }
 
 type Read = (path: string) => string;
@@ -58,6 +60,8 @@ export function readDesktopChoice(env: NodeJS.ProcessEnv = process.env, read: Re
       if (KEY_RE.test(k)) { out.key = k; out.keySource = "mind-key"; }
     } catch { /* not signed in on this computer */ }
   }
+  const conf = json(read, (env.MINDCLAW_CONFIG ?? "").trim() || join(home, "config.json"));
+  if ((env.OPENROUTER_API_KEY ?? "").trim() || (typeof conf?.openrouterKey === "string" && conf.openrouterKey.trim()) || (typeof conf?.billing === "string" && conf.billing.trim())) out.devSetup = true;
   const setup = json(read, join(home, "desktop.json"))?.setup as Record<string, unknown> | undefined;
   if (setup && typeof setup === "object") {
     if (typeof setup.model === "string" && MODEL_RE.test(setup.model.trim())) out.model = setup.model.trim();
@@ -77,8 +81,10 @@ export function applyDesktopChoice(env: NodeJS.ProcessEnv, c: DesktopChoice): st
   const put = (k: string, v: string | undefined) => { if (v && unset(env, k)) { env[k] = v; set.push(k); } };
   // A key set in the environment is a different account: its data directory is not the desktop's.
   const ownKey = unset(env, "MIND_API_KEY");
-  put("MIND_API_KEY", c.key);
-  if (ownKey && c.key) { put("DAEBOT_BILLING", "mind"); put("DATA_DIR", c.dataDir); }
+  if (!c.devSetup) {
+    put("MIND_API_KEY", c.key);
+    if (ownKey && c.key) { put("DAEBOT_BILLING", "mind"); put("DATA_DIR", c.dataDir); }
+  }
   put("MINDCLAW_MODEL", c.model);
   put("DAEBOT_DEFAULT_HOME", c.home);
   return set;
