@@ -70,9 +70,14 @@ test("identity helpers: routes, runtime labels and in-place rewrite", () => {
   assert.equal(runtimeLabel({ surface: "desktop", desktopApp: true, version: "1.2.3" }), "Daebot desktop app 1.2.3");
   const prompt = ["You are Daebot.", modelLine({ model: "minimax/minimax-m3", via: "MIND", runtime: "Daebot CLI 1" }), "Surface: tui."].join("\n");
   const out = withServedModel(prompt, { model: "ollama/ornith-1.5:122b", via: "MIND", runtime: "Daebot CLI 1" });
-  assert.equal(out.split("\n").length, 3, "replaced in place, one line");
+  assert.equal(out.split("\n").length, 5, "replaced in place, plus one reminder just above the closing Surface line");
+  assert.equal(out.split("\n").at(-1), "Surface: tui.", "the dated Surface line stays last (stable, cacheable prefix)");
   assert.match(out, /you run on ollama\/ornith-1\.5:122b via the local Ollama/);
+  assert.match(out.split("\n").at(-3)!, /^Identity reminder: you are Daebot answering on ollama\/ornith-1\.5:122b inside Daebot CLI 1\. MIND documents above that mention Claude Code/);
   assert.doesNotMatch(out, /minimax/i);
+  const again = withServedModel(out + "\n\nboot context appended later", { model: "x/y", runtime: "Daebot CLI 1" });
+  assert.equal(again.match(/Identity reminder:/g)!.length, 1, "one reminder, always last");
+  assert.match(again.split("\n").at(-1)!, /answering on x\/y/);
   assert.equal(withServedModel("no identity line here", { model: "a/b" }), "no identity line here");
 });
 

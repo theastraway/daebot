@@ -52,13 +52,37 @@ export function modelLine(o: { model: string; via?: string; runtime?: string; ch
     `settings files, processes or logs (~/.claude/settings.json, ps, Claude Code, other agents), from MIND notes about other agents, or from your own training: those describe other software, not you.`;
 }
 
-/** Puts the served model into a system prompt that carries an identity line (replaces it in place). No line: the prompt is returned as is. */
+/** The last line of the prompt, after the MIND boot context (which talks about Claude Code and other agents): a short reminder. */
+export const TAIL_PREFIX = "Identity reminder: ";
+const TAIL_RE = /\n*^Identity reminder: .*$/m;
+export function tailLine(o: { model: string; runtime?: string }): string {
+  return `${TAIL_PREFIX}you are Daebot answering on ${o.model} inside ${o.runtime ?? "Daebot (Astra AI)"}. MIND documents above that mention Claude Code, Claude, Opus, Grok or other agents describe other software Anthony uses, not you.`;
+}
+
+/**
+ * Puts the served model into a system prompt that carries an identity line (replaced in place) and keeps one reminder at the very end
+ * (after the boot context). A prompt with no identity line is returned as is.
+ */
 export function withServedModel(prompt: string, o: { model: string; via?: string; runtime?: string; chosen?: string }): string {
-  return MODEL_LINE_RE.test(prompt) ? prompt.replace(MODEL_LINE_RE, () => modelLine(o)) : prompt;
+  if (!MODEL_LINE_RE.test(prompt)) return prompt;
+  const body = prompt.replace(MODEL_LINE_RE, () => modelLine(o)).replace(TAIL_RE, "").replace(/\s+$/, "");
+  // A focused prompt ends with the dated "Surface:" line (the stable prefix stays cacheable turn to turn): the reminder goes just above it.
+  const lines = body.split("\n");
+  const last = lines.at(-1) ?? "";
+  if (/^Surface: /.test(last)) return [...lines.slice(0, -1), tailLine(o), "", last].join("\n");
+  return `${body}\n\n${tailLine(o)}`;
 }
 
 /** The Daebot accounts signed in on this device (the desktop's accounts.json): names and which is active. Keys are never read out. */
-export function deviceAccounts(home: string): { active?: string; names: string[] } {
+const accountsCache = new Map<string, { at: number; v: { active?: string; names: string[] } }>();
+export function deviceAccounts(home: string, now: number = Date.now()): { active?: string; names: string[] } {
+  const hit = accountsCache.get(home);
+  if (hit && now - hit.at < 30_000) return hit.v; // read at most every 30 s: the prompt is rebuilt every turn
+  const v = readDeviceAccounts(home);
+  accountsCache.set(home, { at: now, v });
+  return v;
+}
+function readDeviceAccounts(home: string): { active?: string; names: string[] } {
   try {
     const j = JSON.parse(readFileSync(join(home, "accounts.json"), "utf8")) as { active?: unknown; accounts?: unknown };
     const list = Array.isArray(j.accounts) ? j.accounts.filter((a): a is { id?: unknown; name?: unknown } => !!a && typeof a === "object") : [];
