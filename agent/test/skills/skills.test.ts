@@ -33,6 +33,8 @@ test("parseSkill: frontmatter, defaults, lists, triggers, provenance", () => {
 test("parseSkill: refuses no frontmatter, bad names, empty bodies, oversize, secrets and kernel overrides, bad regex", () => {
   assert.match(parseSkill("# no frontmatter", "t").problem!, /frontmatter/);
   assert.match(parseSkill(SKILL("Bad Name"), "t").problem!, /slug/);
+  assert.ok(parseSkill(SKILL("media-veo-3.1"), "t").skill, "a model version in the name is fine");
+  for (const bad of [".hidden", "a..b", "trailing.", "a/b"]) assert.match(parseSkill(SKILL(bad), "t").problem!, /slug/, bad);
   assert.match(parseSkill(SKILL("x", "", ""), "t").problem!, /empty body/);
   assert.match(parseSkill(SKILL("x", "", "a".repeat(SKILL_MAX_CHARS + 1)), "t").problem!, /cap/);
   assert.match(parseSkill(SKILL("x", "", "use key sk-or-abcdefghijklmnop1234 for calls"), "t").problem!, /secret/);

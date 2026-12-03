@@ -440,6 +440,8 @@ export interface Runtime {
   openingBrief?(o: { bot?: string; today?: string; fresh?: boolean; cachedOnly?: boolean }): Promise<import("./home/brief.ts").OpeningBrief | undefined>;
   /** This owner's photo store (photos attached to chat messages). Absent on runtimes built without a data dir: attaching is then refused. */
   photos?: import("./photos.ts").PhotoStore;
+  /** A finished media job's output (video_generate), read from MIND with this owner's own key: where to stream it from. undefined = not this owner's, not done, or no such output. */
+  mediaOutput?(jobId: string, index?: number): Promise<{ url: string; mime: string; headers: Record<string, string>; expired?: boolean } | undefined>;
   /** Task board rows of this owner: only the tasks Daebot declared (task_board). Most recent sessions first. */
   boardRows?(): import("./board/board.ts").BoardRow[];
   /** Cancel a task: it stays on the board as cancelled and its MIND LIFE item is tagged. */

@@ -39,6 +39,7 @@ import { initSuggest } from "/suggest.js";
 import { initGift } from "/gift.js";
 import { initSearch } from "/search.js";
 import { initPhotos, normQueue, packQueue, queueLabel, SAYS as PHOTO_SAYS } from "/photos.js";
+import { createVideoBox } from "/videos.js";
 import { calendarCapabilities, createDeviceCalls } from "/device-calendar.js";
 import { initMessageMenu, copyText } from "/msgmenu.js";
 import { initToolRoll } from "/toolroll.js";
@@ -274,7 +275,7 @@ const fmtTok = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 // ---------- photos (drag and drop, paste, attach button) ----------
 const photos = initPhotos({
   els: { strip: els.attachStrip, note: els.attachNote, overlay: els.dropOverlay, picker: els.photoInput, btn: els.btnAttach, input: els.input },
-  h, icon, api,
+  h, icon, api, makeVideoBox: createVideoBox,
 });
 
 // ---------- thread rendering ----------

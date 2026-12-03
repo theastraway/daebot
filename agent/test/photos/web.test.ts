@@ -98,6 +98,14 @@ test("the served files are wired: markup, document-level drop handling, paste, p
   assert.ok(!/createObjectURL/.test(js), "the page CSP allows data: images, not blob:");
   const app = read("app.js");
   assert.ok(app.includes('import { initPhotos'));
+  // Generated videos: their own module (blob: is allowed for media only), handed to initPhotos by app.js.
+  assert.ok(app.includes('import { createVideoBox } from "/videos.js"') && app.includes("makeVideoBox: createVideoBox"));
+  const vid = read("videos.js");
+  assert.match(vid, /URL\.createObjectURL/);
+  assert.match(vid, /res\.status === 410[^\n]*This file has expired\./);
+  assert.ok(!/\binnerHTML\b/.test(vid));
+  assert.match(js, /videos\\\/\(\[A-Za-z0-9\]/, "the generated-media matcher knows video lines");
+  assert.match(readFileSync(fileURLToPath(new URL("../../src/gateway/static.ts", import.meta.url)), "utf8"), /media-src 'self' blob:/);
   assert.ok(app.includes("photos: attached.map"), "photos go in the send body");
   assert.ok(app.includes("enqueue(tkey(), t, attached, quote)"), "queued messages keep their photos");
   assert.ok(app.includes("sendMessage(item.text, item.photos, item.quote)"), "Send now sends the queued photos");

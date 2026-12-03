@@ -151,7 +151,7 @@ export async function shrink(file) {
 const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
 const editable = (t) => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-export function initPhotos({ els, h, icon, api, onChange }) {
+export function initPhotos({ els, h, icon, api, onChange, makeVideoBox }) {
   const items = [];            // ready to send: { name, dataUrl, width, height }
   let preparing = 0;           // files still being shrunk
   let noteTimer = 0;
@@ -352,7 +352,9 @@ export function initPhotos({ els, h, icon, api, onChange }) {
 
   // ---- images Dae generated (image_generate): the reply carries ![alt](/sessions/<id>/photos/<pN>); show the stored photo instead of the text.
   // A separate observer, so the markdown renderer in app.js stays untouched. The text node is replaced by the same thumbnail a sent photo gets.
-  const GENERATED = /!\[([^\]\n]*)\]\(\/sessions\/([^/\s)]+)\/photos\/(p\d{1,4})\)/g;
+  const GENERATED = /!\[([^\]\n]*)\]\(\/sessions\/([^/\s)]+)\/(?:photos\/(p\d{1,4})|videos\/([A-Za-z0-9][A-Za-z0-9_.:%-]{0,160})(?:\/(\d{1,2}))?)\)/g;
+  // A clip video_generate made plays in a player built by web/videos.js (app.js passes it in; it needs a blob: URL, which the page allows for media only).
+  const videoBox = makeVideoBox ? makeVideoBox({ h, api }) : null;
   function showGenerated(root) {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     const hits = [];
@@ -366,6 +368,7 @@ export function initPhotos({ els, h, icon, api, onChange }) {
         found = true;
         if (m.index > last) frag.append(text.slice(last, m.index));
         let sid = m[2]; try { sid = decodeURIComponent(sid); } catch { /* keep as is */ }
+        if (m[4]) { if (videoBox) frag.append(videoBox(sid, m[4], m[5], m[1])); else frag.append(m[0]); last = m.index + m[0].length; continue; }
         const box = thumbs([{ id: m[3], name: m[1] || "Generated image" }], sid);
         box.classList.add("msg-generated"); box.style.justifyContent = "flex-start"; box.style.margin = "8px 0";
         box.querySelectorAll("img").forEach((img) => { img.style.height = "auto"; img.style.maxHeight = "380px"; img.style.maxWidth = "min(440px, 80vw)"; });
