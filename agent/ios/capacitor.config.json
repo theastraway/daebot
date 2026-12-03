@@ -6,12 +6,18 @@
   "server": {
     "url": "https://daebot.live",
     "cleartext": false,
-    "allowNavigation": ["daebot.live", "*.daebot.live", "m-i-n-d.ai", "*.m-i-n-d.ai"]
+    "allowNavigation": [
+      "daebot.live",
+      "*.daebot.live",
+      "m-i-n-d.ai",
+      "*.m-i-n-d.ai"
+    ],
+    "errorPath": "offline.html"
   },
   "ios": {
     "contentInset": "never",
     "allowsLinkPreview": false,
-    "appendUserAgent": "DaebotApp/ios 1.0.0 (5)",
+    "appendUserAgent": "DaebotApp/ios 1.0.0 (6)",
     "backgroundColor": "#0c0b0a"
   }
 }
