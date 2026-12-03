@@ -1,4 +1,4 @@
-// Every tool schema of every server connected on the Atlas PC (render, github, n8n, apify; as MIND stored them on 2026-12-03) must come
+// Every tool schema of every server connected on a client Windows PC (render, github, n8n, apify; as MIND stored them on 2026-12-03) must come
 // out of cleanSchema as a VALID JSON Schema (2020-12, checked by Ajv), because one invalid schema makes Claude refuse the whole request and
 // Daebot then answers with a fallback model. Found 2026-12-03: MIND's stored n8n create_agent and mutate_agent schemas carry
 // "pattern": {}, "maximum": {} and "maxLength": {} deep inside (tools.166 in the live request), and verify_agent_mcp_server has a pattern

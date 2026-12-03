@@ -272,7 +272,7 @@ if (import.meta.url === `file://${process.argv[1]}`) {
 /** Dev only: a made-up knowledge graph for the Brain explorer (the real one is MIND's /developer/v1/graph/nodes). */
 function brainFixture(mind: string, focus?: string) {
   const names = mind === "main"
-    ? ["Anthony", "MIND", "Daebot", "Daebot Studio", "Atlas Adjustments", "ContentsCounter", "Olympus", "Render", "Claim Wizard", "Fico", "Ilyven", "Astra AI", "The Brain", "Knowledge graph", "BotsByMIND", "Lira", "Dae", "Pikachu", "Everest", "ALE Pro", "Stripe", "Vercel", "TestFlight", "Nightly release"]
+    ? ["Anthony", "MIND", "Daebot", "Daebot Studio", "Client A", "Client B", "Client C", "Render", "Claim Wizard", "Fico", "Client D", "Astra AI", "The Brain", "Knowledge graph", "BotsByMIND", "Lira", "Dae", "Pikachu", "Everest", "Client E", "Stripe", "Vercel", "TestFlight", "Nightly release"]
     : ["Inbox triage", "Daily digest", "Graph upkeep", "Stale records", "Lessons", "Anthony", "MIND", "Folder routes", "Duplicates", "Supersede rule"];
   const nodes = names.map((id, i) => ({ id, labels: [id], properties: { entity_type: ["person", "product", "organization", "concept", "task"][i % 5], description: `${id}: a ${["person", "product", "organization", "concept", "task"][i % 5]} in this mind (dev fixture).` } }));
   const edges: { source: string; target: string; properties: { keywords: string } }[] = [];

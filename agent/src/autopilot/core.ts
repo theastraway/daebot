@@ -143,7 +143,7 @@ export const isOpenWork = (i: BoardItem): boolean => !isApproval(i) && !i.auto.h
 /**
  * v6.1 (Dec 3 2026): a title that asks someone to DECIDE (approve, reject, accept, sign off): only the owner can do that, so it is never
  * work for a bot. The Dec 3 cycles delegated "Review and approve LAB guest pitch", "Approve or edit reject the Company Goals doc v3",
- * "Accept the all-unknown dashboard" and "Andrew Castaldi approve reject Dec 1 LinkedIn post" to bots (the v5 lane filed them as board
+ * "Accept the all-unknown dashboard" and "Client contact approve reject Dec 1 LinkedIn post" to bots (the v5 lane filed them as board
  * to-dos); a bot cannot approve, so each was graded 5.5-6 and held, and took a delegation slot from real work. Anchored at the start (or
  * an "approve ... reject" pair anywhere), so "Draft the approval memo" or "Run Decision Protocol to choose ..." are still work.
  */

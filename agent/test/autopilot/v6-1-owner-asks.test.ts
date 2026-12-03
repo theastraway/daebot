@@ -81,9 +81,9 @@ const item = (title: string, auto: Record<string, unknown> = {}) => toBoardItem(
 // ------------------------------------------------------------------------------------------------ A. owner decisions are not bot work
 const OWNER_ASKS = [
   "Review and approve LAB guest pitch for Lennox Saint",
-  "Approve or edit reject the Company Goals doc v3 as the YSF 90-day goals and KPI baseline",
+  "Approve or edit reject the Company Goals doc v3 as the client 90-day goals and KPI baseline",
   "Accept the all-unknown dashboard and continue daily monitoring",
-  "Andrew Castaldi approve reject Dec 1 LinkedIn post and answer cross-platform question",
+  "Client contact approve reject Dec 1 LinkedIn post and answer cross-platform question",
   "Approve the content direction for today (Thursday) and tomorrow (Friday)",
   "Approve/reject the Q1 hiring plan",
   "Sign off on the brand guidelines",
@@ -109,7 +109,7 @@ test("isOwnerAsk: the Dec 3 owner decisions are asks; team work that mentions ap
 });
 
 test("an owner decision never becomes bot work: classifier says owner, the lane queues it for approval, selection skips it", () => {
-  assert.equal(classifyApproval({ action: "Approve or edit reject the Company Goals doc v3 as the YSF 90-day goals and KPI baseline" }), "owner", "was 'internal' for 'KPI baseline'");
+  assert.equal(classifyApproval({ action: "Approve or edit reject the Company Goals doc v3 as the client 90-day goals and KPI baseline" }), "owner", "was 'internal' for 'KPI baseline'");
   for (const t of OWNER_ASKS) assert.equal(classifyApproval({ action: t }), "owner", t);
   for (const t of OWNER_ASKS) assert.equal(executionLane({ kind: "todo", title: t, body: "x" }).lane, "approval", t);
   assert.equal(executionLane({ kind: "todo", title: "Draft tips 11 to 20", body: "x" }).lane, "execute");
