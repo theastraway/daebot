@@ -70,6 +70,7 @@ export function actionLine(tool: unknown, args: unknown): string {
     case "view_photo": return "Looking at a photo";
     case "image_generate": return "Making an image";
     case "video_generate": return "Making a video";
+    case "media_workflow": return "Running a media workflow";
     case "screen": case "computer": return "Using the computer";
     case "simulator": return "Testing on the simulator";
     case "advisor": return "Asking the advisor";

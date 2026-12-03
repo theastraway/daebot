@@ -787,7 +787,8 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     const execCall: ToolCall = args === call.args ? call : { ...call, args };
     yield { type: "toolStart", receiptId, tool: tool.spec.name, args };
     // A long tool (loop) reports progress while it runs: each report is yielded as it arrives, then the result.
-    const pending: ToolProgressEvent[] = [];
+    // A step notice (media_workflow) rides the same queue as a one-line info notice.
+    const pending: (ToolProgressEvent | { type: "notice"; level: "info"; text: string })[] = [];
     let wake: (() => void) | undefined;
     let settled: ToolResult | undefined;
     const progress = (ev: ToolProgressEvent): void => {
@@ -795,7 +796,13 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
       if (pending.length >= 200) pending.shift(); // a full queue drops the OLDEST snapshot; the latest (the final one) always gets through
       pending.push(ev); wake?.();
     };
-    void execute(tool, args, progress).then((r) => { settled = r; wake?.(); });
+    const notice = (text: string): void => {
+      const t = typeof text === "string" ? text.replace(/\s+/g, " ").trim().slice(0, 300) : "";
+      if (!t) return;
+      if (pending.length >= 200) pending.shift();
+      pending.push({ type: "notice", level: "info", text: t }); wake?.();
+    };
+    void execute(tool, args, progress, notice).then((r) => { settled = r; wake?.(); });
     while (settled === undefined) {
       if (!pending.length) await new Promise<void>((r) => { wake = r; if (pending.length || settled !== undefined) r(); });
       wake = undefined;
@@ -847,9 +854,9 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
   }
 
   let currentSignal: AbortSignal | undefined;
-  async function execute(tool: Tool, args: Record<string, unknown>, progress?: (ev: ToolProgressEvent) => void): Promise<ToolResult> {
+  async function execute(tool: Tool, args: Record<string, unknown>, progress?: (ev: ToolProgressEvent) => void, notice?: (text: string) => void): Promise<ToolResult> {
     try {
-      const r = await raceAbort(tool.run(args, { cwd, signal: currentSignal, sessionId: id, origin: turnOrigin, capabilities: turnCaps, device: turnDevice, decisions: turnDecisions, calls: state.calls, ...(turnPeerReceipt ? { peerReceipt: turnPeerReceipt } : {}), ...(progress ? { progress } : {}) }), currentSignal);
+      const r = await raceAbort(tool.run(args, { cwd, signal: currentSignal, sessionId: id, origin: turnOrigin, capabilities: turnCaps, device: turnDevice, decisions: turnDecisions, calls: state.calls, ...(turnPeerReceipt ? { peerReceipt: turnPeerReceipt } : {}), ...(progress ? { progress } : {}), ...(notice ? { notice } : {}) }), currentSignal);
       return r && typeof r.output === "string" ? r : { ok: false, output: "tool returned an invalid result" };
     } catch (e) {
       if (currentSignal?.aborted) return { ok: false, output: "aborted by user" };

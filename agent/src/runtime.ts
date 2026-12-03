@@ -96,6 +96,8 @@ import { llmEndpoint } from "./tools/llm-call.ts";
 import { createImageGenerateTool } from "./tools/image.ts";
 import { createVideoGenerateTool, MediaClient } from "./tools/media.ts";
 import { MediaLinks } from "./tools/media-links.ts";
+import { createMediaWorkflowTool } from "./tools/media-workflow.ts";
+import { WorkflowStore } from "./tools/media-workflow-store.ts";
 import { PhotoStore, messageWithPhotos } from "./photos.ts";
 import { HistoryRecorder, messageWithQuote, withMessageIds } from "./events.ts";
 import { createMcpLoader, parseMcpServers } from "./mcp/client.ts";
@@ -689,6 +691,11 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     : undefined;
   // video_generate: the clip stays on MIND and plays in the chat through GET /sessions/:id/videos/:job (Runtime.mediaOutput).
   const videoTool = createVideoGenerateTool({ media: mediaClient, store: photoStore, links: mediaLinks });
+  // media_workflow: multi-step media pipelines run through the two tools above; saved workflows and paused runs in DATA_DIR/media-workflows/<owner>.json.
+  const workflowTool = createMediaWorkflowTool({
+    media: mediaClient, image: imageTool, video: videoTool,
+    store: new WorkflowStore({ file: stateDir ? joinPath(stateDir, "media-workflows", `${ownerKey.replace(/[^A-Za-z0-9._-]/g, "_")}.json`) : undefined }),
+  });
   // Every session of this owner is logged to their own MIND as an Agent Session, from every device (see mind/session-log.ts). Off only when
   // there is no data dir to remember the cursors in, or the host says so (tests).
   const sessionLog = overrides.store?.subscribe && stateDir && overrides.sessionLog !== false && cfg.mindApiKey
@@ -911,7 +918,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         return b ? { name: b.name, purpose: b.purpose, owner: hosted?.username } : { name: settings?.get().main?.name || hosted?.username || "Daebot", purpose: "The account's main memory: the person's work, decisions, people, projects and what their agents learn.", owner: hosted?.username };
       },
     });
-    const every = [...builtinTools, ...codeMap, kgTool, ...(claudeCodeTool ? [claudeCodeTool] : []), searchTool, advisorTool, ...studioTools, ...(photoTool ? [photoTool] : []), ...(documentTool ? [documentTool] : []), ...(imageTool ? [imageTool] : []), videoTool, ...createMindTools({
+    const every = [...builtinTools, ...codeMap, kgTool, ...(claudeCodeTool ? [claudeCodeTool] : []), searchTool, advisorTool, ...studioTools, ...(photoTool ? [photoTool] : []), ...(documentTool ? [documentTool] : []), ...(imageTool ? [imageTool] : []), videoTool, workflowTool, ...createMindTools({
       home, clientFor: clientForMind, roster: () => botStore?.roster() ?? [],
       refresh: botStore ? async () => { await botStore.list(); } : undefined,
     }, { user: hosted?.username }).filter((t) => on || t.spec.name !== "mind_tenants"),

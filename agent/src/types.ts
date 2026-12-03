@@ -153,6 +153,8 @@ export interface ToolContext {
   calls?: readonly { tool: string }[];
   /** Live progress from a long tool (today: loop). The turn loop yields each one as an AgentEvent while the tool is still running. */
   progress?: (ev: ToolProgressEvent) => void;
+  /** A one-line info notice from a long tool (media_workflow: one per step), shown in the chat while the tool is still running. */
+  notice?: (text: string) => void;
 }
 
 /** One loop's live state (agents/loop.ts): a full snapshot each time, so a client can replace its card with the newest one. */

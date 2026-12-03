@@ -261,7 +261,7 @@ const skillsDir = join(here, "..", "..", "skills");
 
 test("one skill per catalog model, named media-<id>, each loading cleanly and naming its model", () => {
   const dirs = readdirSync(skillsDir).filter((d) => d.startsWith("media-"));
-  assert.deepEqual(dirs.filter((d) => d !== "media-studio").sort(), FALLBACK_MODELS.map((m) => `media-${m.id}`).sort());
+  assert.deepEqual(dirs.filter((d) => d !== "media-studio" && d !== "media-workflows").sort(), FALLBACK_MODELS.map((m) => `media-${m.id}`).sort());
   const loaded = loadSkills({}, true);
   assert.deepEqual(loaded.problems, []);
   for (const m of FALLBACK_MODELS) {
