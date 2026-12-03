@@ -21,6 +21,7 @@ import { markFor } from "./apps-icons.js";
 import { initProjects } from "./projects.js";
 import { roomGoals, goalForm, sendBackForm, deliverablesShelf, sendBackText, mergeLinked, closeBtn } from "./studio-goals.js";
 import { liveLayer, bubbleText, islandSpendRow, botSpend, sheetBits, finishedSince, playChime, unlockAudio } from "./studio-activity.js";
+import { createBrainExplorer, brainHubs, layoutGraph, hashStr } from "./studio-brain.js";
 import { createSheet, handoffPicker, botSheet, personSheet, needCard, addPersonForm, phoneOffice, avatarFor, mergePeople, mentionAt, mentionMatches, parseMentions, paletteItems, timeline, partOfDay, briefFor, STATUS_WORD, reactions, joinForm, QUICK_REPLIES, dropBrief, presenceText, byPresence } from "./studio-plus.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -662,6 +663,17 @@ export function initStudio({ json, h, ago, app, els }) {
 
   // ---- Studio 7: people, sheets, the needs strip and the command bar (web/studio-plus.js) ----
   const sheet = createSheet(h, els.section);
+  // The Brain: the real knowledge graph of your MIND and of every bot's own mind (studio-brain.js), opened from the centre tile.
+  const brainX = createBrainExplorer({ h, json, faceSvg, safeColor, host: els.section });
+  const mindList = () => ((st.view && st.view.bots) || []).filter((b) => b.id !== "main" && !b.external).map((b) => ({ id: b.id, name: b.name, color: b.color, face: b.face }));
+  function openMind(id, focus) { sheet.close(); brainX.open(id || "main", mindList(), focus); }
+  // The slab's hubs come from the real graph: read once on open, then every five minutes; the floor repaints when they change.
+  async function loadBrainHubs(force) {
+    if (!force && st.brainAt && Date.now() - st.brainAt < 300_000) return;
+    st.brainAt = Date.now();
+    try { const g = await brainX.read("main"); const hubs = brainHubs(g, 16); const sig = hubs.nodes.map((n) => n.id).join("|"); if (sig !== st.brainSig) { st.brainSig = sig; st.brainHub = { ...hubs, total: g.total || g.nodes.length }; st.sig = ""; if (st.open) paintStage(); } }
+    catch { /* the slab keeps its placeholder network */ }
+  }
   const share = (sessionId, username) => json(`/sessions/${encodeURIComponent(sessionId)}/members`, { method: "POST", body: JSON.stringify({ username, role: "editor" }) });
   const touch = (username) => { void json(`/studio/people/${encodeURIComponent(username)}/touch`, { method: "POST", body: "{}" }).then((r) => { st.teammates = r.people || st.teammates; mergeNow(); }).catch(() => {}); };
   const mergeNow = () => { const before = st.people.map((p) => p.username).join(","); st.people = mergePeople(st.teammates, st.threads).map((p) => ({ ...p, presence: st.presence[p.username] })).sort((a, b) => (a.teammate === b.teammate ? byPresence(a, b) : a.teammate ? -1 : 1)); if (st.people.map((p) => p.username).join(",") !== before) void loadPresence(true); paintTeamStrip(); if (st.room === "people" || (st.room === "overview" && narrow())) paintStage(true); fillRecipients(); };
@@ -681,7 +693,7 @@ export function initStudio({ json, h, ago, app, els }) {
     else await json(`/bots/${encodeURIComponent(bot.id)}`, { method: "PATCH", body: JSON.stringify({ face }) });
     st.sig = ""; await load();
   };
-  const ctx = () => ({ h, ago, json, app, view: st.view, people: st.people, setReportsTo, setFace, share, touch, addPerson, removePerson, refresh: () => void load(), closeSheet: () => sheet.close(), isleColor: (d) => palOf(d.palette)[3], openNeeds: () => openNeeds(), liveBits: (b) => sheetBits(h, b, botSpend(st.caps, b)), isleSpend: (d) => islandSpendRow(h, d.bots.map((id) => botSpend(st.caps, (st.view.bots || []).find((b) => b.id === id)))) });
+  const ctx = () => ({ h, ago, json, app, openMind, view: st.view, people: st.people, setReportsTo, setFace, share, touch, addPerson, removePerson, refresh: () => void load(), closeSheet: () => sheet.close(), isleColor: (d) => palOf(d.palette)[3], openNeeds: () => openNeeds(), liveBits: (b) => sheetBits(h, b, botSpend(st.caps, b)), isleSpend: (d) => islandSpendRow(h, d.bots.map((id) => botSpend(st.caps, (st.view.bots || []).find((b) => b.id === id)))) });
   function openBot(bot) { if (!st.view) return; sheet.open(bot.id === "main" ? "Your main Daebot" : "Bot", botSheet(ctx(), bot), { kind: `bot:${bot.id}` }); }
   // The Audit room (studio-audit.js), outside agents' sheets (studio-outside.js) and the office editor (studio-editor.js).
   const audit = createAuditRoom({ h, ago, json, openSession: (id) => app.openSession(id), avatar: (b, n) => avatarFor(h, b, n), repaint: () => { if (st.room === "audit") paintStage(); } });
@@ -897,15 +909,19 @@ export function initStudio({ json, h, ago, app, els }) {
   function fit() {
     const r = floor.getBoundingClientRect();
     if (!r.width || !r.height) return;
-    const top = box.padTop + 8, bottom = box.padBottom + 8, availH = Math.max(120, r.height - top - bottom);
+    // Phones fold the island cards to their names, so the floor needs far less headroom over it.
+    const ph = narrow() && st.room === "overview";
+    const top = (ph ? 64 : box.padTop) + 8, bottom = (ph ? 8 : box.padBottom) + 8, availH = Math.max(120, r.height - top - bottom);
     // The office editor's panel covers the left of the floor: the floor fits in what is left.
     const er = st.editing && st.room === "overview" && !narrow() && editor.el.isConnected ? editor.el.getBoundingClientRect() : null;
     const lead = er && er.width ? Math.max(0, er.right - r.left + 8) : 0;
     const availW = Math.max(160, r.width - lead - 2 * box.padSide);
-    let s = Math.min(availW / box.w, availH / box.h, 1.3);
+    let s = Math.min(availW / box.w, availH / box.h, ph ? 1.6 : 1.3);
     // Cards keep a readable size while the floor scales: when one would sit on an island (a small window, the editor open), the floor
     // steps back until every card finds open floor (at most 8 steps, about half the size).
     const at = (k) => { base = { s: k, x: lead + (r.width - lead - box.w * k) / 2, y: top + (availH - box.h * k) / 2 }; return applyZoom(); };
+    // Phones: the cards are folded to their names, so the office itself gets the width (pinch to see more).
+    if (ph) { at(s * 1.45); return; }
     let best = { s, n: Infinity };
     for (let i = 0; i < 9; i++, s *= 0.92) {
       const n = at(s);
@@ -924,10 +940,41 @@ export function initStudio({ json, h, ago, app, els }) {
     applyZoom();
   }
   floor.addEventListener("wheel", (e) => { e.preventDefault(); const r = floor.getBoundingClientRect(); zoomBy(Math.exp(-e.deltaY * 0.0016), e.clientX - r.left, e.clientY - r.top); }, { passive: false });
-  let drag = null;
-  floor.addEventListener("pointerdown", (e) => { if (e.button !== 0 || e.target.closest(".oc-card, .oc-desk, button")) return; drag = { x: e.clientX, y: e.clientY, zx: st.zoom.x, zy: st.zoom.y, id: e.pointerId }; floor.setPointerCapture(e.pointerId); floor.classList.add("dragging"); });
-  floor.addEventListener("pointermove", (e) => { if (!drag) return; st.zoom.x = drag.zx + e.clientX - drag.x; st.zoom.y = drag.zy + e.clientY - drag.y; applyZoom(); });
-  const endDrag = () => { if (!drag) return; try { floor.releasePointerCapture(drag.id); } catch { /* gone */ } drag = null; floor.classList.remove("dragging"); };
+  // Drag pans, two fingers pinch-zoom (phones). The pointer is captured only once it has moved, so a plain tap still reaches the
+  // Brain, a bot's mind orb or a desk under it.
+  let drag = null, dragMoved = false, pinch = null;
+  const touches = new Map();
+  floor.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.closest(".oc-card, .oc-desk, button")) return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    dragMoved = false;
+    if (touches.size === 2) { const [p, q] = [...touches.values()]; pinch = { d: Math.hypot(p.x - q.x, p.y - q.y), k: st.zoom.k }; drag = null; return; }
+    drag = { x: e.clientX, y: e.clientY, zx: st.zoom.x, zy: st.zoom.y, id: e.pointerId, held: false };
+  });
+  floor.addEventListener("pointermove", (e) => {
+    if (!touches.has(e.pointerId)) return;
+    touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pinch && touches.size >= 2) {
+      const [p, q] = [...touches.values()], r = floor.getBoundingClientRect();
+      zoomBy((pinch.k * Math.hypot(p.x - q.x, p.y - q.y) / Math.max(1, pinch.d)) / st.zoom.k, (p.x + q.x) / 2 - r.left, (p.y + q.y) / 2 - r.top);
+      dragMoved = true; return;
+    }
+    if (!drag) return;
+    if (!drag.held) {
+      if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) <= 6) return;
+      drag.held = true; dragMoved = true;
+      try { floor.setPointerCapture(drag.id); } catch { /* gone */ }
+      floor.classList.add("dragging");
+    }
+    st.zoom.x = drag.zx + e.clientX - drag.x; st.zoom.y = drag.zy + e.clientY - drag.y; applyZoom();
+  });
+  const endDrag = (e) => {
+    touches.delete(e.pointerId);
+    if (touches.size < 2) pinch = null;
+    if (!drag || drag.id !== e.pointerId) return;
+    if (drag.held) { try { floor.releasePointerCapture(drag.id); } catch { /* gone */ } }
+    drag = null; floor.classList.remove("dragging");
+  };
   floor.addEventListener("pointerup", endDrag); floor.addEventListener("pointercancel", endDrag);
   if (typeof ResizeObserver === "function") new ResizeObserver(() => fit()).observe(floor);
 
@@ -1015,15 +1062,50 @@ export function initStudio({ json, h, ago, app, els }) {
     return g;
   }
   function brainG(v) {
-    const g = S("g", { class: "oc-brain" });
+    const g = S("g", { class: "oc-brain", role: "button", tabindex: "0", "aria-label": "Open the Brain: your MIND and every bot's mind" });
     g.append(S("ellipse", { class: "oc-shadow", cx: 0, cy: BD + 16, rx: BW, ry: BH * 0.8 }));
     slab(g, BW, BH, BD, "var(--o-brain-t)", "var(--o-brain-l)", "var(--o-brain-r)", "oc-br");
-    const nodes = brainNodes(18);
     const net = S("g", { class: "oc-net" });
-    for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) { const a = nodes[i], b = nodes[j]; if (Math.hypot(a.x - b.x, (a.y - b.y) * 2) < 62) net.append(S("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y })); }
-    nodes.forEach((n, i) => net.append(S("circle", { cx: n.x, cy: n.y, r: i % 5 === 0 ? 3.2 : 2, class: i % 5 === 0 ? "hub" : "" })));
+    const hub = st.brainHub;
+    if (hub && hub.nodes.length >= 3) {
+      // The real graph: your MIND's best-connected nodes, laid out by their links and pressed onto the slab's diamond.
+      const lay = layoutGraph(hub.nodes, hub.edges, 2, 2, 160);
+      const onSlab = (p) => { let u = p.x * 0.9, w = p.y * 0.9; const m = Math.abs(u) + Math.abs(w); if (m > 0.86) { u *= 0.86 / m; w *= 0.86 / m; } return { x: Math.round((u - w) * BW * 0.5), y: Math.round((u + w) * BH * 0.5) }; };
+      const at = new Map(hub.nodes.map((n) => [n.id, onSlab(lay.get(n.id) || { x: 0, y: 0 })]));
+      for (const e of hub.edges) { const a = at.get(e.a), b = at.get(e.b); if (a && b) net.append(S("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y })); }
+      const top = Math.max(1, ...hub.nodes.map((n) => n.degree || 0));
+      hub.nodes.forEach((n, i) => {
+        const p = at.get(n.id), big = i < 4;
+        const c = S("circle", { cx: p.x, cy: p.y, r: (1.8 + 2.4 * Math.sqrt((n.degree || 0) / top)).toFixed(1), class: big ? "hub" : "" });
+        const t = S("title"); t.textContent = `${n.id} (${n.type}): ${n.degree} links in your MIND`; c.append(t);
+        c.addEventListener("click", (e) => { e.stopPropagation(); if (!dragMoved) openMind("main", n.id); });
+        net.append(c);
+      });
+    } else {
+      const nodes = brainNodes(18);
+      for (let i = 0; i < nodes.length; i++) for (let j = i + 1; j < nodes.length; j++) { const a = nodes[i], b = nodes[j]; if (Math.hypot(a.x - b.x, (a.y - b.y) * 2) < 62) net.append(S("line", { x1: a.x, y1: a.y, x2: b.x, y2: b.y })); }
+      nodes.forEach((n, i) => net.append(S("circle", { cx: n.x, cy: n.y, r: i % 5 === 0 ? 3.2 : 2, class: i % 5 === 0 ? "hub" : "" })));
+    }
     g.append(net);
-    const t = S("title"); t.textContent = `The Brain: your MIND. ${v.brain.inMind} tasks filed, ${v.brain.decisions} decisions, ${v.brain.sessions} sessions in the last two weeks.`; g.append(t);
+    // Every bot's own mind: a small orb in its colour on the slab's rim, wired to your MIND. A tap opens that bot's graph.
+    const minds = mindList().slice(0, 16);
+    const orbs = S("g", { class: "oc-minds" });
+    minds.forEach((b, i) => {
+      const a = (i / Math.max(1, minds.length)) * Math.PI * 2 - Math.PI / 2 + (hashStr(b.id) % 100) / 1000;
+      const x = Math.round(Math.cos(a) * BW * 0.78), y = Math.round(Math.sin(a) * BH * 0.78);
+      const o = S("g", { class: "oc-mind-orb", transform: `translate(${x} ${y})`, role: "button", tabindex: "0", "aria-label": `Open ${b.name}'s mind` });
+      o.style.setProperty("--c", safeColor(b.color));
+      o.append(S("line", { class: "oc-mind-wire", x1: 0, y1: 0, x2: (-x * 0.35).toFixed(1), y2: (-y * 0.35).toFixed(1) }), S("circle", { class: "oc-mind-halo", r: 6.5 }), S("circle", { class: "oc-mind-core", r: 3.4 }));
+      const t = S("title"); t.textContent = `${b.name}'s mind`; o.append(t);
+      const go = (e) => { e.stopPropagation(); if (!dragMoved) openMind(b.id); };
+      o.addEventListener("click", go);
+      o.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openMind(b.id); } });
+      orbs.append(o);
+    });
+    g.append(orbs);
+    const t = S("title"); t.textContent = `The Brain: your MIND${hub ? ` (${hub.total} nodes)` : ""}. ${v.brain.inMind} tasks filed, ${v.brain.decisions} decisions, ${v.brain.sessions} sessions in the last two weeks. Tap to explore it and every bot's mind.`; g.append(t);
+    g.addEventListener("click", () => { if (!dragMoved) openMind("main"); });
+    g.addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); openMind("main"); } });
     return g;
   }
   /** The floor's line layer: walkways from the Brain to every island, dotted lines to the cards, bot_talk arcs with walking dots. */
@@ -1160,7 +1242,8 @@ export function initStudio({ json, h, ago, app, els }) {
     const cards = document.createDocumentFragment();
     const hot = hotIsland(v.departments);
     for (const d of v.departments) cards.append(card(d, v, pos.get(d.slug), d.slug === hot));
-    const pill = h("div", "oc-brain-pill");
+    const pill = h("button", "oc-brain-pill"); pill.type = "button"; pill.title = "Explore your MIND and every bot's mind";
+    pill.addEventListener("click", () => openMind("main"));
     pill.dataset.x = "0"; pill.dataset.y = String(BH + BD + 12); // under the Brain's front edge: the one spot no island or desk tag reaches
     const mark = h("img", "oc-mind"); mark.src = "/brand/mind-flame.png"; mark.alt = ""; mark.width = 14; mark.height = 14;
     pill.append(mark, h("span", "", "The Brain"), h("b", "", String(v.brain.inMind)), h("span", "dim", "filed to MIND"), h("b", "", String(v.brain.sessions)), h("span", "dim", "sessions"));
@@ -1500,24 +1583,24 @@ export function initStudio({ json, h, ago, app, els }) {
       return;
     }
     if (!v) return;
-    // Phones: the overview is the phone office (cards with the bots' faces), not the isometric floor.
+    // Phones: the overview is the same animated floor (pinch and drag), with the phone office's cards and team row under it.
     const phone = narrow();
     els.section.classList.toggle("phone", phone);
-    const onFloor = st.room === "overview" && !phone;
-    floor.hidden = !onFloor; hud.hidden = !onFloor; zoomBox.hidden = !onFloor; teamStrip.hidden = !onFloor; roomBox.hidden = onFloor;
+    const onFloor = st.room === "overview";
+    floor.hidden = !onFloor; hud.hidden = !onFloor || phone; zoomBox.hidden = !onFloor; teamStrip.hidden = !onFloor || phone; roomBox.hidden = onFloor && !phone;
     stage.classList.toggle("room", !onFloor);
-    if (st.room === "overview" && phone) {
-      roomBox.replaceChildren(phoneHud(v), phoneOffice(ctx(), openBot, (d) => { st.dept = d.slug; st.room = "workspaces"; paintRooms(); paintStage(); }), phoneTeam());
-      paintEditor(v, true);
-      st.sig = "";
-      return;
-    }
+    stage.classList.toggle("floor-phone", onFloor && phone);
     if (onFloor) {
       // Redraw the floor only when something on it changed, so the walking dots keep walking between refreshes.
-      const sig = JSON.stringify([v.departments, v.links, v.bots.map((b) => [b.id, b.status, b.needs, b.name, b.color]), v.brain, st.capsAt, v.outside && v.outside.agents.map((a) => [a.id, a.status, a.stale, a.task])]);
+      const sig = JSON.stringify([v.departments, v.links, v.bots.map((b) => [b.id, b.status, b.needs, b.name, b.color]), v.brain, st.capsAt, st.brainSig || "", phone, v.outside && v.outside.agents.map((a) => [a.id, a.status, a.stale, a.task])]);
       const answering = document.activeElement && document.activeElement.closest && document.activeElement.closest(".oc-alert-answer");
+      cardsLayer.classList.toggle("phone-cards", phone);
       if (sig !== st.sig && !answering) { st.sig = sig; paintFloor(v); } else paintLive();
-      paintEditor(v, false);
+      if (phone) {
+        const typing = document.activeElement && roomBox.contains(document.activeElement) && /^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName);
+        if (!typing) roomBox.replaceChildren(phoneHud(v), phoneOffice(ctx(), openBot, (d) => { st.dept = d.slug; st.room = "workspaces"; paintRooms(); paintStage(); }), phoneTeam());
+      }
+      paintEditor(v, phone);
       return;
     }
     roomBox.replaceChildren();
@@ -1946,6 +2029,7 @@ export function initStudio({ json, h, ago, app, els }) {
       if (projects && st.room === "projects") projects.repaint();
       void loadPeople(false);
       void loadCaps();
+      void loadBrainHubs(false);
       if (st.right === "log") void loadLog(false);
       void loadApps();
     } catch (e) {

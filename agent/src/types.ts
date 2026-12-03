@@ -462,6 +462,8 @@ export interface Runtime {
   mindRest?: NonNullable<MindClient["rest"]>;
   /** Daebot Studio: the user's bots as workers on the floor (studio/index.ts), from this owner's bots, sessions, board rows and pending permission cards. */
   studio?(extra: { exchanges: readonly import("./studio/index.ts").StudioExchangeIn[] }): Promise<import("./studio/index.ts").StudioView & { live?: ReturnType<import("./agents/hub.ts").HelperHub["list"]> }>;
+  /** The Studio's Brain: the real knowledge graph of the owner's main MIND (mind "main") or one bot's own MIND (mind = the bot id), around a node or from its hubs (studio/brain.ts). */
+  studioBrain?(q: { mind: string; focus?: string; max?: number }, signal?: AbortSignal): Promise<import("./studio/brain.ts").BrainGraph>;
   /** Daebot Studio's Live room: this owner's helpers and loops right now (agents/hub.ts). Cheap: polled every few seconds while something runs. */
   studioLive?(): ReturnType<import("./agents/hub.ts").HelperHub["list"]>;
   /** Studio 7, People: the owner's teammates (MIND accounts shown in the office). change: add/update one, remove one, or mark one as just handed work. */
