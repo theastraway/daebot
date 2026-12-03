@@ -268,17 +268,44 @@ function normalizeUrl(raw: string): URL {
   return u;
 }
 
-function cleanSchema(schema: unknown): Record<string, unknown> {
+// Keywords whose value is one subschema, a map of subschemas, or a list of subschemas (JSON Schema 2020-12 and draft-07 spellings).
+const SUB_ONE = new Set(["items", "additionalProperties", "not", "if", "then", "else", "contains", "propertyNames", "unevaluatedItems", "unevaluatedProperties", "additionalItems"]);
+const SUB_MAP = new Set(["properties", "patternProperties", "$defs", "definitions", "dependentSchemas"]);
+const SUB_LIST = new Set(["anyOf", "oneOf", "allOf", "prefixItems"]);
+const SCHEMA_DEPTH = 8;
+
+/**
+ * A connected server's input schema, made safe to send: text is cleaned and clipped, size is bounded, and nesting deeper than
+ * SCHEMA_DEPTH schema levels becomes {} ("anything"), which is still a valid schema. The cut is made only where a SCHEMA stands,
+ * never inside a keyword's value: cutting there once turned "type": "string" into "type": {}, an invalid schema that Claude models
+ * reject for the whole request (Daebot then fell back to a text-only model and dropped every screenshot).
+ */
+export function cleanSchema(schema: unknown): Record<string, unknown> {
   const fallback = { type: "object", properties: {}, additionalProperties: true };
   if (!schema || typeof schema !== "object" || Array.isArray(schema)) return fallback;
-  const walk = (v: unknown, depth: number): unknown => {
-    if (depth > 8) return {};
-    if (Array.isArray(v)) return v.slice(0, 200).map((x) => walk(x, depth + 1));
-    if (!v || typeof v !== "object") return v;
+  const value = (v: unknown, depth: number): unknown => {      // a keyword's plain value (enum, const, default, required, examples...)
+    if (depth > 40) return null;
+    if (Array.isArray(v)) return v.slice(0, 200).map((x) => value(x, depth + 1));
+    if (!v || typeof v !== "object") return typeof v === "string" ? v.slice(0, 2000) : v;
+    const o: Record<string, unknown> = {};
+    for (const [k, x] of Object.entries(v as Record<string, unknown>).slice(0, 200)) o[k] = value(x, depth + 1);
+    return o;
+  };
+  const walk = (v: unknown, level: number): unknown => {          // a schema
+    if (typeof v === "boolean") return v;
+    if (!v || typeof v !== "object" || Array.isArray(v)) return {};
+    if (level > SCHEMA_DEPTH) return {};
     const o: Record<string, unknown> = {};
     for (const [k, x] of Object.entries(v as Record<string, unknown>).slice(0, 200)) {
       if (k === "description" || k === "title") { if (typeof x === "string") o[k] = cleanLine(x, 160); continue; } // schema text is untrusted too
-      o[k] = walk(x, depth + 1);
+      if (SUB_ONE.has(k)) o[k] = Array.isArray(x) ? x.slice(0, 200).map((y) => walk(y, level + 1)) : walk(x, level + 1);
+      else if (SUB_MAP.has(k)) {
+        if (x && typeof x === "object" && !Array.isArray(x)) { const m: Record<string, unknown> = {}; for (const [n, y] of Object.entries(x as Record<string, unknown>).slice(0, 200)) m[n] = walk(y, level + 1); o[k] = m; }
+      } else if (SUB_LIST.has(k)) { if (Array.isArray(x)) o[k] = x.slice(0, 200).map((y) => walk(y, level + 1)); }
+      else if (k === "type") { if (typeof x === "string" || (Array.isArray(x) && x.every((t) => typeof t === "string"))) o[k] = x; }
+      else if (k === "enum") { if (Array.isArray(x) && x.length) o[k] = value(x, 0); }
+      else if (k === "required") { if (Array.isArray(x)) o[k] = x.filter((n) => typeof n === "string").slice(0, 200); }
+      else o[k] = value(x, 0);
     }
     return o;
   };
