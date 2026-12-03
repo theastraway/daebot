@@ -3,6 +3,8 @@
 // "what model are you running on?" is answered from the runtime's own record and never guessed from other programs' config files or
 // processes (Dec 3 2026: a terminal Daebot read ~/.claude/settings.json and `ps`, and told Anthony it was Claude Opus).
 import { readFileSync } from "node:fs";
+import { hostname, platform, release } from "node:os";
+import { join } from "node:path";
 import { embeddedVersion } from "./embedded.ts";
 import { isLocalModel } from "./provider/local.ts";
 
@@ -41,15 +43,48 @@ export function routeOf(model: string, via?: string): string {
   return via ?? "OpenRouter";
 }
 
-/** The one identity line. `model` is the id that serves (or will serve) this call. */
-export function modelLine(o: { model: string; via?: string; runtime?: string }): string {
-  return `${MODEL_LINE_PREFIX}${o.model} via ${routeOf(o.model, o.via)}, inside ${o.runtime ?? "Daebot (Astra AI)"}. ` +
+/** The one identity line. `model` is the id that serves (or will serve) this call; `chosen`, when it differs, is the model the user picked. */
+export function modelLine(o: { model: string; via?: string; runtime?: string; chosen?: string }): string {
+  const swap = o.chosen && o.chosen !== o.model ? ` The chosen model is ${o.chosen}, but ${o.model} is the one answering (router or fallback): say both if asked.` : "";
+  return `${MODEL_LINE_PREFIX}${o.model} via ${routeOf(o.model, o.via)}, inside ${o.runtime ?? "Daebot (Astra AI)"}.${swap} ` +
     `Daebot sets this line on every turn from the model that actually serves it; it is the only source of truth about your model. ` +
     `Asked what model you are or run on, answer in one line from it (model id and runtime). Never work your model out from other programs' ` +
     `settings files, processes or logs (~/.claude/settings.json, ps, Claude Code, other agents), from MIND notes about other agents, or from your own training: those describe other software, not you.`;
 }
 
 /** Puts the served model into a system prompt that carries an identity line (replaces it in place). No line: the prompt is returned as is. */
-export function withServedModel(prompt: string, o: { model: string; via?: string; runtime?: string }): string {
+export function withServedModel(prompt: string, o: { model: string; via?: string; runtime?: string; chosen?: string }): string {
   return MODEL_LINE_RE.test(prompt) ? prompt.replace(MODEL_LINE_RE, () => modelLine(o)) : prompt;
+}
+
+/** The Daebot accounts signed in on this device (the desktop's accounts.json): names and which is active. Keys are never read out. */
+export function deviceAccounts(home: string): { active?: string; names: string[] } {
+  try {
+    const j = JSON.parse(readFileSync(join(home, "accounts.json"), "utf8")) as { active?: unknown; accounts?: unknown };
+    const list = Array.isArray(j.accounts) ? j.accounts.filter((a): a is { id?: unknown; name?: unknown } => !!a && typeof a === "object") : [];
+    const names = list.map((a) => (typeof a.name === "string" ? a.name.replace(/[^\w.@ -]/g, "").slice(0, 60) : "")).filter(Boolean).slice(0, 20);
+    const act = list.find((a) => a.id === j.active);
+    return { ...(act && typeof act.name === "string" ? { active: act.name.replace(/[^\w.@ -]/g, "").slice(0, 60) } : {}), names };
+  } catch { return { names: [] }; }
+}
+
+/** "## Who and where you are": the runtime's own facts, every turn. Never secrets; never anything read from other programs. */
+export function selfCard(o: {
+  runtime: string; surface: string; hosted: boolean; bot?: { name: string; slug: string };
+  host?: string; os?: string; dataDir?: string; envName?: string;
+  account?: string; plan?: string; otherAccounts?: string[];
+  chosenModel?: string; bots?: number; apps?: boolean;
+}): string[] {
+  const where = o.hosted
+    ? "MIND Cloud (daebot.live servers), not the user's computer"
+    : `this computer, ${o.host ?? hostname()} (${o.os ?? `${platform()} ${release()}`})${o.envName ? `, place "${o.envName}"` : ""}`;
+  const others = (o.otherAccounts ?? []).filter((n) => n !== o.account);
+  return [
+    "## Who and where you are (set by Daebot every turn; answer \"who/where/which model/which account/what bots/what is connected\" from here in one line, never from other programs' files or processes)",
+    `- You: ${o.runtime}, surface ${o.surface}${o.bot ? `, the bot "${o.bot.name}" (${o.bot.slug})` : ", the main Daebot"}.`,
+    `- Running on: ${where}.${o.dataDir && !o.hosted ? ` Data folder: ${o.dataDir}.` : ""}`,
+    `- MIND account: ${o.account ?? "unknown (no MIND sign-in seen)"}${o.plan ? `, plan ${o.plan}` : ""}.${others.length ? ` Other Daebot accounts signed in on this device: ${others.join(", ")}.` : ""}`,
+    `- Model: ${o.chosenModel ? `chosen ${o.chosenModel}; ` : ""}the "Model: you run on" line names the one answering now.`,
+    `- Bots: ${o.bots ? `${o.bots} in this account, listed under "MINDs and bots"` : "none listed in this session"}. Connected apps: ${o.apps ? "see \"Connected apps\"" : "call mind_apps to read them; do not guess"}.`,
+  ];
 }

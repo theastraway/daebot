@@ -13,3 +13,13 @@ export function pickDefaultModel(picked: unknown, account: unknown): string | un
   if (validModelId(picked)) return picked;
   return validModelId(account) ? account : undefined;
 }
+
+/**
+ * The MIND account's own model counts as a default only for an own-key (byo) account, and never on a local runtime whose operator
+ * pinned MINDCLAW_MODEL: an explicitly chosen model always beats the account default (Dec 3 2026: a terminal chat pinned to
+ * ollama/ornith-1.5:122b ran on the account's minimax-m3 and was billed for it).
+ */
+export function accountDefaultModel(o: { keySource?: string; accountModel?: string | null; envPinned?: boolean }): string | undefined {
+  if (o.envPinned || o.keySource !== "byo") return undefined;
+  return validModelId(o.accountModel) ? o.accountModel! : undefined;
+}

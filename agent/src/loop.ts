@@ -434,7 +434,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         let servedBy = useModel;
         // Identity: the system prompt names the model that serves THIS call (router pick, fallback), never the settings' guess.
         if (messages[0]?.role === "system") {
-          const said = withServedModel(messages[0].content, { model: servedFor.get(useModel) ?? useModel, ...(deps.identity ?? {}) });
+          const said = withServedModel(messages[0].content, { model: servedFor.get(useModel) ?? useModel, chosen: modelNow(), ...(deps.identity ?? {}) });
           if (said !== messages[0].content) messages[0] = { role: "system", content: said };
         }
         for await (const ev of abortableStream(provider.stream({ model: useModel, messages: [...sendMessages], tools: specs, signal, ...(useEffort ? { effort: useEffort } : {}) }) as AsyncIterable<StreamEvent>, signal)) {

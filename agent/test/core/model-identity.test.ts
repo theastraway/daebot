@@ -3,7 +3,11 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createRuntime } from "../../src/runtime.ts";
-import { daebotVersion, modelLine, routeOf, runtimeLabel, withServedModel } from "../../src/identity.ts";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { daebotVersion, modelLine, routeOf, runtimeLabel, selfCard, withServedModel } from "../../src/identity.ts";
+import { accountDefaultModel } from "../../src/bots/model.ts";
 import { FakeProvider, baseCfg, collect } from "./helpers.ts";
 import type { Message, Provider, StreamEvent, ToolSpec } from "../../src/types.ts";
 
@@ -70,4 +74,42 @@ test("identity helpers: routes, runtime labels and in-place rewrite", () => {
   assert.match(out, /you run on ollama\/ornith-1\.5:122b via the local Ollama/);
   assert.doesNotMatch(out, /minimax/i);
   assert.equal(withServedModel("no identity line here", { model: "a/b" }), "no identity line here");
+});
+
+test("self card: who and where, the device's other accounts by name only (never keys), the chosen model", async () => {
+  const home = mkdtempSync(join(tmpdir(), "dae-self-"));
+  writeFileSync(join(home, "accounts.json"), JSON.stringify({ v: 1, active: "a_1", accounts: [
+    { id: "a_1", key: "mind_SECRETSECRET", name: "anthonyjconti" }, { id: "a_2", key: "mind_OTHERSECRET", name: "AnthonyFico" }] }));
+  const p = new FakeProvider([{ text: "ok" }]);
+  const rt = createRuntime(baseCfg({ models: { default: "ollama/ornith-1.5:122b", cheap: "m/cheap", fallback: [] } }), { provider: p, fetchImpl: offline, env: { DAEBOT_HOME: home, DATA_DIR: join(home, "data") } });
+  const s = await rt.openSession({ surface: "tui" });
+  await collect(s.send("where are you running and which account?"));
+  const sys = p.requests[0].messages[0].content;
+  assert.match(sys, /## Who and where you are/);
+  assert.match(sys, /- You: Daebot CLI \S+, surface tui, the main Daebot\./);
+  assert.match(sys, /- Running on: this computer, /);
+  assert.match(sys, /- MIND account: anthonyjconti \(the active Daebot account on this device\)\. Other Daebot accounts signed in on this device: AnthonyFico\./);
+  assert.match(sys, /- Model: chosen ollama\/ornith-1\.5:122b;/);
+  assert.doesNotMatch(sys, /SECRETSECRET|OTHERSECRET/, "keys never reach the prompt");
+  await s.close();
+});
+
+test("self card on MIND Cloud: says MIND Cloud, not the user's computer, and no data folder", () => {
+  const card = selfCard({ runtime: "Daebot on MIND Cloud (daebot.live) 1.0", surface: "web", hosted: true, account: "anthonyjconti", plan: "pro", chosenModel: "deepseek/deepseek-v4-flash", bots: 3, apps: true }).join("\n");
+  assert.match(card, /Running on: MIND Cloud \(daebot\.live servers\), not the user's computer\./);
+  assert.match(card, /MIND account: anthonyjconti, plan pro\./);
+  assert.match(card, /Bots: 3 in this account/);
+  assert.doesNotMatch(card, /Data folder/);
+});
+
+test("model precedence: an explicit MINDCLAW_MODEL on a local runtime beats the MIND account's model; platform keys never inherit it", () => {
+  assert.equal(accountDefaultModel({ keySource: "byo", accountModel: "minimax/minimax-m3", envPinned: true }), undefined);
+  assert.equal(accountDefaultModel({ keySource: "platform", accountModel: "minimax/minimax-m3" }), undefined);
+  assert.equal(accountDefaultModel({ keySource: "byo", accountModel: "minimax/minimax-m3" }), "minimax/minimax-m3");
+  assert.equal(accountDefaultModel({ keySource: "byo", accountModel: "not a model!" }), undefined);
+});
+
+test("identity: when the router or a fallback answers instead of the chosen model, the line names both", () => {
+  const line = modelLine({ model: "vendor/fallback", chosen: "ollama/ornith-1.5:122b", runtime: "Daebot CLI 1" });
+  assert.match(line, /you run on vendor\/fallback via OpenRouter, inside Daebot CLI 1\. The chosen model is ollama\/ornith-1\.5:122b, but vendor\/fallback is the one answering/);
 });

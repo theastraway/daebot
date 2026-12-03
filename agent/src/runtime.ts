@@ -16,6 +16,7 @@ import { createLearning, resolveLearnConfig } from "./learn/index.ts";
 import type { Learning } from "./learn/index.ts";
 import { mistakeBrief, mistakeBriefFor } from "./gateway/mistakes.ts";
 import { dataDir, cleanTitle } from "./persist.ts";
+import { daebotHome } from "./home.ts";
 import { defaultHome, localEnv, normalizeEnv } from "./env.ts";
 import type { EnvBy, EnvTag } from "./env.ts";
 import { bootMind, createMindClient, createMindTools, createSessionSync } from "./mind/index.ts";
@@ -76,8 +77,8 @@ import { BOT_SKILL_PROMPT, BOT_TOOLKIT_PROMPT } from "./bots/skill.ts";
 import type { BotRecord, BotsContext, RosterEntry } from "./bots/types.ts";
 import { MAX_INSTRUCTIONS_BYTES } from "./bots/types.ts";
 import { createSettings, validModelId } from "./settings.ts";
-import { modelLine, runtimeLabel } from "./identity.ts";
-import { pickDefaultModel, resolveTurnModel } from "./bots/model.ts";
+import { deviceAccounts, modelLine, runtimeLabel, selfCard } from "./identity.ts";
+import { accountDefaultModel, pickDefaultModel, resolveTurnModel } from "./bots/model.ts";
 import { botsEnabled } from "./bots/flag.ts";
 import { BootCache } from "./mind/boot-cache.ts";
 import { ConnectedApps, connectedAppsLines } from "./mind/connected.ts";
@@ -258,6 +259,8 @@ export function composeSystemPrompt(o: {
   identity?: string; tier?: Tier; bootContext: string; surface: string; cwd: string; now?: Date; model?: string; via?: string;
   /** The runtime this turn runs in, e.g. "Daebot CLI 0.3.84" (identity.ts runtimeLabel). Goes on the model line. */
   runtime?: string;
+  /** "## Who and where you are" (identity.ts selfCard), already composed. */
+  self?: string[];
   /** Set for a bot session: the DAEBOT.md text and the bot's own slug (the roster marks it as you). */
   bot?: { slug: string; instructions: string; base?: string; face?: string };
   /** The user's bots (sessions and bots alike see them). */
@@ -318,6 +321,7 @@ export function composeSystemPrompt(o: {
     ...(o.focus ? FOCUSED_PEER_RULES : DECISION_PROTOCOL_LEGACY),
     ...(o.model ? [modelLine({ model: o.model, via: o.via, runtime: o.runtime })] : []),
     ...(o.focus ? [] : [SURFACE_LINE(o)]),
+    ...(o.self?.length ? ["", ...o.self] : []),
   ];
   if (o.tier === "public") lines.push("Identity: public. You can read and answer only. You cannot write, send, post, run a shell or change anything; say so plainly if asked.");
   if (o.tier === "staff") lines.push("Identity: staff. You can read and make local writes. You cannot contact third parties, post publicly or do anything irreversible; say so plainly if asked." + (o.coder ? " The one exception is the coder grant below." : ""));
@@ -1072,7 +1076,9 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       // since that is the only model the key serves. A per-bot model and a per-session pick sit above both (resolveTurnModel).
       const userDefault = () => {
         const acct = mindBilled ? credits?.peek(billingKey()) : undefined;
-        return pickDefaultModel(settings?.get().defaultModel, acct?.keySource === "byo" ? acct.accountModel : undefined);
+        // A local runtime started with MINDCLAW_MODEL keeps that model; the hosted gateway's MINDCLAW_MODEL is only the server default.
+        const envPinned = !hosted && !!(overrides.env ?? process.env).MINDCLAW_MODEL?.trim();
+        return pickDefaultModel(settings?.get().defaultModel, accountDefaultModel({ keySource: acct?.keySource, accountModel: acct?.accountModel, envPinned }));
       };
       let curModel: string | undefined = explicitModel;
       // This chat's permission mode: stored with the session. A stored bypass is re-checked against the waiver on every call (the loop), never trusted from the file.
@@ -1170,6 +1176,20 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
             // The loop rewrites this line before every model call with the model that serves it (identity.ts withServedModel).
             model: used ?? cfg.models.default,
             via: mindBilled ? "MIND" : undefined, runtime: runtimeOf(opts.surface),
+            self: (() => {
+              const dev = hosted ? { names: [] as string[] } : deviceAccounts(daebotHome(overrides.env ?? process.env));
+              return selfCard({
+                runtime: runtimeOf(opts.surface), surface: opts.surface, hosted: !!hosted, envName: hosted ? undefined : ownEnv.name,
+                ...(live && botId ? { bot: { name: live.name, slug: live.slug } } : {}),
+                dataDir: hosted ? undefined : dataDir(overrides.env ?? process.env),
+                account: hosted?.username ?? (dev.active ? `${dev.active} (the active Daebot account on this device)` : undefined),
+                plan: mindBilled ? credits?.peek(billingKey())?.tier : undefined,
+                otherAccounts: dev.names.filter((n) => n !== dev.active),
+                chosenModel: used ?? cfg.models.default,
+                bots: botsOn() ? botStore?.roster().length : undefined,
+                apps: !botId && appsOn(),
+              });
+            })(),
             bot: live && botId ? { slug: live.slug, instructions: botStore!.instructions(botId), base: botBase(live.version), face: live.face } : undefined,
             roster: botsOn() ? botStore?.roster() : undefined,
             mcp: !!overrides.mcpConnect?.enabled() && !botId,
