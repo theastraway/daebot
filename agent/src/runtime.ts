@@ -678,7 +678,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         // A bot-to-bot DM thread is its own MIND session under its own source (labelled "Bot to bot: ..."), never part of the MAIN session.
         sourceKeyOf: (rec) => (rec.peer ? "daebot-bot-to-bot" : rec.bot ? (botStore?.get(rec.bot)?.slug ? `daebot-bot-${botStore.get(rec.bot)!.slug}` : undefined) : "daebot"),
         tagsOf: (rec) => (rec.peer ? ["bot-to-bot"] : undefined),
-        titleOf: (rec) => (rec.peer ? `Bot to bot: ${rec.title || "DM thread"}` : rec.title || "Daebot session"),
+        titleOf: (rec) => (rec.peer ? `Bot to bot: ${rec.title || "DM thread"}` : rec.surface === "routine" && rec.bot && botStore?.get(rec.bot)?.name ? `${botStore.get(rec.bot)!.name}: ${rec.title || "Routine"}` : rec.title || "Daebot session"),
         upgradeScopes: (() => {
           const key = (): string => (cfg.mindSessionApiKey && cfg.mindSessionApiKey !== cfg.mindApiKey ? cfg.mindSessionApiKey : billingKey());
           if (hosted?.adminKey) return () => upgradeChatScopes({ baseUrl: cfg.mindBaseUrl, adminKey: hosted.adminKey!, key: key(), fetchImpl: overrides.fetchImpl });
@@ -696,6 +696,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     const t = setTimeout(() => { void sessionLog.reconcile().catch(() => {}); }, 15_000);
     t.unref?.();
   }
+  let usernameCache: { key: string; name: string | undefined } | undefined;
   const suggestCache = new Map<string, { key: string; replies: string[] }>();
   const briefCache = new Map<string, OpeningBrief>();
   const briefInflight = new Map<string, Promise<OpeningBrief | undefined>>();
@@ -1743,6 +1744,13 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       if (!rec || !mine(rec)) return false;
       await store.save({ ...rec, env, envAt: at, envBy: by });
       return true;
+    },
+    async mindUsername() {
+      const key = billingKey();
+      if (!key) return undefined;
+      if (usernameCache && usernameCache.key === key) return usernameCache.name;
+      try { const { whoami } = await import("./auth/mind-auth.ts"); const name = (await whoami(cfg.mindBaseUrl, key, overrides.fetchImpl)).username || undefined; usernameCache = { key, name }; return name; }
+      catch { return undefined; }
     },
     async archiveSession(id, on) {
       const live = sessions.get(id);

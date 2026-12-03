@@ -7,6 +7,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startGateway } from "../../src/gateway/index.ts";
+import { accountThreadIdOf } from "../../src/gateway/routines.ts";
 import { createRuntime } from "../../src/runtime.ts";
 import { createFileStore } from "../../src/persist.ts";
 import { startFakeMind } from "../gateway/fake-mind.ts";
@@ -84,6 +85,8 @@ test("webhook: wrong secret 404, right secret starts a durable turn in 'Routine:
     const th = r.store.list().find((m) => m.title === "Routine: Inbox")!;
     assert.equal(th.bot, r.bot.id);
     assert.match(th.id, /^rt_[0-9a-f]{32}$/);
+    // One thread per bot per routine on every device: keyed by the MIND account (from the key), the bot's slug and the routine, not the device's owner id.
+    assert.equal(th.id, accountThreadIdOf("pat", r.bot.slug, "Routine: Inbox"));
     // the run is on record
     let state: any;
     for (let i = 0; i < 40; i++) { state = (await r.j("GET", `/bots/${r.bot.id}/routines`)).json.routines.find((x: any) => x.name === "Inbox"); if (state.lastStatus === "ok") break; await new Promise((res) => setTimeout(res, 50)); }
@@ -267,4 +270,13 @@ test("company autopilot over the real gateway: enable puts the cycle and report 
     // unauthenticated callers get nothing
     assert.equal((await http(r.gw.url, "GET", "/autopilot")).status, 401);
   } finally { await r.close(); }
+});
+
+test("routine thread ids: the same account, bot and routine give one id on every device; any difference gives another", () => {
+  const a = accountThreadIdOf("anthonyjconti", "forge", "Heartbeat");
+  assert.match(a, /^rt_[0-9a-f]{32}$/);
+  assert.equal(accountThreadIdOf("AnthonyJConti", "forge", "Heartbeat"), a, "MIND usernames are case-insensitive");
+  assert.notEqual(accountThreadIdOf("someone_else", "forge", "Heartbeat"), a);
+  assert.notEqual(accountThreadIdOf("anthonyjconti", "ledger", "Heartbeat"), a);
+  assert.notEqual(accountThreadIdOf("anthonyjconti", "forge", "Routine: Inbox"), a);
 });
