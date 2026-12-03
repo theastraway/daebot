@@ -17,7 +17,8 @@ import { APPROVAL_PREFIX, BOARD_LIMIT, LAUNCH_PROJECT_TITLE, PROJECT_TITLE, cycl
 import { digestEntries } from "../autopilot/decisions.ts";
 import type { DigestEntry } from "../autopilot/decisions.ts";
 import type { AutopilotMode, BotLite, CycleReport } from "../autopilot/core.ts";
-import { queueApprovalTodo, runCycle } from "../autopilot/cycle.ts";
+import { LANE_ROUTINE_PREFIX, queueApprovalTodo, runCycle } from "../autopilot/cycle.ts";
+import type { RoutineAccess } from "../autopilot/cycle.ts";
 import { AutopilotStore } from "../autopilot/store.ts";
 import { cleanSources } from "../autopilot/kpi.ts";
 import { OwnerGroups, cleanGroup } from "../autopilot/owner.ts";
@@ -78,6 +79,20 @@ export function createAutopilot(d: AutopilotDeps) {
     return parse(await d.mindCall(owner, tool, args, signal));
   };
 
+  /**
+   * v5: the execution lane's routine access for an owner: add an internal routine on one of the company's bots (timed, the cycle's time
+   * zone, its own thread), count the ones the lane added on that bot, read a routine's runs (only the owner's own routines).
+   */
+  const laneRoutines = (owner: string): RoutineAccess => ({
+    add: (botId, r) => d.hub.book(owner, botId).add({ name: r.name, kind: "timed", expression: r.expression, tz, enabled: true, thread: "Autopilot: routines", prompt: r.prompt }).id,
+    count: (botId) => d.hub.book(owner, botId).list().filter((x) => x.name.startsWith(LANE_ROUTINE_PREFIX)).length,
+    status: (id, since) => {
+      const f = d.hub.find(id);
+      if (!f || f.book.owner !== owner) return null;
+      return { runs: (f.routine.runs ?? []).filter((x) => x.at >= since).length, lastStatus: f.routine.lastStatus, enabled: f.routine.enabled };
+    },
+  });
+
   /** One cycle (or report) for an owner. The routine runner calls this; so does /autopilot/run through the runner. */
   async function run(owner: string, mode: AutopilotMode, signal: AbortSignal): Promise<CycleReport> {
     const force = forced.delete(`${owner}|${mode}`);
@@ -89,6 +104,7 @@ export function createAutopilot(d: AutopilotDeps) {
       kpi: d.kpi ?? true, fetchImpl: d.fetchImpl,
       mindRest: d.mindRest ? (method, path, body, sig) => d.mindRest!(owner, method, path, body, sig) : undefined,
       group: groupOf(owner),
+      routines: laneRoutines(owner),
     }, mode, signal, force);
   }
 

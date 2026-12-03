@@ -6,6 +6,7 @@
 // money is NEVER done by the loop: it becomes an item in the approval queue (a blocked "Approval needed" to-do) that the owner decides on.
 // The kernel enforces the same rule underneath: autopilot turns run with origin "bot", which can never grant an outward-action confirmation.
 import { createHash } from "node:crypto";
+import type { ExecRecord } from "./execute.ts";
 
 export type TodoStatus = "open" | "in_progress" | "blocked" | "done";
 
@@ -56,6 +57,8 @@ export interface AutoSpec {
   reworkOf?: string;        // on a rework item: the to-do id of the deliverable it reworked
   reworkBlocked?: string;   // this deliverable cannot pass without the owner (the reason): never picked for rework again
   draftDoc?: string;        // MIND document id of the last draft (deliverable or held draft), so a rework can read it
+  // execution lane (v5, execute.ts)
+  executed?: ExecRecord[];  // what the loop carried out for this item (its EXECUTE steps, or the owner-approved step), with each outcome
 }
 
 export interface BoardItem {
@@ -369,7 +372,7 @@ export function parseApprovals(text: string): Approval[] {
     const lines = p.split("\n");
     let action = "", to = "", why = "", draft: string[] = [], inDraft = false;
     for (const l of lines) {
-      if (/^\s*#*\s*\**(RESULT|SUMMARY|APPROVAL NEEDED)\**\s*:?/i.test(l) || /^\s*```/.test(l)) break;
+      if (/^\s*#*\s*\**(RESULT|SUMMARY|APPROVAL NEEDED|EXECUTE)\**\s*:?/i.test(l) || /^\s*```/.test(l)) break;
       let m;
       if ((m = FIELD("action").exec(l))) { action = m[1]; inDraft = false; continue; }
       if ((m = FIELD("to").exec(l))) { to = m[1]; inDraft = false; continue; }
@@ -399,7 +402,7 @@ export function parseResult(text: string): WorkResult {
   const m = /^\s*\**RESULT\**\s*:\s*\**\s*(done|partial|blocked)/im.exec(t);
   const status: WorkResult["status"] = m ? (m[1].toLowerCase() as WorkResult["status"]) : rest.trim().length > 200 ? "partial" : "blocked";
   const s = /^\s*\**SUMMARY\**\s*:\s*(.+)$/im.exec(t);
-  const cut = rest.search(/^\s*#*\s*\**APPROVAL NEEDED\**:?\s*$/im);
+  const cut = rest.search(/^\s*#*\s*\**(APPROVAL NEEDED|EXECUTE)\**:?\s*$/im);
   const plain = (cut >= 0 ? rest.slice(0, cut) : rest).replace(/^\s*\**(RESULT|SUMMARY)\**\s*:.*$/gim, "").trim();
   const h = plain.search(/^#\s/m);                                   // working notes before the first heading are not the deliverable
   const body = fencedDraft(rest) ?? (h > 0 ? plain.slice(h) : plain);
@@ -482,8 +485,16 @@ export const REPLY_FORMAT = [
   "to: <who or where>",
   "why: <one line>",
   "draft: <the full text to send or post>",
+  "EXECUTE",
+  "kind: doc | todo | routine | pr",
+  "title: <what it is>",
+  "schedule: <routine only: 5-field cron, e.g. 0 9 * * 1>",
+  "repo: <pr only: owner/name>",
+  "path: <pr only: the file path>",
+  "body: <the full content, last: the document text, the to-do details, the routine prompt, the file>",
   "```",
   "Leave out the APPROVAL NEEDED part when no outward step is needed; repeat it once per outward step.",
+  "EXECUTE blocks are the internal follow-through the autopilot carries out for you this cycle, with no owner approval: kind doc (a knowledge update filed in the company MIND), todo (a next step on the company board), routine (an internal recurring job on your bot, at most hourly; its prompt must never send, post or spend), pr (a draft pull request to one of the company's own repos; never merged by the autopilot). Add one per concrete next step your deliverable calls for (at most 5), the body last and without code fences. Anything that would send, post, publish, spend, sign, contact a person, change a public site, DNS or production is NEVER an EXECUTE block: it goes in an APPROVAL NEEDED block.",
 ].join("\n");
 
 export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; previous?: string }): string {
@@ -682,7 +693,9 @@ export interface CycleItemReport { todoId: string; title: string; bot: string; s
   /** quality gate: the final grade, the factual errors and unverified claims it found, whether the draft was sent back, held (never shipped) */
   grade?: number; gradeErrors?: number; gradeUnverified?: number; revised?: boolean; held?: string;
   /** a rework item: the title of the deliverable it reworked (the grade is that deliverable's, not a separate one) */
-  rework?: string }
+  rework?: string;
+  /** v5: steps the execution lane carried out for this deliverable in this cycle */
+  executed?: number }
 
 // ------------------------------------------------------------------------------------------------ fact-check
 export const FACT_CHECK_PREFIX = "Fact-check: ";
@@ -764,6 +777,15 @@ export interface CycleReport {
   summary: string;
   logId?: string;
   reportDocId?: string;
+  /** v5 execution lane: steps the loop carried out this cycle (internal, same cycle; or owner-approved, the next cycle) */
+  executed?: { kind: string; title: string; ref?: string; lane: "auto" | "approved"; source: string }[];
+  /** v5: EXECUTE steps the lane sent to the owner's approval queue instead (outward or not provably internal) */
+  execToApproval?: number;
+  /** v5: outcome checks written back to earlier executed steps this cycle, and how many of them settled */
+  outcomes?: number;
+  outcomesFinal?: number;
+  /** v5: the scorecard's executed / outcome counts */
+  execStats?: import("./execute.ts").ExecStats;
 }
 
 export function summarize(r: CycleReport): string {
@@ -775,6 +797,9 @@ export function summarize(r: CycleReport): string {
   const done = r.items.filter((i) => i.status === "done").length;
   if (r.items.length) parts.push(`delegated ${r.items.length} (${done} done, ${r.items.filter((i) => i.status === "partial").length} partial, ${r.items.filter((i) => i.status === "blocked" || i.status === "error").length} blocked)`);
   if (r.queuedForApproval.length) parts.push(`${r.queuedForApproval.length} waiting on owner approval`);
+  if (r.executed?.length) parts.push(`executed ${r.executed.length} (${r.executed.filter((x) => x.lane === "auto").length} internal, ${r.executed.filter((x) => x.lane === "approved").length} owner-approved)`);
+  if (r.execToApproval) parts.push(`${r.execToApproval} step${r.execToApproval === 1 ? "" : "s"} sent to the approval queue by the execution lane`);
+  if (r.outcomes) parts.push(`${r.outcomes} outcome check${r.outcomes === 1 ? "" : "s"} (${r.outcomesFinal ?? 0} settled)`);
   if (r.tidied) parts.push(`${r.tidied} approval item${r.tidied === 1 ? "" : "s"} closed as not needing the owner`);
   if (r.handedBack.length) parts.push(`${r.handedBack.length} approved item${r.handedBack.length === 1 ? "" : "s"} handed back`);
   if (r.ceoDecided) parts.push(`${r.ceoDecided} decided by the CEO in policy`);
@@ -795,6 +820,7 @@ export function cycleLog(company: string, r: CycleReport): string {
     r.created.length ? `New board items: ${r.created.join("; ")}.` : "",
     rows.length ? `Delegated work:\n${rows.join("\n")}` : "",
     r.items.some((i) => i.rework) ? "Rework items: a \"rework the lowest-graded deliverable\" item is not a deliverable of its own. Its work is the reworked deliverable, graded under that deliverable's title (the new grade replaces the old one on the board, so it counts once in the weekly average, failures included). A rework that needs the owner's input is blocked with the reason and never shipped." : "",
+    r.executed?.length ? `Executed (v5 execution lane):\n${r.executed.map((x) => `- ${x.lane === "approved" ? "owner-approved" : "internal"} ${x.kind}: ${x.title}${x.ref ? ` (${x.ref})` : ""}, from ${x.source}`).join("\n")}` : "",
     r.queuedForApproval.length ? `Waiting on the owner (approval queue, project ${PROJECT_TITLE}): ${r.queuedForApproval.join("; ")}.` : "",
     "Nothing outward was sent, posted or spent by the autopilot.",
   ].filter(Boolean).join("\n\n");
