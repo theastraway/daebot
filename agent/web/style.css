@@ -2960,6 +2960,52 @@ html.bx-on body { overflow: hidden; }
   .bx-sub { flex-basis: 100%; padding-left: 30px; }
 }
 
+/* ---- The header never overflows (Dec 2026 quality pass 1): labels on the voice and Workspace buttons show only when the top bar itself
+   is wide enough (a container query, so an open sidebar or a narrow window both count), and never wrap. ---- */
+.topbar { container-type: inline-size; container-name: topbar; }
+.vchat-label, .ws-btn-label { white-space: nowrap; }
+@container topbar (max-width: 1080px) { .vchat-label { display: none; } #btn-vchat { width: 36px; padding: 0; } }
+@container topbar (max-width: 960px) { .ws-btn-label { display: none; } .ws-btn { width: 36px; padding: 0; } }
+.topbar > * { flex-shrink: 0; }
+.topbar > .top-title { flex: 1 1 0; min-width: 0; flex-shrink: 1; }
+.top-title h1, .top-title p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ---- The Workspace (web/workspace.js): one panel, tabs for the board, the browser, the simulator, the terminal and Safety ---- */
+.ws-btn { width: auto; padding: 0 10px; gap: 6px; position: relative; }
+.ws-btn-label { font: 600 12.5px var(--sans); }
+.ws-btn[aria-expanded="true"] { background: var(--surface-2); color: var(--ink); }
+.ws { position: fixed; z-index: 31; top: var(--ws-top, calc(56px + env(safe-area-inset-top))); right: 0; bottom: 0; width: var(--ws-w, clamp(420px, 42vw, 760px)); display: flex; flex-direction: column; background: var(--surface); color: var(--ink); border-left: 1px solid var(--line); box-shadow: var(--shadow); }
+.ws[hidden] { display: none; }
+html.ws-open .scroll, html.ws-open .composer-wrap { margin-right: var(--ws-w, clamp(420px, 42vw, 760px)); }
+html.ws-open.browser-open .scroll, html.ws-open.browser-open .composer-wrap { margin-right: var(--ws-w, clamp(420px, 42vw, 760px)); }
+.ws-head { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 10px 8px 16px; border-bottom: 1px solid var(--line); flex: none; }
+.ws-title { margin: 0; font: 650 15px var(--sans); flex: none; }
+.ws-tabs { display: flex; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.ws-tabs::-webkit-scrollbar { display: none; }
+.ws-tab { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border: 0; border-radius: 999px; background: none; color: var(--ink-2); font: 600 13px var(--sans); cursor: pointer; white-space: nowrap; }
+.ws-tab:hover { background: var(--surface-2); color: var(--ink); }
+.ws-tab[aria-selected="true"] { background: var(--ink); color: var(--bg); }
+.ws-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+.ws-tab-n { min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font: 700 11px/18px var(--mono); text-align: center; }
+.ws-tab[aria-selected="true"] .ws-tab-n { background: var(--led-deep); color: var(--plate); }
+.ws-live { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
+.ws-x { flex: none; }
+.ws-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
+/* A hosted tool panel sits flush inside the Workspace: no fixed position, no own shadow or border, its own title row folded into the tabs. */
+.ws-body > .in-ws { position: relative; inset: auto; top: auto; right: auto; bottom: auto; left: auto; width: auto; min-width: 0; max-width: none; height: auto; flex: 1; min-height: 0; z-index: auto; border: 0; border-radius: 0; box-shadow: none; }
+.ws-body > .in-ws[hidden] { display: none; }
+.ws-body > .in-ws > .drawer-head, .ws-body > .in-ws > .sim-head, .ws-body > .in-ws > .term-head, .ws-body > .in-ws > .browser-head, .ws-body > .in-ws > .browser-resize { display: none; }
+@media (max-width: 1100px) {
+  html.ws-open .scroll, html.ws-open .composer-wrap, html.ws-open.browser-open .scroll, html.ws-open.browser-open .composer-wrap { margin-right: 0; }
+  .ws { width: min(560px, 100vw); }
+}
+@media (max-width: 760px) {
+  .ws { left: 0; width: auto; border-left: 0; top: calc(var(--ws-top, 56px) + 8px); border-radius: 18px 18px 0 0; box-shadow: var(--shadow); }
+  .ws-title { display: none; }
+  .ws-head { padding-left: 10px; }
+  .ws-tab { min-height: 40px; }
+}
+
 /* ---- Studio: the Audit room (studio-audit.js) ---- */
 .au-room { width: 100%; max-width: 1100px; margin: 0 auto; }
 .au-bot { max-width: 240px; }

@@ -46,6 +46,7 @@ import { initToolRoll } from "/toolroll.js";
 import { initTerminalPane } from "/terminal-pane.js";
 import { initSimulatorPane } from "/simulator-pane.js";
 import { initBrowserPane, browserActionLabel, browserArgsForCard } from "/browser-pane.js";
+import { initWorkspace } from "/workspace.js";
 import { initStudio } from "/studio.js";
 import { argSummary } from "/toolargs.js";
 import { CHAT_PLACEHOLDER, CRAFT_CAP, CRAFT_PLACEHOLDER, buildScorecard, craftOn, initCraftSwitch, moveCraft } from "/craft.js";
@@ -2047,6 +2048,9 @@ const board = initBoard({
     reply: (id, text) => replyInto(id, text),
   },
 });
+// The Workspace: one panel for the board (past jobs under Done), the browser, the simulator, the terminal and Safety (web/workspace.js).
+const workspace = initWorkspace({ $, h });
+void workspace;
 
 // ---------- Daebot Studio: the bots as workers on an isometric floor (the Studio tab; a sibling of the thread, shown instead of it) ----------
 studio = initStudio({

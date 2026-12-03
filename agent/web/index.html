@@ -21,6 +21,7 @@
 <svg class="sprite" width="0" height="0" aria-hidden="true">
   <symbol id="i-plus" viewBox="0 0 20 20"><path d="M10 4v12M4 10h12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
   <symbol id="i-menu" viewBox="0 0 20 20"><path d="M3.5 6h13M3.5 10h13M3.5 14h13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></symbol>
+  <symbol id="i-workspace" viewBox="0 0 20 20"><rect x="2.75" y="3.5" width="14.5" height="13" rx="2.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M11.5 3.5v13" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M13.6 7h1.6M13.6 10h1.6M13.6 13h1.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></symbol>
   <symbol id="i-board" viewBox="0 0 20 20"><rect x="3" y="3.5" width="14" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M7.5 3.5v13M12.5 3.5v13" fill="none" stroke="currentColor" stroke-width="1.5"/></symbol>
   <symbol id="i-shield" viewBox="0 0 20 20"><path d="M10 2.8l6 2.2v4.6c0 3.6-2.5 6.2-6 7.6-3.5-1.4-6-4-6-7.6V5z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
   <symbol id="i-sun" viewBox="0 0 20 20"><circle cx="10" cy="10" r="3.2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M10 2.5v2M10 15.5v2M2.5 10h2M15.5 10h2M4.7 4.7l1.4 1.4M13.9 13.9l1.4 1.4M4.7 15.3l1.4-1.4M13.9 6.1l1.4-1.4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
@@ -156,11 +157,15 @@
       <button class="icon-btn voice-btn" id="btn-speak" type="button" aria-label="Spoken answers off" aria-pressed="false" title="Read answers aloud (uses MIND credits)"><svg class="ic"><use href="#i-speaker-off"/></svg></button>
       <button class="icon-btn voice-btn" id="btn-vchat" type="button" aria-label="Voice chat with this bot" aria-pressed="false" title="Voice chat: talk live with this bot (uses MIND credits)"><svg class="ic"><use href="#i-mic"/></svg><span class="vchat-label">Voice chat</span></button>
       <button class="icon-btn voice-btn" id="btn-convo" type="button" aria-label="Voice conversation, hands-free" aria-pressed="false" title="Voice conversation, hands-free (uses MIND credits)"><svg class="ic"><use href="#i-wave"/></svg></button>
-      <button class="term-chip" id="btn-terminal" type="button" hidden aria-expanded="false" aria-controls="term-pane">Terminal</button>
-      <button class="term-chip" id="btn-simulator" type="button" hidden aria-expanded="false" aria-controls="sim-pane">Simulator</button>
-      <button class="browser-chip" id="btn-browser" type="button" hidden aria-expanded="false" aria-controls="browser-pane">Browser</button>
-      <button class="icon-btn" id="btn-board" type="button" aria-label="Task board" aria-expanded="false" aria-controls="board-drawer"><svg class="ic"><use href="#i-board"/></svg><span class="badge" id="board-count" hidden>0</span></button>
-      <button class="icon-btn" id="btn-violations" type="button" aria-label="Kernel violations" aria-expanded="false"><svg class="ic"><use href="#i-shield"/></svg><span class="badge" id="viol-count" hidden>0</span></button>
+      <button class="icon-btn ws-btn" id="btn-workspace" type="button" aria-label="Workspace" aria-expanded="false" aria-controls="workspace" title="Workspace: the board, past jobs, and what Daebot is building or browsing"><svg class="ic"><use href="#i-workspace"/></svg><span class="ws-btn-label">Workspace</span><span class="badge" id="ws-count" hidden>0</span></button>
+      <!-- The Workspace drives each tool through its own toggle (web/workspace.js); the toggles themselves are not shown. -->
+      <span class="ws-toggles" hidden>
+        <button class="term-chip" id="btn-terminal" type="button" hidden aria-expanded="false" aria-controls="term-pane">Terminal</button>
+        <button class="term-chip" id="btn-simulator" type="button" hidden aria-expanded="false" aria-controls="sim-pane">Simulator</button>
+        <button class="browser-chip" id="btn-browser" type="button" hidden aria-expanded="false" aria-controls="browser-pane">Browser</button>
+        <button class="icon-btn" id="btn-board" type="button" aria-label="Task board" aria-expanded="false" aria-controls="board-drawer"><svg class="ic"><use href="#i-board"/></svg><span class="badge" id="board-count" hidden>0</span></button>
+        <button class="icon-btn" id="btn-violations" type="button" aria-label="Kernel violations" aria-expanded="false"><svg class="ic"><use href="#i-shield"/></svg><span class="badge" id="viol-count" hidden>0</span></button>
+      </span>
       <button class="icon-btn" id="btn-theme" type="button" aria-label="Toggle theme"><svg class="ic" id="theme-ic"><use href="#i-moon"/></svg></button>
     </header>
 
@@ -209,6 +214,8 @@
   </main>
 
   <div class="drop-overlay" id="drop-overlay" hidden aria-hidden="true"><div class="drop-card"><svg class="ic"><use href="#i-image"/></svg><span>Drop photos or a PDF to attach</span></div></div>
+
+  <aside class="ws" id="workspace" aria-label="Workspace" hidden></aside>
 
   <aside class="sim-pane" id="sim-pane" aria-label="iOS Simulator" hidden>
     <div class="sim-head">
