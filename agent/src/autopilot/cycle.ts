@@ -878,12 +878,13 @@ export class Cycle {
     let approvals = res.approvals;
     if (!held && res.status !== "blocked") {
       const steps: ExecStep[] = parseExecute(out.finalText);
-      approvals = [];
-      for (const a of res.approvals) {
-        if (classifyApproval(a) === "internal") steps.push({ kind: "todo", title: a.action, to: a.to || undefined, body: [a.why ? `Why: ${a.why}` : "", a.draft ? `Draft:\n${a.draft}` : ""].filter(Boolean).join("\n\n") || `Asked by ${bot.name} while working on: ${i.title}` });
-        else approvals.push(a);
-      }
+      const internal = res.approvals.filter((a) => classifyApproval(a) === "internal");
+      approvals = res.approvals.filter((a) => !internal.includes(a));
+      for (const a of internal) steps.push({ kind: "todo", title: a.action, to: a.to || undefined, body: [a.why ? `Why: ${a.why}` : "", a.draft ? `Draft:\n${a.draft}` : ""].filter(Boolean).join("\n\n") || `Asked by ${bot.name} while working on: ${i.title}` });
       recs = await this.executeSteps({ id: i.id, title: i.title }, bot, steps, "auto", signal).catch(() => []);
+      // An internal ask the lane did not run (a duplicate, the per-cycle cap) takes the pre-v5 path: queueApprovalTodo files it as board work once.
+      const ran = new Set(recs.map((x) => x.title));
+      for (const a of internal) if (!ran.has(cleanTitle(a.action))) approvals.push(a);
       if (recs.length) row.executed = recs.length;
     }
     // A held draft queues nothing: its outward steps would carry the unverified content to the owner.
