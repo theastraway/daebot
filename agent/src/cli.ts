@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Daebot CLI. Subcommands: chat (default), run "<prompt>", status, serve. Flags: --model <id>, --shadow, --local, --version.
+// Daebot CLI. Subcommands: chat (default), run "<prompt>", status, setup, update, serve. Flags: --model <id>, --shadow, --local, --version.
+// Plain `daebot` on a computer with no sign-in runs setup in the terminal first (src/setup/), then opens chat.
 // On a computer with the Daebot desktop app it runs on what the app's setup chose (account, model, where chats live): desktop-settings.ts.
 import { startKeepAwake } from "./keepawake.ts";
 import { readFileSync } from "node:fs";
@@ -61,7 +62,7 @@ function preflight(cfg: ReturnType<typeof loadConfig>): string | undefined {
   if (cfg.billing === "mind") return cfg.mindApiKey ? undefined : "DAEBOT_BILLING=mind needs MIND_API_KEY (the owner login is billed to that MIND account).";
   if (!cfg.openrouterKey) return cfg.mindApiKey
     ? "OPENROUTER_API_KEY is not set (env or ~/.daebot/config.json). To bill your MIND plan instead, set DAEBOT_BILLING=mind."
-    : "Daebot is not signed in on this computer. Open the Daebot app, sign in with MIND and finish setup (daebot.live/download), then run daebot again. (Or set MIND_API_KEY and DAEBOT_BILLING=mind.)";
+    : "Daebot is not signed in on this computer. Run daebot setup (or open the Daebot app and sign in with MIND), then run daebot again. (Or set MIND_API_KEY and DAEBOT_BILLING=mind.)";
   return undefined;
 }
 
@@ -231,14 +232,14 @@ async function serve(cfg: ReturnType<typeof loadConfig>, argv: string[]): Promis
 }
 
 /** `daebot status`: who, which model, where chats live, which build. Never prints a key. */
-export function statusText(o: { version: string; cfg: Config; env: NodeJS.ProcessEnv; fromDesktop: string[]; accountName?: string; keySource?: string; modelFlag?: string }): string {
+export function statusText(o: { version: string; cfg: Config; env: NodeJS.ProcessEnv; fromDesktop: string[]; accountName?: string; keySource?: string; modelFlag?: string; install?: string }): string {
   const { cfg, env } = o;
   const by = (name: string) => (o.fromDesktop.includes(name) ? "from the desktop app" : env[name] ? "from the environment" : "");
   const model = cfg.models.default;
   const modelFrom = o.modelFlag ? "from --model" : by("MINDCLAW_MODEL") || "Daebot's default";
   const local = model.startsWith("ollama/");
   const home = (env.DAEBOT_DEFAULT_HOME ?? "").trim().toLowerCase() === "computer" ? "This computer (new chats stay on this computer)" : "MIND Cloud (new chats sync to every device)";
-  const acct = cfg.mindApiKey ? `${o.accountName || "MIND account"} (${maskKey(cfg.mindApiKey)}, ${by("MIND_API_KEY") || (o.keySource === "mind-key" ? "from the desktop sign-in" : "from ~/.daebot/config.json")})` : "not signed in. Open the Daebot app and sign in with MIND, or set MIND_API_KEY.";
+  const acct = cfg.mindApiKey ? `${o.accountName || "MIND account"} (${maskKey(cfg.mindApiKey)}, ${by("MIND_API_KEY") || (o.keySource === "mind-key" ? "from the desktop sign-in" : "from ~/.daebot/config.json")})` : "not signed in. Run daebot setup (or sign in in the Daebot app), or set MIND_API_KEY.";
   const lines = [
     `Daebot ${o.version}`,
     `Account:    ${acct}`,
@@ -247,8 +248,51 @@ export function statusText(o: { version: string; cfg: Config; env: NodeJS.Proces
     `Chats live: ${home}`,
     `MIND:       ${cfg.mindBaseUrl}`,
     `Data:       ${(env.DATA_DIR ?? "").trim() || "~/.daebot/data"}`,
+    ...(o.install ? [`Install:    ${o.install}`] : []),
   ];
   return `${lines.join("\n")}\n`;
+}
+
+const HELP = `Usage: daebot [command] [--model <id>]
+  daebot                 chat (the first time: sign in with MIND, pick a model, pick where chats live)
+  daebot run "<prompt>"  one answer, then exit
+  daebot status          account, model, where chats live, version
+  daebot setup           run setup again (account, model, where chats live)
+  daebot update          update this command to the newest release
+  daebot serve           run the local gateway (what the desktop app runs)
+  --model <id>           use this model for one run    --version   print the version
+Install or reinstall: curl -fsSL https://daebot.live/install.sh | bash   (Windows: irm https://daebot.live/install.ps1 | iex)
+`;
+
+/** `daebot status`'s Install line: how this command was installed and how it updates. */
+async function installLine(): Promise<string> {
+  try {
+    const u = await import("./setup/update.ts");
+    const kind = u.installKind();
+    if (kind === "app") return "comes with the Daebot app (the app keeps it up to date)";
+    if (kind === "source") return "running from source";
+    return `${process.execPath} (daebot update keeps it current)`;
+  } catch { return ""; }
+}
+
+/** `daebot update`. */
+async function update(force: boolean): Promise<number> {
+  const { selfUpdate } = await import("./setup/update.ts");
+  try {
+    const r = await selfUpdate({ current: version(), force, log: (s) => process.stderr.write(`${s}\n`) });
+    const msg: Record<typeof r.status, string> = {
+      updated: `Updated Daebot ${r.from} -> ${r.to}. Run daebot to start.`,
+      current: `Daebot ${r.from} is the newest release.`,
+      app: "This daebot comes with the Daebot app, which updates itself (Daebot menu, Check for updates).",
+      source: "This is a run from source: update it with git pull.",
+      "no-build": `Daebot ${r.to} has no terminal build for this computer yet.`,
+    };
+    process.stdout.write(`${msg[r.status]}\n`);
+    return r.status === "no-build" ? 1 : 0;
+  } catch (e) {
+    process.stderr.write(`daebot update: ${(e as Error).message}\n`);
+    return 1;
+  }
 }
 
 export async function main(argv: string[]): Promise<number> {
@@ -273,17 +317,39 @@ export async function main(argv: string[]): Promise<number> {
       applyLocalLlm(readLocalLlm(dataDir()));
     } catch { /* the default server (OLLAMA_HOST or 127.0.0.1:11434) */ }
   }
-  const cfg = loadConfig();
+  let cfg = loadConfig();
+  const cmd = rest[0] ?? "chat";
+  if (cmd === "help" || flags.has("--help") || flags.has("-h")) { process.stdout.write(HELP); return 0; }
+  if (cmd === "update") return update(flags.has("--force"));
+  // Terminal setup: `daebot setup` always; plain `daebot` when this computer has no sign-in at all (a fresh install from daebot.live/install.sh).
+  const interactive = !!process.stdin.isTTY && !!process.stdout.isTTY;
+  const firstRun = cmd === "chat" && !hostedEnv && interactive && !cfg.mindApiKey && !cfg.openrouterKey;
+  if (cmd === "setup" || firstRun) {
+    if (!interactive) { process.stderr.write("daebot setup needs a terminal (it asks a few questions).\n"); return 1; }
+    const { runTerminalSetup } = await import("./setup/terminal-setup.ts");
+    const r = await runTerminalSetup({ version: version(), mindBaseUrl: cfg.mindBaseUrl, mode: cmd === "setup" ? "rerun" : "first", defaultModel: cfg.models.default });
+    if (!r.ok) return 1;
+    if (cmd === "setup") return 0;
+    // Re-read what setup just saved, exactly as at startup (the environment still wins where it was set).
+    for (const k of fromDesktop) delete process.env[k];
+    applyDesktopChoice(process.env, readDesktopChoice());
+    cfg = loadConfig();
+  }
   // Zero Data Retention on every direct OpenRouter call in this process (Google Limited Use). Always on.
   installZdrFetch(() => process.env.DAEBOT_ZDR_FALLBACK || cfg.models.default);
-  const cmd = rest[0] ?? "chat";
-  if (cmd === "status") { process.stdout.write(statusText({ version: version(), cfg, env: process.env, fromDesktop, accountName: (choice as { accountName?: string }).accountName, keySource: (choice as { keySource?: string }).keySource, modelFlag })); return 0; }
+  if (cmd === "status") { process.stdout.write(statusText({ version: version(), cfg, env: process.env, fromDesktop, accountName: (choice as { accountName?: string }).accountName, keySource: (choice as { keySource?: string }).keySource, modelFlag, install: await installLine() })); return 0; }
   if (cmd === "run") {
     const prompt = rest.slice(1).join(" ").trim();
     if (!prompt) { process.stderr.write('usage: daebot run "<prompt>"\n'); return 1; }
     return runHeadless(prompt, cfg);
   }
-  if (cmd === "chat") return chat(cfg, flags.has("--plain"));
+  if (cmd === "chat") {
+    // The quiet update check: a cached answer only (refreshed in the background at most once a day), so launch never waits on the network.
+    if (!hostedEnv && interactive) {
+      try { const n = (await import("./setup/update.ts")).launchUpdateNotice({ current: version() }); if (n) process.stderr.write(dim(`${n}\n`)); } catch { /* never blocks chat */ }
+    }
+    return chat(cfg, flags.has("--plain"));
+  }
   if (cmd === "serve") {
     // Public website widget (PUBLIC_WIDGET_MODE=true only). With the env unset this branch never runs and serve() is unchanged.
     if (/^(1|true)$/i.test((process.env.PUBLIC_WIDGET_MODE ?? "").trim())) {
@@ -292,7 +358,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     return serve(cfg, argv);
   }
-  process.stderr.write(`unknown command "${cmd}". Use: chat | run "<prompt>" | status | serve [--port N] [--host H] [--hosted] [--model <id>] [--shadow] [--plain] [--version]\n`);
+  process.stderr.write(`unknown command "${cmd}".\n${HELP}`);
   return 1;
 }
 

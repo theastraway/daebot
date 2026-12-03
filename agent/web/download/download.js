@@ -107,3 +107,13 @@ async function main() {
 }
 
 if (list) main();
+
+// The terminal section's Copy buttons (the one-line install commands).
+if (typeof document !== "undefined") {
+  for (const b of document.querySelectorAll(".dl-copy[data-copy]")) {
+    b.addEventListener("click", async () => {
+      try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; } catch { b.textContent = "Select and copy"; }
+      setTimeout(() => { b.textContent = "Copy"; }, 1600);
+    });
+  }
+}

@@ -82,6 +82,21 @@ from the droplet. Files a live feed names, the Android apk and the `_backup-*` f
 logs a MIND entry plus one high-priority to-do (at most once a day) when the disk is above 85%; its MIND key lives in
 `/etc/download-guard.env` (600).
 
+## 5b. The terminal command (one-line install)
+Every release also publishes the standalone `daebot` command that `curl -fsSL https://daebot.live/install.sh | bash` and
+`irm https://daebot.live/install.ps1 | iex` install, and that `daebot update` reads. Same release-kit environment as the desktop build:
+```
+cd agent && node scripts/release-cli.mjs --upload
+```
+It builds all six targets (Mac arm64/x64, Linux x64/arm64, Windows x64/arm64) into `agent/dist/cli/<version>/`, signs the two Mac binaries
+(Developer ID, hardened runtime, `scripts/cli-entitlements.plist`) and notarizes them (a bare binary cannot be stapled; Gatekeeper checks the
+ticket online), writes `manifest.json` (sha256 + size per file), uploads to `/var/www/evie/download/daebot/cli/<version>/`, checks every sha256
+on the server, and only then replaces `cli/latest.json`. Verify:
+```
+curl -s https://download.m-i-n-d.ai/download/daebot/cli/latest.json        # names the new version
+curl -fsSL https://daebot.live/install.sh | DAEBOT_HOME=/tmp/dbt HOME=/tmp/dbt bash && /tmp/dbt/.local/bin/daebot --version
+```
+
 ## 6. releases.json PR and verify
 ```
 node agent/scripts/release-manifest.mjs agent/desktop/dist <version>     # fills agent/web/download/releases.json

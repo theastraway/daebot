@@ -2,7 +2,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -163,4 +163,30 @@ test("AppImage: the CLI is copied out of the temporary mount and the copy is rec
   assert.equal(readFileSync(p, "utf8"), "#!/bin/sh\necho hi\n", "same version: kept");
   recordCliPath({ binaryPath: bin, env, platform: "linux", version: "0.3.85" });
   assert.equal(readFileSync(p, "utf8"), "#!/bin/sh\necho ho\n", "new version: replaced");
+});
+
+test("one-line installer present: Install terminal command leaves the standalone daebot alone (no shim, nothing moved aside)", { skip: process.platform === "win32" }, async () => {
+  const home = tmp();
+  const env = { HOME: home, SHELL: "/bin/zsh", DAEBOT_HOME: join(home, ".daebot") };
+  const bin = join(home, ".local", "bin", "daebot");
+  mkdirSync(dirname(bin), { recursive: true });
+  writeFileSync(bin, "STANDALONE-BINARY", { mode: 0o755 });
+  mkdirSync(env.DAEBOT_HOME, { recursive: true });
+  writeFileSync(join(env.DAEBOT_HOME, "cli-install.json"), JSON.stringify({ v: 1, path: bin, version: "0.3.86", installedAt: 1, from: "install.sh" }));
+  const run = (_cmd, _args, _o, cb) => cb(null, `\n__DAEBOT_PATH__${join(home, ".local", "bin")}:/usr/bin\n`);
+  const r = await installTerminalCommand({ env, platform: "darwin", run, canWrite: () => true });
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.standalone, true);
+  assert.equal(r.path, bin);
+  assert.equal(r.newTerminal, false);
+  assert.equal(readFileSync(bin, "utf8"), "STANDALONE-BINARY");
+  assert.equal(existsSync(`${bin}.before-daebot`), false);
+  assert.equal(existsSync(join(home, ".zshrc")), false);
+  const s = await terminalStatus({ env, platform: "darwin", pathStr: `${join(home, ".local", "bin")}:/usr/bin` });
+  assert.deepEqual(s, { installed: true, path: bin, onPath: true, cliReady: true, command: "daebot" });
+  // the record names a file that is gone (removed by hand): the app installs its own launcher as before
+  rmSync(bin);
+  const r2 = await installTerminalCommand({ env, platform: "darwin", run, canWrite: () => false });
+  assert.equal(r2.standalone, undefined);
+  assert.ok(readFileSync(r2.path, "utf8").includes(SHIM_MARK));
 });
