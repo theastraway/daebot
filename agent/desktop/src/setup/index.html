@@ -1,0 +1,107 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<title>Daebot</title>
+<link rel="stylesheet" href="setup.css">
+<script type="module" src="setup.js"></script>
+</head>
+<body data-view="boot">
+<!-- Boot: the real M mascot wakes up while Daebot checks this computer. Also the main window's loading screen (boot.html). -->
+<section id="boot" class="boot" aria-live="polite">
+  <div class="boot-glow" aria-hidden="true"></div>
+  <div class="boot-grid" aria-hidden="true"></div>
+  <m-bot id="boot-bot" class="boot-bot" intro></m-bot>
+  <h1 class="wordmark" aria-label="Daebot"><span>D</span><span>a</span><span>e</span><span>b</span><span>o</span><span>t</span><i class="flame" aria-hidden="true"></i></h1>
+  <p class="boot-line" id="boot-line">Waking up</p>
+  <div class="boot-bar" aria-hidden="true"><i id="boot-fill"></i></div>
+</section>
+
+<!-- Setup: four steps, everything editable later from Settings > Setup and terminal. -->
+<section id="wizard" class="wizard" hidden>
+  <aside class="rail">
+    <div class="rail-head"><m-bot id="rail-bot" class="rail-bot"></m-bot><b>Daebot<i class="flame" aria-hidden="true"></i></b></div>
+    <ol class="steps" id="steps">
+      <li data-step="account"><i></i><span>Your MIND account</span></li>
+      <li data-step="model"><i></i><span>Model</span></li>
+      <li data-step="data"><i></i><span>Where chats live</span></li>
+      <li data-step="terminal"><i></i><span>Terminal</span></li>
+    </ol>
+    <p class="rail-foot" id="rail-foot">You can change all of this later in Settings.</p>
+  </aside>
+
+  <main class="panel">
+    <!-- 1. account -->
+    <div class="pane" data-pane="account">
+      <p class="eyebrow">Step 1 of 4</p>
+      <h2>Sign in with MIND</h2>
+      <p class="lede">Daebot works inside your own MIND: your memory, your to-dos, your plan. Sign in once on this computer.</p>
+      <div id="acct-signed" class="card ok" hidden><span class="dotlive" aria-hidden="true"></span><div><b id="acct-name">Signed in</b><small id="acct-sub">MIND account</small></div></div>
+      <div id="acct-actions" class="stack">
+        <button id="btn-mind" class="btn primary" type="button">Sign in with MIND</button>
+        <p id="mind-wait" class="hint" hidden>Your browser opened MIND's sign-in page. Approve Daebot there, then come back.</p>
+        <button id="btn-key-toggle" class="btn ghost" type="button">Use an API key instead</button>
+        <form id="key-form" class="stack" autocomplete="off" hidden>
+          <label for="key-in">MIND API key</label>
+          <input id="key-in" type="password" spellcheck="false" autocapitalize="off" placeholder="mind_...">
+          <button id="btn-key" class="btn primary" type="submit">Continue</button>
+          <p class="hint">m-i-n-d.ai, Settings, Developer, API Keys.</p>
+        </form>
+      </div>
+      <p id="acct-err" class="err" role="alert" hidden></p>
+      <div class="nav"><span></span><button id="next-account" class="btn primary" type="button" disabled>Continue</button></div>
+    </div>
+
+    <!-- 2. model -->
+    <div class="pane" data-pane="model" hidden>
+      <p class="eyebrow">Step 2 of 4</p>
+      <h2>Choose your model</h2>
+      <p class="lede">Models on this computer run free and private. MIND models run in the cloud on your MIND plan.</p>
+      <div class="models" id="models" role="radiogroup" aria-label="Model">
+        <p class="hint" id="models-loading">Looking for models on this computer and in MIND…</p>
+      </div>
+      <div class="nav"><button class="btn ghost back" type="button">Back</button><button id="next-model" class="btn primary" type="button">Continue</button></div>
+    </div>
+
+    <!-- 3. data -->
+    <div class="pane" data-pane="data" hidden>
+      <p class="eyebrow">Step 3 of 4</p>
+      <h2>Where should your chats live?</h2>
+      <p class="lede">Your memory is always your MIND. This decides where new chats are kept and run.</p>
+      <div class="choices" role="radiogroup" aria-label="Where chats live">
+        <button class="choice" type="button" role="radio" data-home="cloud" aria-checked="true">
+          <span class="choice-ic cloud" aria-hidden="true"></span>
+          <b>MIND Cloud</b><small>Chats sync to your phone, the web and every computer. Keeps working when this computer sleeps.</small>
+        </button>
+        <button class="choice" type="button" role="radio" data-home="computer" aria-checked="false">
+          <span class="choice-ic mac" aria-hidden="true"></span>
+          <b id="home-computer-name">This computer</b><small>New chats stay and run on this computer. Pairs with a local model for fully private work.</small>
+        </button>
+      </div>
+      <div class="nav"><button class="btn ghost back" type="button">Back</button><button id="next-data" class="btn primary" type="button">Continue</button></div>
+    </div>
+
+    <!-- 4. terminal -->
+    <div class="pane" data-pane="terminal" hidden>
+      <p class="eyebrow">Step 4 of 4</p>
+      <h2>Use Daebot from the terminal</h2>
+      <p class="lede">One click adds a <code>daebot</code> command. It uses this account, this model and this choice of where chats live. Nothing to configure.</p>
+      <div class="term" aria-label="Terminal commands">
+        <div class="term-bar" aria-hidden="true"><i></i><i></i><i></i></div>
+        <div class="term-row"><code id="cmd-chat">daebot</code><span>chat</span><button class="copy" type="button" data-copy="daebot">Copy</button></div>
+        <div class="term-row"><code>daebot run "say hi"</code><span>one answer</span><button class="copy" type="button" data-copy='daebot run "say hi"'>Copy</button></div>
+        <div class="term-row"><code>daebot status</code><span>account, model, data</span><button class="copy" type="button" data-copy="daebot status">Copy</button></div>
+        <div class="term-row"><code>daebot --model &lt;id&gt;</code><span>another model, once</span></div>
+      </div>
+      <div class="stack">
+        <button id="btn-install" class="btn primary" type="button">Install terminal command</button>
+        <p id="term-state" class="hint" aria-live="polite"></p>
+        <p id="term-err" class="err" role="alert" hidden></p>
+      </div>
+      <div class="nav"><button class="btn ghost back" type="button">Back</button><button id="btn-finish" class="btn primary" type="button">Start using Daebot</button></div>
+    </div>
+  </main>
+</section>
+</body>
+</html>

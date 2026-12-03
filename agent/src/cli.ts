@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Daebot CLI. Subcommands: chat (default), run "<prompt>", serve. Flags: --shadow, --local, --version.
+// Daebot CLI. Subcommands: chat (default), run "<prompt>", status, serve. Flags: --model <id>, --shadow, --local, --version.
+// On a computer with the Daebot desktop app it runs on what the app's setup chose (account, model, where chats live): desktop-settings.ts.
 import { startKeepAwake } from "./keepawake.ts";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
@@ -14,6 +15,7 @@ import { embeddedVersion } from "./embedded.ts";
 import type { HostedOptions } from "./hosted.ts";
 import type { AgentEvent, AgentSession, Config, Runtime } from "./types.ts";
 import { engineerAllowed } from "./engineer/portal-engineer.ts";
+import { applyDesktopChoice, maskKey, readDesktopChoice } from "./desktop-settings.ts";
 
 function version(): string {
   const baked = embeddedVersion(); // a compiled binary has no package.json next to it
@@ -56,7 +58,9 @@ async function makeRuntime(cfg: ReturnType<typeof loadConfig>, argv: string[] = 
 function preflight(cfg: ReturnType<typeof loadConfig>): string | undefined {
   // DAEBOT_BILLING=mind: calls are billed to MIND accounts (the owner login to MIND_API_KEY), so no OpenRouter key is needed.
   if (cfg.billing === "mind") return cfg.mindApiKey ? undefined : "DAEBOT_BILLING=mind needs MIND_API_KEY (the owner login is billed to that MIND account).";
-  if (!cfg.openrouterKey) return "OPENROUTER_API_KEY is not set (env or ~/.daebot/config.json).";
+  if (!cfg.openrouterKey) return cfg.mindApiKey
+    ? "OPENROUTER_API_KEY is not set (env or ~/.daebot/config.json). To bill your MIND plan instead, set DAEBOT_BILLING=mind."
+    : "Daebot is not signed in on this computer. Open the Daebot app, sign in with MIND and finish setup (daebot.live/download), then run daebot again. (Or set MIND_API_KEY and DAEBOT_BILLING=mind.)";
   return undefined;
 }
 
@@ -225,19 +229,57 @@ async function serve(cfg: ReturnType<typeof loadConfig>, argv: string[]): Promis
   return 0;
 }
 
+/** `daebot status`: who, which model, where chats live, which build. Never prints a key. */
+export function statusText(o: { version: string; cfg: Config; env: NodeJS.ProcessEnv; fromDesktop: string[]; accountName?: string; keySource?: string; modelFlag?: string }): string {
+  const { cfg, env } = o;
+  const by = (name: string) => (o.fromDesktop.includes(name) ? "from the desktop app" : env[name] ? "from the environment" : "");
+  const model = cfg.models.default;
+  const modelFrom = o.modelFlag ? "from --model" : by("MINDCLAW_MODEL") || "Daebot's default";
+  const local = model.startsWith("ollama/");
+  const home = (env.DAEBOT_DEFAULT_HOME ?? "").trim().toLowerCase() === "computer" ? "This computer (new chats stay on this computer)" : "MIND Cloud (new chats sync to every device)";
+  const acct = cfg.mindApiKey ? `${o.accountName || "MIND account"} (${maskKey(cfg.mindApiKey)}, ${by("MIND_API_KEY") || (o.keySource === "mind-key" ? "from the desktop sign-in" : "from ~/.daebot/config.json")})` : "not signed in. Open the Daebot app and sign in with MIND, or set MIND_API_KEY.";
+  const lines = [
+    `Daebot ${o.version}`,
+    `Account:    ${acct}`,
+    `Billing:    ${cfg.billing === "mind" ? "your MIND plan" : "OpenRouter key (developer setup)"}`,
+    `Model:      ${model}${local ? " (this computer)" : ""}  [${modelFrom}]`,
+    `Chats live: ${home}`,
+    `MIND:       ${cfg.mindBaseUrl}`,
+    `Data:       ${(env.DATA_DIR ?? "").trim() || "~/.daebot/data"}`,
+  ];
+  return `${lines.join("\n")}\n`;
+}
+
 export async function main(argv: string[]): Promise<number> {
   const flags = new Set(argv.filter((a) => a.startsWith("--")));
-  const rest = argv.filter((a, i) => !a.startsWith("--") && !(i > 0 && ["--port", "--host"].includes(argv[i - 1])));
+  const VALUE_FLAGS = ["--port", "--host", "--model"];
+  const rest = argv.filter((a, i) => !a.startsWith("--") && !(i > 0 && VALUE_FLAGS.includes(argv[i - 1])));
   if (flags.has("--version") || flags.has("-v")) { process.stdout.write(`${version()}\n`); return 0; }
   if (flags.has("--shadow")) process.env.MINDCLAW_SHADOW = "1";
-  if (!isHostedEnv(process.env, argv)) migrateHome(); // a pre-rename ~/.mindclaw becomes ~/.daebot once, before anything reads config.json (hosted sets its paths explicitly and has nothing to move)
+  const hostedEnv = isHostedEnv(process.env, argv);
+  if (!hostedEnv) migrateHome(); // a pre-rename ~/.mindclaw becomes ~/.daebot once, before anything reads config.json (hosted sets its paths explicitly and has nothing to move)
+  // --model <id> overrides everything for this run; then the environment; then what the desktop app's setup chose.
+  const modelFlag = argValue(argv, "--model")?.trim();
+  if (flags.has("--model") && !modelFlag) { process.stderr.write("usage: daebot --model <model id> [run \"<prompt>\"]\n"); return 1; }
+  if (modelFlag) process.env.MINDCLAW_MODEL = modelFlag;
+  // The desktop app's choices (active account, model, where chats live) fill what the environment leaves unset. Hosted never reads them.
+  const choice = hostedEnv ? {} : readDesktopChoice();
+  const fromDesktop = hostedEnv ? [] : applyDesktopChoice(process.env, choice);
+  // The local model server saved in the app (setup or Settings > LLM & database: LM Studio, llama.cpp, a non-default Ollama address).
+  if (!hostedEnv) {
+    try {
+      const [{ readLocalLlm }, { applyLocalLlm }, { dataDir }] = await Promise.all([import("./provider/local-config.ts"), import("./provider/local.ts"), import("./persist.ts")]);
+      applyLocalLlm(readLocalLlm(dataDir()));
+    } catch { /* the default server (OLLAMA_HOST or 127.0.0.1:11434) */ }
+  }
   const cfg = loadConfig();
   // Zero Data Retention on every direct OpenRouter call in this process (Google Limited Use). Always on.
   installZdrFetch(() => process.env.DAEBOT_ZDR_FALLBACK || cfg.models.default);
   const cmd = rest[0] ?? "chat";
+  if (cmd === "status") { process.stdout.write(statusText({ version: version(), cfg, env: process.env, fromDesktop, accountName: (choice as { accountName?: string }).accountName, keySource: (choice as { keySource?: string }).keySource, modelFlag })); return 0; }
   if (cmd === "run") {
     const prompt = rest.slice(1).join(" ").trim();
-    if (!prompt) { process.stderr.write('usage: mindclaw run "<prompt>"\n'); return 1; }
+    if (!prompt) { process.stderr.write('usage: daebot run "<prompt>"\n'); return 1; }
     return runHeadless(prompt, cfg);
   }
   if (cmd === "chat") return chat(cfg, flags.has("--plain"));
@@ -249,7 +291,7 @@ export async function main(argv: string[]): Promise<number> {
     }
     return serve(cfg, argv);
   }
-  process.stderr.write(`unknown command "${cmd}". Use: chat | run "<prompt>" | serve [--port N] [--host H] [--hosted] [--shadow] [--plain] [--version]\n`);
+  process.stderr.write(`unknown command "${cmd}". Use: chat | run "<prompt>" | status | serve [--port N] [--host H] [--hosted] [--model <id>] [--shadow] [--plain] [--version]\n`);
   return 1;
 }
 
