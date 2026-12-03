@@ -134,7 +134,7 @@ const PEOPLE = /\b(clients?|customers?|donors?|prospects?|leads?|press|editors?|
 const HANDLE = /(^|[\s(])@[a-z0-9_.]{2,}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
 /** Where an internal step may be addressed: the company's own board, MIND, bots, team. Anything else in "to" is a person or a place. */
 const INTERNAL_TO = /^(?:-|none|n\/a|internal|the )?\s*(?:company )?(?:board|company autopilot(?: board)?|mind|company mind|knowledge(?: base)?|the team|team|our team|own team|(?:the )?(?:ceo|coo|cfo|cmo|cto|dae)(?: bot)?|bot|bots|routine|repo|github repo)?\s*$/i;
-/** "EarthMind CTO", "the Hook & Half board": the company's own name in front of an internal addressee is still internal. */
+/** "EarthMind CTO", "the Acme Co board": the company's own name in front of an internal addressee is still internal. */
 function internalTo(to: string, company?: string): boolean {
   let t = to.replace(/[`*_]/g, "").trim();
   if (company) { const c = company.toLowerCase().replace(/[^a-z0-9]/g, ""); const w = t.split(/\s+/); if (w.length > 1 && w[0].toLowerCase().replace(/[^a-z0-9]/g, "") === c) t = w.slice(1).join(" "); }

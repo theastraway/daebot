@@ -206,7 +206,7 @@ test("menu builders: the update item is placed in the tray and the Mac app menu,
   assert.equal(flatten(buildAppMenuTemplate({ handlers: h, isMac: true })).some((i) => /update/i.test(i.path)), false);
 });
 
-// ---- Always-on machines (Atlas Legion, Nov 2026: 0.3.61 staged on Nov 27, never checked again, still on 0.3.60 with the feed at 0.3.69) ----
+// ---- Always-on machines (a client's always-on box, Nov 2026: 0.3.61 staged on Nov 27, never checked again, still on 0.3.60 with the feed at 0.3.69) ----
 
 test("a staged update does not stop the hourly check: a newer feed version is downloaded in its place", async () => {
   const { au, u, dialogs } = rig();

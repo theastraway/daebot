@@ -68,7 +68,7 @@ test("lane: an outward step NEVER auto-executes, whatever kind the bot gives it"
 });
 
 test("lane: a step addressed to a person or a public account never executes", () => {
-  for (const to of ["Andrew Castaldi", "Jeff Edelstein (Business of Betting)", "@hookandhalf", "press@techcrunch.com", "waitlist subscribers", "customers", "Postiz CEO", "Instagram"]) {
+  for (const to of ["Jane Doe", "Jeff Edelstein (Business of Betting)", "@hookandhalf", "press@techcrunch.com", "waitlist subscribers", "customers", "Postiz CEO", "Instagram"]) {
     for (const kind of ["doc", "todo", "routine"]) {
       const v = executionLane(step(kind, "Prepare the weekly summary", { to, schedule: "0 9 * * 1" }), OWN);
       assert.notEqual(v.lane, "execute", `${kind} to ${to}`);

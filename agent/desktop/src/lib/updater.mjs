@@ -7,7 +7,7 @@
 // Behaviour: background download (autoDownload), install on quit (autoInstallOnAppQuit), a check ~20 s after launch and then
 // every hour, a "Check for updates..." menu item plus the same control inside the window (preload `updates`), and a
 // "Restart now / Later" dialog once an update is downloaded.
-// Always-on machines (Nov 2026: the Atlas Legion box downloaded 0.3.61 on Nov 27, stopped checking because an update was staged, and stayed on
+// Always-on machines (Nov 2026: a client's always-on Windows box downloaded 0.3.61 on Nov 27, stopped checking because an update was staged, and stayed on
 // 0.3.60 for days because a 24/7 box never quits): a staged update does not stop the hourly check (a newer feed version replaces it), and with
 // install-when-idle on (Keep working in the background, or DAEBOT_IDLE_INSTALL=1) a staged update is applied with a clean relaunch once nothing is
 // running and nobody has touched the machine for IDLE_INSTALL_MINUTES.
