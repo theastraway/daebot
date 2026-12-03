@@ -3,7 +3,12 @@
 // to a text-only model.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanSchema } from "../../src/mcpconnect/service.ts";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { cleanSchema, McpConnectService } from "../../src/mcpconnect/service.ts";
+import { McpStore } from "../../src/mcpconnect/store.ts";
+import { createSafeFetch } from "../../src/mcpconnect/ssrf.ts";
 
 function deep(levels: number): Record<string, unknown> {
   let s: Record<string, unknown> = { type: "string", enum: ["GET", "POST"], default: "GET", description: "HTTP method" };
@@ -49,4 +54,23 @@ test("anyOf branches and a property literally named type are handled as schemas"
 test("garbage keyword values are dropped rather than sent", () => {
   const out = cleanSchema({ type: "object", properties: { m: { type: {}, enum: {}, required: "x" } } });
   assert.deepEqual((out.properties as any).m, {});
+});
+
+test("a connection saved before the cleaner fix is sent with a valid schema: the stored schema is cleaned again when tools are built", () => {
+  // Seen live Dec 3 2026 after #521: an n8n connection from October still held "type": {} in its stored tool list, and Claude kept
+  // refusing (tools.N.custom.input_schema: JSON schema is invalid) because the new cleaner only ran on freshly read lists.
+  const store = new McpStore({ dir: mkdtempSync(join(tmpdir(), "mcpc-")), secretKey: "k".repeat(40) });
+  const stale = { type: "object", properties: { inputs: { type: "object", properties: { method: { type: {}, enum: ["GET"] } } } } };
+  store.put("u1", {
+    id: "srv_old", name: "n8n", url: "https://n8n.example.com/mcp-server/http", host: "n8n.example.com", publisher: "self", auth: "key",
+    enabled: true, addedAt: 1, tools: [{ name: "execute_workflow", description: "run", readOnly: false, destructive: false, schema: stale as Record<string, unknown> }],
+    allow: [], secret: { kind: "key", key: "x" },
+  });
+  const svc = new McpConnectService({ store, net: createSafeFetch(), env: {} });
+  const tools = svc.tools("u1");
+  assert.equal(tools.length, 1);
+  const p = tools[0].spec.parameters as any;
+  assert.deepEqual(invalidAt(p), []);
+  assert.equal(p.properties.inputs.properties.method.type, undefined);
+  assert.deepEqual(p.properties.inputs.properties.method.enum, ["GET"]);
 });
