@@ -5,6 +5,7 @@ import { effectiveClass } from "./tool-class.ts";
 import { computeFocus, isAutomatedMessage, type SkillRef, type TurnFocus } from "./focus.ts";
 import { SECRET_TOOLS, godsEyeLine, godsEyeOffNote, godsEyeOnNote, godsEyeToggle } from "./tools/secret-tools.ts";
 import { nextDigest } from "./provider/router.ts";
+import { withServedModel } from "./identity.ts";
 import { redactSecrets } from "./learn/guard.ts";
 import type { TurnDigest } from "./provider/router.ts";
 import type { LearnHooks } from "./learn/types.ts";
@@ -113,6 +114,8 @@ export interface SessionDeps {
   bootContext: string;
   /** Model for this session's turns (read per turn); absent = cfg.models.default. */
   model?: string;
+  /** How the model is reached and the runtime's name, for the "Model: you run on" line the loop rewrites before every model call (identity.ts). */
+  identity?: { via?: string; runtime?: string };
   /** Resume: model-facing history from a persisted session (violations too). The system prompt is always rebuilt fresh. */
   restore?: SessionState & { violations?: Violation[] };
   /** Optional learning layer (src/learn). Absent = the loop behaves exactly as before. */
@@ -279,6 +282,8 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
   let turnRoute: RouteDecision | undefined;
   let repeatHitsThisTurn = 0;
   let lastServedBy: string | undefined;
+  // requested model -> the model that last actually served it (a provider fallback, or MIND's free-plan swap), so the identity line is right from round one.
+  const servedFor = new Map<string, string>();
   let lastEffort: Effort | undefined;
   let failedByTool = new Map<string, number>();
   const BUILD_TOOLS = new Set(["bash", "write_file", "edit_file", "github__push_files", "github__create_or_update_file", "github__create_pull_request"]);
@@ -427,6 +432,11 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         const useModel = turnRoute?.applied ? turnRoute.model : modelNow();
         const useEffort = turnRoute?.applied ? turnRoute.effort : undefined;
         let servedBy = useModel;
+        // Identity: the system prompt names the model that serves THIS call (router pick, fallback), never the settings' guess.
+        if (messages[0]?.role === "system") {
+          const said = withServedModel(messages[0].content, { model: servedFor.get(useModel) ?? useModel, chosen: modelNow(), ...(deps.identity ?? {}) });
+          if (said !== messages[0].content) messages[0] = { role: "system", content: said };
+        }
         for await (const ev of abortableStream(provider.stream({ model: useModel, messages: [...sendMessages], tools: specs, signal, ...(useEffort ? { effort: useEffort } : {}) }) as AsyncIterable<StreamEvent>, signal)) {
           if (ev.type === "text") { text += ev.delta; if (ev.delta) yield { type: "text", delta: ev.delta }; }
           else if (ev.type === "thinking") { if (ev.delta) yield { type: "thinking", delta: ev.delta }; } // inner voice: shown, never part of `text`
@@ -434,6 +444,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
           else if (ev.type === "done") { usage = ev.usage; if (ev.model) servedBy = ev.model; if (ev.notice) yield { type: "notice", level: "info", text: ev.notice }; }
         }
         lastServedBy = servedBy; lastEffort = useEffort;
+        if (servedBy && servedBy !== useModel) servedFor.set(useModel, servedBy); else servedFor.delete(useModel);
         if (signal?.aborted) throw abortErr();
 
         const emitUsage = function* (): Generator<AgentEvent> {

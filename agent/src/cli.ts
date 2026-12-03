@@ -39,7 +39,8 @@ export function render(ev: AgentEvent, o: { streamText: boolean }): void {
     case "confirm": process.stderr.write(`  [needs your go] ${ev.reason}\n`); break;
     case "notice": process.stderr.write(`  [${ev.level}] ${ev.text}\n`); break;
     case "retract": if (o.streamText) process.stdout.write("\n"); process.stderr.write(`  [withdrawn by a gate, rewriting] ${ev.reason}\n`); break;
-    case "usage": process.stderr.write(dim(`  $${ev.totalCostUsd.toFixed(4)} total\n`)); break;
+    // Which model this call ran on and what it cost: a local (ollama/) call is $0; any spend shown comes from a cloud model call.
+    case "usage": process.stderr.write(dim(`  ${ev.model ? `${ev.model} ` : ""}+$${ev.usage.costUsd.toFixed(4)}, $${ev.totalCostUsd.toFixed(4)} total\n`)); break;
     case "done": break;
   }
 }
