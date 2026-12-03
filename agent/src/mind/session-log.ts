@@ -89,7 +89,7 @@ export interface SessionLoggerDeps {
   /** undefined = this session is never logged. A bot-to-bot DM thread has its own source, so it is never mixed into the MAIN session other agents read. */
   sourceKeyOf(rec: Pick<StoredSession, "bot" | "peer">): string | undefined;
   /** The title a session is filed under in MIND (default: the chat's own title). */
-  titleOf?(rec: Pick<StoredSession, "bot" | "peer" | "title">): string;
+  titleOf?(rec: Pick<StoredSession, "bot" | "peer" | "title" | "surface">): string;
   /** Tags MIND files the session with (a bot-to-bot DM carries "bot-to-bot", so it can be told apart and filtered in MIND). */
   tagsOf?(rec: Pick<StoredSession, "bot" | "peer">): string[] | undefined;
   /** MIND answered 403 "lacks chat scope" on this owner's key: ask MIND to add the chat scopes to it (see scope-upgrade.ts). true = upgraded, retry. */

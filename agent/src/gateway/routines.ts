@@ -69,7 +69,14 @@ const homeOf = (s: { env?: EnvTag; envBy?: string }): EnvTag | undefined => (s.e
 
 /** The bot of a routine book as the session layer wants it: the main Daebot is "no bot". */
 const realBot = (botId: string): string | undefined => (botId === MAIN_BOT_ID ? undefined : botId);
-const threadIdOf = (owner: string, botId: string, thread: string): string => "rt_" + createHash("sha256").update(`${owner}|${botId}|${thread}`).digest("hex").slice(0, 32);
+/** The id routine threads had before account-wide threads: it carried the DEVICE's owner id, so each device (and daebot.live) made its own copy. */
+const legacyThreadIdOf = (owner: string, botId: string, thread: string): string => "rt_" + createHash("sha256").update(`${owner}|${botId}|${thread}`).digest("hex").slice(0, 32);
+/**
+ * One thread per bot per routine, on every device: keyed by the MIND account, the bot's slug (the same on every device; "main" for the
+ * main Daebot) and the routine's thread name. Transcripts merge append-only by message id when devices sync (sync/merge.ts), so a
+ * Heartbeat run on the desktop and one on daebot.live land in the same thread instead of two.
+ */
+export const accountThreadIdOf = (account: string, botKey: string, thread: string): string => "rt_" + createHash("sha256").update(`acct:${account.toLowerCase()}|${botKey}|${thread}`).digest("hex").slice(0, 32);
 
 /** A turn event as the routine runner's progress check sees it. */
 export function activityOf(ev: any, on: (e: RunActivity) => void): void {
@@ -106,9 +113,19 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
 
   async function runTurn(a: { owner: string; botId: string; thread: string; text: string; signal: AbortSignal; fresh?: boolean; onActivity?: (e: RunActivity) => void }): Promise<TurnResult> {
     const p = d.principalOf(a.owner);
-    const id = threadIdOf(a.owner, a.botId, a.thread);
     const bad = (error: string): TurnResult => ({ ok: false, threadId: "", finalText: "", error });
     if (!p) return bad("this account is not signed in any more");
+    const legacy = legacyThreadIdOf(a.owner, a.botId, a.thread);
+    const rt = manager.runtimeOf(a.owner);
+    // The MIND account: the signed-in user on daebot.live; on a desktop (owner "owner") the account its MIND key belongs to.
+    const account = p.username && p.username !== "owner" ? p.username : await rt.mindUsername?.().catch(() => undefined);
+    const botKey = a.botId === MAIN_BOT_ID ? "main" : rt.bots?.get(a.botId)?.slug;
+    // Without an account or a slug (MIND unreachable, a bot mid-delete) the run keeps the old per-device thread rather than failing.
+    const id = account && botKey ? accountThreadIdOf(account, botKey, a.thread) : legacy;
+    // The old per-device copy of this thread is archived once, so the bot shows one thread for this routine.
+    if (id !== legacy && rt.archiveSession) {
+      try { const old = rt.listSessions().find((s) => s.id === legacy); if (old && !old.archived) await rt.archiveSession(legacy, true); } catch { /* cosmetic: the run goes on */ }
+    }
     let ls;
     try { ls = await manager.open({ surface: "routine", title: a.thread.slice(0, 120), resumeId: id, owner: a.owner, bot: realBot(a.botId), ...(a.fresh ? { fresh: true } : {}) }); }
     catch (e) { return bad(String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200)); }

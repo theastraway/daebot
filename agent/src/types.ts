@@ -401,6 +401,8 @@ export interface Runtime {
   renameSession?(id: string, title: string): Promise<boolean>;
   /** Hides (on) or restores (off) one session of this owner in the lists; nothing is deleted. false = no such session. */
   archiveSession?(id: string, on: boolean): Promise<boolean>;
+  /** The MIND username this runtime's key belongs to (cached): what makes a routine's thread the same on every device. */
+  mindUsername?(): Promise<string | undefined>;
   /** Pins (on) or unpins (off) one session of this owner. The pin is saved with the session and syncs to every device. false = no such session. */
   setPinned?(id: string, on: boolean): Promise<boolean>;
   /** This runtime's home environment: where its new sessions and bots live (MIND Cloud, this machine, this server). */
