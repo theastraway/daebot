@@ -10,7 +10,7 @@ services:
     buildCommand: npm install --omit=dev --no-audit --no-fund
     startCommand: node src/cli.ts serve --hosted
     healthCheckPath: /health
-    autoDeploy: false
+    autoDeploy: true
     # Persistent disk for saved chats (DATA_DIR). A disk pins the service to one instance and
     # makes deploys restart in place instead of zero-downtime; that matches the single-process design.
     disk:
