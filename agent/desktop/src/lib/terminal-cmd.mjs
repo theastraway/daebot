@@ -10,6 +10,9 @@
 //               ~/.local/bin, plus one PATH line in the shell's startup file when that folder is not on PATH yet.
 //   Windows:    %USERPROFILE%\.daebot\bin\daebot.cmd, and that folder is added to the user's PATH (HKCU, no admin).
 // Never destructive: a `daebot` that Daebot did not write is moved aside to `daebot.before-daebot`, never deleted.
+// The one-line installer (daebot.live/install.sh, install.ps1) puts the standalone command at ~/.local/bin/daebot (Windows:
+// %LOCALAPPDATA%\Daebot\bin\daebot.exe) and records it in ~/.daebot/cli-install.json. That command reads the same account, model and data
+// location as this app, so when it is there the app leaves it alone: no shim on top of it, nothing moved aside.
 import { execFile } from "node:child_process";
 import { accessSync, chmodSync, constants, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync, appendFileSync } from "node:fs";
 import { homedir } from "node:os";
@@ -21,6 +24,16 @@ export const RC_MARK = "# Added by Daebot: the `daebot` terminal command";
 export const COMMAND = "daebot";
 
 export const cliPathFile = (env = process.env) => join(desktopHome(env), "cli-path");
+export const installRecordFile = (env = process.env) => join(desktopHome(env), "cli-install.json");
+
+/** The standalone command the one-line installer put on this computer, when it is still there. Never throws. */
+export function standaloneCommand({ env = process.env, io = { readFileSync, existsSync } } = {}) {
+  try {
+    const j = JSON.parse(io.readFileSync(installRecordFile(env), "utf8"));
+    const p = typeof j?.path === "string" ? j.path.trim() : "";
+    return p && io.existsSync(p) ? p : undefined;
+  } catch { return undefined; }
+}
 
 /** The folder the command goes in, before any PATH decision (see chooseDir). */
 export function userBinDir({ platform = process.platform, env = process.env } = {}) {
@@ -177,14 +190,14 @@ export function addWindowsUserPath(dir, { run = execFile } = {}) {
 export async function terminalStatus({ env = process.env, platform = process.platform, pathStr, run } = {}) {
   const p = pathStr ?? (await loginShellPath({ env, platform, run }));
   const candidates = [...new Set([platform !== "win32" ? "/usr/local/bin" : null, userBinDir({ platform, env })].filter(Boolean))];
-  const found = candidates.map((d) => join(d, shimName(platform))).find((f) => isOurs(f));
+  const found = standaloneCommand({ env }) ?? candidates.map((d) => join(d, shimName(platform))).find((f) => isOurs(f));
   let cli = "";
   try { cli = readFileSync(cliPathFile(env), "utf8").trim(); } catch { /* app not recorded yet */ }
   return {
     installed: !!found,
     path: found ?? "",
     onPath: found ? onPath(p, dirname(found), platform === "win32" ? ";" : ":") : false,
-    cliReady: !!cli && existsSync(cli),
+    cliReady: (!!cli && existsSync(cli)) || !!standaloneCommand({ env }),
     command: COMMAND,
   };
 }
@@ -196,6 +209,13 @@ export async function terminalStatus({ env = process.env, platform = process.pla
 export async function installTerminalCommand({ env = process.env, platform = process.platform, run, canWrite, io = { existsSync, mkdirSync, writeFileSync, chmodSync, renameSync, readFileSync, appendFileSync } } = {}) {
   try {
     const pathStr = await loginShellPath({ env, platform, run });
+    // Installed with the one-line installer: that command is the terminal command already. Never shadow it or move it aside.
+    const standalone = standaloneCommand({ env, io: { readFileSync: io.readFileSync, existsSync: io.existsSync } });
+    if (standalone) {
+      const sdir = dirname(standalone);
+      const visible = onPath(pathStr, sdir, platform === "win32" ? ";" : ":");
+      return { ok: true, path: standalone, dir: sdir, pathAdded: false, rcFiles: [], newTerminal: !visible, command: COMMAND, standalone: true };
+    }
     const { dir, needsPath } = chooseDir({ platform, env, pathStr, canWrite });
     io.mkdirSync(dir, { recursive: true });
     const target = join(dir, shimName(platform));

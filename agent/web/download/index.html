@@ -30,12 +30,12 @@
       <p class="dl-meta" id="dl-meta" hidden></p>
       <section class="dl-term" aria-labelledby="dl-term-h">
         <h2 id="dl-term-h">Use Daebot from your terminal</h2>
-        <ol>
-          <li>Install the desktop app above and open it.</li>
-          <li>Finish setup: sign in with MIND, pick your model and where your chats live.</li>
-          <li>Click <b>Install terminal command</b> (later: Settings, Setup and terminal).</li>
-        </ol>
-        <p>Then, in any new terminal: <code>daebot</code> to chat, <code>daebot run "say hi"</code> for one answer, <code>daebot status</code> to see your account and model. It uses what you chose in the app.</p>
+        <p class="dl-cmd-label">Mac and Linux</p>
+        <div class="dl-cmd"><code>curl -fsSL https://daebot.live/install.sh | bash</code><button type="button" class="dl-copy" data-copy="curl -fsSL https://daebot.live/install.sh | bash" aria-label="Copy the Mac and Linux install command">Copy</button></div>
+        <p class="dl-cmd-label">Windows (PowerShell)</p>
+        <div class="dl-cmd"><code>irm https://daebot.live/install.ps1 | iex</code><button type="button" class="dl-copy" data-copy="irm https://daebot.live/install.ps1 | iex" aria-label="Copy the Windows install command">Copy</button></div>
+        <p>Then type <code>daebot</code>. The first time, it signs you in with MIND and asks for your model and where your chats live. After that, <code>daebot</code> opens chat. <code>daebot setup</code> changes your choices, <code>daebot update</code> gets the newest version, <code>daebot status</code> shows your account and model.</p>
+        <p>Have the desktop app? It shares the same setup: Settings, Setup and terminal, <b>Install terminal command</b> does the same thing.</p>
       </section>
       <p class="dl-note"><a href="/">Open Daebot in your browser instead</a></p>
     </div>

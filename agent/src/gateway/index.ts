@@ -239,6 +239,8 @@ export const OAUTH_APP_COOKIE = "mc_oauth_app";
 const HOSTED_PUBLIC_STATIC = new Set([
   "/login.html", "/login.js", "/login.css", "/style.css", "/shell.js", "/touch.css", "/favicon.svg", "/brand/mbot.js", "/brand/mfaces.js", "/brand/daebot-head.webp",
   "/download", "/download/", "/download/index.html", "/download/download.js", "/download/download.css", "/download/releases.json", "/download/ios-latest.json",
+  // The one-line terminal installers: curl -fsSL https://daebot.live/install.sh | bash, irm https://daebot.live/install.ps1 | iex
+  "/install.sh", "/install.ps1",
 ]);
 const HSTS = "max-age=31536000; includeSubDomains";
 
