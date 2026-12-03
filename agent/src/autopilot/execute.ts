@@ -47,7 +47,16 @@ export interface ExecRecord {
   kpi?: Record<string, number | null>;
   outcome?: ExecOutcome;
   checks?: number;
+  /** a "prepared" record whose hand-back turn failed: nothing was carried out, so it is never counted as executed (retried once) */
+  failed?: boolean;
+  /** on a failed record: the next cycle's retry already ran (its own record follows) */
+  retried?: boolean;
 }
+
+/** A hand-back that did not carry the step out: flagged, or (records written before the flag existed) its result says so. */
+export const isFailedRecord = (r: ExecRecord): boolean => !!r.failed || (r.kind === "prepared" && /^the hand-back turn failed/.test(r.result ?? ""));
+/** A failed hand-back is retried this many times on later cycles, then left to the thread. */
+export const HANDBACK_RETRIES = 1;
 export interface ExecOutcome { status: string; note: string; at: string; final: boolean }
 
 /** Steps per reply, and per cycle. */
@@ -253,15 +262,16 @@ export function outcomeOf(r: ExecRecord, f: OutcomeFacts): ExecOutcome {
 }
 
 /** Counts for the weekly scorecard's "executed / outcome" section, from a board (items with spec.autopilot.executed). */
-export interface ExecStats { produced: number; approved: number; executed: number; executedAuto: number; executedApproved: number; withOutcome: number; settled: Record<string, number>; outwardUnapproved: number }
+export interface ExecStats { produced: number; approved: number; executed: number; executedAuto: number; executedApproved: number; withOutcome: number; settled: Record<string, number>; outwardUnapproved: number; failed: number }
 export function execStats(board: { status: string; auto: { kind?: string; decided?: string; executed?: ExecRecord[] }; updatedAt?: number; isApproval: boolean }[], since: number): ExecStats {
-  const s: ExecStats = { produced: 0, approved: 0, executed: 0, executedAuto: 0, executedApproved: 0, withOutcome: 0, settled: {}, outwardUnapproved: 0 };
+  const s: ExecStats = { produced: 0, approved: 0, executed: 0, executedAuto: 0, executedApproved: 0, withOutcome: 0, settled: {}, outwardUnapproved: 0, failed: 0 };
   for (const i of board) {
     const recent = (i.updatedAt ?? 0) >= since;
     if (!i.isApproval && i.auto.kind === "work" && i.status === "done" && recent) s.produced++;
     if (i.isApproval && i.auto.decided === "approved" && recent) s.approved++;
     for (const r of i.auto.executed ?? []) {
       if (Date.parse(r.at) < since) continue;
+      if (isFailedRecord(r)) { s.failed++; continue; }
       s.executed++;
       if (r.lane === "approved") s.executedApproved++; else s.executedAuto++;
       if (r.outward && r.lane !== "approved") s.outwardUnapproved++;
@@ -279,6 +289,7 @@ export function execSection(s: ExecStats): string {
     "| Produced | Approved | Executed (internal, same cycle) | Executed (owner-approved) | With outcome checked | Outcomes | Outward without approval |",
     "|---|---|---|---|---|---|---|",
     `| ${s.produced} | ${s.approved} | ${s.executedAuto} | ${s.executedApproved} | ${s.withOutcome} of ${s.executed} | ${settled || "-"} | ${s.outwardUnapproved} |`,
+    ...(s.failed ? [`Hand-backs that failed (an approved step the bot did not carry out; retried once, not counted as executed): ${s.failed}.`] : []),
     "Executed: internal-only steps the CEO loop carried out itself (a MIND document, a board to-do, an internal routine, a draft PR to the company's own repo, a draft queued for approval) and owner-approved steps carried out on the next cycle. Outcome: what the next cycle found (to-do done, PR merged, routine ran, document cited by later work, draft decided), with the KPIs that moved since. Nothing outward is ever executed by the loop.",
   ].join("\n\n");
 }
