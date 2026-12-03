@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Daebot</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0c0b0a; color: #f3ece0; font: 17px/1.4 -apple-system, system-ui, sans-serif; }
+  main { min-height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 32px; box-sizing: border-box; text-align: center; }
+  h1 { font-size: 24px; margin: 0 0 8px; letter-spacing: -0.01em; }
+  p { margin: 0 0 24px; color: #b9ae9c; max-width: 300px; }
+  button { appearance: none; border: 0; border-radius: 14px; background: #d42a2a; color: #fff; font: 600 17px -apple-system, system-ui, sans-serif; padding: 14px 32px; }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: #d42a2a; margin: 0 auto 20px; animation: p 1.4s ease-in-out infinite; }
+  @keyframes p { 50% { opacity: .25; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="dot" aria-hidden="true"></div>
+  <h1>Can't reach Daebot</h1>
+  <p id="msg">Check your connection. Daebot will open on its own as soon as it is back.</p>
+  <button id="retry" type="button">Try again</button>
+</main>
+<script>
+  // Shown by Capacitor (server.errorPath) when https://daebot.live fails to load, instead of a blank screen.
+  // Polls the live site and opens it the moment it answers.
+  (function () {
+    var URL_LIVE = "https://daebot.live/";
+    var busy = false;
+    function go() { location.replace(URL_LIVE); }
+    function check() {
+      if (busy) return;
+      busy = true;
+      fetch(URL_LIVE + "health", { mode: "no-cors", cache: "no-store" })
+        .then(go, function () { busy = false; });
+    }
+    document.getElementById("retry").addEventListener("click", go);
+    document.addEventListener("visibilitychange", function () { if (!document.hidden) check(); });
+    window.addEventListener("online", check);
+    setInterval(check, 4000);
+    setTimeout(check, 1500);
+  })();
+</script>
+</body>
+</html>
