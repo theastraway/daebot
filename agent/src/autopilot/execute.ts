@@ -1,0 +1,284 @@
+// Company autopilot v5, the execution lane: the pure part (no network, no clock of its own). Unit tested in test/autopilot/v5-execute.test.ts.
+//
+// Before v5 the teams produced deliverables and queued steps, and nothing was carried out: an approved step went back to the bot as text
+// and the reply was dropped. v5 carries out what is safe to carry out, in the same cycle, and checks each result on the next cycle.
+//
+// A worker reply (and a hand-back reply after the owner approved a step) may carry EXECUTE blocks inside its fenced ```autopilot trailer:
+//
+//   EXECUTE
+//   kind: doc | todo | routine | pr | draft
+//   title: <what it is>
+//   to: <only for a draft: who or where it would go>
+//   repo: <pr only: owner/name>   path: <pr only: the file>   schedule: <routine only: a 5-field cron>
+//   body: <the full content: the document, the to-do's details, the routine prompt, the file, the draft>
+//
+// The lane classifier (executionLane) decides, for every step, from its kind AND its words:
+// - execute: an internal-only act the loop carries out itself with the company's own MIND key: a MIND document (knowledge update), a to-do
+//   on the company board, a scheduled internal routine on the company's own bot, a DRAFT pull request to one of the company's own repos.
+// - queue: a draft for an outward step (an email, a post, a pitch). Queuing it in the approval queue IS its execution; nothing is sent.
+// - approval: anything outward, or anything the classifier cannot prove internal: a send, post, DM, call, spend, purchase, legal act,
+//   public site copy, DNS or domain, a production deploy or merge, a repo the company does not own, a routine whose prompt would send or
+//   post, any step addressed to a person or a public account. It goes to the owner's approval queue exactly as before v5.
+// There is no "outward" kind at all: the executor below can only write the company's own MIND, its own board, its own bot's routines and
+// a draft PR. Nothing in this lane can send, post, spend or change DNS, even when the owner approved the step (that send stays with the
+// kernel, which holds every outward call for the owner's own "send it").
+
+export type ExecKind = "doc" | "todo" | "routine" | "pr" | "draft";
+export const EXEC_KINDS: readonly ExecKind[] = ["doc", "todo", "routine", "pr", "draft"];
+
+/** One EXECUTE block, as the worker wrote it. */
+export interface ExecStep { kind: string; title: string; body: string; to?: string; repo?: string; path?: string; schedule?: string }
+export type Lane = "execute" | "queue" | "approval";
+export interface LaneVerdict { lane: Lane; kind?: ExecKind; why: string }
+
+/** One executed step, kept on the deliverable's to-do (spec.autopilot.executed) with its outcome. */
+export interface ExecRecord {
+  kind: ExecKind | "prepared";
+  title: string;
+  /** what it made: a document id, a to-do id, a routine id, a PR url, an approval to-do id */
+  ref?: string;
+  at: string;               // ISO time it ran
+  cycle: string;            // the cycle that ran it
+  lane: "auto" | "approved";
+  /** always false for kinds the lane executes; true only for a "prepared" record of an owner-approved outward step (nothing was sent) */
+  outward: boolean;
+  result: string;
+  /** KPI values when it ran (key -> value), so the outcome check can say which KPIs moved since */
+  kpi?: Record<string, number | null>;
+  outcome?: ExecOutcome;
+  checks?: number;
+}
+export interface ExecOutcome { status: string; note: string; at: string; final: boolean }
+
+/** Steps per reply, and per cycle. */
+export const EXEC_PER_ITEM = 5;
+export const EXEC_PER_CYCLE = 15;
+/** New routines the lane may add per company per cycle, and in all (an owner can still add more himself). */
+export const ROUTINES_PER_CYCLE = 1;
+/** Board to-dos the lane may add per cycle (the rest of a reply's to-do steps wait for a later cycle's deliverable). */
+export const TODOS_PER_CYCLE = 4;
+export const ROUTINES_MAX = 6;
+/** An executed step's outcome is checked each cycle until it is final, at most this many times or this long. */
+export const OUTCOME_MAX_CHECKS = 6;
+export const OUTCOME_WINDOW_MS = 7 * 86_400_000;
+/** Outcome checks per cycle (bounded work). */
+export const OUTCOME_PER_CYCLE = 40;
+
+// eslint-disable-next-line no-control-regex
+const line = (v: unknown, max: number): string => String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+const block = (v: unknown, max: number): string => String(v ?? "").replace(/\r/g, "").trim().slice(0, max);
+
+const KIND_ALIAS: Record<string, ExecKind> = {
+  doc: "doc", document: "doc", knowledge: "doc", "knowledge update": "doc", note: "doc", "mind doc": "doc", "mind document": "doc",
+  todo: "todo", "to-do": "todo", task: "todo", "board item": "todo",
+  routine: "routine", "scheduled routine": "routine",
+  pr: "pr", "pull request": "pr", "draft pr": "pr",
+  draft: "draft", "approval draft": "draft",
+};
+export function execKind(k: string): ExecKind | undefined {
+  return KIND_ALIAS[k.toLowerCase().replace(/[`*_]/g, "").trim()];
+}
+
+const FIELD = (name: string) => new RegExp(`^\\s*[-*]?\\s*\\**${name}\\**\\s*:\\s*(.*)$`, "i");
+const NAMES = ["kind", "title", "to", "repo", "path", "schedule", "body"] as const;
+
+/** Every EXECUTE block of a reply (the fenced trailer, or the reply itself). A block without a kind or a title is dropped. */
+export function parseExecute(text: string): ExecStep[] {
+  const out: ExecStep[] = [];
+  const parts = (text ?? "").split(/^\s*#*\s*\**EXECUTE\**:?\s*$/im).slice(1);
+  for (const p of parts) {
+    const f: Record<string, string> = {};
+    const bodyLines: string[] = [];
+    let inBody = false;
+    for (const l of p.split("\n")) {
+      if (/^\s*#*\s*\**(RESULT|SUMMARY|APPROVAL NEEDED|EXECUTE)\**\s*:?\s*$/i.test(l) || /^\s*#*\s*\**(RESULT|SUMMARY)\**\s*:/i.test(l) || /^\s*```\s*$/.test(l)) break;
+      // body is the last field: every line after it is content (a document may well contain "To:" or "Title:" lines)
+      if (inBody) { bodyLines.push(l); continue; }
+      for (const n of NAMES) {
+        const m = FIELD(n).exec(l);
+        if (!m) continue;
+        if (n === "body") { inBody = true; if (m[1]) bodyLines.push(m[1]); } else f[n] = m[1];
+        break;
+      }
+    }
+    const kind = line(f.kind, 40);
+    const title = line(f.title, 200);
+    if (!kind || !title) continue;
+    out.push({ kind, title, body: block(bodyLines.join("\n"), 12_000), to: line(f.to, 200) || undefined, repo: line(f.repo, 120) || undefined, path: line(f.path, 300) || undefined, schedule: line(f.schedule, 60) || undefined });
+    if (out.length >= EXEC_PER_ITEM) break;
+  }
+  return out;
+}
+
+// ------------------------------------------------------------------------------------------------ the lane classifier
+// Words that make a step outward, whatever its kind says. Deliberately wide: a false "approval" costs the owner one decision, a false
+// "execute" could cost a real send, so every doubt goes to the owner.
+const SEND = /\b(send|sends|sending|sent|e-?mail(?:ing|ed)?|mail ?merge|newsletter blast|dm|dms|direct message|message (?:to|the|them|him|her)|text (?:to|the|them)|sms|call (?:the|a|them|him|her)|cold call|pitch(?:ing)? (?:to|the)|outreach (?:to|campaign)|reach out|contact (?:the|a|them|him|her)|reply to (?:the|a|them|him|her)|respond to (?:the|a)|invite (?:the|a|them)|introduce (?:us|me) to)\b/i;
+const POST = /\b(post(?:ing|ed)? (?:to|on|it|the|a)|publish(?:ing|ed)?|tweet(?:ing|ed)?|go live|announce(?:ment)?|press release|submit (?:to|the)|list (?:it|us) on|upload (?:to|the video))\b/i;
+const MONEY = /\$\s?\d|\b(pay|payment|purchase|buy|spend|charge|refund|invoice|subscription|subscribe|upgrade (?:the )?plan|budget approval|ad spend|wire|transfer funds|credit card|checkout)\b/i;
+const LEGALX = /\b(sign(?:ing|ed)? (?:the|a|an)|countersign|contract|agreement with|terms of service|incorporat\w*|file (?:the|an?) (?:llc|entity|trademark|annual report)|trademark|uspto|ein|bank account|attorney|lawyer)\b/i;
+const PUBLIC_SITE = /\b(site copy|website copy|homepage|landing page|public (?:page|site|copy)|m-i-n-d\.ai|daebot\.live|\.com\/|live site)\b/i;
+const DNS = /\b(dns|cname|a record|mx record|txt record|nameservers?|registrar|register (?:the |a )?domain|buy (?:the |a )?domain|domain transfer)\b/i;
+const PROD = /\b(deploy(?:ing|ed)? (?:to )?(?:prod|production)|production deploy|merge (?:it|the|this|to main|into main)|merging|release (?:it|the|v?\d)|go-?live|set [A-Z][A-Z0-9_]{2,}\s*=|env(?:ironment)? var)\b/i;
+const PLATFORMS = /\b(instagram|pinterest|linkedin|tiktok|youtube|threads|facebook|bluesky|twitter|x\.com|reddit|hacker news|product hunt|substack|medium|discord server|slack community|app store|google play|patch\.com)\b/i;
+const PEOPLE = /\b(clients?|customers?|donors?|prospects?|leads?|press|editors?|journalists?|reporters?|investors?|candidates?|influencers?|partners?|vendors?|users?|subscribers?|followers?|waitlist|audience|community members?)\b/i;
+const HANDLE = /(^|[\s(])@[a-z0-9_.]{2,}|[a-z0-9._%+-]+@[a-z0-9.-]+\.[a-z]{2,}/i;
+/** Where an internal step may be addressed: the company's own board, MIND, bots, team. Anything else in "to" is a person or a place. */
+const INTERNAL_TO = /^(?:-|none|n\/a|internal|the )?\s*(?:company )?(?:board|company autopilot(?: board)?|mind|company mind|knowledge(?: base)?|the team|team|our team|own team|(?:the )?(?:ceo|coo|cfo|cmo|cto|dae)(?: bot)?|bot|bots|routine|repo|github repo)?\s*$/i;
+/** "EarthMind CTO", "the Hook & Half board": the company's own name in front of an internal addressee is still internal. */
+function internalTo(to: string, company?: string): boolean {
+  let t = to.replace(/[`*_]/g, "").trim();
+  if (company) { const c = company.toLowerCase().replace(/[^a-z0-9]/g, ""); const w = t.split(/\s+/); if (w.length > 1 && w[0].toLowerCase().replace(/[^a-z0-9]/g, "") === c) t = w.slice(1).join(" "); }
+  t = t.replace(/\s*\((?:via|on|in) [^)]*\)\s*$/i, "");
+  return INTERNAL_TO.test(t);
+}
+
+/** True when a text describes an act toward a real person, a public place, money, the law, DNS or production. */
+/** A title that STARTS with an outward verb ("Post Instagram carousel", "Share the deck", "Pitch Patch Westchester") is outward. */
+const LEAD_VERB = /^\W*(post|repost|publish|tweet|retweet|share|send|resend|email|e-mail|mail|dm|message|pitch|submit|announce|upload|reply|respond|call|text|invite|book|buy|purchase|order|pay|sign|register|deploy|merge|release|launch|go live|advertise|boost|promote)\b/i;
+
+export function outwardWords(s: string, o: { platforms?: boolean } = {}): boolean {
+  return LEAD_VERB.test(s) || SEND.test(s) || POST.test(s) || MONEY.test(s) || LEGALX.test(s) || PUBLIC_SITE.test(s) || DNS.test(s) || PROD.test(s) || HANDLE.test(s) || (o.platforms !== false && PLATFORMS.test(s));
+}
+
+const CRON = /^\s*(\S+\s+){4}\S+\s*$/;
+/** A routine at most every hour (a minute field of "*" or a step under 60 is refused: it would run the bot all day). */
+function cronOk(expr: string): boolean {
+  if (!CRON.test(expr)) return false;
+  const [min] = expr.trim().split(/\s+/);
+  return /^\d{1,2}(,\d{1,2})*$/.test(min);
+}
+
+/**
+ * The lane for one step. `ownRepos` are the company's own repositories (owner/name, from its KPI config). Same rules whether the step
+ * came from a fresh deliverable or from a hand-back after the owner approved it: the executor has no outward kind either way.
+ */
+export function executionLane(s: ExecStep, ctx: { ownRepos?: string[]; company?: string } = {}): LaneVerdict {
+  const kind = execKind(s.kind);
+  if (!kind) return { lane: "approval", why: `"${line(s.kind, 30)}" is not an internal kind (doc, todo, routine, pr, draft)` };
+  // A draft is the one kind that may describe an outward act: queuing it is the whole execution. It still needs a body to queue.
+  if (kind === "draft") return s.body.trim() ? { lane: "queue", kind, why: "a draft for an outward step: queued for the owner's approval, nothing is sent" } : { lane: "approval", kind, why: "a draft with no text" };
+  // A document or to-do may be ABOUT a platform ("LinkedIn content plan"); only an outward verb in its title makes it outward. Its
+  // addressee, and any routine or PR, is checked against the platforms too.
+  const loose = kind === "doc" || kind === "todo";
+  if (outwardWords(s.title, { platforms: !loose }) || (s.to && outwardWords(s.to))) return { lane: "approval", kind, why: "its title or addressee describes an outward act (a send, post, spend, legal act, public site copy, DNS or production change)" };
+  if (PEOPLE.test(s.to ?? "") || (s.to && !internalTo(s.to, ctx.company))) return { lane: "approval", kind, why: `it is addressed to "${line(s.to, 60)}", not to the company's own board, MIND or bots` };
+  if (kind === "todo" && PEOPLE.test(s.title) && /\b(ask|tell|notify|follow up|chase|remind|thank|meet|book)\b/i.test(s.title)) return { lane: "approval", kind, why: "a to-do to contact an outside person" };
+  if (kind === "routine") {
+    if (!s.body.trim()) return { lane: "approval", kind, why: "a routine with no prompt" };
+    if (!s.schedule || !cronOk(s.schedule)) return { lane: "approval", kind, why: `the schedule "${line(s.schedule, 30)}" is not a 5-field cron at most hourly` };
+    // A routine runs again and again with nobody watching: its whole prompt must be internal.
+    if (outwardWords(s.body)) return { lane: "approval", kind, why: "the routine's prompt would send, post, spend or change something outside" };
+  }
+  if (kind === "pr") {
+    const own = new Set((ctx.ownRepos ?? []).map((r) => r.toLowerCase().trim()));
+    const repo = (s.repo ?? "").toLowerCase().trim();
+    if (!repo || !own.has(repo)) return { lane: "approval", kind, why: `${repo ? `"${repo}" is not one of the company's own repos` : "no repo named"} (a draft PR goes only to a repo in the company's KPI config)` };
+    if (!s.path || /(^|\/)\.\.?(\/|$)|^\/|\.github\/workflows\/|(^|\/)\.env|secret|credential|\.pem$|\.key$/i.test(s.path)) return { lane: "approval", kind, why: "the file path is missing or touches CI, secrets or a parent folder" };
+    if (!s.body.trim()) return { lane: "approval", kind, why: "a PR with no file content" };
+    if (/BEGIN [A-Z ]*PRIVATE KEY|\b(sk|pk|rk)_(live|test)_[A-Za-z0-9]{8,}|\bmind_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}/.test(s.body)) return { lane: "approval", kind, why: "the content looks like it carries a secret" };
+  }
+  if (kind === "doc" && !s.body.trim()) return { lane: "approval", kind, why: "a document with no content" };
+  return { lane: "execute", kind, why: kind === "doc" ? "a MIND document in the company's own MIND" : kind === "todo" ? "a to-do on the company's own board" : kind === "routine" ? "an internal routine on the company's own bot" : "a draft PR to the company's own repo (never merged by the loop)" };
+}
+
+// ------------------------------------------------------------------------------------------------ outcome
+export interface OutcomeFacts {
+  /** the board as the cycle read it (status of a to-do the step made; descriptions that cite a document) */
+  board: { id: string; title: string; status: string; description?: string; last?: string; decided?: string; createdAt?: number }[];
+  /** a document still readable in the company MIND (doc kind) */
+  docExists?: boolean;
+  /** routine runs since the step (routine kind) */
+  routine?: { runs: number; lastStatus?: string; enabled?: boolean } | null;
+  /** the draft PR's state (pr kind) */
+  pr?: { state: "open" | "merged" | "closed" } | null;
+  /** the KPI values now (key -> value) */
+  kpi?: Record<string, number | null>;
+  now: number;
+}
+
+/** KPI keys whose value changed since the step ran: "commits 0→3". */
+export function kpiMoves(was: Record<string, number | null> | undefined, now: Record<string, number | null> | undefined): string[] {
+  if (!was || !now) return [];
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(now)) {
+    const w = was[k];
+    if (typeof v === "number" && typeof w === "number" && v !== w) out.push(`${k} ${w}→${v}`);
+  }
+  return out;
+}
+
+/**
+ * The outcome of one executed step, from what the cycle can see. Final when the result is settled (the to-do is done, the PR merged or
+ * closed, the draft decided, the routine ran, the document was cited) or the step has been checked OUTCOME_MAX_CHECKS times / a week.
+ */
+export function outcomeOf(r: ExecRecord, f: OutcomeFacts): ExecOutcome {
+  const at = new Date(f.now).toISOString();
+  const checks = (r.checks ?? 0) + 1;
+  const old = f.now - Date.parse(r.at) >= OUTCOME_WINDOW_MS || checks >= OUTCOME_MAX_CHECKS;
+  const moves = kpiMoves(r.kpi, f.kpi);
+  const kpiNote = moves.length ? ` KPIs moved since it ran: ${moves.join(", ")}.` : r.kpi ? " No KPI moved since it ran." : "";
+  const done = (status: string, note: string, final = true): ExecOutcome => ({ status, note: `${note}${kpiNote}`, at, final: final || old });
+  const item = r.ref ? f.board.find((i) => i.id === r.ref) : undefined;
+  switch (r.kind) {
+    case "todo":
+      if (!item) return done("gone", "the to-do it made is no longer on the board");
+      if (item.status === "done") return done("done", `the to-do it made is done${item.last ? `: ${line(item.last, 160)}` : ""}`);
+      if (item.status === "blocked") return done("blocked", `the to-do it made is blocked${item.last ? `: ${line(item.last, 160)}` : ""}`, false);
+      return done(item.status === "in_progress" ? "in progress" : "open", `the to-do it made is ${item.status === "in_progress" ? "in progress" : "open"}`, false);
+    case "draft":
+      if (!item) return done("gone", "the approval it queued is no longer on the board");
+      if (item.decided === "approved") return done("approved", "the owner approved the queued draft; the next cycle carries it out");
+      if (item.decided === "rejected") return done("rejected", "the owner rejected the queued draft");
+      return done("waiting", "the queued draft waits on the owner", false);
+    case "doc": {
+      if (f.docExists === false) return done("gone", "the document is no longer in the company MIND");
+      const cited = r.ref ? f.board.filter((i) => i.id !== r.ref && (i.createdAt ?? 0) >= Date.parse(r.at) && `${i.description ?? ""} ${i.last ?? ""}`.includes(r.ref!)) : [];
+      if (cited.length) return done("used", `used: cited by ${cited.length} later board item${cited.length === 1 ? "" : "s"} (${cited.slice(0, 3).map((i) => line(i.title, 60)).join("; ")})`);
+      return done("filed", "filed in the company MIND; not cited by later work yet", false);
+    }
+    case "routine":
+      if (!f.routine) return done("gone", "the routine is no longer on the bot");
+      if (f.routine.runs > 0) return done("ran", `the routine ran ${f.routine.runs} time${f.routine.runs === 1 ? "" : "s"}${f.routine.lastStatus ? `, last: ${f.routine.lastStatus}` : ""}`);
+      return done("scheduled", `scheduled${f.routine.enabled === false ? " but turned off" : ""}; it has not run yet`, false);
+    case "pr":
+      if (!f.pr) return done("unknown", "the PR's state could not be read", false);
+      if (f.pr.state === "merged") return done("merged", "the draft PR was merged");
+      if (f.pr.state === "closed") return done("closed", "the draft PR was closed without merging");
+      return done("open", "the draft PR is open, waiting on review", false);
+    case "prepared":
+      return done("prepared", "the owner-approved step was prepared by the bot; any send waits on the owner's own \"send it\" in that thread", true);
+  }
+  return done("unknown", "no check for this kind");
+}
+
+/** Counts for the weekly scorecard's "executed / outcome" section, from a board (items with spec.autopilot.executed). */
+export interface ExecStats { produced: number; approved: number; executed: number; executedAuto: number; executedApproved: number; withOutcome: number; settled: Record<string, number>; outwardUnapproved: number }
+export function execStats(board: { status: string; auto: { kind?: string; decided?: string; executed?: ExecRecord[] }; updatedAt?: number; isApproval: boolean }[], since: number): ExecStats {
+  const s: ExecStats = { produced: 0, approved: 0, executed: 0, executedAuto: 0, executedApproved: 0, withOutcome: 0, settled: {}, outwardUnapproved: 0 };
+  for (const i of board) {
+    const recent = (i.updatedAt ?? 0) >= since;
+    if (!i.isApproval && i.auto.kind === "work" && i.status === "done" && recent) s.produced++;
+    if (i.isApproval && i.auto.decided === "approved" && recent) s.approved++;
+    for (const r of i.auto.executed ?? []) {
+      if (Date.parse(r.at) < since) continue;
+      s.executed++;
+      if (r.lane === "approved") s.executedApproved++; else s.executedAuto++;
+      if (r.outward && r.lane !== "approved") s.outwardUnapproved++;
+      if (r.outcome) { s.withOutcome++; s.settled[r.outcome.status] = (s.settled[r.outcome.status] ?? 0) + 1; }
+    }
+  }
+  return s;
+}
+
+/** The scorecard's executed / outcome section. */
+export function execSection(s: ExecStats): string {
+  const settled = Object.entries(s.settled).sort((a, b) => b[1] - a[1]).map(([k, v]) => `${v} ${k}`).join(", ");
+  return [
+    "## Executed / outcome",
+    "| Produced | Approved | Executed (internal, same cycle) | Executed (owner-approved) | With outcome checked | Outcomes | Outward without approval |",
+    "|---|---|---|---|---|---|---|",
+    `| ${s.produced} | ${s.approved} | ${s.executedAuto} | ${s.executedApproved} | ${s.withOutcome} of ${s.executed} | ${settled || "-"} | ${s.outwardUnapproved} |`,
+    "Executed: internal-only steps the CEO loop carried out itself (a MIND document, a board to-do, an internal routine, a draft PR to the company's own repo, a draft queued for approval) and owner-approved steps carried out on the next cycle. Outcome: what the next cycle found (to-do done, PR merged, routine ran, document cited by later work, draft decided), with the KPIs that moved since. Nothing outward is ever executed by the loop.",
+  ].join("\n\n");
+}

@@ -24,10 +24,12 @@ import { THEME_LABEL, digestDoc, digestEntries, packetText, parsePicks, partialA
 import type { PacketChild, Theme, Triage } from "./decisions.ts";
 import { gradeNote, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt } from "./quality.ts";
 import type { Grade } from "./quality.ts";
-import { compareGoals, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc } from "./kpi.ts";
+import { compareGoals, ghRead, githubServer, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc, toolText } from "./kpi.ts";
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
 import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
 import type { Snap } from "./scorecard.ts";
+import { EXEC_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, ROUTINES_MAX, ROUTINES_PER_CYCLE, TODOS_PER_CYCLE, execSection, execStats, executionLane, outcomeOf, parseExecute } from "./execute.ts";
+import type { ExecRecord, ExecStep, OutcomeFacts } from "./execute.ts";
 
 export interface TurnOut { ok: boolean; finalText: string; threadId: string; error?: string }
 
@@ -58,7 +60,19 @@ export interface CycleDeps {
   resolve?: KpiDeps["resolve"];
   /** v4: the owner group (one setup ask per topic across the owner's companies). Absent: setup asks are deduped per company only. */
   group?: GroupCtx;
+  /** v5: the company bots' routines (the execution lane adds internal routines and checks that they ran). Absent: routine steps are not executed. */
+  routines?: RoutineAccess;
 }
+
+/** v5: what the execution lane may do with routines: add one on a company bot, count the ones it added, read one's runs. */
+export interface RoutineAccess {
+  add(botId: string, r: { name: string; prompt: string; expression: string }): string;
+  /** routines on this bot that the lane added (name starts with LANE_ROUTINE_PREFIX) */
+  count(botId: string): number;
+  /** runs since a time; null when the routine is gone */
+  status(routineId: string, since: number): { runs: number; lastStatus?: string; enabled?: boolean } | null;
+}
+export const LANE_ROUTINE_PREFIX = "Autopilot routine: ";
 
 /** The whole measure step (all reads side by side) gets this long; a slow source is a note in the snapshot, never a stuck cycle. */
 export const KPI_STEP_MS = 90_000;
@@ -72,6 +86,8 @@ export const KPI_DOC_RETRY = { ms: 3_000 };
 const KPI_ITEM_EVERY_MS = 20 * 60 * 60_000;
 
 const THREAD_MAX = 60;
+/** v5: the only GitHub write tools the execution lane may call (a branch, a file, a DRAFT pull request); never a merge. */
+const PR_WRITE_TOOLS = new Set(["create_branch", "create_or_update_file", "create_pull_request"]);
 /** Approval items read for an owner decision per cycle. */
 const DECIDE_MAX = 40;
 /** Queue items the tidy pass may close per cycle (bounded work; the rest goes next cycle). */
@@ -122,6 +138,10 @@ export class Cycle {
   private titles = new Set<string>();
   /** The measure step's brief for the planning CEO (empty when the step is off or failed). */
   private kpiText = "";
+  /** v5: steps executed this cycle (EXEC_PER_CYCLE) and routines added (ROUTINES_PER_CYCLE). */
+  private execCount = 0;
+  private routinesAdded = 0;
+  private todosAdded = 0;
 
   constructor(d: CycleDeps, mode: AutopilotMode) {
     this.d = d;
@@ -160,6 +180,8 @@ export class Cycle {
       if (this.d.kpi) {
         try { if (await this.measureStep(board, bots, signal)) board = await this.board(signal); } catch { /* the measure step is extra; never costs the cycle */ }
       }
+      // CLOSE THE LOOP (v5): every step an earlier cycle executed gets its outcome checked and written back to its deliverable.
+      try { if (await this.checkOutcomes(board, signal)) board = await this.board(signal); } catch { /* the outcome check is extra; never costs the cycle */ }
       if (await this.tidyApprovals(board, bots, signal)) board = await this.board(signal);
       await this.decideApprovals(board, bots, signal);
       board = await this.board(signal);
@@ -296,7 +318,15 @@ export class Cycle {
     for (const x of pick.values()) snaps.push({ id: x.id, at: x.at, title: `KPI snapshot ${company} ${x.at}`, rows: parseSnapshot(await this.docText(x.id, signal)) });
     const sc = buildScorecard(company, week, snaps);
     if (!sc) { r.summary = "weekly KPI scorecard: no KPI snapshot found yet (the measure step files one every cycle)"; return; }
-    const docId = await this.saveDoc(scorecardTitle(company, week), scorecardDoc(sc), ["autopilot", "kpi-scorecard"], signal).catch(() => undefined);
+    // v5: the executed / outcome section (from the board: produced, approved, executed, outcomes, outward without approval).
+    let exec = "";
+    try {
+      const b = await this.board(signal);
+      const stats = execStats(b.map((i) => ({ status: i.status, auto: i.auto, updatedAt: i.updatedAt, isApproval: isApproval(i) })), this.d.now() - 7 * 86_400_000);
+      exec = `\n\n${execSection(stats)}`;
+      r.execStats = stats;
+    } catch { /* the section is extra */ }
+    const docId = await this.saveDoc(scorecardTitle(company, week), `${scorecardDoc(sc)}${exec}`, ["autopilot", "kpi-scorecard"], signal).catch(() => undefined);
     if (docId) st.set({ scorecardWeek: week, scorecardDocId: docId });
     const moved = sc.rows.filter((x) => x.direction === "up" || x.direction === "down");
     r.scorecardDocId = docId;
@@ -351,26 +381,38 @@ export class Cycle {
         const kids = a.auto.children.filter((_, n) => !pickN || pickN.includes(n + 1));
         const done = new Set(a.auto.handedIds ?? []);
         const todo = kids.filter((k) => !done.has(k.id)).slice(0, HANDBACK_MAX);
+        const recs: ExecRecord[] = [];
         await Promise.allSettled(todo.map(async (k) => {
           const bot = bots.find((b) => b.slug === k.bot) ?? findCeo(bots);
-          if (bot) await this.timedTurn(bot.id, threadFor(k.action), this.handBackText(k.action, k.to, k.draft, by), signal, HANDBACK_MS).catch(() => undefined);
+          const out = bot ? await this.timedTurn(bot.id, threadFor(k.action), this.handBackText(k.action, k.to, k.draft, by), signal, HANDBACK_MS).catch(() => undefined) : undefined;
+          // v5: the hand-back is the execution of an approved step: its reply's EXECUTE steps run, and the result is logged.
+          if (bot) recs.push(...await this.afterHandback({ id: a.id, title: a.title }, k.action, k.to, bot, out, by, signal).catch(() => []));
           done.add(k.id);
           this.report.handedBack.push(k.action);
         }));
         const finished = kids.every((k) => done.has(k.id));
-        spec = { ...spec, handedIds: [...done], handled: finished };
+        spec = { ...spec, handedIds: [...done], handled: finished, ...(recs.length ? { executed: [...(a.auto.executed ?? []), ...recs] } : {}) };
         await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: spec } }, signal).catch(() => undefined);
         if (finished && a.status !== "done") await this.d.mind("todos", { action: "complete", todo_id: a.id, notes: `${AUTO_TAG} approved by the ${by}${pickN ? ` (steps ${pickN.join(", ")} only)` : ""}` }, signal).catch(() => undefined);
         continue;
       }
+      let after: (() => Promise<void>) | undefined;
       if (decision === "approved") {
         const bot = bots.find((b) => b.slug === a.auto.bot) ?? findCeo(bots);
+        const action = a.auto.action ?? a.title.replace(APPROVAL_PREFIX, "");
+        const final = spec;
         // Hand-backs run side by side (bounded), never one after another: a busy queue must not eat the cycle's time limit.
-        if (bot) handbacks.push(this.timedTurn(bot.id, threadFor(a.title.replace(APPROVAL_PREFIX, "")), this.handBackText(a.auto.action ?? a.title.replace(APPROVAL_PREFIX, ""), a.auto.to, a.auto.draft, by), signal, HANDBACK_MS).catch(() => undefined));
+        // v5: the hand-back is the execution of the approved step; its result is written back to this approval as spec.autopilot.executed.
+        if (bot) after = async () => {
+          const out = await this.timedTurn(bot.id, threadFor(action), this.handBackText(action, a.auto.to, a.auto.draft, by), signal, HANDBACK_MS).catch(() => undefined);
+          const recs = await this.afterHandback({ id: a.id, title: a.title }, action, a.auto.to, bot, out, by, signal).catch(() => [] as ExecRecord[]);
+          if (recs.length) await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: { ...final, executed: [...(a.auto.executed ?? []), ...recs] } } }, signal).catch(() => undefined);
+        };
         this.report.handedBack.push(a.title);
       }
       await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: spec } }, signal).catch(() => undefined);
       if (a.status !== "done") await this.d.mind("todos", { action: "complete", todo_id: a.id, notes: `${AUTO_TAG} ${decision} by the ${by === "ceo" ? "CEO (in policy)" : "owner"}` }, signal).catch(() => undefined);
+      if (after) handbacks.push(after());
     }
     await Promise.allSettled(handbacks);
   }
@@ -765,11 +807,13 @@ export class Cycle {
     for (const p of items) await this.createItem(p, signal);
   }
 
-  private async createItem(p: PlannedItem, signal: AbortSignal): Promise<void> {
+  private async createItem(p: PlannedItem, signal: AbortSignal): Promise<string | undefined> {
     const spec: AutoSpec = { kind: "work", role: p.role, done: p.done, value: p.value, effort: p.effort, outward: p.outward, attempts: 0, cycle: this.report.key };
     const description = `${p.description}\n\nDefinition of done: ${p.done}\nRole: ${p.role} · value ${p.value}/5 · effort ${p.effort}/5${p.outward ? " · ends in an outward step (goes to the approval queue)" : ""}\nAdded by the CEO autopilot, cycle ${this.report.key}.`;
     const made = await this.d.mind("todos", { action: "create", project_id: this.projectId, title: cleanTitle(p.title), description: description.slice(0, 5000), priority: p.priority, spec: { autopilot: spec } }, signal);
-    if (idOf(made)) this.report.created.push(p.title);
+    const id = idOf(made);
+    if (id) this.report.created.push(p.title);
+    return id;
   }
 
   // ---------------------------------------------------------------- one delegated item
@@ -828,18 +872,32 @@ export class Cycle {
         await this.createItem({ title: fc.title, description: fc.description, done: fc.done, role: bot.slug, value: 4, effort: 1, priority: "high", outward: false }, signal).catch(() => undefined);
       }
     }
+    // v5 EXECUTION LANE: a shipped deliverable's internal follow-through (its EXECUTE steps, and any "approval" that is really internal
+    // team work) is carried out now, in this cycle, with no owner approval; anything outward goes to the approval queue as before.
+    let recs: ExecRecord[] = [];
+    let approvals = res.approvals;
+    if (!held && res.status !== "blocked") {
+      const steps: ExecStep[] = parseExecute(out.finalText);
+      approvals = [];
+      for (const a of res.approvals) {
+        if (classifyApproval(a) === "internal") steps.push({ kind: "todo", title: a.action, to: a.to || undefined, body: [a.why ? `Why: ${a.why}` : "", a.draft ? `Draft:\n${a.draft}` : ""].filter(Boolean).join("\n\n") || `Asked by ${bot.name} while working on: ${i.title}` });
+        else approvals.push(a);
+      }
+      recs = await this.executeSteps({ id: i.id, title: i.title }, bot, steps, "auto", signal).catch(() => []);
+      if (recs.length) row.executed = recs.length;
+    }
     // A held draft queues nothing: its outward steps would carry the unverified content to the owner.
-    if (!held) for (const a of res.approvals) if (await this.queueApproval(i, bot, a, signal).catch(() => false)) row.approvals++;
+    if (!held) for (const a of approvals) if (await this.queueApproval(i, bot, a, signal).catch(() => false)) row.approvals++;
     if (!held && res.kernelStopped && !res.approvals.length) {
       if (await this.queueApproval(i, bot, { action: `Outward step held by the kernel in ${bot.name}'s thread`, to: "", draft: "", why: `${res.summary}. Open the thread "${threadFor(i.title)}" to see it and answer there.` }, signal).catch(() => false)) row.approvals++;
     }
     const attempts = (i.auto.attempts ?? 0) + 1;
     draftDoc ??= row.docId;
     const spec: AutoSpec = { ...i.auto, kind: "work", attempts, bot: bot.slug, last: `${res.status}: ${res.summary}`.slice(0, 300),
-      ...(draftDoc ? { draftDoc } : {}), ...(needsOwner ? { reworkBlocked: needsOwner } : {}),
+      ...(draftDoc ? { draftDoc } : {}), ...(needsOwner ? { reworkBlocked: needsOwner } : {}), ...(recs.length ? { executed: [...(i.auto.executed ?? []), ...recs] } : {}),
       ...(grade ? { grade: { score: grade.score, errors: grade.errors.length, unverified: grade.unverified.length, reasons: [...grade.errors.map((e) => `error: ${e.claim}${e.correct ? ` -> ${e.correct}` : ""}`), ...grade.unverified.map((u) => `unverified: ${u.claim}`), ...grade.reasons].slice(0, 12).map((x) => x.slice(0, 300)), attempt: row.revised ? 2 : 1, passed: passes(grade) } } : {}) };
     await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: spec } }, signal).catch(() => undefined);
-    const note = `${AUTO_TAG} ${bot.name}: ${res.status.toUpperCase()}. ${res.summary}${grade ? `\n${gradeNote(grade)}${row.revised ? "\n(after one revision)" : ""}\n` : ""}${row.docId ? ` Deliverable: MIND document ${row.docId}.` : ""}${row.approvals ? ` ${row.approvals} step${row.approvals === 1 ? "" : "s"} queued for the owner's approval.` : ""}${flags.length ? ` Fact-check flag: ${flags.length} legal or tax figure${flags.length === 1 ? "" : "s"} without a primary source; a fact-check item is on the board.` : ""}`;
+    const note = `${AUTO_TAG} ${bot.name}: ${res.status.toUpperCase()}. ${res.summary}${grade ? `\n${gradeNote(grade)}${row.revised ? "\n(after one revision)" : ""}\n` : ""}${row.docId ? ` Deliverable: MIND document ${row.docId}.` : ""}${row.approvals ? ` ${row.approvals} step${row.approvals === 1 ? "" : "s"} queued for the owner's approval.` : ""}${flags.length ? ` Fact-check flag: ${flags.length} legal or tax figure${flags.length === 1 ? "" : "s"} without a primary source; a fact-check item is on the board.` : ""}${recs.length ? `\nExecuted now (internal, no approval needed):\n${recs.map((x) => `- ${x.kind}: ${x.title}${x.ref ? ` (${x.ref})` : ""}`).join("\n")}\nThe next cycle checks each outcome and writes it here.` : ""}`;
     await this.d.mind("todos", { action: "comment", todo_id: i.id, body: note.slice(0, 4000) }, signal).catch(() => undefined);
     if (res.status === "done" && !(i.auto.outward && !row.approvals)) {
       if (i.auto.outward) await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: "Prepared; waiting on the owner's approval (see the Approval needed to-do)." }, signal).catch(() => undefined);
@@ -934,6 +992,173 @@ export class Cycle {
     const g2 = again.ok ? parseGrade(again.finalText) : undefined;
     if (!g2) why.error = again.ok ? "the grader answered without a grade block" : again.error ?? out.error ?? "the grader turn failed";
     return g2;
+  }
+
+  // ---------------------------------------------------------------- execution lane (v5)
+  /** The KPI values of the last snapshot (key -> value): kept on every executed step so its outcome check can say what moved. */
+  private kpiNow(): Record<string, number | null> | undefined {
+    const v = this.d.store.data.kpiLast?.values;
+    return v?.length ? Object.fromEntries(v.map((x) => [x.key, x.value])) : undefined;
+  }
+
+  /**
+   * Runs each step through the lane classifier (execute.ts). "execute" and "queue" steps are carried out now and returned as records;
+   * "approval" steps go to the owner's approval queue exactly like an APPROVAL NEEDED block. Bounded by EXEC_PER_CYCLE.
+   */
+  private async executeSteps(src: { id: string; title: string }, bot: BotLite, steps: ExecStep[], lane: "auto" | "approved", signal: AbortSignal): Promise<ExecRecord[]> {
+    const out: ExecRecord[] = [];
+    for (const st of steps) {
+      if (signal.aborted) break;
+      const v = executionLane(st, { ownRepos: this.d.store.data.kpi?.repos, company: this.d.company });
+      if (v.lane === "approval") {
+        const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId, group: this.d.group }, src, bot, { action: st.title, to: st.to ?? "", draft: st.body.slice(0, 3000), why: `The execution lane did not run this itself: ${v.why}.` }, this.report.key, signal).catch(() => undefined);
+        if (id) { this.report.queuedForApproval.push(st.title); this.report.execToApproval = (this.report.execToApproval ?? 0) + 1; }
+        continue;
+      }
+      if (this.execCount >= EXEC_PER_CYCLE) continue;
+      const rec = await this.execOne(src, bot, st, v.kind!, lane, signal).catch(() => undefined);
+      if (!rec) continue;
+      this.execCount++;
+      out.push(rec);
+      this.report.executed = [...(this.report.executed ?? []), { kind: rec.kind, title: rec.title, ref: rec.ref, lane, source: src.title.slice(0, 120) }];
+    }
+    return out;
+  }
+
+  /** Carries out one step the lane cleared. Undefined when nothing was made (a duplicate, a cap, no access). */
+  private async execOne(src: { id: string; title: string }, bot: BotLite, st: ExecStep, kind: ExecRecord["kind"], lane: "auto" | "approved", signal: AbortSignal): Promise<ExecRecord | undefined> {
+    const title = cleanTitle(st.title);
+    const base = { kind, title, at: new Date(this.d.now()).toISOString(), cycle: this.report.key, lane, outward: false, kpi: this.kpiNow() } as const;
+    const from = `"${cleanTitle(src.title)}" (board to-do ${src.id})`;
+    switch (kind) {
+      case "doc": {
+        const id = await this.saveDoc(title, `# ${title}\n\n${this.d.company} - knowledge update carried out by the company autopilot (execution lane) from ${from}, written by ${bot.name}, cycle ${this.report.key}.\n\n${st.body}`, ["autopilot", "executed", "knowledge-update", bot.slug], signal);
+        return id ? { ...base, ref: id, result: `filed as MIND document ${id}` } : undefined;
+      }
+      case "todo": {
+        const t = title.toLowerCase();
+        if (this.todosAdded >= TODOS_PER_CYCLE || this.titles.has(t) || [...this.titles].some((x) => sameWork(x, title))) return undefined;
+        const id = await this.createItem({ title, description: `${st.body}\n\nAdded by the execution lane from ${from}, cycle ${this.report.key}.`.slice(0, 4000), done: internalDone(title), role: bot.slug, value: 3, effort: 2, priority: "medium", outward: false }, signal);
+        if (!id) return undefined;
+        this.titles.add(t);
+        this.todosAdded++;
+        return { ...base, ref: id, result: `added to the board for ${bot.name} (to-do ${id})` };
+      }
+      case "routine": {
+        const R = this.d.routines;
+        if (!R || this.routinesAdded >= ROUTINES_PER_CYCLE || R.count(bot.id) >= ROUTINES_MAX) return undefined;
+        const prompt = [
+          `[Internal routine added by the ${this.d.company} company autopilot from ${from}.]`,
+          st.body.slice(0, 3000),
+          "Internal work only: never send, post, publish, email, message, buy, pay, sign or deploy. Anything outward goes in an APPROVAL NEEDED block for the owner.",
+        ].join("\n\n");
+        const id = R.add(bot.id, { name: `${LANE_ROUTINE_PREFIX}${title}`.slice(0, 80), prompt, expression: st.schedule! });
+        this.routinesAdded++;
+        return { ...base, ref: id, result: `routine ${id} on ${bot.name}, schedule ${st.schedule}` };
+      }
+      case "pr": {
+        const url = await this.openPr(st, src, bot, signal);
+        return url ? { ...base, ref: url, result: `draft PR ${url} (the autopilot never merges it)` } : undefined;
+      }
+      case "draft": {
+        const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId, group: this.d.group }, src, bot, { action: st.title, to: st.to ?? "", draft: st.body.slice(0, 3000), why: "A draft the team prepared; queued for the owner by the execution lane. Nothing is sent until the owner approves it." }, this.report.key, signal);
+        if (!id) return undefined;
+        this.report.queuedForApproval.push(st.title);
+        return { ...base, ref: id, result: `queued for the owner's approval (to-do ${id}); nothing was sent` };
+      }
+    }
+    return undefined;
+  }
+
+  /** A draft PR to one of the company's own repos (the lane checked the repo), through the company's MIND GitHub connection. Never merged. */
+  private async openPr(st: ExecStep, src: { id: string; title: string }, bot: BotLite, signal: AbortSignal): Promise<string | undefined> {
+    const rest = this.d.mindRest;
+    if (!rest || !st.repo || !st.path) return undefined;
+    const server = await githubServer({ mindRest: rest } as never, signal).catch(() => undefined);
+    if (!server) return undefined;
+    const call = async (name: string, args: Record<string, unknown>) => {
+      if (!PR_WRITE_TOOLS.has(name)) throw new Error(`refused: ${name}`);
+      return toolText(await rest("POST", `/mcp/servers/${encodeURIComponent(server)}/tools/call`, { name, arguments: args }, signal));
+    };
+    const [owner, repo] = st.repo.split("/");
+    const branch = `autopilot/${normTitle(st.title).split(" ").slice(0, 5).join("-")}-${this.report.key.slice(6).replace(/[^0-9]/g, "")}`.slice(0, 80);
+    let base = "";
+    for (const b of ["main", "master"]) { try { await call("create_branch", { owner, repo, branch, from_branch: b }); base = b; break; } catch { /* try the next default */ } }
+    if (!base) return undefined;
+    await call("create_or_update_file", { owner, repo, path: st.path, content: st.body, message: `${cleanTitle(st.title)} (company autopilot)`, branch });
+    const t = await call("create_pull_request", { owner, repo, title: cleanTitle(st.title), head: branch, base, draft: true, body: `Draft opened by the ${this.d.company} company autopilot (execution lane) from ${src.title} (board to-do ${src.id}), written by ${bot.name}, cycle ${this.report.key}. Review before merging; the autopilot never merges.` });
+    return /https:\/\/github\.com\/[^\s"]+\/pull\/\d+/.exec(t)?.[0];
+  }
+
+  /** The draft PR's state, read-only. */
+  private async prState(url: string, signal: AbortSignal): Promise<{ state: "open" | "merged" | "closed" } | null> {
+    const m = /github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(url);
+    if (!m || !this.d.mindRest) return null;
+    const d = { mindRest: this.d.mindRest } as never;
+    const server = await githubServer(d, signal);
+    if (!server) return null;
+    const t = await ghRead(d, server, "search_pull_requests", { query: `repo:${m[1]}/${m[2]} is:pr ${m[3]}`, perPage: 5 }, signal);
+    if (/"merged"\s*:\s*true|"merged_at"\s*:\s*"\d/.test(t)) return { state: "merged" };
+    if (/"state"\s*:\s*"closed"/.test(t)) return { state: "closed" };
+    return { state: "open" };
+  }
+
+  /**
+   * After the hand-back of an approved step: the bot's EXECUTE steps run through the lane (marked owner-approved when the owner decided),
+   * and one "prepared" record logs what the hand-back itself produced. An outward step is prepared, never sent by the loop: the kernel
+   * holds any send for the owner's own "send it" in that thread.
+   */
+  private async afterHandback(src: { id: string; title: string }, action: string, to: string | undefined, bot: BotLite, out: TurnOut | undefined, by: "owner" | "ceo", signal: AbortSignal): Promise<ExecRecord[]> {
+    const lane = by === "owner" ? "approved" : "auto";
+    const recs: ExecRecord[] = [];
+    if (out?.ok) recs.push(...await this.executeSteps(src, bot, parseExecute(out.finalText), lane, signal));
+    const outward = by === "owner" && classifyApproval({ action, to }) === "owner";
+    const res = out?.ok ? parseResult(out.finalText) : undefined;
+    const result = out?.ok
+      ? `${bot.name} prepared it: ${(res?.summary || out.finalText.replace(/\s+/g, " ")).slice(0, 240)}${outward ? `. Any send waits on the owner's own "send it" in the thread "${threadFor(action)}"; the loop sent nothing.` : ""}`
+      : `the hand-back turn failed (${(out?.error ?? "no reply").slice(0, 120)}); the next cycle does not retry it, the thread "${threadFor(action)}" has the step`;
+    recs.push({ kind: "prepared", title: cleanTitle(action), ref: threadFor(action), at: new Date(this.d.now()).toISOString(), cycle: this.report.key, lane, outward, result, kpi: this.kpiNow() });
+    this.report.executed = [...(this.report.executed ?? []), { kind: "prepared", title: cleanTitle(action), ref: threadFor(action), lane, source: src.title.slice(0, 120) }];
+    return recs;
+  }
+
+  /**
+   * Close the loop: every step an earlier cycle executed (spec.autopilot.executed, not final, at most a week old) gets its outcome
+   * checked (to-do done, PR merged, routine ran, document cited by later work, draft decided, KPIs that moved) and written back to the
+   * item it came from, as the record's outcome plus one comment when something changed. Returns true when it wrote anything.
+   */
+  private async checkOutcomes(board: BoardItem[], signal: AbortSignal): Promise<boolean> {
+    const now = this.d.now();
+    const kpi = this.kpiNow();
+    const fb: OutcomeFacts["board"] = board.map((i) => ({ id: i.id, title: i.title, status: i.status, description: i.description, last: i.auto.last, createdAt: i.createdAt,
+      decided: i.auto.decided ?? (isApproval(i) && i.status === "done" && !i.auto.dismissed ? "approved" : undefined) }));
+    let n = 0, wrote = false;
+    for (const i of board) {
+      const ex = i.auto.executed;
+      if (!Array.isArray(ex) || !ex.length) continue;
+      const next: ExecRecord[] = [];
+      const notes: string[] = [];
+      let dirty = false;
+      for (const r of ex) {
+        if (n >= OUTCOME_PER_CYCLE || signal.aborted || r.outcome?.final || r.cycle === this.report.key || now - Date.parse(r.at) > OUTCOME_WINDOW_MS + 86_400_000) { next.push(r); continue; }
+        const f: OutcomeFacts = { board: fb, now, kpi };
+        if (r.kind === "doc" && r.ref) f.docExists = (await this.docText(r.ref, signal)) ? true : undefined;
+        if (r.kind === "routine" && r.ref) f.routine = this.d.routines ? this.d.routines.status(r.ref, Date.parse(r.at)) : undefined;
+        if (r.kind === "pr" && r.ref) f.pr = await this.prState(r.ref, signal).catch(() => null);
+        const o = outcomeOf(r, f);
+        n++;
+        if (o.status !== r.outcome?.status || o.final) notes.push(`- ${r.kind} "${r.title}"${r.ref ? ` (${r.ref})` : ""}: ${o.status.toUpperCase()}${o.final ? "" : " (checked again next cycle)"}. ${o.note}`);
+        next.push({ ...r, outcome: o, checks: (r.checks ?? 0) + 1 });
+        dirty = true;
+        this.report.outcomes = (this.report.outcomes ?? 0) + 1;
+        if (o.final) this.report.outcomesFinal = (this.report.outcomesFinal ?? 0) + 1;
+      }
+      if (!dirty) continue;
+      await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: { ...i.auto, executed: next } } }, signal).catch(() => undefined);
+      if (notes.length) await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Outcome check, cycle ${this.report.key}:\n${notes.join("\n")}`.slice(0, 4000) }, signal).catch(() => undefined);
+      wrote = true;
+    }
+    return wrote;
   }
 
   // ---------------------------------------------------------------- plumbing

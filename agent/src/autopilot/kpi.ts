@@ -171,7 +171,7 @@ async function readFlags(d: KpiDeps, list: KpiUrl[], signal: AbortSignal, errors
 }
 
 /** The text payload of a MIND MCP gateway tool call ({ok, is_error, text}). */
-function toolText(j: unknown): string {
+export function toolText(j: unknown): string {
   const r = j as Record<string, unknown> | null;
   if (r && r.is_error === true) throw new Error(String(r.text ?? r.message ?? "tool error").slice(0, 160));
   return typeof r?.text === "string" ? r.text : typeof j === "string" ? j : JSON.stringify(j ?? "");
@@ -184,7 +184,7 @@ export async function ghRead(d: KpiDeps, server: string, name: string, args: Rec
   return toolText(await d.mindRest("POST", `/mcp/servers/${encodeURIComponent(server)}/tools/call`, { name, arguments: args }, signal));
 }
 
-async function githubServer(d: KpiDeps, signal: AbortSignal): Promise<string | undefined> {
+export async function githubServer(d: KpiDeps, signal: AbortSignal): Promise<string | undefined> {
   if (!d.mindRest) return undefined;
   const j = await d.mindRest("GET", "/mcp/servers", undefined, signal) as Record<string, unknown>;
   const list = (Array.isArray(j?.servers) ? j.servers : []) as Record<string, unknown>[];
