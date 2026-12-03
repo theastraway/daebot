@@ -4,6 +4,7 @@ import { parseTenantRepos } from "../kernel/coder.ts";
 import type { IncomingHttpHeaders, IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { Readable } from "node:stream";
+import { verifyPhotoToken } from "../tools/media-links.ts";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { existsSync } from "node:fs";
@@ -2090,6 +2091,17 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     if (hosted && path === AGENT_TURN_PATH) return agentTurn(req, res);
+    // GET /media-in/<token>: one chat photo for MIND's media API to read as a reference or start frame (it takes URLs only). No session: the
+    // token is an HMAC over owner, chat, photo and expiry (tools/media-links.ts, 2 hours), so it opens exactly that photo and nothing else.
+    if (path.startsWith("/media-in/")) {
+      if (method !== "GET" && method !== "HEAD") return sendJson(res, 405, { error: "method not allowed" });
+      const secret = (process.env.DAEBOT_SECRET_KEY ?? "").trim();
+      const claim = secret ? verifyPhotoToken(secret, path.slice("/media-in/".length)) : undefined;
+      const hit = claim ? await manager.runtimeOf(claim.owner).photos?.read(claim.sid, claim.pid).catch(() => undefined) : undefined;
+      if (!hit || hit.meta.kind === "document") return sendJson(res, 404, { error: "not found" });
+      res.writeHead(200, { "content-type": hit.meta.mime, "content-length": String(hit.data.length), "cache-control": "private, no-store", ...BASE_HEADERS });
+      return void res.end(method === "HEAD" ? undefined : hit.data);
+    }
     // The desktop app's answer to a desktop_* device call of a MIND Cloud turn it sent (tools/desktop-relay.ts). Same X-MIND-Key as the turn; the
     // relay accepts only the principal that owns that call, a known unanswered id and a bounded body.
     if (hosted && path === "/api/agent/device-result") {

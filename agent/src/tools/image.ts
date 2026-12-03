@@ -11,7 +11,7 @@ import { checkPhotos } from "../photos.ts";
 import type { Tool } from "../types.ts";
 import { fail, ok } from "./util.ts";
 import { refusalText, type LlmEndpoint } from "./llm-call.ts";
-import { catalogLines, cleanText, runMediaJob, type MediaClient, type MediaJob } from "./media.ts";
+import { catalogLines, cleanText, runMediaJob, type MediaClient, type MediaJob, type PhotoLinks } from "./media.ts";
 
 // Cheapest image model with a Zero Data Retention endpoint that OpenRouter serves on /chat/completions (measured $0.018 per image at 2048x2048;
 // the krea and tencent ZDR image models are /images-only and the chat endpoint refuses them). MIND is strict ZDR: never put a model here that has
@@ -25,7 +25,9 @@ const MAX_PROMPT = 2000;
 
 export interface ImageGenerateOptions {
   endpoint: (sessionId?: string) => LlmEndpoint | undefined;
-  store: Pick<PhotoStore, "add"> & Partial<Pick<PhotoStore, "read">>;
+  store: Pick<PhotoStore, "add"> & Partial<Pick<PhotoStore, "get">>;
+  /** How chat photos reach the media API as references, and where a catalog image's MIND link is remembered (tools/media-links.ts). */
+  links?: PhotoLinks & { remember?(sessionId: string, photoId: string, url: string): Promise<void> };
   fetchImpl?: typeof fetch;
   /** MIND's media API: when set, a `model` from its catalog (Nano Banana 2.1, GPT Image 2.6, Seedream 5.5, ...) is made there. Without a model the default path above runs. */
   media?: MediaClient;
@@ -79,7 +81,11 @@ export function createImageGenerateTool(o: ImageGenerateOptions): Tool {
     } catch (e) {
       return { ok: false, output: `image_generate: the image was made but could not be downloaded (${cleanText((e as Error)?.message ?? e, 120)})` };
     }
-    return keep(url, prompt, sessionId, job.model, { costUsd: job.cost_usd ?? 0, ...(job.credits_charged !== undefined ? { credits: job.credits_charged } : {}) });
+    const kept = await keep(url, prompt, sessionId, job.model, { costUsd: job.cost_usd ?? 0, ...(job.credits_charged !== undefined ? { credits: job.credits_charged } : {}) });
+    // Remember where it came from, so it can go straight back as a reference or a start frame.
+    const pid = kept.ok ? (kept.meta as { photo?: string } | undefined)?.photo : undefined;
+    if (pid) await o.links?.remember?.(sessionId, pid, out.url).catch(() => {});
+    return kept;
   }
 
   /** Validate a data URL image, store it as a chat photo, and return the line that shows it. */
@@ -109,11 +115,12 @@ export function createImageGenerateTool(o: ImageGenerateOptions): Tool {
       parameters: {
         type: "object",
         properties: {
-          prompt: { type: "string", description: "What to draw, in detail." },
-          aspect_ratio: { type: "string", enum: [...ASPECTS], description: "Shape of the image (default 1:1)." },
+          prompt: { type: "string", description: "What to draw, in detail (with an upscale model: leave it out)." },
+          aspect_ratio: { type: "string", description: `Shape of the image (default 1:1). Without a model: ${ASPECTS.join(", ")}; with a model: what the catalog lists for it.` },
           ...(o.media ? {
-            model: { type: "string", description: "Optional model id from the catalog, e.g. nano-banana-2.1, gpt-image-2.6, seedream-5.5, grok-imagine-image." },
-            resolution: { type: "string", description: "Optional, with a model: e.g. 1K, 2K, 4K." },
+            model: { type: "string", description: "Optional model id from the catalog, e.g. nano-banana-2.1, gpt-image-2.6, seedream-5.5, flux-2-pro, ideogram-v3, topaz-image-upscale." },
+            resolution: { type: "string", description: "Optional, with a model: e.g. 1k, 2k, 4k." },
+            upscale_factor: { type: "string", enum: ["1", "2", "4"], description: "Optional, with the upscale model: how much to enlarge (pass the photo in reference_photos)." },
             quality: { type: "string", description: "Optional, with a model that has quality levels: low, medium, high." },
             reference_photos: { type: "array", items: { type: "string" }, description: "Optional, with a model: photo ids from this chat (p1, p2, ...) to edit or to use as references." },
             reference_image_urls: { type: "array", items: { type: "string" }, description: "Optional, with a model: https image URLs to use as references." },
@@ -121,19 +128,20 @@ export function createImageGenerateTool(o: ImageGenerateOptions): Tool {
             seed: { type: "number", description: "Optional, with a model: a seed to repeat a look." },
           } : {}),
         },
-        required: ["prompt"],
+        required: o.media ? [] : ["prompt"],
         additionalProperties: false,
       },
     },
     async run(args, ctx) {
+      if (o.media && typeof args.model === "string" && args.model.trim()) {
+        // A catalog model: MIND's media API checks the inputs for that model (prompt, aspect, resolution, references).
+        return runMediaJob("image", args, ctx, { media: o.media, store: o.store.get ? { get: o.store.get.bind(o.store) } : undefined, links: o.links, sleep: o.sleep, deliver: (job, p, signal) => deliverImage(job, p, ctx.sessionId, signal) });
+      }
       const prompt = typeof args.prompt === "string" ? args.prompt.replace(/\s+/g, " ").trim() : "";
       if (!prompt) return fail("image_generate: prompt is required");
       if (prompt.length > MAX_PROMPT) return fail(`image_generate: prompt is over ${MAX_PROMPT} characters`);
       const aspect = typeof args.aspect_ratio === "string" && (ASPECTS as readonly string[]).includes(args.aspect_ratio) ? args.aspect_ratio : undefined;
       if (args.aspect_ratio !== undefined && !aspect) return fail(`image_generate: aspect_ratio must be one of ${ASPECTS.join(", ")}`);
-      if (o.media && typeof args.model === "string" && args.model.trim()) {
-        return runMediaJob("image", { ...args, prompt }, ctx, { media: o.media, store: o.store.read ? { read: o.store.read.bind(o.store) } : undefined, sleep: o.sleep, deliver: (job, p, signal) => deliverImage(job, p, ctx.sessionId, signal) });
-      }
       const primary = o.endpoint(ctx.sessionId);
       if (!primary) return fail("image_generate: image generation is not set up on this server (sign in with MIND)");
       const timeout = AbortSignal.timeout(o.timeoutMs ?? TIMEOUT_MS);

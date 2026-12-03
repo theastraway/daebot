@@ -92,6 +92,7 @@ import { createWebSearchTool } from "./tools/search.ts";
 import { llmEndpoint } from "./tools/llm-call.ts";
 import { createImageGenerateTool } from "./tools/image.ts";
 import { createVideoGenerateTool, MediaClient } from "./tools/media.ts";
+import { MediaLinks, publicBaseFrom } from "./tools/media-links.ts";
 import { PhotoStore, messageWithPhotos } from "./photos.ts";
 import { HistoryRecorder, messageWithQuote, withMessageIds } from "./events.ts";
 import { createMcpLoader, parseMcpServers } from "./mcp/client.ts";
@@ -667,14 +668,22 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       return { base: cfg.mindBaseUrl.replace(/\/+$/, ""), headers: () => ({ "X-API-Key": billingKey(), ...(slug ? { "X-Daebot-Bot": slug } : {}) }) };
     },
   });
+  // Chat photos as media inputs (MIND reads URLs only): the MIND link a catalog image came from, or, on a public server, a signed short-lived link.
+  const mediaEnv = overrides.env ?? process.env;
+  const mediaLinks = new MediaLinks({
+    owner: ownerKey,
+    file: stateDir ? joinPath(stateDir, "media-links", `${ownerKey.replace(/[^A-Za-z0-9._-]/g, "_")}.json`) : undefined,
+    secret: mediaEnv.DAEBOT_SECRET_KEY?.trim(),
+    publicBase: publicBaseFrom(mediaEnv, !!hosted),
+  });
   const imageTool = photoStore
     ? createImageGenerateTool({
-        store: photoStore, endpoint: (sid) => llmEndpoint(cfg, billingKey, sid ? sessions.get(sid)?.bot : undefined), fetchImpl: overrides.fetchImpl, model: (overrides.env ?? process.env).DAEBOT_IMAGE_MODEL?.trim() || undefined,
-        media: mediaClient,
+        store: photoStore, endpoint: (sid) => llmEndpoint(cfg, billingKey, sid ? sessions.get(sid)?.bot : undefined), fetchImpl: overrides.fetchImpl, model: mediaEnv.DAEBOT_IMAGE_MODEL?.trim() || undefined,
+        media: mediaClient, links: mediaLinks,
       })
     : undefined;
   // video_generate: the clip stays on MIND and plays in the chat through GET /sessions/:id/videos/:job (Runtime.mediaOutput).
-  const videoTool = createVideoGenerateTool({ media: mediaClient, store: photoStore });
+  const videoTool = createVideoGenerateTool({ media: mediaClient, store: photoStore, links: mediaLinks });
   // Every session of this owner is logged to their own MIND as an Agent Session, from every device (see mind/session-log.ts). Off only when
   // there is no data dir to remember the cursors in, or the host says so (tests).
   const sessionLog = overrides.store?.subscribe && stateDir && overrides.sessionLog !== false && cfg.mindApiKey

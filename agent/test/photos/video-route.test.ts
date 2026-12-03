@@ -8,6 +8,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startGateway } from "../../src/gateway/index.ts";
 import type { Runtime } from "../../src/types.ts";
+import { PhotoStore } from "../../src/photos.ts";
+import { signPhotoToken } from "../../src/tools/media-links.ts";
 import { auth, fakeRuntime, http, tmpStatic } from "../gateway/helpers.ts";
 
 const CLIP = Buffer.from("not really an mp4, but bytes all the same");
@@ -46,5 +48,29 @@ test("video route: streams the owner's finished job, passes Range, 404 for anyth
   } finally {
     await gw.close();
     up.close();
+  }
+});
+
+test("media-in route: a signed link opens exactly one chat photo until it expires; nothing else", async () => {
+  const PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==", "base64");
+  const photos = new PhotoStore({ dir: mkdtempSync(join(tmpdir(), "mi-")), owner: "owner" });
+  await photos.add("s1", [{ name: "a.png", mime: "image/png", kind: "photo", data: PNG, width: 1, height: 1 }]);
+  const prev = process.env.DAEBOT_SECRET_KEY;
+  const secret = "z".repeat(40);
+  process.env.DAEBOT_SECRET_KEY = secret;
+  const gw = await startGateway({ runtime: { ...fakeRuntime(), photos }, port: 0, staticDir: tmpStatic().dir, tokenPath: join(mkdtempSync(join(tmpdir(), "mi-")), "tok") });
+  try {
+    const tok = (pid: string, exp = Date.now() + 60_000, s = secret) => signPhotoToken(s, { owner: "owner", sid: "s1", pid, exp });
+    const okRes = await fetch(`${gw.url}/media-in/${tok("p1")}`);
+    assert.equal(okRes.status, 200);
+    assert.equal(okRes.headers.get("content-type"), "image/png");
+    assert.deepEqual(Buffer.from(await okRes.arrayBuffer()), PNG);
+    assert.equal((await fetch(`${gw.url}/media-in/${tok("p2")}`)).status, 404, "no such photo");
+    assert.equal((await fetch(`${gw.url}/media-in/${tok("p1", Date.now() - 1)}`)).status, 404, "expired");
+    assert.equal((await fetch(`${gw.url}/media-in/${tok("p1", undefined, "w".repeat(40))}`)).status, 404, "wrong key");
+    assert.equal((await fetch(`${gw.url}/media-in/garbage`)).status, 404);
+  } finally {
+    await gw.close();
+    if (prev === undefined) delete process.env.DAEBOT_SECRET_KEY; else process.env.DAEBOT_SECRET_KEY = prev;
   }
 });

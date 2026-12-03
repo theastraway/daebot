@@ -13,7 +13,8 @@ import { embeddedSkills } from "../embedded.ts";
 export const SKILL_MAX_CHARS = 16_000;
 /** Total skill text on one turn; the rest become index lines, highest priority first. */
 export const SKILLS_TURN_BUDGET = 20_000;
-const NAME_RE = /^[a-z0-9][a-z0-9-]{0,47}$/;
+// Dots are allowed between characters so a skill can carry a model's version in its name (media-veo-3.1); never leading, trailing or doubled.
+const NAME_RE = /^[a-z0-9](?:[a-z0-9-]|\.(?=[a-z0-9])){0,47}$/;
 
 export interface SkillFile extends SkillRef {
   description: string;
@@ -53,7 +54,7 @@ export function parseSkill(text: string, origin: string, fallbackName?: string):
   const fm = parseFrontmatter(text);
   if (!fm) return { problem: `${origin}: no frontmatter (--- name: ... ---)` };
   const name = (fm.head.name || fallbackName || "").trim().toLowerCase();
-  if (!NAME_RE.test(name)) return { problem: `${origin}: name must be a slug (a-z, 0-9, dashes, max 48)` };
+  if (!NAME_RE.test(name)) return { problem: `${origin}: name must be a slug (a-z, 0-9, dashes, single dots, max 48)` };
   const description = (fm.head.description || "").replace(/\s+/g, " ").trim();
   if (!description) return { problem: `${origin}: description is required` };
   if (!fm.body) return { problem: `${origin}: empty body` };
