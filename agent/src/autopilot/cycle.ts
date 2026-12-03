@@ -15,7 +15,7 @@ import {
   APPROVAL_PREFIX, AUTO_TAG, BOARD_LIMIT, GOALS_TITLE, classifyApproval, normTitle, sameWork, setupTopic, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
   FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
   isApproval, isOpenWork, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
-  continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch,
+  continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch, REPLY_FORMAT,
 } from "./core.ts";
 import type { AutopilotMode, Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
 import type { AutopilotStore } from "./store.ts";
@@ -23,7 +23,7 @@ import { CREDIT_MARK } from "./store.ts";
 import type { OwnerGroups } from "./owner.ts";
 import { THEME_LABEL, digestDoc, digestEntries, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, triage } from "./decisions.ts";
 import type { PacketChild, Theme, Triage } from "./decisions.ts";
-import { gradeNote, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt } from "./quality.ts";
+import { anchorRegrade, changedLines, gradeNote, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt } from "./quality.ts";
 import type { Grade } from "./quality.ts";
 import { compareGoals, ghRead, githubServer, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc, toolText } from "./kpi.ts";
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
@@ -78,6 +78,19 @@ export function isCreditError(e: unknown): boolean {
   const t = String((e as Error)?.message ?? e ?? "");
   return /insufficient_credits|usage_limit_reached|free_usage_exhausted|spend_cap_reached|plan has no credits|no credits left|out of (?:MIND )?credits|HTTP 402\b/i.test(t);
 }
+/**
+ * v6: a hand-back reply that carried nothing out: no EXECUTE step, almost no text outside the trailer, and a SUMMARY that is missing or a
+ * bare acknowledgement ("ok", "noted", "done"). Such a reply used to be logged as a prepared (executed) step.
+ */
+export function emptyHandback(text: string): boolean {
+  const t = text ?? "";
+  if (parseExecute(t).length) return false;
+  const prose = t.replace(/```[\s\S]*?(```|$)/g, " ").replace(/^\s*\**(RESULT|SUMMARY)\**\s*:.*$/gim, " ").replace(/[^a-z0-9]+/gi, " ").trim();
+  if (prose.length >= 25) return false;
+  const s = /^\s*\**SUMMARY\**\s*:\s*(.+)$/im.exec(t)?.[1]?.trim() ?? "";
+  return !s || /^(ok|okay|done|noted|understood|acknowledged|got it|will do|on it|yes)[.!]?$/i.test(s) || s.replace(/[^a-z0-9]+/gi, " ").trim().length < 8;
+}
+
 /** How long the credit read may take before the cycle goes on without it. */
 const CREDIT_READ_MS = 15_000;
 const CREDIT_CARD_TITLE = "Autopilot paused: the company MIND is out of credits";
@@ -520,16 +533,24 @@ export class Cycle {
 
   private handBackText(action: string, to: string | undefined, draft: string | undefined, by: "owner" | "ceo"): string {
     if (by === "ceo") {
+      // v6: "carry on with it" made the bot start the whole job inside a 5-minute hand-back turn, and it timed out every time (Dec 3:
+      // AstraHQ content direction, EarthMind auth direction, retries too). The hand-back now only turns the direction into board work:
+      // the EXECUTE to-dos it writes are delegated like any item, with the full work-turn limit and the quality gate.
       return [
         `[Company autopilot] The CEO approved this as the working direction for ${this.d.company} (internal, reversible, $0; nothing is sent or posted):`,
         `action: ${action}`,
-        "Carry on with it as internal work. Anything in it that would send, post, spend or commit the company legally still goes to the owner as an APPROVAL NEEDED block. Do nothing outward.",
+        "Do NOT carry out the work in this turn: it has a 5-minute limit. Turn the direction into board work instead. Use at most 2 tool calls and answer within 2 minutes:",
+        "- one or two sentences on how the team carries it out;",
+        "- then, inside the ```autopilot block, RESULT: done, a SUMMARY line, and one EXECUTE block per concrete next step (kind todo for work, kind doc to record the decision), at most 3. The autopilot puts each to-do on the board for you with the full time to do it.",
+        "Anything in it that would send, post, spend or commit the company legally goes in an APPROVAL NEEDED block instead. Do nothing outward.",
+        REPLY_FORMAT,
       ].join("\n");
     }
     return [
       `[Company autopilot] The owner APPROVED this step from your earlier work on the ${this.d.company} board:`,
       `action: ${action}`, to ? `to: ${to}` : "", draft ? `draft:\n${draft}` : "",
       "Prepare it for execution now: the final text and the exact recipient or place. If you have a tool that performs it, call it; the kernel holds every outward call for the owner's final \"send it\" in this thread. If you have no such tool, write the exact steps the owner takes. Do nothing else.",
+      "This turn has a 5-minute limit: use at most 3 tool calls. End with the ```autopilot block (RESULT and a SUMMARY of what you prepared).",
     ].filter(Boolean).join("\n");
   }
 
@@ -937,9 +958,10 @@ export class Cycle {
     let grade: Grade | undefined;
     let held = "";
     if (this.d.gate && res.status !== "blocked" && res.body.length >= 300) {
-      const gw: { error?: string } = {};
+      const gw: { error?: string; setAside?: number } = {};
       grade = await this.grade(i, res.body, flags, signal, 1, gw);
       if (grade && !passes(grade)) {
+        const first = { grade, before: res.body };
         await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Quality gate, attempt 1: ${gradeNote(grade)}\nSent back to ${bot.name} once with these reasons.`.slice(0, 4000) }, signal).catch(() => undefined);
         row.revised = true;
         // Every turn starts fresh: the send-back carries the item's own prompt and the draft being fixed.
@@ -950,7 +972,8 @@ export class Cycle {
           out = again;
           res = { ...r2, approvals: r2.approvals.length ? r2.approvals : res.approvals, kernelStopped: r2.kernelStopped || res.kernelStopped };
           flags = factCheckFlags(res.body);
-          grade = await this.grade(i, res.body, flags, signal, 2, gw);
+          grade = await this.grade(i, res.body, flags, signal, 2, gw, first);
+          if (gw.setAside) row.regradeSetAside = gw.setAside;
         }
         if (!grade || !passes(grade)) held = grade ? `below the quality bar after one revision: ${grade.score}/10${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ""}${grade.unverified.length ? `, ${grade.unverified.length} unverified claim(s)` : ""}` : `the revision could not be graded (${gw.error || "no reason"})`;
       } else if (!grade) held = `the grader gave no verdict (${gw.error || "no reason"}); held until it can be graded`;
@@ -1081,19 +1104,26 @@ export class Cycle {
   }
 
   /** One grader turn (the CEO bot, its own thread per item). A reply without a verdict is retried once. */
-  private async grade(i: BoardItem, body: string, flags: string[], signal: AbortSignal, attempt = 1, why: { error?: string } = {}): Promise<Grade | undefined> {
+  private async grade(i: BoardItem, body: string, flags: string[], signal: AbortSignal, attempt = 1, why: { error?: string; setAside?: number } = {}, prev?: { grade: Grade; before: string }): Promise<Grade | undefined> {
     const ceo = findCeo(this.d.bots());
     if (!ceo) return undefined;
-    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: doneFor(i), body, flags });
+    // v6: the re-grade is anchored to the first grade (quality.ts regradeSection / anchorRegrade); the bar itself is unchanged.
+    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: doneFor(i), body, flags, ...(prev ? { previous: { grade: prev.grade, changed: changedLines(prev.before, body) } } : {}) });
+    const anchor = (g: Grade | undefined): Grade | undefined => {
+      if (!g || !prev) return g;
+      const a = anchorRegrade(g, prev.grade, prev.before, body);
+      if (a.setAside.length) why.setAside = a.setAside.length;
+      return a.grade;
+    };
     const thread = threadFor(`grade ${attempt} ${i.title}`);
     const out = await this.timedTurn(ceo.id, thread, prompt, signal, this.d.gradeTimeoutMs ?? GRADE_TURN_MS);
-    const g = out.ok ? parseGrade(out.finalText) : undefined;
+    const g = anchor(out.ok ? parseGrade(out.finalText) : undefined);
     if (g || signal.aborted) { if (!out.ok) why.error = out.error ?? "the grader turn failed"; return g; }
     // No verdict: it answered without the grade block, ran past its turn limit, or the turn failed (Nov 30 cycles: graders still
     // checking claims at 9 minutes left items ungraded). One short retry without tools grades from the text, so the author gets
     // reasons to fix. Every turn starts fresh, so the retry carries the whole prompt.
     const again = await this.timedTurn(ceo.id, `${thread} retry`.slice(0, 60), quickGradePrompt(prompt), signal, GRADE_RETRY_MS);
-    const g2 = again.ok ? parseGrade(again.finalText) : undefined;
+    const g2 = anchor(again.ok ? parseGrade(again.finalText) : undefined);
     if (!g2) why.error = again.ok ? "the grader answered without a grade block" : again.error ?? out.error ?? "the grader turn failed";
     return g2;
   }
@@ -1215,12 +1245,17 @@ export class Cycle {
   private async afterHandback(src: { id: string; title: string }, action: string, to: string | undefined, bot: BotLite, out: TurnOut | undefined, by: "owner" | "ceo", signal: AbortSignal, retry = false): Promise<ExecRecord[]> {
     const lane = by === "owner" ? "approved" : "auto";
     const recs: ExecRecord[] = [];
-    if (!out?.ok) {
+    // v6: a reply with nothing in it ("ok", "noted", an empty trailer) carried nothing out: it is a failed hand-back, not a prepared one.
+    const empty = !!out?.ok && emptyHandback(out.finalText);
+    if (!out?.ok || empty) {
       // Nothing was carried out: a failed record, never counted as executed; the next cycle retries it (once).
-      const result = `the hand-back turn failed (${(out?.error ?? "no reply").slice(0, 120)}); ${retry ? "the retry failed too, it is not retried again" : "the next cycle retries it once"}; the thread "${threadFor(action)}" has the step`;
+      const err = empty ? `the reply was empty ("${out!.finalText.replace(/\s+/g, " ").trim().slice(0, 40)}"): the bot may not have carried anything out` : (out?.error ?? "no reply").slice(0, 120);
+      const result = `the hand-back turn failed (${err}); ${retry ? "the retry failed too, it is not retried again" : "the next cycle retries it once"}; the thread "${threadFor(action)}" has the step`;
       recs.push({ kind: "prepared", title: cleanTitle(action), ref: threadFor(action), at: new Date(this.d.now()).toISOString(), cycle: this.report.key, lane, outward: false, result, failed: true,
         outcome: { status: "failed", note: result, at: new Date(this.d.now()).toISOString(), final: true } });
       this.report.handbackFailed = (this.report.handbackFailed ?? 0) + 1;
+      // The card says so (a failed hand-back used to leave no trace on the board). The retry's own failure is written by retryHandbacks.
+      if (!retry) await this.d.mind("todos", { action: "comment", todo_id: src.id, body: `${AUTO_TAG} Hand-back to ${bot.name} failed: ${err}. Step: ${action.slice(0, 200)}. Will retry next cycle.` }, signal).catch(() => undefined);
       return recs;
     }
     recs.push(...await this.executeSteps(src, bot, parseExecute(out.finalText), lane, signal));
@@ -1239,37 +1274,79 @@ export class Cycle {
    */
   private async retryHandbacks(board: BoardItem[], bots: BotLite[], signal: AbortSignal): Promise<boolean> {
     const jobs: (() => Promise<void>)[] = [];
+    const giveUps: { a: BoardItem; action: string; bot: BotLite; by: "owner" | "ceo"; why: string }[] = [];
+    const touched = new Set<string>();
     for (const a of board) {
       if (!isApproval(a) || a.auto.decided !== "approved" || !Array.isArray(a.auto.executed)) continue;
       const ex = a.auto.executed;
       for (let n = ex.length - 1; n >= 0; n--) {
         const r = ex[n];
         if (jobs.length >= HANDBACK_MAX) break;
-        if (!isFailedRecord(r) || r.retried || r.cycle === this.report.key || this.d.now() - Date.parse(r.at) > OUTCOME_WINDOW_MS) continue;
+        if (!isFailedRecord(r) || r.retried || r.givenUp || r.cycle === this.report.key || this.d.now() - Date.parse(r.at) > OUTCOME_WINDOW_MS) continue;
         const same = ex.filter((x) => x.kind === "prepared" && x.title === r.title);
-        if (same.slice(same.indexOf(r) + 1).length || same.filter(isFailedRecord).length > HANDBACK_RETRIES) continue;   // a later record exists, or retries used up
+        if (same.slice(same.indexOf(r) + 1).length) continue;   // a later record exists
         const kid = a.auto.children?.find((k) => cleanTitle(k.action) === r.title);
         if (a.auto.packet && !kid) continue;
         const action = kid?.action ?? a.auto.action ?? a.title.replace(APPROVAL_PREFIX, "");
         const by: "owner" | "ceo" = a.auto.decidedBy ?? (r.lane === "approved" ? "owner" : "ceo");
         const bot = bots.find((b) => b.slug === (kid?.bot ?? a.auto.bot)) ?? findCeo(bots);
         if (!bot) continue;
+        if (same.filter(isFailedRecord).length > HANDBACK_RETRIES) {
+          // Retries used up before v6 (Dec 3: AstraHQ, EarthMind): no more turns, but it is given up visibly, once.
+          if (same.some((x) => x.givenUp)) continue;
+          r.givenUp = true;
+          touched.add(a.id);
+          giveUps.push({ a, action, bot, by, why: r.result ?? "" });
+          continue;
+        }
         r.retried = true;
+        touched.add(a.id);
         jobs.push(async () => {
           const out = await this.timedTurn(bot.id, threadFor(action), this.handBackText(action, kid?.to ?? a.auto.to, kid?.draft ?? a.auto.draft, by), signal, HANDBACK_MS).catch(() => undefined);
           const recs = await this.afterHandback({ id: a.id, title: a.title }, action, kid?.to ?? a.auto.to, bot, out, by, signal, true).catch(() => [] as ExecRecord[]);
+          const failed = recs.find(isFailedRecord);
+          if (failed) failed.givenUp = true;
           a.auto.executed = [...(a.auto.executed ?? []), ...recs];
           this.report.handbackRetried = (this.report.handbackRetried ?? 0) + 1;
+          if (failed) giveUps.push({ a, action, bot, by, why: failed.result ?? "" });
         });
       }
     }
-    if (!jobs.length) return false;
+    if (!jobs.length && !giveUps.length) return false;
     await Promise.allSettled(jobs.map((j) => j()));
+    const blocked = new Set<string>();
+    const titles = board.filter((i) => !isApproval(i)).map((i) => i.title);
+    for (const g of giveUps) await this.giveUpHandback(g, titles, blocked, signal).catch(() => undefined);
     for (const a of board) {
-      if (!a.auto.executed?.some((r) => r.retried)) continue;
-      await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: { ...a.auto } } }, signal).catch(() => undefined);
+      if (!touched.has(a.id)) continue;
+      await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: { ...a.auto } }, ...(blocked.has(a.id) ? { status: "blocked" } : {}) }, signal).catch(() => undefined);
     }
     return true;
+  }
+
+  /**
+   * v6: the retry of a hand-back failed too. It is never retried again (HANDBACK_RETRIES), and it no longer disappears silently:
+   * - the owner approved it: the approval card goes back to blocked with "manual fix needed" (the owner's step was not prepared)
+   * - the CEO approved it in policy (internal work): it becomes an ordinary board item for the bot, so the normal delegation (full
+   *   work-turn limit, quality gate) carries it out; the approval card says where it went
+   */
+  private async giveUpHandback(g: { a: BoardItem; action: string; bot: BotLite; by: "owner" | "ceo"; why: string }, titles: string[], blocked: Set<string>, signal: AbortSignal): Promise<void> {
+    this.report.handbackGivenUp = (this.report.handbackGivenUp ?? 0) + 1;
+    const tries = HANDBACK_RETRIES + 1;
+    if (g.by === "owner") {
+      blocked.add(g.a.id);
+      await this.d.mind("todos", { action: "comment", todo_id: g.a.id, body: `${AUTO_TAG} Hand-back to ${g.bot.name} failed ${tries} times: manual fix needed. Step: ${g.action.slice(0, 200)}. Last error: ${g.why.slice(0, 300)}. Nothing was sent. Open the thread "${threadFor(g.action)}" or ask ${g.bot.name} directly.` }, signal);
+      return;
+    }
+    let where = "";
+    if (titles.some((x) => sameWork(x, g.action))) where = "the same work is already on the board";
+    else {
+      const id = await this.createItem({ title: g.action, description: `The CEO approved this as the working direction (approval to-do ${g.a.id}). The hand-back to ${g.bot.name} failed ${tries} times (${g.why.slice(0, 200)}), so it is carried out as ordinary board work instead.`, done: internalDone(g.action), role: g.bot.slug, value: 3, effort: 2, priority: "medium", outward: false }, signal);
+      titles.push(g.action);
+      where = id ? `moved to the board as ordinary work for ${g.bot.name} (to-do ${id})` : "could not be put on the board: manual fix needed";
+      if (!id) blocked.add(g.a.id);
+    }
+    await this.d.mind("todos", { action: "comment", todo_id: g.a.id, body: `${AUTO_TAG} Hand-back to ${g.bot.name} failed ${tries} times; not retried again. Step: ${g.action.slice(0, 200)}: ${where}.` }, signal);
   }
 
   /**
