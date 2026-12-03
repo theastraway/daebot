@@ -14,7 +14,7 @@
 // Fail closed: a body that cannot be rewritten (not a JSON object) is not sent.
 
 export const ZDR_LIST_URL = "https://openrouter.ai/api/v1/endpoints/zdr";
-export const DEFAULT_ZDR_FALLBACK = "qwen/qwen3.8-flash";
+export const DEFAULT_ZDR_FALLBACK = "deepseek/deepseek-v4-flash"; // must have a ZDR endpoint WITH tools: the chat loop always sends tools
 const TTL_MS = 60 * 60 * 1000;
 const PATHS = ["/api/v1/chat/completions", "/api/v1/completions"];
 
@@ -84,4 +84,27 @@ export function installZdrFetch(fallback?: () => string): void {
   if (installed) return;
   installed = true;
   globalThis.fetch = zdrFetch(globalThis.fetch.bind(globalThis), { fallback });
+}
+
+/** Model ids with at least one ZDR endpoint that supports tool calling, from the GET /endpoints/zdr rows. Pure. */
+export function zdrToolModels(rows: unknown[]): Set<string> {
+  const out = new Set<string>();
+  for (const r of rows as any[]) {
+    const id = String(r?.model_id ?? "");
+    if (id && Array.isArray(r?.supported_parameters) && r.supported_parameters.includes("tools")) out.add(id);
+  }
+  return out;
+}
+
+/** Startup check: does `model` have a ZDR endpoint that takes tools? undefined when the list cannot be read or the model is not an
+ *  OpenRouter id (local models are never sent there). A false here means every tool turn on that model will 404 and fall back. */
+export async function checkZdrTools(model: string, f: typeof fetch = fetch): Promise<boolean | undefined> {
+  if (!model || /^(ollama|local|lmstudio)\//.test(model) || model === "openrouter/free") return undefined;
+  try {
+    const r = await f(ZDR_LIST_URL, { signal: AbortSignal.timeout(5000) });
+    const j: any = r.ok ? await r.json() : undefined;
+    const rows: any[] = Array.isArray(j) ? j : Array.isArray(j?.data) ? j.data : [];
+    if (!rows.length) return undefined;
+    return zdrToolModels(rows).has(model);
+  } catch { return undefined; }
 }

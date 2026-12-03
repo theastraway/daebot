@@ -10,9 +10,13 @@ const DEFAULTS = {
   // MIND's API service directly. The public site (m-i-n-d.ai) sits behind Cloudflare "block AI bots", which answers non-browser
   // clients such as the bundled gateway binary with a 403 HTML challenge page; /developer/v1 is the same API on both hosts.
   mindBaseUrl: "https://mindapp.onrender.com/developer/v1",
-  defaultModel: "qwen/qwen3.8-flash",
-  cheapModel: "qwen/qwen3.8-flash",
-  fallback: ["deepseek/deepseek-v4-flash"],
+  // The chat loop always sends tools and MIND/OpenRouter calls are ZDR-only (fail closed), so the default must have a ZDR endpoint
+  // that supports tools (GET https://openrouter.ai/api/v1/endpoints/zdr). qwen/qwen3.8-flash has one ZDR endpoint (Featherless) and it
+  // has no tools, so every turn 404'd and fell back. Dec 3 2026: deepseek-v4-flash has 9 ZDR+tools endpoints and the same MIND credit
+  // cost (0.2); v4.1-flash (30 ZDR+tools endpoints) is the fallback.
+  defaultModel: "deepseek/deepseek-v4-flash",
+  cheapModel: "deepseek/deepseek-v4-flash",
+  fallback: ["deepseek/deepseek-v4.1-flash"],
   contextWindow: 128_000,
   checkInMs: 300_000, // while a turn is still running, remind the model every 5 minutes to give a one-line update and push its tasks along
   compactAt: 0.6,

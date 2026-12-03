@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
 import { loadConfig } from "./config.ts";
-import { installZdrFetch } from "./provider/zdr.ts";
+import { checkZdrTools, installZdrFetch } from "./provider/zdr.ts";
 import { migrateHome } from "./home.ts";
 import { DailyCostCap, HostedConfigError, hostedPort, isHostedEnv, loadHostedOptions, parseDailyCap } from "./hosted.ts";
 import type { AuthContext } from "./auth/tenancy.ts";
@@ -184,6 +184,9 @@ async function serve(cfg: ReturnType<typeof loadConfig>, argv: string[]): Promis
   const port = argValue(argv, "--port") ? Number(argValue(argv, "--port")) : hosted ? hostedPort(process.env) : undefined;
   const host = argValue(argv, "--host");
   if (hosted && !process.env.MINDCLAW_MODEL) process.stderr.write(`hosted: MINDCLAW_MODEL is not set, using the built-in default (${cfg.models.default}). Set MINDCLAW_MODEL to choose the deployed model.\n`);
+  if (hosted) void checkZdrTools(cfg.models.default).then((ok) => {
+    if (ok === false) process.stderr.write(`WARNING: default model ${cfg.models.default} has no Zero Data Retention endpoint that supports tools (https://openrouter.ai/api/v1/endpoints/zdr). Every chat turn will fail on it and fall back to ${cfg.models.fallback[0] ?? "nothing"}. Set MINDCLAW_MODEL to a ZDR+tools model.\n`);
+  });
   let gw: { url: string; token: string; close?: () => Promise<void> };
   try { gw = await mod.startGateway({ runtime, cfg, port, host, hosted, auth, sessionStore, bots, mcpConnect, sync: { enabled: !hosted && (process.env.DAEBOT_SYNC ?? "").trim().toLowerCase() !== "off" }, engineer: { enabled: engineerAllowed({ hosted: !!hosted }) } }); } catch (e) {
     process.stderr.write(`gateway failed to start: ${String((e as Error)?.message ?? e).split("\n")[0]}\n`);
