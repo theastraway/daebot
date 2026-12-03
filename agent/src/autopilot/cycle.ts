@@ -15,7 +15,7 @@ import {
   APPROVAL_PREFIX, AUTO_TAG, BOARD_LIMIT, GOALS_TITLE, classifyApproval, normTitle, sameWork, setupTopic, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
   FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
   isApproval, isOpenWork, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
-  continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch, REPLY_FORMAT,
+  continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch, REPLY_FORMAT, isOwnerAskItem, MAX_ATTEMPTS,
 } from "./core.ts";
 import type { AutopilotMode, Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
 import type { AutopilotStore } from "./store.ts";
@@ -125,6 +125,8 @@ const DECIDE_MAX = 40;
 const TIDY_MAX = 80;
 /** Packet children handed back per cycle after the owner approves a merged decision (the rest go next cycle). */
 const HANDBACK_MAX = 8;
+/** v6.1: board work items that are owner decisions, converted to approvals per cycle. */
+const OWNER_ASK_PER_CYCLE = 10;
 /** A hand-back turn only prepares the approved step: 5 minutes. */
 const HANDBACK_MS = 5 * 60_000;
 /**
@@ -224,6 +226,8 @@ export class Cycle {
       try { if (await this.checkOutcomes(board, signal)) board = await this.board(signal); } catch { /* the outcome check is extra; never costs the cycle */ }
       // v5: an approved step whose hand-back failed on an earlier cycle is handed back again, once.
       try { if (await this.retryHandbacks(board, bots, signal)) board = await this.board(signal); } catch { /* extra; never costs the cycle */ }
+      // v6.1: an owner decision that landed on the board as bot work goes to the owner's queue instead (a bot cannot approve).
+      try { if (await this.convertOwnerAsks(board, signal)) board = await this.board(signal); } catch { /* extra; never costs the cycle */ }
       if (await this.tidyApprovals(board, bots, signal)) board = await this.board(signal);
       await this.decideApprovals(board, bots, signal);
       board = await this.board(signal);
@@ -929,8 +933,8 @@ export class Cycle {
     for (const p of items) await this.createItem(p, signal);
   }
 
-  private async createItem(p: PlannedItem, signal: AbortSignal): Promise<string | undefined> {
-    const spec: AutoSpec = { kind: "work", role: p.role, done: p.done, value: p.value, effort: p.effort, outward: p.outward, attempts: 0, cycle: this.report.key };
+  private async createItem(p: PlannedItem, signal: AbortSignal, extra: Partial<AutoSpec> = {}): Promise<string | undefined> {
+    const spec: AutoSpec = { kind: "work", role: p.role, done: p.done, value: p.value, effort: p.effort, outward: p.outward, attempts: 0, cycle: this.report.key, ...extra };
     const description = `${p.description}\n\nDefinition of done: ${p.done}\nRole: ${p.role} · value ${p.value}/5 · effort ${p.effort}/5${p.outward ? " · ends in an outward step (goes to the approval queue)" : ""}\nAdded by the CEO autopilot, cycle ${this.report.key}.`;
     const made = await this.d.mind("todos", { action: "create", project_id: this.projectId, title: cleanTitle(p.title), description: description.slice(0, 5000), priority: p.priority, spec: { autopilot: spec } }, signal);
     const id = idOf(made);
@@ -957,6 +961,7 @@ export class Cycle {
     // Below 8/10, any factual error or any unverified claim: sent back ONCE with the reasons; still failing: held, never shipped.
     let grade: Grade | undefined;
     let held = "";
+    let ungraded = false;    // v6.1: held only because the grader gave no verdict
     if (this.d.gate && res.status !== "blocked" && res.body.length >= 300) {
       const gw: { error?: string; setAside?: number } = {};
       grade = await this.grade(i, res.body, flags, signal, 1, gw);
@@ -977,6 +982,8 @@ export class Cycle {
         }
         if (!grade || !passes(grade)) held = grade ? `below the quality bar after one revision: ${grade.score}/10${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ""}${grade.unverified.length ? `, ${grade.unverified.length} unverified claim(s)` : ""}` : `the revision could not be graded (${gw.error || "no reason"})`;
       } else if (!grade) held = `the grader gave no verdict (${gw.error || "no reason"}); held until it can be graded`;
+      // v6.1: no verdict is the grader's failure, not the author's: the item stays in progress and is delegated (and graded) again.
+      if (held && !grade) ungraded = true;
       if (grade) { row.grade = grade.score; row.gradeErrors = grade.errors.length; row.gradeUnverified = grade.unverified.length; }
       if (held) { row.held = held; res = { ...res, status: "blocked", summary: `held by the quality gate: ${held}` }; row.status = "blocked"; row.summary = res.summary; }
     }
@@ -1029,6 +1036,10 @@ export class Cycle {
     if (res.status === "done" && !(i.auto.outward && !row.approvals)) {
       if (i.auto.outward) await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: "Prepared; waiting on the owner's approval (see the Approval needed to-do)." }, signal).catch(() => undefined);
       else await this.d.mind("todos", { action: "complete", todo_id: i.id, notes: res.summary }, signal).catch(() => undefined);
+    } else if (held && ungraded && attempts < MAX_ATTEMPTS) {
+      // v6.1: the grader failed, not the author (Dec 3 16:00 ET, MIND "P4 App Store + Play listings": "the grader answered without a
+      // grade block", blocked for good with no grade, so never reworked): it stays in progress and is graded again on a later cycle.
+      await this.d.mind("todos", { action: "update", todo_id: i.id, status: "in_progress", notes: `Not shipped yet: ${held}. That is the grader's failure, not the work's: it stays on the board and is graded again (attempt ${attempts} of ${MAX_ATTEMPTS}).` }, signal).catch(() => undefined);
     } else if (held) {
       await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: `Held by the quality gate, not shipped: ${held}. The grade and reasons are in the comments.` }, signal).catch(() => undefined);
     } else if (needsOwner) {
@@ -1143,7 +1154,8 @@ export class Cycle {
     const out: ExecRecord[] = [];
     for (const st of steps) {
       if (signal.aborted) break;
-      const v = executionLane(st, { ownRepos: this.d.store.data.kpi?.repos, company: this.d.company });
+      const approvedStep = src.title.startsWith(APPROVAL_PREFIX);
+      const v = executionLane(st, { ownRepos: this.d.store.data.kpi?.repos, company: this.d.company, approvedStep });
       if (v.lane === "approval") {
         const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId, group: this.d.group }, src, bot, { action: st.title, to: st.to ?? "", draft: st.body.slice(0, 3000), why: `The execution lane did not run this itself: ${v.why}.` }, this.report.key, signal).catch(() => undefined);
         if (id) { this.report.queuedForApproval.push(st.title); this.report.execToApproval = (this.report.execToApproval ?? 0) + 1; }
@@ -1172,7 +1184,7 @@ export class Cycle {
       case "todo": {
         const t = title.toLowerCase();
         if (this.todosAdded >= TODOS_PER_CYCLE || this.titles.has(t) || [...this.titles].some((x) => sameWork(x, title))) return undefined;
-        const id = await this.createItem({ title, description: `${st.body}\n\nAdded by the execution lane from ${from}, cycle ${this.report.key}.`.slice(0, 4000), done: internalDone(title), role: bot.slug, value: 3, effort: 2, priority: "medium", outward: false }, signal);
+        const id = await this.createItem({ title, description: `${st.body}\n\nAdded by the execution lane from ${from}, cycle ${this.report.key}.`.slice(0, 4000), done: internalDone(title), role: bot.slug, value: 3, effort: 2, priority: "medium", outward: false }, signal, src.title.startsWith(APPROVAL_PREFIX) ? { fromApproval: src.id } : {});
         if (!id) return undefined;
         this.titles.add(t);
         this.todosAdded++;
@@ -1268,6 +1280,29 @@ export class Cycle {
   }
 
   /**
+   * v6.1: a board work item that is really an owner decision ("Review and approve ...", "Approve or reject ...", "Accept ...") becomes an
+   * approval for the owner: a bot cannot decide it, so delegating it only produced a held 5.5/10 draft and cost a delegation slot.
+   * Same to-do, retitled and re-specced (its history stays). At most OWNER_ASK_PER_CYCLE per cycle.
+   */
+  private async convertOwnerAsks(board: BoardItem[], signal: AbortSignal): Promise<boolean> {
+    let n = 0;
+    for (const i of board) {
+      if (n >= OWNER_ASK_PER_CYCLE || signal.aborted) break;
+      if (i.status === "done" || i.auto.human || i.auto.kind !== "work" || !isOwnerAskItem(i)) continue;
+      const key = approvalKey({ action: i.title, to: "", draft: "", why: "" }, i.id);
+      const spec: AutoSpec = { kind: "approval", action: i.title, to: "", draft: (i.description ?? "").slice(0, 3000), why: "A decision only the owner can make; it was on the board as bot work.",
+        source: i.id, bot: i.auto.bot ?? i.auto.role, key, cycle: this.report.key, ownerAskOf: i.id };
+      await this.d.mind("todos", { action: "update", todo_id: i.id, title: cleanTitle(`${APPROVAL_PREFIX}${i.title}`).slice(0, 140), status: "blocked", spec: { ...i.spec, autopilot: spec } }, signal);
+      await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} This is a decision for the owner (approve, reject, accept), not work a bot can do: moved from the team's work to the owner's approval queue (cycle ${this.report.key}). Approve: mark this to-do done. Reject: comment "reject".` }, signal).catch(() => undefined);
+      this.d.store.noteApproval(key, i.id);
+      this.report.queuedForApproval.push(i.title);
+      this.report.ownerAsksConverted = (this.report.ownerAsksConverted ?? 0) + 1;
+      n++;
+    }
+    return n > 0;
+  }
+
+  /**
    * Retry failed hand-backs: an approved step (owner or CEO) whose hand-back turn failed on an earlier cycle (a failed "prepared"
    * record, not yet retried, no later success for the same step) is handed back again, at most HANDBACK_RETRIES times and
    * HANDBACK_MAX per cycle, side by side. Same rules as the first hand-back: outward steps are only prepared, never sent.
@@ -1341,7 +1376,7 @@ export class Cycle {
     let where = "";
     if (titles.some((x) => sameWork(x, g.action))) where = "the same work is already on the board";
     else {
-      const id = await this.createItem({ title: g.action, description: `The CEO approved this as the working direction (approval to-do ${g.a.id}). The hand-back to ${g.bot.name} failed ${tries} times (${g.why.slice(0, 200)}), so it is carried out as ordinary board work instead.`, done: internalDone(g.action), role: g.bot.slug, value: 3, effort: 2, priority: "medium", outward: false }, signal);
+      const id = await this.createItem({ title: g.action, description: `The CEO approved this as the working direction (approval to-do ${g.a.id}). The hand-back to ${g.bot.name} failed ${tries} times (${g.why.slice(0, 200)}), so it is carried out as ordinary board work instead.`, done: internalDone(g.action), role: g.bot.slug, value: 3, effort: 2, priority: "medium", outward: false }, signal, { fromApproval: g.a.id });
       titles.push(g.action);
       where = id ? `moved to the board as ordinary work for ${g.bot.name} (to-do ${id})` : "could not be put on the board: manual fix needed";
       if (!id) blocked.add(g.a.id);

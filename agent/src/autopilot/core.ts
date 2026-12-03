@@ -58,7 +58,10 @@ export interface AutoSpec {
   reworkBlocked?: string;   // this deliverable cannot pass without the owner (the reason): never picked for rework again
   draftDoc?: string;        // MIND document id of the last draft (deliverable or held draft), so a rework can read it
   // execution lane (v5, execute.ts)
-  executed?: ExecRecord[];  // what the loop carried out for this item (its EXECUTE steps, or the owner-approved step), with each outcome
+  executed?: ExecRecord[];
+  // v6.1
+  ownerAskOf?: string;      // on an approval converted from a board work item that was really an owner decision: that item's id
+  fromApproval?: string;    // on board work made from an approved step: the approval to-do id (it is work, whatever its title quotes)  // what the loop carried out for this item (its EXECUTE steps, or the owner-approved step), with each outcome
 }
 
 export interface BoardItem {
@@ -137,6 +140,20 @@ export function toBoardItem(row: unknown): BoardItem | undefined {
 export const isApproval = (i: BoardItem): boolean => i.auto.kind === "approval" || i.title.startsWith(APPROVAL_PREFIX);
 export const isOpenWork = (i: BoardItem): boolean => !isApproval(i) && !i.auto.human && (i.status === "open" || i.status === "in_progress");
 
+/**
+ * v6.1 (Dec 3 2026): a title that asks someone to DECIDE (approve, reject, accept, sign off): only the owner can do that, so it is never
+ * work for a bot. The Dec 3 cycles delegated "Review and approve LAB guest pitch", "Approve or edit reject the Company Goals doc v3",
+ * "Accept the all-unknown dashboard" and "Andrew Castaldi approve reject Dec 1 LinkedIn post" to bots (the v5 lane filed them as board
+ * to-dos); a bot cannot approve, so each was graded 5.5-6 and held, and took a delegation slot from real work. Anchored at the start (or
+ * an "approve ... reject" pair anywhere), so "Draft the approval memo" or "Run Decision Protocol to choose ..." are still work.
+ */
+const OWNER_ASK = /^\W*(?:review (?:and|&) (?:approve|accept|sign off)|approve|reject|accept|sign[- ]off|sign off)\b|\bapprove\s*(?:\/|,|or|and)?\s*(?:edit\s*(?:\/|,|or|and)?\s*)?(?:\/|,|or)?\s*reject\b|\b(?:owner|founder)\s+(?:to\s+)?(?:approves?|decides?|signs? off)\b/i;
+export const isOwnerAsk = (title: string): boolean => OWNER_ASK.test(title.replace(/^[\s*#>-]+/, ""));
+/** Board text of work made from a CEO-approved direction (v6 give-up path, before fromApproval existed). */
+const CEO_DIRECTION = /^The CEO approved this as the working direction/;
+/** A board work item that is really an owner decision. Work made from an approved step is work, whatever the step it quotes says. */
+export const isOwnerAskItem = (i: BoardItem): boolean => !isApproval(i) && !i.auto.fromApproval && !CEO_DIRECTION.test(i.description ?? "") && isOwnerAsk(i.title);
+
 const PRIORITY_WEIGHT: Record<string, number> = { urgent: 3, high: 2, medium: 1.2, low: 0.7, none: 1 };
 
 /** Value per effort, weighted by priority; work already started gets a small push so it gets finished; every failed attempt costs. */
@@ -155,7 +172,8 @@ export function scoreItem(i: BoardItem): number {
  * in one cycle would queue behind each other in one thread).
  */
 export function selectNext(items: BoardItem[], k: number, botOf?: (i: BoardItem) => string | undefined): BoardItem[] {
-  const pool = items.filter((i) => isOpenWork(i) && clampInt(i.auto.attempts, 0, 99, 0) < MAX_ATTEMPTS);
+  // v6.1: an owner decision on the board is never delegated (the cycle turns it into an approval for the owner).
+  const pool = items.filter((i) => isOpenWork(i) && !isOwnerAskItem(i) && clampInt(i.auto.attempts, 0, 99, 0) < MAX_ATTEMPTS);
   const phase = (i: BoardItem): number => clampInt(i.auto.phase, 0, 99, 0);
   pool.sort((a, b) => scoreItem(b) - scoreItem(a) || phase(a) - phase(b) || (a.createdAt ?? 0) - (b.createdAt ?? 0) || a.id.localeCompare(b.id));
   const out: BoardItem[] = [];
@@ -325,6 +343,8 @@ export function classifyApproval(a: { action: string; to?: string; why?: string 
   const action = a.action.replace(/^[\s*#>-]+/, "").trim();
   const all = `${action} ${a.to ?? ""}`;
   if (!action || NOOP_START.test(action) || NOOP_ANY.test(action)) return "noop";
+  // v6.1: "approve / reject / accept X" is a decision, never internal team work (it once read as internal for "KPI baseline").
+  if (isOwnerAsk(action)) return "owner";
   // Connecting a mailbox mentions email; only money or a production change makes a connect ask more than setup.
   // "...or stand this routine down until launch" names the launch as a time, not a production change (v3.4).
   if (!SPEND.test(all) && !PRODUCTION.test(action.replace(/\b(until|before|after|at) (the )?launch\b/gi, "")) && SETUP_START.test(action) && SETUP_WHAT.test(action)) return "setup";
@@ -788,6 +808,8 @@ export interface CycleReport {
   handbackRetried?: number;
   /** v6: hand-backs given up after the retry failed too (owner step: blocked for a manual fix; CEO direction: moved to the board) */
   handbackGivenUp?: number;
+  /** v6.1: board work items that were owner decisions, converted to approvals this cycle */
+  ownerAsksConverted?: number;
   /** v5: outcome checks written back to earlier executed steps this cycle, and how many of them settled */
   outcomes?: number;
   outcomesFinal?: number;
@@ -807,6 +829,7 @@ export function summarize(r: CycleReport): string {
   if (r.executed?.length) parts.push(`executed ${r.executed.length} (${r.executed.filter((x) => x.lane === "auto").length} internal, ${r.executed.filter((x) => x.lane === "approved").length} owner-approved)`);
   if (r.handbackRetried) parts.push(`retried ${r.handbackRetried} failed hand-back${r.handbackRetried === 1 ? "" : "s"}`);
   if (r.handbackFailed) parts.push(`${r.handbackFailed} hand-back${r.handbackFailed === 1 ? "" : "s"} failed (not executed)`);
+  if (r.ownerAsksConverted) parts.push(`${r.ownerAsksConverted} owner decision${r.ownerAsksConverted === 1 ? "" : "s"} taken off the bots' work and queued for the owner`);
   if (r.handbackGivenUp) parts.push(`${r.handbackGivenUp} failed hand-back${r.handbackGivenUp === 1 ? "" : "s"} given up (flagged on the card)`);
   if (r.execToApproval) parts.push(`${r.execToApproval} step${r.execToApproval === 1 ? "" : "s"} sent to the approval queue by the execution lane`);
   if (r.outcomes) parts.push(`${r.outcomes} outcome check${r.outcomes === 1 ? "" : "s"} (${r.outcomesFinal ?? 0} settled)`);
