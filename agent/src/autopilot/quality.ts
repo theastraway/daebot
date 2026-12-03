@@ -36,7 +36,58 @@ export const RUBRIC = [
   "Any factual error caps the score at 6. Anything cut off or missing a required section caps it at 6. A deliverable that only describes the work, or says it could not be done, scores at most 4. Below 8, reasons must say exactly what to fix.",
 ].join("\n");
 
-export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[] }): string {
+/** How much of the revision's added or changed text the re-grade prompt lists. */
+export const CHANGED_MAX = 8_000;
+
+/** The lines of the revision that are not in the first draft (added or changed), in order, capped at CHANGED_MAX characters. */
+export function changedLines(before: string, after: string): string {
+  const seen = new Set((before ?? "").split("\n").map((l) => l.trim()).filter(Boolean));
+  const out = (after ?? "").split("\n").filter((l) => l.trim() && !seen.has(l.trim())).join("\n");
+  return out.length > CHANGED_MAX ? `${out.slice(0, CHANGED_MAX)}\n[... more changed lines not listed]` : out;
+}
+
+/**
+ * The re-grade section (v6, Dec 3 2026). The second grade used to be a fresh grade of the revision: it checked a new set of claims, so a
+ * draft that fixed every finding was held for claims the first grader had read and not flagged (AstraHQ 8.5 -> 5.5, 9 -> 5.5, YSF 8 -> 6,
+ * EarthMind 8 -> 6 in the Dec 3 cycles). The bar is unchanged; the re-grade now checks that each first finding was fixed, and looks for
+ * new unverified claims only in what the revision added or changed. A factual error anywhere still fails it.
+ */
+export function regradeSection(first: Grade, changed: string): string {
+  return [
+    "RE-GRADE. This is the author's one revision after the first grade. The first grade found:",
+    gradeNote(first),
+    "Grade the revision against that:",
+    "1. Each finding above must be fixed: corrected with its source next to it, removed, or marked UNKNOWN / UNVERIFIED. A finding still there goes back in errors or unverified.",
+    "2. A factual error anywhere in the deliverable is still an error.",
+    "3. Put a claim in unverified ONLY if it is a first-grade finding that is still unfixed, or it is in the lines the revision added or changed (below). Text the revision left unchanged was already in front of the first grader: do not list its claims as unverified again (a factual error you find in it still counts).",
+    changed.trim() ? `Lines the revision added or changed:\n<<<CHANGED\n${changed.replace(/```/g, "'''")}\nCHANGED>>>` : "The revision added or changed no lines.",
+  ].join("\n");
+}
+
+const norm = (s: string): string => (s ?? "").toLowerCase().replace(/[`*_"'“”‘’>|#]+/g, " ").replace(/\s+/g, " ").trim();
+
+/**
+ * The code side of the anchored re-grade: an unverified claim the second grader listed is not counted when its text is, word for word,
+ * in the first draft, outside the lines the revision changed, and is not one of the first grade's findings. Anything the grader worded
+ * its own way (no verbatim match) is kept: the safe side. Errors are never touched. Returns the grade to judge and how many were set aside.
+ */
+export function anchorRegrade(second: Grade, first: Grade, before: string, after: string): { grade: Grade; setAside: string[] } {
+  const b = norm(before), ch = norm(changedLines(before, after)), a = norm(after);
+  const prior = [...first.errors, ...first.unverified].map((x) => norm(x.claim)).filter((x) => x.length >= 8);
+  const setAside: string[] = [];
+  const keep = second.unverified.filter((u) => {
+    const c = norm(u.claim);
+    if (c.length < 12 || !b.includes(c) || !a.includes(c) || ch.includes(c)) return true;
+    if (prior.some((p) => p.includes(c) || c.includes(p))) return true;
+    setAside.push(u.claim);
+    return false;
+  });
+  if (!setAside.length) return { grade: second, setAside };
+  const reasons = [...second.reasons, `${setAside.length} unverified claim${setAside.length === 1 ? "" : "s"} in text unchanged since the first grade (and not flagged by it) not counted by the anchored re-grade: ${setAside.map((x) => `"${x.slice(0, 80)}"`).join("; ")}`.slice(0, 300)];
+  return { grade: { ...second, unverified: keep, reasons: reasons.slice(0, 12) }, setAside };
+}
+
+export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[]; previous?: { grade: Grade; changed: string } }): string {
   const body = o.body.length > BODY_MAX ? `${o.body.slice(0, BODY_MAX)}\n\n[GRADER NOTE: the quality gate cut this copy at ${BODY_MAX} characters to fit your turn; the author's deliverable continues. Do not count this cut as "cut off" or incomplete; grade what you can read.]` : o.body;
   return [
     `[Company autopilot, quality gate] You are the independent grader for ${o.company}. Nobody is watching this thread. Grade the deliverable below before it may ship. You did not write it; do not rewrite it.`,
@@ -44,6 +95,7 @@ export function gradePrompt(o: { company: string; title: string; done?: string; 
     o.done ? `Definition of done: ${o.done}` : "",
     o.flags?.length ? `Lines already flagged (a legal or tax figure without a primary source):\n${o.flags.map((f) => `- ${f}`).join("\n")}` : "",
     RUBRIC,
+    o.previous ? regradeSection(o.previous.grade, o.previous.changed) : "",
     "Check at most the 6 most important claims; use at most 6 tool calls; finish within 4 minutes. Keep your notes short. As soon as you have checked them, write the grade block: a reply without it counts as no grade.",
     "Reply with ONLY one fenced block in exactly this shape:",
     "```grade",

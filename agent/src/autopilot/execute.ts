@@ -51,6 +51,8 @@ export interface ExecRecord {
   failed?: boolean;
   /** on a failed record: the next cycle's retry already ran (its own record follows) */
   retried?: boolean;
+  /** v6: a failed hand-back whose retry failed too was given up visibly (flagged on its card, or moved to the board): never again */
+  givenUp?: boolean;
 }
 
 /** A hand-back that did not carry the step out: flagged, or (records written before the flag existed) its result says so. */
