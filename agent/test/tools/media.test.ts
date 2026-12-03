@@ -8,7 +8,7 @@ import { join, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { PhotoStore } from "../../src/photos.ts";
 import { cleanText, createVideoGenerateTool, FALLBACK_MODELS, MediaClient, parseJob, parseModel, CATALOG_TTL_MS } from "../../src/tools/media.ts";
-import { MediaLinks, publicBaseFrom, signPhotoToken, verifyPhotoToken } from "../../src/tools/media-links.ts";
+import { MediaLinks } from "../../src/tools/media-links.ts";
 import { createImageGenerateTool } from "../../src/tools/image.ts";
 import { hostedToolAllowed } from "../../src/hosted.ts";
 import { computeFocus } from "../../src/focus.ts";
@@ -98,7 +98,7 @@ test("the shipped list is exactly MIND's public ids", () => {
 test("video_generate: frames from a chat photo, only the fields the model takes, backoff, a player line from the chat's own route, the cost", async () => {
   const seen: { url: string; init: any }[] = [];
   const s = await withPhoto();
-  const links = new MediaLinks({ owner: "owner", secret: "s".repeat(40), publicBase: "https://daebot.test" });
+  const links = new MediaLinks();
   const sleeps: number[] = [];
   const tool = createVideoGenerateTool({ media: media(fakeMind({ seen, script: [{ status: "queued" }, { status: "running" }, { status: "succeeded", outputs: [{ url: signed("mj_abc"), mime: "video/mp4" }], cost_usd: 0.3, credits_charged: 30 }] })), store: s, links, sleep: async (ms) => { sleeps.push(ms); } });
   const r = await tool.run({ model: "minimax-h3", prompt: "A paper boat drifts across a pond at dawn, slow dolly in", start_photo: "p1", duration: 6, aspect_ratio: "16:9", audio: true, seed: 7 }, ctx);
@@ -107,20 +107,20 @@ test("video_generate: frames from a chat photo, only the fields the model takes,
   assert.match(r.output, /Cost: \$0\.30 \/ 30 MIND credits/);
   assert.match(r.output, /MiniMax H3 does not take audio, seed, so they were left out/);
   assert.match(r.output, /!\[A paper boat drifts across a pond at dawn, slow dolly in\]\(\/sessions\/sess-1\/videos\/mj_abc\)/);
-  assert.doesNotMatch(r.output, /mind\.test|daebot\.test|sig=/, "no media URL is shown");
+  assert.doesNotMatch(r.output, /mind\.test|sig=|data:/, "no media URL is shown");
   assert.deepEqual(sleeps, [2000, 3000, 5000]);
   const sub = seen.find((x) => x.url === `${BASE}/media/generate`)!;
   assert.equal(sub.init.headers["X-API-Key"], "mind_user");
   const body = JSON.parse(sub.init.body);
   assert.deepEqual(Object.keys(body).sort(), ["aspect_ratio", "duration", "image_mode", "image_urls", "model", "prompt"]);
   assert.equal(body.image_mode, "frames");
-  assert.match(body.image_urls[0], /^https:\/\/daebot\.test\/media-in\//);
+  assert.equal(body.image_urls[0], `data:image/png;base64,${PNG}`, "a chat photo goes in as a data: URL (MIND uploads it)");
   assert.equal(r.meta?.costUsd, 0.3);
 });
 
 test("video_generate: references get image_mode reference; a model that takes only frames refuses references; upscale takes an earlier clip", async () => {
   const s = await withPhoto();
-  const links = new MediaLinks({ owner: "owner", secret: "s".repeat(40), publicBase: "https://daebot.test" });
+  const links = new MediaLinks();
   const seen: { url: string; init: any }[] = [];
   const f = fakeMind({ seen, script: [{ status: "succeeded", outputs: [{ url: signed("mj_prev"), mime: "video/mp4" }] }] });
   const tool = createVideoGenerateTool({ media: media(f), store: s, links, sleep: noSleep });
@@ -139,11 +139,12 @@ test("video_generate: references get image_mode reference; a model that takes on
   assert.match(needs.output, /needs 1 source video/);
 });
 
-test("video_generate: a chat photo without a public link is refused with what to do instead", async () => {
+test("video_generate: a chat photo goes in as a data: URL on every surface; a missing photo is refused", async () => {
   const s = await withPhoto();
-  const r = await createVideoGenerateTool({ media: media(fakeMind()), store: s, links: new MediaLinks({ owner: "owner" }), sleep: noSleep }).run({ model: "minimax-h3", prompt: "x", start_photo: "p1" }, ctx);
-  assert.equal(r.ok, false);
-  assert.match(r.output, /photo p1 cannot be handed to the model from this computer.*daebot\.live.*https link/);
+  const seen: { url: string; init: any }[] = [];
+  const r = await createVideoGenerateTool({ media: media(fakeMind({ seen, script: [{ status: "succeeded", outputs: [{ url: signed("mj_abc"), mime: "video/mp4" }] }] })), store: s, sleep: noSleep }).run({ model: "minimax-h3", prompt: "x", start_photo: "p1" }, ctx);
+  assert.equal(r.ok, true, r.output);
+  assert.match(JSON.parse(seen.find((x) => x.url.endsWith("/generate"))!.init.body).image_urls[0], /^data:image\/png;base64,/);
   const none = await createVideoGenerateTool({ media: media(fakeMind()), store: s, sleep: noSleep }).run({ model: "minimax-h3", prompt: "x", start_photo: "p9" }, ctx);
   assert.match(none.output, /there is no photo p9/);
 });
@@ -174,6 +175,10 @@ test("video_generate: failure, 402 with MIND's message and its checkout link, 40
   assert.doesNotMatch(foreign.output, /evil/);
   const bad = await run(fakeMind({ submit: () => json({ error: "invalid_request", message: "MiniMax H3: duration must be 4 to 15 seconds." }, 400) }), { model: "minimax-h3", prompt: "x", duration: 20 });
   assert.match(bad.output, /duration must be 4 to 15 seconds/);
+  const inline = await run(fakeMind({ submit: () => json({ error: "invalid_request", message: "image_urls[0]: inline file is not a supported image." }, 400) }), { model: "minimax-h3", prompt: "x" });
+  assert.match(inline.output, /inline file is not a supported image/);
+  const upl = await run(fakeMind({ submit: () => json({ error: "input_upload_failed", message: "" }, 502) }), { model: "minimax-h3", prompt: "x" });
+  assert.match(upl.output, /could not take in the attached file/);
   const busy = await run(fakeMind({ submit: () => json({ error: "rate_limited", message: "Too many media jobs. Try again in a minute." }, 429) }), { model: "minimax-h3", prompt: "x" });
   assert.match(busy.output, /Too many media jobs/);
   const off = await run(fakeMind({ submit: () => json({ error: "media_disabled", message: "x" }, 503) }), { model: "minimax-h3", prompt: "x" });
@@ -209,7 +214,7 @@ test("image_generate with a catalog model: made on the media API, stored as a ch
   const out = signed("mj_img");
   const f = fakeMind({ seen, script: [{ status: "succeeded", kind: "image", outputs: [{ url: out, mime: "image/png" }], cost_usd: 0.039, credits_charged: 4 }] });
   const s = store();
-  const links = new MediaLinks({ owner: "owner", file: join(mkdtempSync(join(tmpdir(), "links-")), "l.json") });
+  const links = new MediaLinks({ file: join(mkdtempSync(join(tmpdir(), "links-")), "l.json") });
   const LLM = { url: "https://mind.test/llm/chat/completions", via: "mind" as const, headers: () => ({ "X-API-Key": "mind_user" }) };
   const tool = createImageGenerateTool({ store: s, endpoint: () => LLM, media: media(f), links, sleep: noSleep, fetchImpl: f });
   const r = await tool.run({ prompt: "A red paper boat", model: "nano-banana-2.1", aspect_ratio: "4:5", resolution: "2k" }, ctx);
@@ -221,24 +226,24 @@ test("image_generate with a catalog model: made on the media API, stored as a ch
   assert.deepEqual([body.model, body.aspect_ratio, body.resolution], ["nano-banana-2.1", "4:5", "2k"]);
   assert.ok(!seen.find((x) => x.url.includes("/file/"))!.init?.headers, "the signed file URL is fetched without the key");
   assert.equal(links.sourceOf("sess-1", "p1"), out);
-  assert.equal(new MediaLinks({ owner: "owner", file: (links as any).file }).sourceOf("sess-1", "p1"), out, "kept across restarts");
-  // The photo goes straight back as a reference by its MIND link, even with no public server.
+  assert.equal(new MediaLinks({ file: (links as any).file }).sourceOf("sess-1", "p1"), out, "kept across restarts");
+  // The photo goes straight back as a reference by its MIND link (no re-upload of its bytes).
   await tool.run({ prompt: "Make it night", model: "nano-banana-2.1", reference_photos: ["p1"] }, ctx);
   assert.deepEqual(JSON.parse(seen.filter((x) => x.url.endsWith("/media/generate")).at(-1)!.init.body).image_urls, [out]);
   assert.match((await tool.run({ prompt: "x", model: "veo-3.1" }, ctx)).output, /not a image model/);
 });
 
-test("photo links: signed, scoped, expiring; public base only where the internet can reach this server", () => {
-  const secret = "k".repeat(40);
-  const tok = signPhotoToken(secret, { owner: "u1", sid: "s1", pid: "p2", exp: Date.now() + 1000 });
-  assert.deepEqual(verifyPhotoToken(secret, tok)!, { ...verifyPhotoToken(secret, tok)!, owner: "u1", sid: "s1", pid: "p2" });
-  assert.equal(verifyPhotoToken("other".repeat(10), tok), undefined);
-  assert.equal(verifyPhotoToken(secret, tok, Date.now() + 5000), undefined, "expired");
-  assert.equal(verifyPhotoToken(secret, tok.replace(/^./, (c) => (c === "a" ? "b" : "a"))), undefined, "tampered");
-  assert.equal(publicBaseFrom({ ALLOWED_HOSTS: "daebot.live,www.daebot.live" }, true), "https://daebot.live");
-  assert.equal(publicBaseFrom({ ALLOWED_HOSTS: "daebot.live" }, false), undefined, "a desktop is not reachable");
-  assert.equal(publicBaseFrom({ DAEBOT_PUBLIC_URL: "https://me.example/" }, false), "https://me.example");
-  assert.equal(new MediaLinks({ owner: "o" }).publicLink("s", "p1"), undefined);
+test("expiry: a remembered MIND link near its end is not reused, and an expired output is reported plainly", async () => {
+  let now = Date.now();
+  const links = new MediaLinks({ now: () => now });
+  await links.remember("s", "p1", signed("mj_1"));
+  assert.ok(links.sourceOf("s", "p1"));
+  now += 30 * 86400_000;
+  assert.equal(links.sourceOf("s", "p1"), undefined, "the bytes are sent instead");
+  const old = (async () => json({ job_id: "mj_1", status: "succeeded", kind: "video", outputs: [{ url: signed("mj_1"), mime: "video/mp4", expires_at: "2026-01-01T00:00:00Z" }] })) as any;
+  assert.equal((await new MediaClient({ endpoint: () => EP, fetchImpl: old }).output("mj_1"))!.expired, true);
+  const up = await createVideoGenerateTool({ media: new MediaClient({ endpoint: () => EP, fetchImpl: old }), sleep: noSleep }).run({ model: "topaz-video-upscale", source_videos: ["mj_1"] }, ctx);
+  assert.match(up.output, /has expired/);
 });
 
 test("video_generate is offered on hosted sessions and with media words in the message", () => {

@@ -40,7 +40,7 @@ export interface MediaJob {
   status: "queued" | "running" | "succeeded" | "failed";
   model: string;
   kind?: MediaKind;
-  outputs: { url: string; mime: string }[];
+  outputs: { url: string; mime: string; expires_at?: string }[];
   cost_usd?: number;
   credits_charged?: number;
   estimate_usd?: number;
@@ -96,7 +96,7 @@ export function parseJob(raw: unknown): MediaJob | undefined {
   if (!id) return undefined;
   const st = String(j.status ?? "").toLowerCase();
   const status: MediaJob["status"] = st === "succeeded" || st === "success" || st === "completed" ? "succeeded" : st === "failed" || st === "error" || st === "canceled" || st === "cancelled" ? "failed" : st === "running" || st === "processing" || st === "in_progress" ? "running" : "queued";
-  const outputs = (Array.isArray(j.outputs) ? j.outputs : []).map((o: any) => ({ url: typeof o?.url === "string" ? o.url : "", mime: typeof o?.mime === "string" ? o.mime.split(";")[0].trim().toLowerCase() : "" })).filter((o: { url: string }) => /^https?:\/\//i.test(o.url));
+  const outputs = (Array.isArray(j.outputs) ? j.outputs : []).map((o: any) => ({ url: typeof o?.url === "string" ? o.url : "", mime: typeof o?.mime === "string" ? o.mime.split(";")[0].trim().toLowerCase() : "", ...(typeof o?.expires_at === "string" ? { expires_at: o.expires_at } : {}) })).filter((o: { url: string }) => /^https?:\/\//i.test(o.url));
   const n = (k: string) => (num(j[k]) !== undefined ? { [k]: num(j[k]) } : {});
   return {
     job_id: id, status, outputs,
@@ -118,6 +118,8 @@ export function refusal(status: number, j: any, text: string, mindOrigin?: strin
     return (msg || "your MIND credits do not cover this job. Top up at m-i-n-d.ai and try again") + checkout;
   }
   if (status === 429) return msg || "too many media jobs at once. Wait a minute and try again";
+  if (status === 410 || code === "file_expired") return "This file has expired.";
+  if (code === "input_upload_failed") return msg || "MIND could not take in the attached file. Try again, or use a smaller photo";
   if (code === "media_disabled") return "media generation is switched off on MIND right now";
   if (status === 502 || status === 503) return msg || "the model is not available right now. Try again in a few minutes or pick another model";
   if (status === 401 || status === 403) return "MIND did not accept this account for media generation (sign in again)";
@@ -292,14 +294,15 @@ export class MediaClient {
   }
 
   /** A finished job's output, read with this runtime's key (so only the owner's jobs resolve). The URL is a signed MIND link: no auth header. */
-  async output(jobId: string, index = 0): Promise<{ url: string; mime: string; headers: Record<string, string> } | undefined> {
+  async output(jobId: string, index = 0): Promise<{ url: string; mime: string; headers: Record<string, string>; expired?: boolean } | undefined> {
     const ep = this.endpoint();
     if (!ep || !isJobId(jobId)) return undefined;
     const r = await this.job(ep, jobId, AbortSignal.timeout(10_000)).catch(() => undefined);
     if (!r || !("job_id" in r) || r.status !== "succeeded") return undefined;
     const o = r.outputs[index];
     if (!o) return undefined;
-    return { url: o.url, mime: o.mime || (r.kind === "image" ? "image/png" : "video/mp4"), headers: {} };
+    const exp = o.expires_at ? Date.parse(o.expires_at) : NaN;
+    return { url: o.url, mime: o.mime || (r.kind === "image" ? "image/png" : "video/mp4"), headers: {}, ...(Number.isFinite(exp) && exp <= this.now() ? { expired: true } : {}) };
   }
 }
 
@@ -318,28 +321,29 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
 // ---------------------------------------------------------------- chat media as inputs
 
 /**
- * How a chat photo reaches the studio. MIND takes http(s) URLs only, so a photo becomes:
- *  1. the signed MIND link it came from (an image made by a catalog model in this chat), else
- *  2. a short-lived signed link to this server's own photo route (hosted daebot.live), else
- *  3. a plain refusal that says what to do instead.
+ * How a chat photo reaches the studio (MINDapp PR 3135: image_urls also take data: URLs, uploaded by MIND, 20 MB decoded cap):
+ *  1. the signed MIND link it came from, when a catalog model made it in this chat (no re-upload), else
+ *  2. the photo itself as a data: URL. Works on every surface, desktop included.
  */
 export interface PhotoLinks {
   /** The MIND output URL an image of this chat was made from (recorded when it was stored). */
   sourceOf?(sessionId: string, photoId: string): string | undefined;
-  /** A public, signed, short-lived URL to this chat photo, when this server is reachable from the internet. */
-  publicLink?(sessionId: string, photoId: string): string | undefined;
 }
 
-export async function photoUrls(o: { store?: Pick<PhotoStore, "get">; links?: PhotoLinks }, sessionId: string, photoIds: unknown, urls: unknown): Promise<{ ok: true; urls: string[] } | { ok: false; error: string }> {
+export type ChatPhotos = Pick<PhotoStore, "get" | "read">;
+
+export async function photoUrls(o: { store?: ChatPhotos; links?: PhotoLinks }, sessionId: string, photoIds: unknown, urls: unknown): Promise<{ ok: true; urls: string[] } | { ok: false; error: string }> {
   const out: string[] = [];
   for (const raw of Array.isArray(photoIds) ? photoIds : typeof photoIds === "string" && photoIds ? [photoIds] : []) {
     if (typeof raw !== "string") return { ok: false, error: "photo ids must be strings like p1" };
     const id = raw.trim();
-    const meta = o.store?.get?.(sessionId, id);
+    const meta = o.store?.get(sessionId, id);
     if (!meta || meta.kind === "document") return { ok: false, error: `there is no photo ${id} in this chat` };
-    const u = o.links?.sourceOf?.(sessionId, id) ?? o.links?.publicLink?.(sessionId, id);
-    if (!u) return { ok: false, error: `photo ${id} cannot be handed to the model from this computer. Ask the user to attach it in a chat on daebot.live, or to share an https link to it` };
-    out.push(u);
+    const linked = o.links?.sourceOf?.(sessionId, id);
+    if (linked) { out.push(linked); continue; }
+    const hit = await o.store!.read(sessionId, id);
+    if (!hit) return { ok: false, error: `photo ${id} is no longer stored in this chat` };
+    out.push(`data:${hit.meta.mime};base64,${hit.data.toString("base64")}`);
   }
   for (const u of Array.isArray(urls) ? urls : typeof urls === "string" && urls ? [urls] : []) {
     if (typeof u !== "string" || !/^https:\/\/\S+$/i.test(u)) return { ok: false, error: "media URLs must be https links" };
@@ -355,6 +359,7 @@ async function videoUrls(media: MediaClient, jobs: unknown, urls: unknown): Prom
     if (!isJobId(j)) return { ok: false, error: "a source video is the job id video_generate returned" };
     const o = await media.output(j);
     if (!o) return { ok: false, error: `video ${cleanText(j, 60)} is not a finished clip of this account` };
+    if (o.expired) return { ok: false, error: `video ${cleanText(j, 60)} has expired (clips are kept 30 days)` };
     out.push(o.url);
   }
   for (const u of Array.isArray(urls) ? urls : typeof urls === "string" && urls ? [urls] : []) {
@@ -382,7 +387,7 @@ export const CONFIRM_OVER_USD = 1;
 export interface VideoGenerateOptions {
   media: MediaClient;
   /** The chat's photo store: a start frame or reference may be a photo from this chat. */
-  store?: Pick<PhotoStore, "get">;
+  store?: ChatPhotos;
   links?: PhotoLinks;
   deadlineMs?: number;
   sleep?: (ms: number, signal?: AbortSignal) => Promise<void>;
@@ -441,7 +446,7 @@ export async function runMediaJob(
   kind: MediaKind,
   args: Record<string, unknown>,
   ctx: ToolContext,
-  o: { media: MediaClient; store?: Pick<PhotoStore, "get">; links?: PhotoLinks; deadlineMs?: number; sleep?: (ms: number, signal?: AbortSignal) => Promise<void>; deliver?: (job: MediaJob, prompt: string, signal: AbortSignal) => Promise<Out> },
+  o: { media: MediaClient; store?: ChatPhotos; links?: PhotoLinks; deadlineMs?: number; sleep?: (ms: number, signal?: AbortSignal) => Promise<void>; deliver?: (job: MediaJob, prompt: string, signal: AbortSignal) => Promise<Out> },
 ): Promise<Out> {
   const tool = kind === "video" ? "video_generate" : "image_generate";
   const prompt = typeof args.prompt === "string" ? args.prompt.replace(/[ \t]+/g, " ").trim() : "";

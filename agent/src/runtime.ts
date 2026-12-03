@@ -92,7 +92,7 @@ import { createWebSearchTool } from "./tools/search.ts";
 import { llmEndpoint } from "./tools/llm-call.ts";
 import { createImageGenerateTool } from "./tools/image.ts";
 import { createVideoGenerateTool, MediaClient } from "./tools/media.ts";
-import { MediaLinks, publicBaseFrom } from "./tools/media-links.ts";
+import { MediaLinks } from "./tools/media-links.ts";
 import { PhotoStore, messageWithPhotos } from "./photos.ts";
 import { HistoryRecorder, messageWithQuote, withMessageIds } from "./events.ts";
 import { createMcpLoader, parseMcpServers } from "./mcp/client.ts";
@@ -668,14 +668,9 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       return { base: cfg.mindBaseUrl.replace(/\/+$/, ""), headers: () => ({ "X-API-Key": billingKey(), ...(slug ? { "X-Daebot-Bot": slug } : {}) }) };
     },
   });
-  // Chat photos as media inputs (MIND reads URLs only): the MIND link a catalog image came from, or, on a public server, a signed short-lived link.
+  // Chat photos as media inputs: an image a catalog model made goes back by its signed MIND link; any other photo is sent as a data: URL.
   const mediaEnv = overrides.env ?? process.env;
-  const mediaLinks = new MediaLinks({
-    owner: ownerKey,
-    file: stateDir ? joinPath(stateDir, "media-links", `${ownerKey.replace(/[^A-Za-z0-9._-]/g, "_")}.json`) : undefined,
-    secret: mediaEnv.DAEBOT_SECRET_KEY?.trim(),
-    publicBase: publicBaseFrom(mediaEnv, !!hosted),
-  });
+  const mediaLinks = new MediaLinks({ file: stateDir ? joinPath(stateDir, "media-links", `${ownerKey.replace(/[^A-Za-z0-9._-]/g, "_")}.json`) : undefined });
   const imageTool = photoStore
     ? createImageGenerateTool({
         store: photoStore, endpoint: (sid) => llmEndpoint(cfg, billingKey, sid ? sessions.get(sid)?.bot : undefined), fetchImpl: overrides.fetchImpl, model: mediaEnv.DAEBOT_IMAGE_MODEL?.trim() || undefined,

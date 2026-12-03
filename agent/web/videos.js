@@ -13,12 +13,13 @@ export function createVideoBox({ h, api }) {
     const note = h("span", "msg-doc-name", "Loading video...");
     box.append(note);
     const path = `/sessions/${encodeURIComponent(sid)}/videos/${job}${n ? `/${n}` : ""}`;
-    const show = (url) => { if (url) { v.src = url; note.replaceWith(v); } else note.textContent = "This video is no longer available"; };
+    const show = (url, why) => { if (url) { v.src = url; note.replaceWith(v); } else note.textContent = why || "This video is no longer available"; };
     const hit = urls.get(path);
     if (hit) show(hit);
     else (async () => {
       try {
         const res = await api(path);
+        if (res.status === 410) return show("", "This file has expired.");
         if (!res.ok) return show("");
         const url = URL.createObjectURL(await res.blob());
         urls.set(path, url);

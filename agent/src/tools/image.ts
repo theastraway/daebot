@@ -25,7 +25,7 @@ const MAX_PROMPT = 2000;
 
 export interface ImageGenerateOptions {
   endpoint: (sessionId?: string) => LlmEndpoint | undefined;
-  store: Pick<PhotoStore, "add"> & Partial<Pick<PhotoStore, "get">>;
+  store: Pick<PhotoStore, "add"> & Partial<Pick<PhotoStore, "get" | "read">>;
   /** How chat photos reach the media API as references, and where a catalog image's MIND link is remembered (tools/media-links.ts). */
   links?: PhotoLinks & { remember?(sessionId: string, photoId: string, url: string): Promise<void> };
   fetchImpl?: typeof fetch;
@@ -135,7 +135,7 @@ export function createImageGenerateTool(o: ImageGenerateOptions): Tool {
     async run(args, ctx) {
       if (o.media && typeof args.model === "string" && args.model.trim()) {
         // A catalog model: MIND's media API checks the inputs for that model (prompt, aspect, resolution, references).
-        return runMediaJob("image", args, ctx, { media: o.media, store: o.store.get ? { get: o.store.get.bind(o.store) } : undefined, links: o.links, sleep: o.sleep, deliver: (job, p, signal) => deliverImage(job, p, ctx.sessionId, signal) });
+        return runMediaJob("image", args, ctx, { media: o.media, store: o.store.get && o.store.read ? { get: o.store.get.bind(o.store), read: o.store.read.bind(o.store) } : undefined, links: o.links, sleep: o.sleep, deliver: (job, p, signal) => deliverImage(job, p, ctx.sessionId, signal) });
       }
       const prompt = typeof args.prompt === "string" ? args.prompt.replace(/\s+/g, " ").trim() : "";
       if (!prompt) return fail("image_generate: prompt is required");

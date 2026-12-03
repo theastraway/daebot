@@ -102,6 +102,7 @@ test("the served files are wired: markup, document-level drop handling, paste, p
   assert.ok(app.includes('import { createVideoBox } from "/videos.js"') && app.includes("makeVideoBox: createVideoBox"));
   const vid = read("videos.js");
   assert.match(vid, /URL\.createObjectURL/);
+  assert.match(vid, /res\.status === 410[^\n]*This file has expired\./);
   assert.ok(!/\binnerHTML\b/.test(vid));
   assert.match(js, /videos\\\/\(\[A-Za-z0-9\]/, "the generated-media matcher knows video lines");
   assert.match(readFileSync(fileURLToPath(new URL("../../src/gateway/static.ts", import.meta.url)), "utf8"), /media-src 'self' blob:/);
