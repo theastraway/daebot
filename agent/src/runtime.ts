@@ -17,7 +17,7 @@ import type { Learning } from "./learn/index.ts";
 import { mistakeBrief, mistakeBriefFor } from "./gateway/mistakes.ts";
 import { dataDir, cleanTitle } from "./persist.ts";
 import { daebotHome } from "./home.ts";
-import { defaultHome, localEnv, normalizeEnv } from "./env.ts";
+import { defaultHome, localEnv, newSessionHome, normalizeEnv } from "./env.ts";
 import type { EnvBy, EnvTag } from "./env.ts";
 import { bootMind, createMindClient, createMindTools, createSessionSync } from "./mind/index.ts";
 import { loggerFor } from "./mind/session-log.ts";
@@ -1229,7 +1229,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         // A new session is born here: this is its home. A saved one keeps the home it already has (or none, for records from before environments).
         // A new session starts on MIND Cloud (a computer is only ever the person's choice, see env.ts defaultHome); a bot thread starts where its bot runs.
         // A saved one keeps the home it already has (or none, for records from before environments).
-        ...(stored ? (stored.env ? { env: stored.env, ...(stored.envAt ? { envAt: stored.envAt } : {}), ...(stored.envBy ? { envBy: stored.envBy } : {}) } : {}) : { env: botRec?.remote && !stored ? ownEnv : defaultHome(ownEnv), envAt: Date.now(), envBy: "default" as const }), ...(stored?.pinnedAt ? { pinnedAt: stored.pinnedAt } : {}),
+        ...(stored ? (stored.env ? { env: stored.env, ...(stored.envAt ? { envAt: stored.envAt } : {}), ...(stored.envBy ? { envBy: stored.envBy } : {}) } : {}) : (botRec?.remote ? { env: ownEnv, envAt: Date.now(), envBy: "default" as const } : botRec ? { env: defaultHome(ownEnv), envAt: Date.now(), envBy: "default" as const } : ((h) => ({ env: h.env, envAt: Date.now(), envBy: h.by }))(newSessionHome(ownEnv, overrides.env ?? process.env)))), ...(stored?.pinnedAt ? { pinnedAt: stored.pinnedAt } : {}),
       };
       if (wasInterrupted && stored) {
         entry.recorder.push(interruptedNotice());

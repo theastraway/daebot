@@ -58,6 +58,22 @@ or a log line. Closing the window quits the app. The menu bar item has **Sign ou
 Developer setups keep working: with `OPENROUTER_API_KEY` (env or `~/.daebot/config.json`) and no MIND key, the app skips the prompt
 and bills OpenRouter as before; `MIND_API_KEY` in the env or `mindApiKey` in `config.json` is used as is.
 
+## First-run setup and the `daebot` terminal command
+A fresh install (no signed-in account) opens the setup window (`src/setup/`, served from the app as `daebot-app://setup/`): the M mascot's
+boot animation while it checks this computer, then four steps: **Sign in with MIND** (browser OAuth or an API key), **Model** (models a
+server on this computer serves, from Ollama `:11434`, LM Studio `:1234` or llama.cpp `:8080`, shown as "(this computer)", plus the account's
+MIND models from `GET /profile/models`), **Where chats live** (MIND Cloud, or this computer: `DAEBOT_DEFAULT_HOME=computer`, new chats are
+stamped as the person's choice) and **Terminal** (one click installs `daebot`). Choices are saved as `setup` in `~/.daebot/desktop.json` and
+handed to the gateway child as `MINDCLAW_MODEL` / `DAEBOT_DEFAULT_HOME`. Existing signed-in installs never see it on upgrade; everyone can
+reopen it from **Settings > Setup and terminal**. The main window shows the same boot screen while the gateway starts.
+
+The terminal command (`src/lib/terminal-cmd.mjs`) is a small launcher in `/usr/local/bin` (only when writable and already on PATH) or
+`~/.local/bin` (plus one marked PATH line in the shell startup file when needed); on Windows `%USERPROFILE%\.daebot\bin\daebot.cmd` and the
+user PATH. It runs the CLI bundled in the app via `~/.daebot/cli-path`, which the app rewrites on every launch (AppImage: the binary is copied
+to `~/.daebot/bin` first), so it survives auto-updates. The CLI reads the app's choices itself (`agent/src/desktop-settings.ts`): the ACTIVE
+account in `accounts.json` (not the `mind-key` mirror, which a switch overwrites) and its data folder, the model and where chats live. Any
+variable already in the environment wins. `daebot status` shows account, model, data location and version; `daebot --model <id>` overrides once.
+
 ## Run
 ```
 cd agent/desktop && npm install

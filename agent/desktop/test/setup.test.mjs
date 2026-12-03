@@ -1,0 +1,166 @@
+// First-run setup: config block, gateway env, model probe, app protocol, terminal command install, and the mascot copies staying identical.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, readFileSync, statSync, writeFileSync, existsSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { normalizeConfig, normalizeSetup, saveSetup, loadConfig } from "../src/lib/config.mjs";
+import { buildSpawnPlan } from "../src/lib/launcher.mjs";
+import { cloudModels, localModels } from "../src/lib/model-probe.mjs";
+import { resolveAppPath } from "../src/lib/app-protocol.mjs";
+import { chooseDir, installTerminalCommand, rcFilesFor, recordCliPath, shimText, terminalStatus, SHIM_MARK, RC_MARK } from "../src/lib/terminal-cmd.mjs";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const tmp = () => mkdtempSync(join(tmpdir(), "daebot-setup-"));
+
+test("setup block: valid fields survive, junk is dropped, other desktop.json keys are kept", () => {
+  assert.deepEqual(normalizeSetup({ done: true, model: "ollama/qwen3:14b", home: "computer", at: 5 }), { done: true, model: "ollama/qwen3:14b", home: "computer", at: 5 });
+  assert.equal(normalizeSetup({ model: "x; rm -rf /", home: "moon" }), undefined);
+  assert.equal(normalizeConfig({ setup: "nope" }).setup, undefined);
+  const d = tmp(), p = join(d, "desktop.json");
+  writeFileSync(p, JSON.stringify({ shortcut: null, keepWorking: false }));
+  saveSetup({ model: "anthropic/claude-haiku-5.5", home: "cloud" }, p, undefined, 10);
+  saveSetup({ done: true, model: null }, p, undefined, 11);
+  const j = JSON.parse(readFileSync(p, "utf8"));
+  assert.equal(j.keepWorking, false);
+  assert.equal(j.shortcut, null);
+  assert.deepEqual(j.setup, { done: true, home: "cloud", at: 11 });
+  assert.deepEqual(loadConfig(p).setup, { done: true, home: "cloud", at: 11 });
+});
+
+test("the gateway child gets the setup model and home; an explicit environment still wins", () => {
+  const base = { agentRoot: "/a", entry: "/a/e.mjs", kernelMode: "enforced", nodePath: "/n", electronPath: "/e", binaryPath: "/b" };
+  const p = buildSpawnPlan({ ...base, baseEnv: {}, model: "ollama/llama3.1", defaultHome: "computer" });
+  assert.equal(p.env.MINDCLAW_MODEL, "ollama/llama3.1");
+  assert.equal(p.env.DAEBOT_DEFAULT_HOME, "computer");
+  const q = buildSpawnPlan({ ...base, baseEnv: { MINDCLAW_MODEL: "x/y" }, model: "ollama/llama3.1" });
+  assert.equal(q.env.MINDCLAW_MODEL, "x/y");
+  const r = buildSpawnPlan({ ...base, baseEnv: {} });
+  assert.equal(r.env.MINDCLAW_MODEL, undefined);
+  assert.equal(r.env.DAEBOT_DEFAULT_HOME, undefined);
+});
+
+const fakeFetch = (routes) => async (url, init) => {
+  const hit = routes[url];
+  if (!hit) throw new Error("refused");
+  if (hit.needsKey && init?.headers?.["X-API-Key"] !== hit.needsKey) return new Response("{}", { status: 401 });
+  return new Response(JSON.stringify(hit.body), { status: 200 });
+};
+
+test("local models: Ollama tags and OpenAI-compatible servers, embeddings dropped, labelled (this computer)", async () => {
+  const f = fakeFetch({
+    "http://127.0.0.1:11434/api/tags": { body: { models: [{ name: "ornith-1.5:122b" }, { name: "nomic-embed-text:latest" }] } },
+    "http://127.0.0.1:1234/v1/models": { body: { data: [{ id: "qwen3-8b" }] } },
+  });
+  const rows = await localModels({ fetchImpl: f, env: {} });
+  assert.deepEqual(rows.map((r) => [r.id, r.name, r.server]), [["ollama/ornith-1.5:122b", "ornith-1.5:122b (this computer)", "Ollama"], ["ollama/qwen3-8b", "qwen3-8b (this computer)", "LM Studio"]]);
+});
+
+test("cloud models: MIND's list with the key in a header; disabled models are locked; failure is an empty list", async () => {
+  const f = fakeFetch({ "https://m/dev/profile/models": { needsKey: "mind_k", body: { models: [
+    { id: "anthropic/claude-haiku-5.5", name: "Anthropic: Claude Haiku 5.5", tier: "budget", best_for: ["Fast answers"], enabled: true },
+    { id: "openai/gpt-5.2", name: "OpenAI: GPT-5.2", enabled: false },
+  ] } } });
+  const rows = await cloudModels({ key: "mind_k", mindBaseUrl: "https://m/dev/", fetchImpl: f });
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].hint, "Fast answers");
+  assert.equal(rows[1].allowed, false);
+  assert.deepEqual(await cloudModels({ key: "mind_wrong", mindBaseUrl: "https://m/dev", fetchImpl: f }), []);
+});
+
+test("app protocol serves only the setup folder", () => {
+  const root = "/app/src/setup";
+  assert.equal(resolveAppPath("daebot-app://setup/index.html?mode=boot", root), "/app/src/setup/index.html");
+  assert.equal(resolveAppPath("daebot-app://setup/brand/daebot-head.webp", root), "/app/src/setup/brand/daebot-head.webp");
+  assert.equal(resolveAppPath("daebot-app://setup/", root), "/app/src/setup/index.html");
+  assert.equal(resolveAppPath("daebot-app://setup/../main.mjs", root), null);
+  assert.equal(resolveAppPath("daebot-app://setup/%2e%2e/%2e%2e/etc/passwd", root), null);
+  assert.equal(resolveAppPath("daebot-app://other/index.html", root), null);
+  assert.equal(resolveAppPath("daebot-app://setup/secret.json", root), null);
+  assert.equal(resolveAppPath("https://setup/index.html", root), null);
+});
+
+test("the mascot files in the setup screen are the website's own (no hand-drawn copies drift)", () => {
+  const web = join(here, "..", "..", "web", "brand");
+  const setup = join(here, "..", "src", "setup", "brand");
+  for (const [a, b] of [["mbot.js", "mbot.js"], ["mfaces.js", "mfaces.js"], ["daebot-head.webp", "daebot-head.webp"], ["mind-flame.png", "mind-flame.png"], ["fonts/bricolage-latin.woff2", "bricolage-latin.woff2"]]) {
+    assert.ok(readFileSync(join(web, a)).equals(readFileSync(join(setup, b))), `${b} differs from web/brand/${a}`);
+  }
+});
+
+test("chooseDir: /usr/local/bin only when writable and on PATH; else ~/.local/bin with a PATH line when needed", () => {
+  const env = { HOME: "/Users/x" };
+  assert.deepEqual(chooseDir({ platform: "darwin", env, pathStr: "/usr/local/bin:/usr/bin", canWrite: () => true }), { dir: "/usr/local/bin", needsPath: false });
+  assert.deepEqual(chooseDir({ platform: "darwin", env, pathStr: "/usr/local/bin:/usr/bin", canWrite: () => false }), { dir: "/Users/x/.local/bin", needsPath: true });
+  assert.deepEqual(chooseDir({ platform: "linux", env, pathStr: "/Users/x/.local/bin:/usr/bin", canWrite: () => false }), { dir: "/Users/x/.local/bin", needsPath: false });
+  assert.deepEqual(rcFilesFor({ env: { HOME: "/h", SHELL: "/bin/zsh" }, platform: "darwin" }), ["/h/.zshrc"]);
+  assert.deepEqual(rcFilesFor({ env: { HOME: "/h", SHELL: "/bin/bash" }, platform: "darwin" }), ["/h/.bash_profile", "/h/.bashrc"]);
+});
+
+test("windows launcher reads the recorded path and passes every argument", () => {
+  const t = shimText({ platform: "win32", cliPath: "C:\\Users\\José\\.daebot\\cli-path", userProfile: "C:\\Users\\José" });
+  assert.ok(/^[\x00-\x7f]*$/.test(t), "the .cmd file is plain ASCII");
+  assert.ok(t.includes('set "DAEBOT_CLI_PATH_FILE=%USERPROFILE%\\.daebot\\cli-path"'));
+  assert.ok(t.includes("chcp 65001 >nul"));
+  assert.ok(t.includes(SHIM_MARK));
+  assert.ok(t.includes('"%P%" %*'));
+  assert.ok(t.includes("\r\n"));
+});
+
+test("install on Mac/Linux: launcher on PATH, PATH line once, an existing foreign daebot moved aside, runs the recorded CLI", { skip: process.platform === "win32" }, async () => {
+  const home = tmp();
+  const env = { HOME: home, SHELL: "/bin/zsh", DAEBOT_HOME: join(home, ".daebot"), PATH: "/usr/bin:/bin" };
+  // the app recorded its CLI: a fake binary that prints its arguments
+  const bin = join(home, "App", "daebot-darwin-arm64");
+  mkdirSync(dirname(bin), { recursive: true });
+  writeFileSync(bin, '#!/bin/sh\necho "cli:$*"\n', { mode: 0o755 });
+  assert.equal(recordCliPath({ binaryPath: bin, env, platform: "darwin" }), bin);
+  // somebody's own wrapper is already there
+  mkdirSync(join(home, ".local", "bin"), { recursive: true });
+  writeFileSync(join(home, ".local", "bin", "daebot"), "#!/bin/sh\necho mine\n", { mode: 0o755 });
+  const run = (_cmd, _args, _o, cb) => cb(null, "\n__DAEBOT_PATH__/usr/bin:/bin\n");
+  const r = await installTerminalCommand({ env, platform: "darwin", run, canWrite: () => false });
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.path, join(home, ".local", "bin", "daebot"));
+  assert.equal(r.newTerminal, true);
+  assert.deepEqual(r.rcFiles, [join(home, ".zshrc")]);
+  assert.equal(readFileSync(join(home, ".local", "bin", "daebot.before-daebot"), "utf8"), "#!/bin/sh\necho mine\n");
+  assert.ok(readFileSync(join(home, ".zshrc"), "utf8").includes(RC_MARK));
+  assert.ok(statSync(r.path).mode & 0o100);
+  // again: no second PATH line, the backup is not overwritten by our own launcher
+  const r2 = await installTerminalCommand({ env, platform: "darwin", run, canWrite: () => false });
+  assert.deepEqual(r2.rcFiles, []);
+  assert.equal(readFileSync(join(home, ".zshrc"), "utf8").split(RC_MARK).length, 2);
+  assert.equal(readFileSync(join(home, ".local", "bin", "daebot.before-daebot"), "utf8"), "#!/bin/sh\necho mine\n");
+  // the launcher runs the recorded CLI with every argument
+  const out = execFileSync(r.path, ["run", "say hi"], { env: { ...env }, encoding: "utf8" });
+  assert.equal(out.trim(), "cli:run say hi");
+  // an auto-update moved the binary: the app records the new path at launch and the same launcher follows it
+  const bin2 = join(home, "App2", "daebot-darwin-arm64");
+  mkdirSync(dirname(bin2), { recursive: true });
+  writeFileSync(bin2, '#!/bin/sh\necho "new:$*"\n', { mode: 0o755 });
+  recordCliPath({ binaryPath: bin2, env, platform: "darwin" });
+  assert.equal(execFileSync(r.path, ["status"], { env, encoding: "utf8" }).trim(), "new:status");
+  const s = await terminalStatus({ env, platform: "darwin", pathStr: `${join(home, ".local", "bin")}:/usr/bin` });
+  assert.deepEqual(s, { installed: true, path: r.path, onPath: true, cliReady: true, command: "daebot" });
+});
+
+test("AppImage: the CLI is copied out of the temporary mount and the copy is recorded", { skip: process.platform === "win32" }, () => {
+  const home = tmp();
+  const env = { HOME: home, DAEBOT_HOME: join(home, ".daebot"), APPIMAGE: "/x/Daebot.AppImage" };
+  const bin = join(home, "mnt", "daebot-linux-x64");
+  mkdirSync(dirname(bin), { recursive: true });
+  writeFileSync(bin, "#!/bin/sh\necho hi\n", { mode: 0o755 });
+  const p = recordCliPath({ binaryPath: bin, env, platform: "linux", version: "0.3.84" });
+  assert.equal(p, join(home, ".daebot", "bin", "daebot-linux-x64"));
+  assert.ok(existsSync(p));
+  assert.equal(readFileSync(join(home, ".daebot", "cli-path"), "utf8").trim(), p);
+  // an update with the same size (and an old file time) still replaces the copy: the version decides
+  writeFileSync(bin, "#!/bin/sh\necho ho\n", { mode: 0o755 });
+  recordCliPath({ binaryPath: bin, env, platform: "linux", version: "0.3.84" });
+  assert.equal(readFileSync(p, "utf8"), "#!/bin/sh\necho hi\n", "same version: kept");
+  recordCliPath({ binaryPath: bin, env, platform: "linux", version: "0.3.85" });
+  assert.equal(readFileSync(p, "utf8"), "#!/bin/sh\necho ho\n", "new version: replaced");
+});

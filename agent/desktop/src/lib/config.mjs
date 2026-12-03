@@ -43,8 +43,43 @@ export function normalizeConfig(raw) {
     if (typeof raw.keepWorking === "boolean") out.keepWorking = raw.keepWorking;
     if (raw.watchScreen === true) out.watchScreen = true;
     if (raw.shortcut === null || raw.shortcut === "") out.shortcut = null; // explicit opt-out
+    const setup = normalizeSetup(raw.setup);
+    if (setup) out.setup = setup;
   }
   return out;
+}
+
+// ---- first-run setup (src/setup/): what the person chose; the `daebot` terminal command reads the same block (agent/src/desktop-settings.ts) ----
+export const SETUP_HOMES = Object.freeze(["cloud", "computer"]);
+const MODEL_ID = /^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,127}$/;
+/** { done, model, home, at } with junk dropped, or undefined when nothing valid is there. */
+export function normalizeSetup(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const out = {};
+  if (raw.done === true) out.done = true;
+  if (typeof raw.model === "string" && MODEL_ID.test(raw.model.trim())) out.model = raw.model.trim();
+  if (SETUP_HOMES.includes(raw.home)) out.home = raw.home;
+  if (Number.isFinite(raw.at) && raw.at > 0) out.at = raw.at;
+  return Object.keys(out).length ? out : undefined;
+}
+
+/** Merge a setup patch (null clears a field) into desktop.json, preserving other keys. Returns the saved setup block. */
+export function saveSetup(patch, path = configPath(), io, now = Date.now()) {
+  let existing = {};
+  try {
+    const p = JSON.parse(readFileSync(path, "utf8"));
+    if (p && typeof p === "object" && !Array.isArray(p)) existing = p;
+  } catch { /* new file */ }
+  const cur = normalizeSetup(existing.setup) ?? {};
+  const next = { ...cur };
+  for (const k of ["done", "model", "home"]) {
+    if (!patch || !(k in patch)) continue;
+    if (patch[k] === null) delete next[k]; else next[k] = patch[k];
+  }
+  next.at = now;
+  const clean = normalizeSetup(next) ?? {};
+  writeJson(path, { ...existing, setup: clean }, io);
+  return clean;
 }
 
 export function loadConfig(path = configPath(), read = readFileSync) {

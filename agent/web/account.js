@@ -46,6 +46,13 @@ export function initAccount({ json, h, icon, notify, desktop, isHosted, closeSid
   function toggleSettings(on) { if (!setBtn || !setList) return; setList.hidden = !on; setBtn.setAttribute("aria-expanded", String(on)); }
   if (setBtn) setBtn.addEventListener("click", () => { const on = setList.hidden; toggleSettings(on); if (on) setList.querySelector(".am-item:not([hidden])")?.focus(); });
   if (!bar || !btn || !menu) return { setIdentity() {}, setOnline() {}, setUpdate() {} };
+  // Desktop app only: Setup and terminal (model, where chats live, the `daebot` command with copy buttons) opens the app's own setup window.
+  const setupBtn = $("am-setup");
+  const setupBridge = () => { const d = desktop && desktop(); return d && d.setup && typeof d.setup.open === "function" ? d.setup : null; };
+  if (setupBtn && setupBridge()) {
+    setupBtn.hidden = false;
+    setupBtn.addEventListener("click", () => { try { void setupBridge().open(); } catch { /* not the desktop app */ } if (closeSidebar) closeSidebar(); });
+  }
   let open = false, subOpen = false;
   let me = { name: "", owner: false };
 
