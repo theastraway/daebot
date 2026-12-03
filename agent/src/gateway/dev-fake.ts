@@ -11,6 +11,7 @@ import { createBotsFake } from "./dev-fake-bots.ts";
 import { studioFixture, teamFixture, seedPeople, seedGoals, exchangeFixture, fakeMindRest, activityFixture, spendCapsFixture, auditFixture, seedOutside, layoutBots } from "./dev-fake-studio.ts";
 import type { FixtureReview, StudioExtras } from "./dev-fake-studio.ts";
 import { StudioStore } from "../studio/store.ts";
+import { shapeBrain } from "../studio/brain.ts";
 import { StudioBuilder } from "../studio/builder.ts";
 import { AuditLog } from "../studio/audit.ts";
 import { OutsideDesks } from "../studio/outside.ts";
@@ -164,6 +165,7 @@ export function createFakeRuntime(opts: { speed?: number; extras?: () => StudioE
     permissions,
     photos,
     // The seeded office (dev-fake-studio.ts): the Studio opens with a real floor on a laptop or a phone, no MIND account needed.
+    async studioBrain(q) { return brainFixture(q.mind, q.focus); },
     async studio() { return studioFixture(Date.now(), { review, store: studioStore, extra: opts.extras?.(), layout: await builder.current() }); }, // extras: hires, team installs and proposals (dev-fake-bots.ts)
     // The Deliverables shelf in dev: approve / send back change the fixture (the thread message goes through the normal send path).
     async boardReview(sid, tid, verdict) {
@@ -265,4 +267,15 @@ if (import.meta.url === `file://${process.argv[1]}`) {
   const stop = () => void gw.close().then(() => { front.close(); front.closeAllConnections(); process.exit(0); });
   process.on("SIGINT", stop);
   process.on("SIGTERM", stop);
+}
+
+/** Dev only: a made-up knowledge graph for the Brain explorer (the real one is MIND's /developer/v1/graph/nodes). */
+function brainFixture(mind: string, focus?: string) {
+  const names = mind === "main"
+    ? ["Anthony", "MIND", "Daebot", "Daebot Studio", "Atlas Adjustments", "ContentsCounter", "Olympus", "Render", "Claim Wizard", "Fico", "Ilyven", "Astra AI", "The Brain", "Knowledge graph", "BotsByMIND", "Lira", "Dae", "Pikachu", "Everest", "ALE Pro", "Stripe", "Vercel", "TestFlight", "Nightly release"]
+    : ["Inbox triage", "Daily digest", "Graph upkeep", "Stale records", "Lessons", "Anthony", "MIND", "Folder routes", "Duplicates", "Supersede rule"];
+  const nodes = names.map((id, i) => ({ id, labels: [id], properties: { entity_type: ["person", "product", "organization", "concept", "task"][i % 5], description: `${id}: a ${["person", "product", "organization", "concept", "task"][i % 5]} in this mind (dev fixture).` } }));
+  const edges: { source: string; target: string; properties: { keywords: string } }[] = [];
+  for (let i = 1; i < names.length; i++) { edges.push({ source: names[i]!, target: names[Math.floor((i - 1) / 2)]!, properties: { keywords: "related" } }); if (i % 3 === 0) edges.push({ source: names[i]!, target: names[(i * 7) % names.length]!, properties: { keywords: "works with" } }); }
+  return shapeBrain({ nodes, edges }, { mind, focus, max: 90 });
 }

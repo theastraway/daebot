@@ -300,6 +300,12 @@ export function botSheet(ctx, bot) {
   fact("last seen", bot.lastSeen ? ago(bot.lastSeen) : "never");
   for (const c of (bot.counters || []).slice(0, 2)) fact(c.name, String(c.value));
   out.push(facts);
+  if (ctx.openMind) {
+    // Every bot has its own MIND (what it learned and filed); the main Daebot's is yours.
+    const m = h("button", "sp-btn sp-mind-btn", bot.id === "main" ? "Open your MIND" : `Open ${bot.name}'s mind`); m.type = "button";
+    m.addEventListener("click", () => ctx.openMind(bot.id));
+    out.push(m);
+  }
   if (ctx.liveBits) out.push(...ctx.liveBits(bot));
   const needs = view.needsYou.filter((n) => n.bot === bot.id);
   if (bot.task && !(bot.status === "blocked" && needs.some((n) => n.sessionId === bot.task.sessionId))) {

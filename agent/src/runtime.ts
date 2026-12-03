@@ -65,6 +65,7 @@ import { adviseTier, appendRouteLog, classOf, costSummary, describeTable, loadTa
 import { consultBeforeDone } from "./provider/router.ts";
 import { PROTOCOL_RULES } from "./studio/index.ts";
 import { parseGuards } from "./permissions/guards.ts";
+import { brainQuery, shapeBrain } from "./studio/brain.ts";
 import { assembleStudio } from "./studio/index.ts";
 import type { StudioRowIn, StudioSessionIn } from "./studio/index.ts";
 import { goalViews, linkedProjectIds, rollupOf } from "./studio/goals.ts";
@@ -1510,6 +1511,20 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         ...(studioStore ? { counters: studioStore.allCounters(), pipelines: studioStore.pipelines() } : {}),
       });
       return { ...view, goals: await studioGoalViews(rows), live: helperHub.list() };
+    },
+    async studioBrain(q, signal) {
+      // "main" is the owner's MIND; anything else must be one of this owner's bots (by id or slug), read through its own bot MIND.
+      let mind = "main";
+      if (q.mind && q.mind !== "main") {
+        const b = botStore ? (await botStore.list()).find((x) => x.id === q.mind || x.slug === q.mind) : undefined;
+        if (!b) throw Object.assign(new Error("no such bot"), { status: 404 });
+        mind = b.slug;
+      }
+      const c = clientForMind(mind);
+      if (!c.rest) throw Object.assign(new Error("MIND is not connected on this runtime"), { status: 503 });
+      const max = q.max ?? 60;
+      const raw = await c.rest({ method: "GET", path: "/graph/nodes", query: brainQuery(q.focus, max), timeoutMs: 20_000 }, signal);
+      return shapeBrain(raw, { mind: q.mind || "main", focus: q.focus, max });
     },
     studioLive() { return helperHub.list(); },
     studioPeople(change) {
