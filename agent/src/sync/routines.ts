@@ -71,6 +71,9 @@ export interface RoutinePushResult { id: string; status: RoutinePushStatus; sig?
 export interface RoutineSyncList { now: number; routines: WireRoutine[]; tombs: { id: string; at: number }[] }
 
 /** The routines (non-heartbeat) of one owner across all their books, with each one's wire form. */
+/** How old the routine scan may be before a sync request redoes it itself (the runner normally keeps it under a minute). */
+export const SCAN_STALE_MS = 3 * 60_000;
+
 function ownerBooks(hub: RoutineHub, owner: string): RoutineBook[] { return hub.all().filter((b) => b.owner === owner); }
 
 // ------------------------------------------------------------------ hosted side
@@ -106,7 +109,8 @@ export class RoutineSyncService {
 
   /** Routines of one owner that changed after `since` (server time), and deletes after it. Never throws on an unknown bot: that routine is simply not listed. */
   list(owner: string, since: number): RoutineSyncList {
-    if (Date.now() - this.d.hub.scannedAt > 30_000) { try { this.d.hub.scan(this.d.ownerOk); } catch { /* the runner scans again */ } }
+    // The runner rescans every minute; a desktop polls every few seconds, so a request only rescans every user's folders when the runner has not.
+    if (Date.now() - this.d.hub.scannedAt > SCAN_STALE_MS) { try { this.d.hub.scan(this.d.ownerOk); } catch { /* the runner scans again */ } }
     const bots = this.d.bots(owner);
     const routines: WireRoutine[] = [];
     for (const book of ownerBooks(this.d.hub, owner)) {
