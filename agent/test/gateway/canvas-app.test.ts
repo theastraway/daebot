@@ -4,7 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
 import { canvasFromArgs, canvasFiles, MAX_CANVAS_FILES } from "../../src/tools/canvas.ts";
-import { createCanvasBook, inlineApp } from "../../src/gateway/canvas.ts";
+import { createCanvasBook, inlineApp, canvasAppCsp, appFilePath, appType, CANVAS_APP_TICKET_MS, CANVAS_CSP, MAX_BOOK_CHARS, MAX_TICKETS } from "../../src/gateway/canvas.ts";
 import { createMindWorkApi } from "../../src/gateway/mind-work.ts";
 import { hostedToolAllowed } from "../../src/hosted.ts";
 // @ts-expect-error plain browser module
@@ -36,12 +36,63 @@ test("inlineApp: local css, js and svg go inline (a </script> inside a script ca
   assert.match(html, /href="about.html"/);
 });
 
-test("an app canvas gets a view ticket like a page", () => {
+test("an app canvas gets a ticket for its files: each file at its own path, nothing else", () => {
   const book = createCanvasBook(() => 1);
   const r = book.issue("u1", { kind: "app", files: FILES, title: "T" });
   assert.ok("ticket" in r);
-  assert.match(book.view(r.ticket)!, /h1\{color:red\}/);
+  assert.equal(r.entry, "index.html");
+  assert.deepEqual(book.view(r.ticket), { kind: "app", entry: "index.html", owner: "u1" });
+  assert.equal(book.file(r.ticket, "style.css")!.content, "h1{color:red}");
+  assert.equal(book.file(r.ticket, "js/app.js")!.type, "text/javascript; charset=utf-8");
+  assert.equal(book.file(r.ticket, "")!.path, "index.html", "the folder itself is its index.html");
+  assert.equal(book.file(r.ticket, "img/logo.svg")!.type, "image/svg+xml; charset=utf-8");
   assert.ok("error" in book.issue("u1", { kind: "app", files: [{ path: "a.js", content: "x" }] }));
+  assert.equal((book.issue("u1", { kind: "app", files: [{ path: "index.html", content: "x" }], entry: "style.css" }) as { entry: string }).entry, "index.html", "an unknown entry falls back to index.html");
+});
+
+test("app files: traversal, .git, encoded escapes and other tickets' files are refused; unknown tickets and paths are nothing", () => {
+  const book = createCanvasBook(() => 1);
+  const a = book.issue("u1", { kind: "app", files: FILES }) as { ticket: string };
+  const b = book.issue("u2", { kind: "app", files: [{ path: "index.html", content: "<p>b</p>" }, { path: "secret.js", content: "b" }] }) as { ticket: string };
+  for (const bad of ["../index.html", "js/../../x", "%2e%2e/index.html", "js%2F..%2F..%2Fx", ".git/config", "a\\b", "%00", "%E0%A4%A", "nope.js", "secret.js"]) assert.equal(book.file(a.ticket, bad), undefined, bad);
+  assert.equal(book.file(b.ticket, "secret.js")!.content, "b");
+  assert.equal(book.file("nope", "index.html"), undefined);
+  const page = book.issue("u1", { kind: "html", content: "<p>x</p>" }) as { ticket: string };
+  assert.equal(book.file(page.ticket, "index.html"), undefined, "a page ticket serves no files");
+  assert.equal(appFilePath("docs/"), "docs/index.html");
+  assert.equal(appFilePath("a%20b.html"), "a b.html");
+  assert.equal(appType("x.unknown"), "text/plain; charset=utf-8");
+  assert.equal(appType("m.mjs"), "text/javascript; charset=utf-8");
+});
+
+test("app tickets last an hour, then they are gone; the book is bounded by count and by size", () => {
+  let t = 1_000;
+  const book = createCanvasBook(() => t);
+  const a = book.issue("u1", { kind: "app", files: FILES }) as { ticket: string };
+  t += CANVAS_APP_TICKET_MS - 1;
+  assert.ok(book.file(a.ticket, "style.css"));
+  t += 2;
+  assert.equal(book.file(a.ticket, "style.css"), undefined);
+  assert.equal(book.view(a.ticket), undefined);
+  const big = [{ path: "index.html", content: "x".repeat(110_000) }];
+  for (let i = 0; i < Math.ceil(MAX_BOOK_CHARS / 110_000) + 20; i++) book.issue("u", { kind: "app", files: big });
+  assert.ok(book.chars() <= MAX_BOOK_CHARS, `${book.chars()} chars held`);
+  assert.ok(book.size() <= MAX_TICKETS);
+});
+
+test("an app file's policy: scripts, styles and images from its own ticket path only; no fetch, forms or outside framing", () => {
+  const csp = canvasAppCsp("https://daebot.live/canvas/view/T1/");
+  assert.match(csp, /default-src 'none'/);
+  assert.match(csp, /script-src 'unsafe-inline' https:\/\/daebot.live\/canvas\/view\/T1\/;/);
+  assert.match(csp, /style-src 'unsafe-inline' https:\/\/daebot.live\/canvas\/view\/T1\/;/);
+  assert.match(csp, /connect-src 'none'/);
+  assert.match(csp, /form-action 'none'/);
+  assert.match(csp, /frame-ancestors 'self'; sandbox allow-scripts /);
+  assert.doesNotMatch(csp, /allow-same-origin/, "opened in a tab of its own it is still an opaque origin, never Daebot");
+  assert.match(CANVAS_CSP, /; sandbox allow-scripts /);
+  assert.doesNotMatch(CANVAS_CSP, /allow-same-origin/);
+  assert.doesNotMatch(csp.split("frame-ancestors")[0], /'self'/, "nothing else on Daebot is reachable");
+  assert.doesNotMatch(canvasAppCsp("https://x/; script-src *"), /script-src \*/, "a hostile Host header cannot add a directive");
 });
 
 test("the web canvas list reads apps from their files; source of an app is its files as JSON", () => {
