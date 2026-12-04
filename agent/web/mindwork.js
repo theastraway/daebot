@@ -48,6 +48,7 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
     maps: { pane: $("maps-pane"), toggle: $("btn-maps") },
     docs: { pane: $("docs-pane"), toggle: $("btn-docs") },
     code: { pane: $("code-pane"), toggle: $("btn-code") },
+    apps: { pane: $("mindapps-pane"), toggle: $("btn-mindapps") },
   };
   if (!tabs.maps.pane || !tabs.maps.toggle) return null;
   const err = (e) => (e && e.message) || "Something went wrong";
@@ -417,6 +418,32 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
       catch (e) { status(note, err(e), true); push.disabled = false; }
     });
     loaders.code = () => loadRepos(C.cur);
+  }
+
+  // ------------------------------------------------------------------ Apps (the other MIND apps: a light view, each opens in MIND)
+  if (tabs.apps.pane) {
+    const pane = tabs.apps.pane;
+    const note = h("p", "mw-note"); note.hidden = true;
+    const grid = h("ul", "mw-apps"); grid.setAttribute("aria-label", "Your MIND apps");
+    pane.append(h("p", "mw-sub", "Your other MIND apps. Ask Daebot to work in any of them; open one to use it in MIND."), note, grid);
+    loaders.apps = async () => {
+      status(note, "Loading…");
+      try {
+        const d = new Date(); const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+        const r = await json(`/ws/mind/apps?today=${today}`);
+        grid.replaceChildren();
+        for (const a of r.apps || []) {
+          const li = h("li", "mw-app");
+          const top = h("div", "mw-app-top"); top.append(h("strong", "mw-app-n", a.name));
+          const open = h("a", "mw-link", "Open"); open.href = a.url; open.target = "_blank"; open.rel = "noopener"; open.setAttribute("aria-label", `Open ${a.name} in MIND`);
+          top.append(open); li.append(top, h("p", "mw-app-w", a.what));
+          if (a.line) li.append(h("p", "mw-app-l", a.line));
+          if (a.items?.length) { const ul = h("ul", "mw-app-items"); for (const it of a.items) ul.append(h("li", "", it.title)); li.append(ul); }
+          grid.append(li);
+        }
+        status(note, "");
+      } catch (e) { status(note, err(e), true); }
+    };
   }
 
   return {

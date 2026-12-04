@@ -3099,6 +3099,14 @@ html.ws-open.browser-open .scroll, html.ws-open.browser-open .composer-wrap { ma
 .mw-diff-b { margin: 0 12px; padding: 8px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font: 12.5px/1.5 var(--mono); overflow-x: auto; }
 .mw-diff-b span { display: block; padding: 0 10px; white-space: pre; }
 .dl-add { background: rgba(63,122,82,.13); color: var(--ok); } .dl-del { background: var(--accent-soft); color: var(--accent); } .dl-hunk { color: var(--env-remote); } .dl-meta { color: var(--ink-3); }
+.mw-apps { flex: 1; min-height: 0; align-content: start; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin: 0; padding: 10px 12px 14px; list-style: none; overflow-y: auto; }
+.mw-app { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); }
+.mw-app-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.mw-app-n { font: 650 14.5px var(--sans); }
+.mw-app-w { margin: 0; color: var(--ink-3); font-size: 12.5px; }
+.mw-app-l { margin: 4px 0 0; color: var(--ink); font: 600 13px var(--sans); }
+.mw-app-items { margin: 2px 0 0; padding-left: 16px; color: var(--ink-2); font-size: 12.5px; }
+.mw-app-items li { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 @media (max-width: 700px) {
   .mw-split { grid-template-columns: 1fr; margin: 8px; }
   .mw-split .mw-view { display: none; }
