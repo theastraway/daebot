@@ -36,7 +36,7 @@ test("session records carry bot / peer / model and the listing index exposes the
   await store.save(rec);
   await store.save({ ...rec, id: "plain", bot: undefined, peer: undefined, model: undefined });
   const fresh = createFileStore(dir); // a restart re-scans the files
-  assert.deepEqual(fresh.meta!("dm_abc"), { id: "dm_abc", surface: "bot", title: "DM", updatedAt: 2, owner: "u1", bot: "b_0123456789ab", peer: "main", model: "vendor/x" });
+  assert.deepEqual(fresh.meta!("dm_abc"), { id: "dm_abc", surface: "bot", title: "DM", updatedAt: 2, owner: "u1", bot: "b_0123456789ab", peer: "main", model: "vendor/x", sig: "2:0:" }); // sig: what device sync lists (recordSig)
   assert.equal(fresh.meta!("plain")!.bot, undefined);
   assert.equal(fresh.load("dm_abc")!.peer, "main");
   // old records without the new fields still load

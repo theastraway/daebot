@@ -748,7 +748,20 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     }
     return f ? agendaFacts(f.inputs, f.at) : "";
   }
-  const boardCache = new Map<string, { updatedAt: number; rows: BoardRow[] }>();
+  // What the boards need from a SAVED session (its tasks, proof and handoff), cached by updatedAt: a saved session only changes when it
+  // is written, so no board, bot board or peer-request poll reads a whole transcript off the disk again (the boot profile showed it).
+  const boardCache = new Map<string, { updatedAt: number; mine: boolean; tasks: BoardTask[]; proof?: StoredSession["proof"]; handoff?: StoredSession["handoff"] }>();
+  const BOARD_CACHE_MAX = 500;
+  function savedBoard(s: { id: string; updatedAt: number }): { mine: boolean; tasks: BoardTask[]; proof?: StoredSession["proof"]; handoff?: StoredSession["handoff"] } | undefined {
+    const hit = boardCache.get(s.id);
+    if (hit && hit.updatedAt === s.updatedAt) return hit;
+    const rec = store?.load(s.id);
+    if (!rec) return undefined;
+    const made = { updatedAt: s.updatedAt, mine: mine(rec), tasks: loadTasks(rec.board), proof: rec.proof, handoff: rec.handoff };
+    boardCache.delete(s.id); boardCache.set(s.id, made);
+    if (boardCache.size > BOARD_CACHE_MAX) boardCache.delete(boardCache.keys().next().value as string);
+    return made;
+  }
   // One client per bot MIND, all on the MAIN key (the bot is addressed by the X-MIND-Bot header, never by a key of its own).
   const botClients = new Map<string, MindClient>();
   const clientForMind = (mind: string): MindClient => {
@@ -1475,21 +1488,14 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       for (const [id, e] of sessions) if (e.peer && e.updatedAt >= cutoff) peerPicks.set(id, { id, title: e.title, updatedAt: e.updatedAt });
       for (const s of [...peerPicks.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, BOARD_MAX_SESSIONS)) {
         const live = sessions.get(s.id);
-        const tasks = live ? live.board ?? [] : (() => { const rec = store?.load(s.id); return rec && mine(rec) ? loadTasks(rec.board) : []; })();
+        const tasks = live ? live.board ?? [] : (() => { const b = savedBoard(s); return b && b.mine ? b.tasks : []; })();
         for (const t of tasks) if (t.peer && t.status === "stopped") rows.push({ sessionId: s.id, sessionTitle: s.title || "Agent request", ...t });
       }
       for (const s of [...picks.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, BOARD_MAX_SESSIONS)) {
         const live = sessions.get(s.id);
         if (live) { rows.push(...rowsFor(s, live.board ?? [], live.proof, live.handoff)); continue; }
-        // A saved session only changes when it is written, so its rows are cached by updatedAt (no file read on every poll).
-        const hit = boardCache.get(s.id);
-        if (hit && hit.updatedAt === s.updatedAt) { rows.push(...hit.rows); continue; }
-        const rec = store?.load(s.id);
-        if (!rec || !mine(rec)) continue;
-        const made = rowsFor(s, loadTasks(rec.board), rec.proof, rec.handoff);
-        boardCache.set(s.id, { updatedAt: s.updatedAt, rows: made });
-        if (boardCache.size > 200) boardCache.delete(boardCache.keys().next().value as string);
-        rows.push(...made);
+        const b = savedBoard(s);
+        if (b && b.mine) rows.push(...rowsFor(s, b.tasks, b.proof, b.handoff));
       }
       return rows;
     },
@@ -1501,8 +1507,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       for (const s of [...picks.values()].sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 15)) {
         const live = sessions.get(s.id);
         if (live) { rows.push(...rowsFor(s, live.board ?? [], live.proof, live.handoff)); continue; }
-        const rec = store?.load(s.id);
-        if (rec && mine(rec)) rows.push(...rowsFor(s, loadTasks(rec.board), rec.proof, rec.handoff));
+        const b = savedBoard(s);
+        if (b && b.mine) rows.push(...rowsFor(s, b.tasks, b.proof, b.handoff));
       }
       return rows;
     },
