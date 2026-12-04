@@ -11,7 +11,8 @@
       "*.daebot.live",
       "m-i-n-d.ai",
       "*.m-i-n-d.ai"
-    ]
+    ],
+    "errorPath": "offline.html"
   },
   "android": {
     "backgroundColor": "#0c0b0a",
