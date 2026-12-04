@@ -6,6 +6,8 @@ import { join } from "node:path";
 import { createFileStore } from "../../src/persist.ts";
 import { recordSig } from "../../src/sync/merge.ts";
 import { SyncService } from "../../src/sync/service.ts";
+import { toWire } from "../../src/sync/wire.ts";
+import { CLOUD_ENV } from "../../src/env.ts";
 import { RoutineHub, MAIN_BOT_ID } from "../../src/routines/store.ts";
 import { rec } from "./helpers.ts";
 
@@ -52,4 +54,26 @@ test("the async routines scan finds the same books as the old one, re-reads only
   mkdirSync(join(dir, "bots", seg, "b_00000000000b"), { recursive: true });
   assert.deepEqual(ids(await hub.scanAsync((s) => s)), ["b_000000000000", "b_00000000000a", "b_00000000000b"]);
   assert.deepEqual(ids(await hub.scanAsync(() => undefined)), [], "an owner that is no longer live is skipped");
+});
+
+test("a desktop re-pushing an unchanged session is answered 'same' from the index: no transcript read, no merge, no write", async () => {
+  const store = createFileStore(mkdtempSync(join(tmpdir(), "syncpush-")));
+  let reads = 0, saves = 0;
+  const counted = { ...store, load: (id: string) => { reads++; return store.load(id); }, save: (r: never, o?: never) => { saves++; return store.save(r, o); } };
+  const svc = new SyncService({ store: counted, bots: () => undefined, isBusy: () => false, tierOf: () => "staff" });
+  const r = { ...rec("p1", { title: "Weekly plan", texts: [["u1", "plan my week"], ["a1", "done"]] }), env: CLOUD_ENV };
+  const w = toWire(r, undefined)!;
+  assert.equal((await svc.push("alice", [w]))[0]!.status, "ok");
+  reads = 0; saves = 0;
+  const again = (await svc.push("alice", [w]))[0]!;
+  assert.equal(again.status, "same");
+  assert.equal(again.sig, recordSig(r));
+  assert.equal(reads, 0, "answered from the index");
+  assert.equal(saves, 0);
+  // A real change still takes the full path and is merged and saved.
+  const w2 = toWire({ ...r, updatedAt: r.updatedAt + 10, history: [...r.history, { type: "text", id: "a2", text: "and Friday" } as never] }, undefined)!;
+  assert.equal((await svc.push("alice", [w2]))[0]!.status, "ok");
+  assert.equal(saves, 1);
+  // Someone else's session id is never answered from the index.
+  assert.notEqual((await svc.push("bob", [w2]))[0]!.status, "same");
 });
