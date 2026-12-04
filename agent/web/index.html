@@ -154,9 +154,16 @@
       <div class="top-meta" id="usage" title="Tokens in / out and cost this session" hidden>
         <span id="usage-tokens"></span><span class="sep">·</span><span id="usage-cost"></span>
       </div>
-      <button class="icon-btn voice-btn" id="btn-speak" type="button" aria-label="Spoken answers off" aria-pressed="false" title="Read answers aloud (uses MIND credits)"><svg class="ic"><use href="#i-speaker-off"/></svg></button>
       <button class="icon-btn voice-btn" id="btn-vchat" type="button" aria-label="Voice chat with this bot" aria-pressed="false" title="Voice chat: talk live with this bot (uses MIND credits)"><svg class="ic"><use href="#i-mic"/></svg><span class="vchat-label">Voice chat</span></button>
-      <button class="icon-btn voice-btn" id="btn-convo" type="button" aria-label="Voice conversation, hands-free" aria-pressed="false" title="Voice conversation, hands-free (uses MIND credits)"><svg class="ic"><use href="#i-wave"/></svg></button>
+      <span class="vm-wrap">
+        <button class="icon-btn vm-caret" id="btn-voice-more" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="voice-menu" aria-label="Voice modes" title="Voice modes: voice chat, hands-free, read answers aloud"><svg class="ic"><use href="#i-chev-down"/></svg></button>
+        <div class="voice-menu" id="voice-menu" role="menu" aria-label="Voice modes" hidden></div>
+      </span>
+      <!-- The voice menu drives these (web/voicemenu.js); they keep their own logic and state. -->
+      <span class="vm-modes" hidden>
+        <button class="icon-btn voice-btn" id="btn-speak" type="button" aria-label="Spoken answers off" aria-pressed="false" title="Read answers aloud (uses MIND credits)"><svg class="ic"><use href="#i-speaker-off"/></svg></button>
+        <button class="icon-btn voice-btn" id="btn-convo" type="button" aria-label="Voice conversation, hands-free" aria-pressed="false" title="Voice conversation, hands-free (uses MIND credits)"><svg class="ic"><use href="#i-wave"/></svg></button>
+      </span>
       <button class="icon-btn ws-btn" id="btn-workspace" type="button" aria-label="Workspace" aria-expanded="false" aria-controls="workspace" title="Workspace: the board, past jobs, and what Daebot is building or browsing"><svg class="ic"><use href="#i-workspace"/></svg><span class="ws-btn-label">Workspace</span><span class="badge" id="ws-count" hidden>0</span></button>
       <!-- The Workspace drives each tool through its own toggle (web/workspace.js); the toggles themselves are not shown. -->
       <span class="ws-toggles" hidden>
