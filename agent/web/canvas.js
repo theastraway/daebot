@@ -11,7 +11,7 @@ export function canvasesFrom(items) {
     if (!it || it.kind !== "tool" || it.tool !== "canvas_show" || it.status === "fail") continue;
     const a = it.args || {};
     if (typeof a.title !== "string") continue;
-    // A multi-file app (kind app): its files travel in the call; the gateway inlines them into one page for the frame.
+    // A multi-file app (kind app): its files travel in the call; the gateway serves them under one ticket, so its pages and modules load each other.
     const files = Array.isArray(a.files) ? a.files.filter((f) => f && typeof f.path === "string" && typeof f.content === "string").map((f) => ({ path: f.path, content: f.content })) : [];
     const isApp = a.kind === "app" || files.length > 0;
     if (isApp ? !files.length : typeof a.content !== "string" || !a.content.trim()) continue;

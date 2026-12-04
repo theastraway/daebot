@@ -72,7 +72,7 @@ export function createCanvasTool(): Tool {
         "Show the user something you built, on the canvas in their Workspace beside the chat (like an artifact): a web page or app mockup, a dashboard, a chart, a styled one-pager or report, a diagram, a table that is too wide for chat.",
         "kind html: a COMPLETE self-contained HTML document (inline <style> and <script>; images as data: or https URLs; it cannot call any API or load other scripts). Make it polished: real layout, good typography, responsive, light and dark friendly.",
         "kind markdown: a document. kind svg: one <svg> drawing.",
-        "kind app: a small multi-file site or app as files [{path, content}] with an index.html (entry picks another page); its <link rel=stylesheet>, <script src> and image files are inlined for the preview. Keep it under 40 files.",
+        "kind app: a small multi-file site or app as files [{path, content}] with an index.html (entry picks another page); its files are served together, so pages link to each other (<a href=about.html>), <script type=module> files import each other (import x from './util.js'), and stylesheets and svg images load by path. Like a page it cannot fetch or call anything outside its own files. Keep it under 40 files.",
         "The user can save any canvas into their own MIND (a page becomes a MIND document, an app a MIND repo) and publish it from the Workspace; you cannot publish it. To keep an app's code in their MIND yourself, use mind_repos.",
         "Use the same id again to update a canvas in place (a new version); a new id adds another canvas.",
         "Keep the chat reply short: say what you put on the canvas, do not paste the content into the chat too.",

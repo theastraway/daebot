@@ -25,7 +25,7 @@ test("view tickets: per canvas, expire, bounded; only html and svg are framed", 
   const book = createCanvasBook(() => t);
   const a = book.issue("u1", { kind: "html", content: "<p>hi</p>", title: "A" });
   assert.ok("ticket" in a);
-  assert.match(book.view(a.ticket)!, /<p>hi<\/p>/);
+  assert.match((book.view(a.ticket) as { html: string }).html, /<p>hi<\/p>/);
   assert.equal(book.view("nope"), undefined);
   assert.ok("error" in book.issue("u1", { kind: "markdown", content: "# x" }));
   assert.ok("error" in book.issue("u1", { kind: "html", content: "" }));

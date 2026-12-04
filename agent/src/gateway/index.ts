@@ -64,7 +64,7 @@ import { spokenOpener } from "../home/brief.ts";
 import { createVoiceAgent, TOOL_PATH as VOICE_TOOL_PATH } from "./voiceagent.ts";
 import { noteActivity, routeOf, startLoadLog, startStallWatch } from "./load.ts";
 import { startBootProfile } from "./profile.ts";
-import { createCanvasBook, CANVAS_CSP } from "./canvas.ts";
+import { createCanvasBook, CANVAS_CSP, canvasAppCsp } from "./canvas.ts";
 import { buildId, handleAppFeed } from "./appfeed.ts";
 import { ACCESS_DENIED_MESSAGE, ENV_BANNER_CSS, accessDeniedPage, accessGateFromEnv, accessOpenPath, accessSelfAuthPath, deploymentEnv, injectEnvBanner } from "../access.ts";
 import type { AccessGate } from "../access.ts";
@@ -2129,6 +2129,47 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     res.end(headOnly ? undefined : body);
   }
 
+  /** /canvas/view/<ticket> (a page, or an app's entry) and /canvas/view/<ticket>/<path> (one file of an app). */
+  function serveCanvas(req: IncomingMessage, res: ServerResponse, path: string, method: string): void {
+    if (method !== "GET" && method !== "HEAD") return sendJson(res, 405, { error: "method not allowed" });
+    if (!hostOk(req)) return sendJson(res, 403, { error: "forbidden host" });
+    const rest = path.slice("/canvas/view/".length);
+    const slash = rest.indexOf("/");
+    const ticket = slash === -1 ? rest : rest.slice(0, slash);
+    const gone = () => {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "content-security-policy": CANVAS_CSP, ...BASE_HEADERS });
+      res.end(method === "HEAD" ? undefined : "This canvas link expired. Reopen it from the Workspace.");
+    };
+    const v = canvasBook.view(ticket);
+    if (!v) return gone();
+    // A signed-in visitor who is not the canvas's owner gets nothing, even holding the link. (The app's own sub-requests carry no
+    // cookie at all: they come from the frame's opaque origin.)
+    const p = hosted ? principalOf(req) : undefined;
+    if (p && p.id !== v.owner) return gone();
+    if (v.kind === "page") {
+      if (slash !== -1) return gone();
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", "content-security-policy": CANVAS_CSP, ...BASE_HEADERS });
+      return void res.end(method === "HEAD" ? undefined : v.html);
+    }
+    if (slash === -1) {
+      res.writeHead(302, { location: `/canvas/view/${ticket}/${v.entry.split("/").map(encodeURIComponent).join("/")}`, "cache-control": "no-store", ...BASE_HEADERS });
+      return void res.end();
+    }
+    const f = canvasBook.file(ticket, rest.slice(slash + 1));
+    if (!f) {
+      res.writeHead(404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", "content-security-policy": CANVAS_CSP, "access-control-allow-origin": "*", ...BASE_HEADERS });
+      return void res.end(method === "HEAD" ? undefined : "Not in this app.");
+    }
+    const proto = hosted ? "https" : (req.socket as { encrypted?: boolean }).encrypted ? "https" : "http";
+    const base = `${proto}://${req.headers.host}/canvas/view/${ticket}/`;
+    const body = Buffer.from(f.content, "utf8");
+    res.writeHead(200, {
+      "content-type": f.type, "content-length": String(body.length), "cache-control": "no-store",
+      "content-security-policy": canvasAppCsp(base), "access-control-allow-origin": "*", "cross-origin-resource-policy": "cross-origin", ...BASE_HEADERS,
+    });
+    res.end(method === "HEAD" ? undefined : body);
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const raw = req.url ?? "/";
     const qi = raw.indexOf("?");
@@ -2156,6 +2197,12 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       return void res.end(method === "HEAD" ? undefined : ENV_BANNER_CSS);
     }
     if (accessGate && !accessOpenPath(path) && !HOSTED_PUBLIC_STATIC.has(path) && !(await accessCheck(req, res, path))) return;
+
+    // A canvas, in its sandboxed frame. The ticket IS the credential (made for this owner by POST /canvas/ticket, short-lived); the page gets
+    // its own strict policy (no network, no forms) and runs in an opaque origin, so it can never reach the app, the token or the chats.
+    // Answered before the Origin check: an app's module scripts come from that opaque origin (Origin: null), and they may only ever read
+    // the ticket's own files.
+    if (path.startsWith("/canvas/view/")) return serveCanvas(req, res, path, method);
 
     if (hosted && path === AGENT_TURN_PATH) return agentTurn(req, res);
     // The desktop app's answer to a desktop_* device call of a MIND Cloud turn it sent (tools/desktop-relay.ts). Same X-MIND-Key as the turn; the
@@ -2266,17 +2313,6 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     if (path.startsWith(VOICE_TOOL_PATH)) return voiceAgent ? voiceAgent.tool(req, res, path) : sendJson(res, 404, { error: "not found" });
-
-    // A canvas, in its sandboxed frame. The ticket IS the credential (made for this owner by POST /canvas/ticket, short-lived); the page gets
-    // its own strict policy (no network, no forms) and runs in an opaque origin, so it can never reach the app, the token or the chats.
-    if (path.startsWith("/canvas/view/")) {
-      if (method !== "GET" && method !== "HEAD") return sendJson(res, 405, { error: "method not allowed" });
-      const html = canvasBook.view(path.slice("/canvas/view/".length));
-      res.setHeader("content-security-policy", CANVAS_CSP);
-      if (!html) { res.writeHead(404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", ...BASE_HEADERS }); return void res.end("This canvas link expired. Reopen it from the Workspace."); }
-      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...BASE_HEADERS });
-      return void res.end(method === "HEAD" ? undefined : html);
-    }
 
     if (path === "/health") {
       if (method !== "GET" && method !== "HEAD") return sendJson(res, 405, { error: "method not allowed" });
@@ -3243,7 +3279,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
       const b = await readJson(req).catch(() => ({}) as Record<string, unknown>);
       const r = canvasBook.issue(me.id, { kind: b.kind, content: b.content, title: b.title, files: b.files, entry: b.entry });
-      return "error" in r ? sendJson(res, 400, r) : sendJson(res, 200, { url: `/canvas/view/${r.ticket}` });
+      if ("error" in r) return sendJson(res, 400, r);
+      return sendJson(res, 200, { url: r.entry ? `/canvas/view/${r.ticket}/${r.entry.split("/").map(encodeURIComponent).join("/")}` : `/canvas/view/${r.ticket}` });
     }
     if (path === "/account") return accountApi(res, method);
     // The opening of a new chat: name, what needs the user, three starters (runtime.openingBrief, cached 10 minutes per bot).
