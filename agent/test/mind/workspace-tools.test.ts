@@ -149,6 +149,22 @@ test("mindWork.listRepos keeps only repo folders", async () => {
   assert.deepEqual(repos.map((r) => [r.id, r.linked]), [["b", true]]);
 });
 
+test("/ws/mind/apps lists every MIND app with live one-liners; an app MIND cannot answer for is still listed", async () => {
+  const s = restStub((c) => {
+    if (c.path === "/sheets/tables") return { tables: [{ name: "Leads" }] };
+    if (c.path === "/life/calendar") return { events: [{ start_time: "2026-12-04T10:00:00-05:00", title: "Standup" }] };
+    if (c.path === "/crm/contacts") return { total: 3 };
+    return Object.assign(new Error("MIND: HTTP 500"), { status: 500 });
+  });
+  const r = await hit(createMindWorkApi(deps(s.rest)), "GET", "/ws/mind/apps", undefined, "today=2026-12-04");
+  assert.equal(r.status, 200);
+  const by = Object.fromEntries(r.body.apps.map((a: any) => [a.key, a]));
+  assert.equal(by.sheets.line, "1 table"); assert.equal(by.calendar.line, "1 event today"); assert.equal(by.crm.line, "3 contacts");
+  assert.equal(by.forms.line, undefined, "forms failed: listed without a line");
+  assert.match(by.calendar.url, /cal\.m-i-n-d\.ai/);
+  assert.equal(s.calls.find((c) => c.path === "/life/calendar")!.query!.start_date, "2026-12-04");
+});
+
 test("createRepo on a MIND without repo folders removes the plain folder it made and says so", async () => {
   const s = restStub((c) => (c.method === "POST" ? { folder: { id: "f1", name: "x" } } : { ok: true }));
   await assert.rejects(mindWork(s.rest as any).createRepo("x"), /cannot make repo folders/);
