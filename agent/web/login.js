@@ -22,6 +22,7 @@ const REASONS = {
   expired: "That sign-in took too long. Start again.",
   oauth_off: "Sign in with MIND is not available. Use an API key.",
   notallowed: "That MIND account is not enabled for Daebot.",
+  testers: "This is the Daebot sandbox. Access is limited to approved testers.",
   slow: "Too many attempts. Try again in a few minutes.",
 };
 
@@ -105,6 +106,8 @@ try { if (localStorage.getItem("daebot.returning") === "1") { document.getElemen
     ownerBox.querySelector("summary").hidden = true;
     sub.textContent = "Private agent. Enter your access code to continue.";
   }
+  // A tester-only copy (sandbox.daebot.live): say so before anyone signs in.
+  if (m.testers) sub.textContent = `This is the Daebot ${m.env && m.env !== "sandbox" ? m.env + " environment" : "sandbox"}. Access is limited to approved testers. ${sub.textContent}`;
   if (new URLSearchParams(location.search).get("add")) sub.textContent = "Add another account. The accounts you are already signed in to stay signed in.";
   const e = new URLSearchParams(location.search).get("e");
   if (e) fail(REASONS[e] || "Sign-in did not complete. Try again.");
