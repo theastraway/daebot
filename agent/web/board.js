@@ -92,6 +92,8 @@ export const EMPTY_STARTERS = [
   { label: "Build a one-page plan", prompt: "Build me a one-page plan for " },
   { label: "Chart my week", prompt: "Chart my week from my calendar and to-dos, and show it in the workspace." },
   { label: "Draft a document", prompt: "Draft a document in the workspace: " },
+  { label: "Make a slide deck", prompt: "Make me a slide deck in the workspace about " },
+  { label: "Write a proposal", prompt: "Write a proposal for " },
 ];
 
 export function initBoard({ json, h, els, app }) {
