@@ -3076,6 +3076,10 @@ html.ws-open.browser-open .scroll, html.ws-open.browser-open .composer-wrap { ma
 .studio.phone .pj-head { padding: 12px 14px; gap: 10px; align-items: center; }
 .studio.phone .pj-head-right { gap: 8px; align-items: center; }
 .studio.phone .oc-top .oc-tool.find, .studio.phone .oc-top .oc-tool.icon { width: 34px; height: 34px; }
+/* the empty Workspace: a few things to build, as quiet pills under the note */
+.bd-start { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 6px 16px; }
+.bd-start-btn { min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); font: 500 13.5px var(--sans); cursor: pointer; }
+.bd-start-btn:hover { background: var(--surface-2); }
 /* ---- Studio: the Audit room (studio-audit.js) ---- */
 .au-room { width: 100%; max-width: 1100px; margin: 0 auto; }
 .au-bot { max-width: 240px; }

@@ -86,6 +86,14 @@ export function submitsOnKey(e) {
   return e.key === "Enter" && !e.shiftKey && !e.isComposing;
 }
 
+/** What an empty Workspace offers: things Daebot builds on its canvas. Each fills the message box and waits for the user to finish
+ *  the sentence (the topic is theirs), nothing is sent on its own. */
+export const EMPTY_STARTERS = [
+  { label: "Build a one-page plan", prompt: "Build me a one-page plan for " },
+  { label: "Chart my week", prompt: "Chart my week from my calendar and to-dos, and show it in the workspace." },
+  { label: "Draft a document", prompt: "Draft a document in the workspace: " },
+];
+
 export function initBoard({ json, h, els, app }) {
   const st = { rows: [], open: false, timer: null, loading: false, expanded: new Set(), drafts: new Map(), sending: new Set(), errors: new Map(), deferred: false, loaded: false, failed: "", filter: { scope: "all", project: "all" }, confirmDelete: null, acting: new Set() };
 
@@ -302,7 +310,7 @@ export function initBoard({ json, h, els, app }) {
     const groups = groupRows(shown);
     const waiting = stoppedCount(st.rows);
     els.note.textContent = st.failed && !st.loaded ? `Could not load the board: ${st.failed}`
-      : !st.rows.length ? "Nothing on the board yet. When Daebot starts real work for you, it shows up here and in your MIND LIFE."
+      : !st.rows.length ? "Daebot's workspace. The work it does for you shows here as tasks, and what it builds (pages, charts, documents) opens here. Your MIND keeps the same tasks."
       : !groups.length ? "No tasks match this filter."
       : waiting ? `${waiting} waiting on you. Click a red item to reply.` : "Red: not started or waiting on you. Yellow: in progress. Green: ready to test. Grey: cancelled.";
     els.list.replaceChildren();
@@ -327,6 +335,16 @@ export function initBoard({ json, h, els, app }) {
       }
       sec.append(ul);
       els.list.append(sec);
+    }
+    // An empty workspace is a place to start, not a blank panel: a few things Daebot builds here, one tap from the message box.
+    if (st.loaded && !st.failed && !st.rows.length && app.start) {
+      const box = h("div", "bd-start");
+      for (const s of EMPTY_STARTERS) {
+        const b = h("button", "bd-start-btn", s.label); b.type = "button";
+        b.addEventListener("click", () => app.start(s.prompt));
+        box.append(b);
+      }
+      els.list.append(box);
     }
   }
 
