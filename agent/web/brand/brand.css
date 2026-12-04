@@ -86,10 +86,15 @@ m-bot svg { display: block; width: 100%; height: 100%; overflow: visible; transf
 .main { position: relative; }
 .bot-dock { position: absolute; right: 22px; bottom: 112px; width: 84px; height: 84px; z-index: 5; pointer-events: none; opacity: 0; transform: translateY(14px) scale(.85); transition: opacity .35s, transform .45s cubic-bezier(.2,1.4,.4,1); }
 .bot-dock.show { opacity: 1; transform: none; }
+/* hidden, it is not a tap target either (it used to swallow taps over the text it sat on) */
+.bot-dock:not(.show):not(.voice-live) m-bot { pointer-events: none; }
 .bot-dock m-bot { display: block; width: 100%; height: 100%; pointer-events: auto; cursor: pointer; filter: drop-shadow(0 10px 12px rgba(0,0,0,.3)); }
 
 @media (max-width: 760px) {
   .bot-dock { right: 10px; bottom: 96px; width: 54px; height: 54px; }
+  /* phones: the column is the whole width, so a resting bot sits on the answer text; it comes up while Daebot thinks, streams or talks */
+  .bot-dock.show:not(.busy):not(.voice-live) { opacity: 0; transform: translateY(14px) scale(.85); }
+  .bot-dock.show:not(.busy):not(.voice-live) m-bot { pointer-events: none; }
   .hero-bot { width: 160px; height: 160px; }
   .msg-asst { --avatar: 28px; padding-left: 40px; font-size: 16px; }
   .msg-asst::before, .notice.thinking::before { width: 28px; height: 28px; }

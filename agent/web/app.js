@@ -563,6 +563,9 @@ function rememberScroll() {
   tr.scrollMem = scrollMemory({ scrollHeight: sc.scrollHeight, scrollTop: sc.scrollTop, clientHeight: sc.clientHeight, total: tr.items.length, from: tr.from });
 }
 
+// A gate withheld a streamed draft. The runtime always follows the retract with a gate card carrying the same reason (src/loop.ts),
+// so the note only says what is happening; repeating the reason here printed it twice, once in grey and once in the card.
+const REWRITING_NOTE = "Rewriting the draft…";
 // Swap one transcript item for another in place (a retracted draft becomes a "rewriting" note).
 function replaceItem(sessionId, oldIt, newIt) {
   const tr = transcript(sessionId);
@@ -594,7 +597,7 @@ function itemsFromHistory(events) {
         if (!asst) { asst = { kind: "assistant", text: "", streaming: false, ...(ev.id ? { mid: ev.id } : {}), ...(ev.rid ? { rid: ev.rid } : {}) }; items.push(asst); }
         asst.text += ev.delta; break;
       case "retract": {
-        const note = { kind: "notice", level: "info", text: `rewriting: ${ev.reason}` };
+        const note = { kind: "notice", level: "info", text: REWRITING_NOTE }; // the gate card right after it says why
         if (asst) items[items.indexOf(asst)] = note; else items.push(note);
         asst = null; break;
       }
@@ -1550,7 +1553,7 @@ function onEvent(id, ev, asst, toolByReceipt) {
       return asst;
     case "retract": {
       // A gate withheld the draft that just streamed: swap it for a small note; the rewrite streams in a new block.
-      const note = { kind: "notice", level: "info", text: `rewriting: ${ev.reason}` };
+      const note = { kind: "notice", level: "info", text: REWRITING_NOTE }; // the gate card right after it says why
       if (asst) replaceItem(id, asst, note); else addItem(id, note);
       return null;
     }

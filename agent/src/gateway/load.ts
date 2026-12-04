@@ -48,6 +48,21 @@ export function createLoadMeter() {
   };
 }
 
+/** Prints the load line on a timer: the first one LOAD_FIRST_MS after boot, then every everyMs, and once more (tagged "final") from
+ *  emit("final") when the process is stopped. Each line carries the timings gathered since the one before, so a deploy restart no
+ *  longer throws away a window of voice timings before it reaches the log. */
+export const LOAD_FIRST_MS = 60_000;
+export function startLoadLog(o: { write: (line: string) => void; inputs: () => LoadInputs; everyMs?: number; firstMs?: number }) {
+  const meter = createLoadMeter();
+  const emit = (tag?: string) => {
+    const t = drainTimings();
+    o.write(`${loadLine(meter.snapshot(o.inputs()))}${tag ? ` ${tag}` : ""}${t ? ` | ${t}` : ""}\n`);
+  };
+  const first = setTimeout(() => emit(), o.firstMs ?? LOAD_FIRST_MS); first.unref?.();
+  const every = setInterval(() => emit(), o.everyMs ?? LOAD_LOG_MS); every.unref?.();
+  return { emit, stop() { clearTimeout(first); clearInterval(every); meter.stop(); } };
+}
+
 /** One line for the log: "load rss=212MB heap=88MB live=41 busy=3 streams=17 loop p50=0.4ms p99=3.1ms max=48ms up=380m". */
 export function loadLine(s: LoadSnapshot): string {
   return `load rss=${s.rssMb}MB heap=${s.heapMb}MB live=${s.liveSessions} busy=${s.busySessions} streams=${s.streams} loop p50=${s.loopP50Ms}ms p99=${s.loopP99Ms}ms max=${s.loopMaxMs}ms up=${s.uptimeMin}m`;
