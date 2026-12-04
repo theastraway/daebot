@@ -28,6 +28,39 @@ export function drainTimings(): string {
   return out.join(" ");
 }
 
+// Stall attribution. The load line shows the event loop's worst delay (max=), not what caused it. Work notes what it is starting
+// (noteActivity: a request's method and route, a timer job's name) into a small ring; a 100 ms watchdog that wakes late by more than
+// STALL_MS prints one "stall" line naming what started just before. Cheap: a ring write per request, nothing per user is kept.
+const RING = 32;
+const ring: { t: number; label: string }[] = [];
+let ringAt = 0;
+export function noteActivity(label: string): void { ring[ringAt++ % RING] = { t: performance.now(), label: label.slice(0, 60) }; }
+/** "/bots/b_x1y2/routines/r_9" -> "/bots/:id/routines/:id": a route, never an id or a name. */
+export function routeOf(path: string): string {
+  return path.split("/").slice(0, 5).map((p) => (/^[a-z]{1,3}_[A-Za-z0-9_-]+$|^\d+$|^[0-9a-f-]{16,}$|%|@|\./i.test(p) ? ":id" : p.slice(0, 24))).join("/") || "/";
+}
+/** What started in [from, to] (ms, performance.now clock), newest first, deduped: the suspects for a stall in that span. */
+export function activityBetween(from: number, to: number, max = 6): string[] {
+  const seen = new Set<string>();
+  return ring.filter((x) => x && x.t >= from && x.t <= to).sort((a, b) => b.t - a.t).map((x) => x.label).filter((l) => !seen.has(l) && seen.add(l)).slice(0, max);
+}
+export const STALL_MS = 400;
+export function startStallWatch(write: (line: string) => void, o: { everyMs?: number; stallMs?: number; now?: () => number } = {}) {
+  const every = o.everyMs ?? 100, limit = o.stallMs ?? STALL_MS, now = o.now ?? (() => performance.now());
+  let last = now();
+  const check = () => {
+    const t = now(), lag = t - last - every;
+    if (lag > limit) {
+      const who = activityBetween(last - 3000, t);
+      noteTiming("stall", lag);
+      write(`stall ${Math.round(lag)}ms after: ${who.length ? who.join(", ") : "nothing labelled (GC or an unlabelled callback)"}\n`);
+    }
+    last = t;
+  };
+  const timer = setInterval(check, every); timer.unref?.();
+  return { check, stop() { clearInterval(timer); } };
+}
+
 export interface LoadInputs { liveSessions: number; busySessions: number; streams?: number }
 export interface LoadSnapshot { rssMb: number; heapMb: number; liveSessions: number; busySessions: number; streams: number; loopP50Ms: number; loopP99Ms: number; loopMaxMs: number; uptimeMin: number }
 

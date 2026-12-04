@@ -7,6 +7,7 @@
 // Nothing here is a message or a location: two timestamps per account. The book is saved to one file (0600) so `lastSeen` survives a restart.
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
+import { noteActivity } from "./load.ts";
 
 export const ONLINE_MS = 2.5 * 60_000;
 export const AWAY_MS = 10 * 60_000;
@@ -41,10 +42,10 @@ export class PresenceBook {
         const j = JSON.parse(readFileSync(this.file, "utf8")) as Record<string, Mark>;
         for (const [k, v] of Object.entries(j ?? {})) if (v && typeof v.activeAt === "number" && typeof v.seenAt === "number") this.marks.set(k, { activeAt: v.activeAt, seenAt: v.seenAt });
       } catch { /* fresh */ }
-      this.timer = setInterval(() => this.flush(), 60_000);
+      this.timer = setInterval(() => { noteActivity("job presence.flush"); this.flush(); }, 60_000);
       this.timer.unref?.();
     }
-    this.sweeper = setInterval(() => this.sweep(), 30_000);
+    this.sweeper = setInterval(() => { noteActivity("job presence.sweep"); this.sweep(); }, 30_000);
     this.sweeper.unref?.();
   }
   /** Announces states that changed with time alone (an active person went quiet, a closed page went offline). */
