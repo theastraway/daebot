@@ -90,11 +90,11 @@
         {
           "label": "Download for Android",
           "kind": "apk",
-          "version": "1.0.0",
-          "file": "Daebot-1.0.0.apk",
+          "version": "1.0.1",
+          "file": "Daebot-1.0.1.apk",
           "url": "https://daebot.live/download/Daebot.apk",
-          "size": 3226357,
-          "sha256": "40567abdf412e438ea914296ca4020717b87dd421702616428989c6efbb8aa89"
+          "size": 3229108,
+          "sha256": "ded0eca0f71262a2ba9badaabb0cac504043d93e36d767d63c107a901519711c"
         }
       ]
     }
