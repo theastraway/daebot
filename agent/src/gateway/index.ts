@@ -6,7 +6,7 @@ import type { Duplex } from "node:stream";
 import { Readable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
-import { existsSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import type { AgentEvent, AgentSession, ClientFrame, Config, MessageQuote, MindClient, PhotoRef, Runtime, ServerFrame } from "../types.ts";
 import { COOKIE_NAME, hostnameOf, isLocalHost, isLocalOrigin, loadOrCreateToken, parseCookies, presentedToken, safeEqual } from "./auth.ts";
@@ -66,6 +66,8 @@ import { noteActivity, routeOf, startLoadLog, startStallWatch } from "./load.ts"
 import { startBootProfile } from "./profile.ts";
 import { createCanvasBook, CANVAS_CSP } from "./canvas.ts";
 import { buildId, handleAppFeed } from "./appfeed.ts";
+import { ACCESS_DENIED_MESSAGE, ENV_BANNER_CSS, accessDeniedPage, accessGateFromEnv, accessOpenPath, accessSelfAuthPath, deploymentEnv, injectEnvBanner } from "../access.ts";
+import type { AccessGate } from "../access.ts";
 import { createAppsHandler } from "./apps.ts";
 import type { AppsOptions } from "./apps.ts";
 import type { VoiceOptions } from "./voice.ts";
@@ -231,6 +233,10 @@ export interface GatewayOptions {
   sharedTtlMs?: number;
   /** Admin ledgers (/admin/mistakes, /admin/kpis, /api/admin/*). dir defaults to DATA_DIR; logKey to env DAEBOT_MISTAKE_LOG_KEY (read per request). */
   adminLog?: { dir?: string; logKey?: () => string | undefined; mindClient?: Pick<MindClient, "remember" | "call"> | null };
+  /** Hosted tester gate (DAEBOT_ACCESS_ALLOWLIST, src/access.ts). Default: read from the environment; null = off. Tests pass one. */
+  access?: AccessGate | null;
+  /** Deployment label shown as a banner and in /health (DAEBOT_ENV, e.g. "sandbox"). Default: read from the environment; null = production. */
+  deployEnv?: string | null;
 }
 
 export const HOSTED_COOKIE = "mc_session";
@@ -397,6 +403,10 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   const useEmbedded = !opts.staticDir && hasEmbeddedSite(embeddedFiles);
   const staticDir = opts.staticDir ?? (useEmbedded ? "" : defaultStaticDir());
   const auth = hosted ? opts.auth : undefined;
+  // Non-production copies (sandbox.daebot.live): a visible label, and optionally a tester-only gate. Both off when the env vars are unset.
+  const deployEnv = opts.deployEnv === undefined ? deploymentEnv() : opts.deployEnv ?? undefined;
+  const accessGate = hosted ? (opts.access === undefined ? accessGateFromEnv() : opts.access ?? undefined) : undefined;
+  const envField = (): Record<string, string> => (deployEnv ? { env: deployEnv } : {});
   const deadRuntime = { openSession: async () => { throw new Error("Your MIND sign-in expired. Sign in again."); }, listSessions: () => [] };
   // Sessions are owned by the principal that opened them; each owner gets its own runtime (users: their own MIND).
   const manager = new SessionManager(opts.runtime, {
@@ -1248,6 +1258,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   }
 
   function mayUse(username: string): boolean {
+    if (accessGate && !accessGate.allowsUsername(username)) return false;
     return !auth || auth.allowedUsers.length === 0 || auth.allowedUsers.includes(username.trim().toLowerCase()) || !!auth.runtimeAllow?.has(username);
   }
 
@@ -1339,7 +1350,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
     if (!mayUse(name)) {
       limiter.fail(ip);
-      return sendJson(res, 403, { error: "That MIND account is not enabled for Daebot." });
+      return sendJson(res, 403, { error: accessGate ? ACCESS_DENIED_MESSAGE : "That MIND account is not enabled for Daebot." });
     }
     limiter.success(ip);
     const had = auth.store.creds(userIdFor(name));
@@ -1426,7 +1437,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     try {
       const t = await auth.oauth.finish(query.get("code") ?? "", state);
       const name = (await whoami(auth.mindBaseUrl, t.accessToken, auth.fetchImpl)).username;
-      if (!mayUse(name)) return fail("notallowed");
+      if (!mayUse(name)) return fail(accessGate ? "testers" : "notallowed");
       const user = auth.store.upsert(name, { kind: "oauth", accessToken: t.accessToken, refreshToken: t.refreshToken, clientId: t.clientId });
       auth.evict(user.id);
       // App flow: no cookie here (this is the auth sheet, not the WebView). Hand back a one-time code the app exchanges over HTTPS.
@@ -1465,7 +1476,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       }
       keyIdentities.set(key, name);
     }
-    if (!mayUse(name)) { sendJson(res, 403, { error: "That MIND account is not enabled for Daebot." }); return undefined; }
+    if (!mayUse(name)) { sendJson(res, 403, { error: accessGate ? ACCESS_DENIED_MESSAGE : "That MIND account is not enabled for Daebot." }); return undefined; }
     const uid = userIdFor(name);
     // A device answer (desktop_* relay) is bounded by the relay itself (a known pending id, at most 8 per session), so it never spends the sync budget.
     const retry = o.syncLimit === false ? 0 : syncLimiter.take(uid);
@@ -1902,7 +1913,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       }
       keyIdentities.set(key, name);
     }
-    if (!mayUse(name)) { sendJson(res, 403, { error: "That MIND account is not enabled for Daebot." }); return undefined; }
+    if (!mayUse(name)) { sendJson(res, 403, { error: accessGate ? ACCESS_DENIED_MESSAGE : "That MIND account is not enabled for Daebot." }); return undefined; }
     const uid = userIdFor(name);
     if (o.limitTurns) {
       const retry = turnLimiter.take(uid);
@@ -2090,6 +2101,33 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     attachRun(res, run, 0, first);
   }
 
+  // Tester gate (DAEBOT_ACCESS_ALLOWLIST). Returns true when the request may go on to its route. A signed-in user who is not on the list
+  // gets the "testers only" page (or a 403 JSON for an API call); nobody signed in: "/" still shows sign-in, self-authenticating routes
+  // run their own check (their MIND key is gated in mayUse), page visits go to sign-in, everything else is a 401.
+  async function accessCheck(req: IncomingMessage, res: ServerResponse, path: string): Promise<boolean> {
+    if (!accessGate) return true;
+    const p = principalOf(req);
+    if (p) {
+      if (accessGate.allows(p)) return true;
+      if (isPageVisit(req, path) || path === "/" || path === "/index.html") {
+        res.writeHead(403, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...BASE_HEADERS });
+        res.end(req.method === "HEAD" ? undefined : accessDeniedPage(deployEnv, p.username));
+      } else sendJson(res, 403, { error: ACCESS_DENIED_MESSAGE });
+      return false;
+    }
+    if (path === "/" || path === "/index.html" || accessSelfAuthPath(path)) return true;
+    if (isPageVisit(req, path)) { res.writeHead(302, { location: "/", "cache-control": "no-store" }); res.end(); return false; }
+    res.setHeader("www-authenticate", "Bearer");
+    sendJson(res, 401, { error: "unauthorized" });
+    return false;
+  }
+
+  function serveHtmlWithBanner(file: string, res: ServerResponse, headOnly: boolean, extra: Record<string, string>): void {
+    const body = Buffer.from(injectEnvBanner(readFileSync(file, "utf8"), deployEnv ?? "sandbox"));
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-length": String(body.length), "cache-control": "no-cache", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", "content-security-policy": STATIC_CSP, ...extra });
+    res.end(headOnly ? undefined : body);
+  }
+
   async function handle(req: IncomingMessage, res: ServerResponse): Promise<void> {
     const raw = req.url ?? "/";
     const qi = raw.indexOf("?");
@@ -2109,8 +2147,14 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       }
       if (await handleAppFeed(path, method, res)) return;
       // Platform health probes may not carry our public Host; /health reveals nothing but liveness and which model answers.
-      if (path === "/health" && (method === "GET" || method === "HEAD")) return sendJson(res, 200, { ok: true, name: "mindclaw-gateway", hosted: true, build: buildId(), bots: botsOn(), ...mcpField(), ...modelInfo() });
+      if (path === "/health" && (method === "GET" || method === "HEAD")) return sendJson(res, 200, { ok: true, name: "mindclaw-gateway", hosted: true, ...envField(), build: buildId(), bots: botsOn(), ...mcpField(), ...modelInfo() });
     }
+
+    if (deployEnv && path === "/env-banner.css" && (method === "GET" || method === "HEAD")) {
+      res.writeHead(200, { "content-type": "text/css; charset=utf-8", "cache-control": "public, max-age=300", ...BASE_HEADERS });
+      return void res.end(method === "HEAD" ? undefined : ENV_BANNER_CSS);
+    }
+    if (accessGate && !accessOpenPath(path) && !HOSTED_PUBLIC_STATIC.has(path) && !(await accessCheck(req, res, path))) return;
 
     if (hosted && path === AGENT_TURN_PATH) return agentTurn(req, res);
     // The desktop app's answer to a desktop_* device call of a MIND Cloud turn it sent (tools/desktop-relay.ts). Same X-MIND-Key as the turn; the
@@ -2180,7 +2224,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         if (method !== "GET" && method !== "HEAD") return sendJson(res, 405, { error: "method not allowed" });
       } else if (path === "/auth/methods") {
         if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
-        return sendJson(res, 200, { owner: true, key: !!auth?.store.enabled, oauth: !!(auth?.store.enabled && auth.oauth) });
+        return sendJson(res, 200, { owner: true, key: !!auth?.store.enabled, oauth: !!(auth?.store.enabled && auth.oauth), ...envField(), ...(accessGate ? { testers: true } : {}) });
       } else if (path === ENTER_PATH) {
         if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
         return provisionEnter(req, res, query);
@@ -2235,7 +2279,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
 
     if (path === "/health") {
       if (method !== "GET" && method !== "HEAD") return sendJson(res, 405, { error: "method not allowed" });
-      return sendJson(res, 200, { ok: true, name: "mindclaw-gateway", sessions: manager.count(), build: buildId(), bots: botsOn(), ...mcpField(), ...modelInfo() });
+      return sendJson(res, 200, { ok: true, name: "mindclaw-gateway", sessions: manager.count(), ...envField(), build: buildId(), bots: botsOn(), ...mcpField(), ...modelInfo() });
     }
 
     // The MCP server's sign-in page sends the browser back here: a cross-site navigation, so the Strict session cookie is NOT sent.
@@ -2280,6 +2324,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if ((path === "/" || path === "/index.html") && qt && safeEqual(qt, token)) {
       extra["set-cookie"] = `${COOKIE_NAME}=${token}; HttpOnly; SameSite=Strict; Path=/; Max-Age=2592000`;
     }
+    if (file && deployEnv && file.toLowerCase().endsWith(".html")) return serveHtmlWithBanner(file, res, method === "HEAD", extra);
     if (file) return serveFile(file, res, method === "HEAD", extra);
     if (!serveEmbedded(staticPath, res, method === "HEAD", extra, embeddedFiles)) return sendJson(res, 404, { error: "not found" });
   }
