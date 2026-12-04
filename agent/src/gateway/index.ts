@@ -3242,7 +3242,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       // The Workspace canvas asks for a view ticket for a canvas it already has (from the canvas_show call in the chat).
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
       const b = await readJson(req).catch(() => ({}) as Record<string, unknown>);
-      const r = canvasBook.issue(me.id, { kind: b.kind, content: b.content, title: b.title });
+      const r = canvasBook.issue(me.id, { kind: b.kind, content: b.content, title: b.title, files: b.files, entry: b.entry });
       return "error" in r ? sendJson(res, 400, r) : sendJson(res, 200, { url: `/canvas/view/${r.ticket}` });
     }
     if (path === "/account") return accountApi(res, method);

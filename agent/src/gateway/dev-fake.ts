@@ -121,6 +121,18 @@ export function createFakeRuntime(opts: { speed?: number; extras?: () => StudioE
             yield { type: "done", finalText: final };
             return;
           }
+          if (/\bapp\b/i.test(msg) && /canvas|build/i.test(msg)) {
+            // Dev/verification script: a multi-file app on the canvas (kind app: the gateway inlines its css and js for the frame).
+            yield* say("Building the app.\n\n");
+            yield* tool("canvas_show", { title: "Tip calculator", kind: "app", id: "tip-calc", files: [
+              { path: "index.html", content: "<!doctype html><html><head><meta name=viewport content='width=device-width'><link rel=\"stylesheet\" href=\"style.css\"></head><body><main><h1>Tip calculator</h1><label>Bill <input id=bill type=number value=84></label><label>Tip % <input id=pct type=number value=20></label><p id=out></p></main><script src=\"js/app.js\"></script></body></html>" },
+              { path: "style.css", content: "body{font-family:system-ui;margin:0;display:grid;place-items:center;min-height:100vh;background:#fbf6ee;color:#141211}main{padding:28px;border-radius:16px;background:#fff;box-shadow:0 10px 30px -12px #0003;display:grid;gap:12px;min-width:260px}h1{margin:0;color:#dc3030}input{margin-left:8px;width:90px}#out{font-size:22px;font-weight:700}@media (prefers-color-scheme:dark){body{background:#0c0b0a;color:#f6ead8}main{background:#171513}}" },
+              { path: "js/app.js", content: "const f=()=>{const b=+bill.value,p=+pct.value;out.textContent='Tip $'+(b*p/100).toFixed(2)+' \u00b7 Total $'+(b*(1+p/100)).toFixed(2)};bill.oninput=pct.oninput=f;f();" },
+            ] }, true, "Shown on the canvas");
+            yield* say("It's on the canvas. Save it to MIND to keep the code in a repo.");
+            yield { type: "done", finalText: final };
+            return;
+          }
           if (/canvas/i.test(msg)) {
             // Dev/verification script: Daebot builds a page and shows it on the Workspace canvas (canvas_show).
             yield* say("Building it.\n\n");
