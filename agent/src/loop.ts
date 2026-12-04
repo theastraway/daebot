@@ -3,6 +3,7 @@
 import { createHash } from "node:crypto";
 import { effectiveClass } from "./tool-class.ts";
 import { computeFocus, isAutomatedMessage, type SkillRef, type TurnFocus } from "./focus.ts";
+import { CANVAS_NUDGE, canvasDue } from "./skills/deliver.ts";
 import { SECRET_TOOLS, godsEyeLine, godsEyeOffNote, godsEyeOnNote, godsEyeToggle } from "./tools/secret-tools.ts";
 import { nextDigest } from "./provider/router.ts";
 import { withServedModel } from "./identity.ts";
@@ -392,6 +393,9 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     let failed = false;
     blockedThisTurn = [];
     let spokenToolRounds = 0;
+    // Deliverable skills: the skills in play this round, and whether the draft was already moved to the canvas once (skills/deliver.ts).
+    let roundSkills: ReadonlySet<string> | undefined;
+    let canvasNudged = false;
 
     try {
       for (let round = 0; cfg.maxToolRoundsPerTurn === undefined || round < cfg.maxToolRoundsPerTurn; round++) {
@@ -415,6 +419,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
           // Only the tools this message needs (plus core and anything used in the last 3 rounds); skill text follows the same groups.
           const f = computeFocus(offered, turnText, recentRounds, deps.skills);
           offered = offered.filter((t) => f.toolNames.has(t.spec.name));
+          roundSkills = f.skills;
           if (f.key !== focusKey) { focusKey = f.key; try { if (messages[0]?.role === "system") messages[0] = { role: "system", content: buildSystem(f) }; } catch { /* keep */ } }
         }
         // A spoken turn (the user is on a voice call, waiting in silence): after SPOKEN_TOOL_ROUNDS rounds of lookups the model must answer
@@ -497,6 +502,16 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
           for (const n of loopNudges) messages.push({ role: "system", content: n });
           loopNudges = [];
           if (confirmed) break;
+          continue;
+        }
+
+        // ---- final draft: a deliverable skill's document belongs on the canvas, not in the chat (once per turn; skills/deliver.ts).
+        if (!canvasNudged && !answerNow && canvasDue({ skills: deps.skills, active: roundSkills, offered: new Set(offered.map((t) => t.spec.name)), calledThisTurn: state.calls.map((c) => c.tool), draft: text })) {
+          canvasNudged = true;
+          yield { type: "retract", reason: "moving the document to the canvas" };
+          messages.push({ role: "assistant", content: `${WITHHELD_MARK}\n${text}` });
+          messages.push({ role: "system", content: CANVAS_NUDGE });
+          yield* emitUsage();
           continue;
         }
 

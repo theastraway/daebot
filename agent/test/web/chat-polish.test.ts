@@ -12,7 +12,11 @@ test("a retracted draft becomes a short 'Rewriting' note; the gate card after it
   // The premise: every enforced retract in the runtime is followed by a gate event with the same verdict.
   const loop = read("src/loop.ts");
   for (const m of loop.matchAll(/yield \{ type: "retract", reason: (\w+)\.reason \};\s*\n\s*yield \{ type: "gate", verdict: (\w+),/g)) assert.equal(m[1], m[2]);
-  assert.equal((loop.match(/type: "retract"/g) || []).length, (loop.match(/yield \{ type: "retract", reason: \w+\.reason \};\s*\n\s*yield \{ type: "gate"/g) || []).length);
+  // The one retract that is not a gate verdict: a deliverable's document moved to the canvas (skills/deliver.ts). It shows the same
+  // "Rewriting" note and is followed by the canvas_show call, not by a gate card.
+  const canvasMoves = (loop.match(/type: "retract", reason: "moving the document to the canvas"/g) || []).length;
+  assert.equal(canvasMoves, 1);
+  assert.equal((loop.match(/type: "retract"/g) || []).length - canvasMoves, (loop.match(/yield \{ type: "retract", reason: \w+\.reason \};\s*\n\s*yield \{ type: "gate"/g) || []).length);
 });
 
 test("phones: the docked mascot comes up only while Daebot works, and a hidden mascot is never a tap target", () => {

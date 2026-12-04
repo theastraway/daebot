@@ -1,0 +1,42 @@
+// Deliverable skills (frontmatter `output: canvas`): a proposal, report, deck, dashboard, landing page, web app or one-pager is SHOWN on
+// the Workspace canvas (canvas_show), never pasted into the chat. Two layers make that reliable on every model:
+//  1. the skill text in play carries one delivery line (deliveryLine), worded for whether this session has canvas_show at all;
+//  2. the loop's last-chance check (canvasDue): a final draft that is clearly the deliverable itself, on a turn where such a skill is in
+//     play, canvas_show is offered and was not called, is retracted once and the model is told to put it on the canvas.
+// Found Dec 4 2026: on hosted Daebot (deepseek-v4-flash) proposal-writer answered with the whole proposal in chat. Root cause one: the
+// hosted allowlist (hosted.ts) did not list canvas_show, so the gate refused the call and the model fell back to pasting. Root cause two:
+// a fast model sometimes skips the tool even when it has it.
+
+/** What canvasDue needs to know about a skill (SkillFile and SkillRef both fit). */
+export interface DeliverableRef { name: string; output?: "canvas" }
+
+/** The line appended to an output:canvas skill's text on the turns it is in play. */
+export function deliveryLine(hasCanvas: boolean): string {
+  return hasCanvas
+    ? "Delivery: the finished result goes on the canvas with canvas_show (a complete html page, a stable id, the same id for revisions). The chat gets one or two lines: what is on the canvas and the one thing to check. Never paste the document into the chat."
+    : "Delivery: this session has no canvas. Give the finished result in the chat as clean markdown (headings, tables), then one line on what to check.";
+}
+
+/** Told to the model when its final draft was the deliverable itself. The user saw none of it (the draft was retracted). */
+export const CANVAS_NUDGE = "[canvas] Your draft was the deliverable itself, so it was taken back: the user saw NONE of it. Call canvas_show now with ALL of that content as a complete, polished html page (kind html, a stable id; nothing dropped, same sections, same numbers). Then reply in one or two lines: what is on the canvas and the one thing the user should check. Do not paste the document into the chat again.";
+
+/** A draft that reads as a document rather than a chat reply: long, with headings or a table. */
+export function looksLikeDocument(draft: string): boolean {
+  const t = String(draft ?? "").trim();
+  if (t.length < 1_200) return false;
+  const headings = (t.match(/^(?:#{1,4} \S|\*\*[^*\n]{3,80}\*\*\s*$)/gm) ?? []).length;
+  const table = /^\s*\|?\s*:?-{3,}:?\s*\|/m.test(t);
+  const sections = (t.match(/^\s*(?:---|___)\s*$/gm) ?? []).length;
+  return t.length >= 3_000 || headings >= 3 || table || (headings >= 2 && sections >= 1);
+}
+
+/**
+ * True when the loop should move this final draft to the canvas: a deliverable skill is in play this turn, canvas_show is offered,
+ * the model did not call it this turn, and the draft is the document itself.
+ */
+export function canvasDue(o: { skills: readonly DeliverableRef[] | undefined; active: ReadonlySet<string> | undefined; offered: ReadonlySet<string>; calledThisTurn: readonly string[]; draft: string }): boolean {
+  if (!o.skills?.length || !o.active?.size || !o.offered.has("canvas_show")) return false;
+  if (o.calledThisTurn.includes("canvas_show")) return false;
+  if (!o.skills.some((s) => s.output === "canvas" && o.active!.has(s.name))) return false;
+  return looksLikeDocument(o.draft);
+}

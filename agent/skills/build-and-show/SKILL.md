@@ -6,6 +6,7 @@ triggers: \b(?:one[- ]pager|dashboard|mock ?up|wireframe|landing page|chart|grap
 tools: canvas_show
 needs: canvas_show
 priority: 25
+output: canvas
 license: FSL-1.1-ALv2
 source: daebot (own text)
 ---

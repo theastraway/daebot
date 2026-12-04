@@ -63,6 +63,8 @@ export function hostedPort(env: NodeJS.ProcessEnv = process.env): number | undef
 // desktop_<tool>: the user's own computer through the Daebot desktop app attached to the turn (tools/desktop-relay.ts). Nothing runs on this host.
 const DESKTOP_RELAY = /^desktop_(bash|read_file|write_file|edit_file|glob|grep|process|screen|computer|app)$/;
 export function hostedToolAllowed(name: string): boolean {
+  // skill_load reads a bundled skill's text (tools/skill-load.ts): nothing runs on this host.
+  if (name === "skill_load") return true;
   return DESKTOP_RELAY.test(name) || name === "web_fetch" || name === "web_search" || name === "gods_eye" || name === "image_generate" || name === "video_generate" || name === "media_workflow" || name === "decide" || name === "advisor" || name === "delegate" || name === "loop" || name === "studio_counter" || name === "studio_pipeline" || name === "studio_build" || name === "studio_edit" || name === "view_photo" || name === "canvas_show" || name === "read_document" || name === "apple_calendar" || name === "bot_talk" || name === "start_voice_agent" || name === "bot_manage" || name === "bot_self" || name === "mcp_connect" || name === "task_board" || name === "astra_board" || name === "task_decision" || name === "mind_tenants" || /^mind_[a-z0-9_]+$/.test(name) || /^[a-z0-9][a-z0-9-]{0,30}__[A-Za-z0-9_-]+$/.test(name);
 }
 
