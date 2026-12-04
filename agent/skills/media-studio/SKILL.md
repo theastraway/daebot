@@ -23,9 +23,9 @@ Name models by model name only (Veo 3.1, Seedance 2.5, Kling 4.0, Nano Banana 2.
 
 ## Picking an image model
 Leave `model` out for a quick, cheap default image. Name a model when the job asks for it:
-- Text that must be spelled right, dense layouts, UI, infographics, transparent background -> GPT Image 2.6. Diagrams with lots of correct detail -> Nano Banana Pro.
+- Text that must be spelled right, dense layouts, UI, infographics -> GPT Image 2.6 (a transparent background is asked for in the prompt and not guaranteed). Diagrams with lots of correct detail -> Nano Banana Pro.
 - Logos and typographic marks -> Ideogram V3. Chinese and English text together -> Qwen Image 3 Pro.
-- Photoreal people, places, food -> Imagen 4 Ultra (finest detail) or Seedream 5.5 (low cost).
+- Photoreal people, places, food -> Seedream 5.5 (low cost), Nano Banana 2.1 or Imagen 4 Ultra (fine detail; text-to-image only, no negative prompt).
 - Product and brand imagery -> FLUX.2 Pro (with the product photo as a reference).
 - Edit a photo by instruction, keep a person's identity, combine several photos -> Nano Banana 2.1 with `reference_photos`.
 - Same character across many images -> Kling Image 4.0 or Nano Banana 2.1 with the same references each time.
@@ -35,23 +35,23 @@ Leave `model` out for a quick, cheap default image. Name a model when the job as
 ## Picking a video model
 - Best realism, cinematic hero shot, dialogue with lip sync and native sound -> Veo 3.1 (final). Drafts or reference-guided characters with Veo's sound -> Veo 3.1 Fast.
 - Multi-shot story in one clip, long takes up to 30 s, steering with many images, videos and audio -> Seedance 2.5 (Seedance 2.5 Flash for cheaper drafts).
-- Product or character that must match the photos exactly, up to 30 s and 4k -> Kling 4.0 (references).
+- Product or character held close to reference photos, up to 30 s and 4k -> Kling 4.0 (references, cited as @image_1 ...; not exact first frames).
 - Smooth motion from a still, first and last frame control -> Kling 3.0.
-- Long takes at good value, 1080p -> Wan 3.0.
-- Expressive human acting -> MiniMax H3 (the Hailuo line).
-- Stylized or anime motion, very cheap -> PixVerse V6 Max. Spoken lines from quoted text -> LTX 2.5 Pro.
+- Long takes at good value, 1080p, image/video/audio references, extending or editing a clip -> Wan 3.0.
+- Expressive human acting -> MiniMax H3 (the Hailuo line; sound always on).
+- Cheap single-take clips from text or one still, sound optional -> PixVerse V6 Max. Spoken lines from quoted text -> LTX 2.5 Pro.
 - Edit an existing clip with a prompt -> Gemini Omni Flash 1.2 (`source_videos`).
-- Cheapest quick clip from a still -> Grok Imagine Video.
+- Cheapest quick clip from a still -> Grok Imagine Video (it always comes with a generated sound track).
 - Talking avatar from one photo plus a voice track -> OmniHuman 2.0 (up to 5 minutes) or Kling Avatar Pro (1080p).
 - Sharpen or enlarge a finished clip -> Topaz Video Upscale.
-- Draft vs final: draft on Veo 3.1 Fast, Seedance 2.5 Flash, Wan 3.0 or Grok Imagine Video at low resolution and 5-6 s; make the final on Veo 3.1, Seedance 2.5 or Kling 4.0 once the user likes it.
+- Draft vs final: draft on Seedance 2.5 Flash, Wan 3.0 or Grok Imagine Video at 480p and about 5 s, or on Veo 3.1 Fast (a flat price per clip, so a shorter or smaller Veo clip saves almost nothing); make the final on Veo 3.1, Seedance 2.5 or Kling 4.0 once the user likes it.
 If the user names a model, use it unless it cannot do the job; then say why and offer the closest one. The model's own skill (media-veo-3.1, media-kling-4.0, ...) loads when it is named: follow its tips.
 
 The catalog is the source of truth for each model's inputs (durations, resolutions, aspect ratios, how many images, videos and audio tracks) and price. The tool leaves out settings a model does not take and says so. If MIND refuses an input, fix it as the message says and call again; do not switch models silently.
 
 ## Cost discipline
 - Images cost cents. Make one, show it, iterate. No batches of variants unless asked.
-- Video costs real money: roughly $0.01 to $0.20 per second, and Veo 3.1 is a flat price per clip (about $1.40 at 720p, more at 1080p and 4k).
+- Video costs real money: roughly $0.01 to $0.55 per second (Seedance 2.5 is about $0.35 per second at 720p and up to about $1.40 at 4k), and Veo 3.1 is a flat price per clip (about $1.40 at 720p, a little more at 1080p, about $2 at 4k).
 - Before any video estimated over $1, ask: "That's about $X on Veo 3.1. Go ahead, or a draft on Veo 3.1 Fast first (about $Y)?" The tool enforces it: without `confirmed: true` it only returns the estimate and cheaper options. Set `confirmed: true` only after the user said yes in this chat.
 - The tool's estimate is a floor from the cheapest setting; higher resolution and longer clips cost more. Say so when you quote it.
 - Never retry a paid job in a loop. One retry with a fixed prompt is fine; then tell the user what failed.
@@ -78,7 +78,7 @@ Like a shot list, in order:
 5. Light and setting.
 6. Style: photoreal, film look, anime, claymation, commercial gloss.
 7. Sound (models with sound): ambience, effects, music, and dialogue in quotes with the speaker: The woman says: "We open at nine." Keep lines short enough for the clip.
-Multi-shot (Seedance 2.5): "Shot 1: ... Shot 2: ...", repeating the character description each time.
+Multi-shot (Seedance 2.5, Kling 4.0, Wan 3.0): "Shot 1: ... Shot 2: ..." or timestamps ("0-3s: ..."). Bind each reference once by its number ("the woman in Image 1"; Kling 4.0 wants @image_1) instead of re-describing it. Kling 4.0 and Gemini Omni Flash 1.2 cut on their own: say "one continuous shot, no cuts" when you want one take.
 Animating a still: describe only the motion and the camera; the image carries the look.
 
 ## Shape, size and length
@@ -86,7 +86,7 @@ Animating a still: describe only the motion and the camera; the image carries th
 - Images: 1k-2k for chat and social, 4k for print.
 - Video: 480p/720p for drafts, 1080p for finals, 4k only when asked (it costs a lot more).
 - 4-8 s per shot is the sweet spot; longer costs more and drifts. Several short clips beat one long one.
-- Sound: models with native sound always make it; others have `audio` on/off. Turn it off when the user adds their own music or voice.
+- Sound: models with native sound always make it (MiniMax H3 and Grok Imagine Video too); others have `audio` on/off. Turn it off when the user adds their own music or voice, or ask for "no background music" on models where it is always on.
 
 ## Calling the tools
 - `image_generate { prompt, model?, aspect_ratio?, resolution?, quality?, reference_photos?, reference_image_urls?, negative_prompt?, seed?, upscale_factor? }`
