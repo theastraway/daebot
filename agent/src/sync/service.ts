@@ -212,8 +212,18 @@ export class SyncService {
       const id = typeof (raw as { id?: unknown })?.id === "string" ? (raw as { id: string }).id : "";
       try {
         if (id && this.tombs.has(owner, id)) { out.push({ id, status: "deleted" }); continue; }
-        if (id && JSON.stringify(raw).length > MAX_RECORD_BYTES) { out.push({ id, status: "toolarge" }); continue; }
         let m = fromWire(raw, bots, owner, this.deps.tierOf(owner));
+        // Desktops re-push sessions that have not changed. When the incoming copy has the stored signature (same change time, same
+        // length, same last event) and the same home, the merge cannot change anything: answer "same" from the in-memory index,
+        // before measuring, reading and merging a transcript that can be megabytes (these held the hosted event loop for ~0.5-1.5 s).
+        if (m.ok) {
+          const meta = this.deps.store.meta?.(m.rec.id);
+          if (meta?.sig !== undefined && (meta.owner ?? "owner") === owner && !this.deps.isBusy(m.rec.id) && m.rec.env && meta.sig === recordSig(m.rec) && homeSig(m.rec) === homeSig(meta)) {
+            out.push({ id: m.rec.id, status: "same", sig: meta.sig });
+            continue;
+          }
+        }
+        if (id && JSON.stringify(raw).length > MAX_RECORD_BYTES) { out.push({ id, status: "toolarge" }); continue; }
         if (!m.ok && m.reason === "nobot" && !reconciled && bots) {
           reconciled = true;
           try { await bots.list(); } catch { /* MIND unreachable: the thread waits for a later push */ }
