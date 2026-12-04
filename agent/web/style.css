@@ -3046,7 +3046,7 @@ html.ws-open.browser-open .scroll, html.ws-open.browser-open .composer-wrap { ma
 .mw-pane { display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
 .mw-pane[hidden] { display: none; }
 .mw-bar, .mw-tools { display: flex; align-items: center; gap: 8px; padding: 10px 14px 0; flex: none; flex-wrap: wrap; }
-.mw-tools[hidden] { display: none; }
+.mw-tools[hidden], .mw-select[hidden], .mw-split[hidden], .mw-map[hidden] { display: none; }
 .mw-btn { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; padding: 0 12px; font-size: 13px; }
 .mw-dir { padding: 8px 10px 2px; color: var(--ink-3); font: 600 12px var(--mono); }
 .mw-btn:disabled { opacity: .5; cursor: default; }
