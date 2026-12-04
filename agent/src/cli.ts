@@ -91,6 +91,11 @@ async function chat(cfg: ReturnType<typeof loadConfig>, plain: boolean): Promise
   if (bad) { process.stderr.write(`${bad}\n`); return 1; }
   if (!plain) {
     const { runTui } = await import("./ui/index.ts");
+    // The full Daebot (the desktop app's engine) in this process, unless DAEBOT_TUI_ENGINE=lite asks for the old in-process runtime.
+    if ((process.env.DAEBOT_TUI_ENGINE ?? "").trim().toLowerCase() !== "lite") {
+      const { desktopAppPresent } = await import("./setup/terminal-state.ts");
+      return serve(cfg, [], { sync: !desktopAppPresent(), onReady: (gw) => runTui({ mode: "gateway", url: gw.url, token: gw.token }) });
+    }
     return runTui({ mode: "local", runtime: await makeRuntime(cfg) });
   }
   const session = await open(cfg, "tui");
@@ -122,7 +127,14 @@ function argValue(argv: string[], name: string): string | undefined {
   return i >= 0 ? argv[i + 1] : undefined;
 }
 
-async function serve(cfg: ReturnType<typeof loadConfig>, argv: string[]): Promise<number> {
+/** `embed`: the terminal chat runs the full engine in this process (bots, routines, connectors, permissions, settings, as in the desktop app)
+ *  and talks to it like the desktop window does. No banner, no keep-awake, no channels, never the portal engineer (a chat window must not pick
+ *  up to-dos); device sync only when no desktop app shares this data folder (the app syncs it). */
+interface Embed { sync: boolean; onReady: (gw: { url: string; token: string }) => Promise<number> }
+
+async function serve(cfg: ReturnType<typeof loadConfig>, argv: string[], embed?: Embed): Promise<number> {
+  // The terminal engine matches the desktop app's (desktop/src/lib/launcher.mjs): bots on unless the environment says otherwise.
+  if (embed && process.env.DAEBOT_BOTS_ENABLED === undefined) process.env.DAEBOT_BOTS_ENABLED = "1";
   let mod: { startGateway?: (o: { runtime: Runtime; cfg?: Config; port?: number; host?: string; hosted?: HostedOptions; auth?: AuthContext; sessionStore?: unknown; sync?: { enabled?: boolean }; engineer?: { enabled?: boolean }; bots?: { dir: string; bus: { current?: unknown } }; mcpConnect?: unknown }) => Promise<{ url: string; token: string; close?: () => Promise<void> }> };
   try { mod = (await import("./gateway/index.ts")) as typeof mod; } catch { process.stdout.write("gateway not built yet\n"); return 1; }
   if (!mod.startGateway) { process.stdout.write("gateway not built yet\n"); return 1; }
@@ -194,9 +206,13 @@ async function serve(cfg: ReturnType<typeof loadConfig>, argv: string[]): Promis
     if (ok === false) process.stderr.write(`WARNING: default model ${cfg.models.default} has no Zero Data Retention endpoint that supports tools (https://openrouter.ai/api/v1/endpoints/zdr). Every chat turn will fail on it and fall back to ${cfg.models.fallback[0] ?? "nothing"}. Set MINDCLAW_MODEL to a ZDR+tools model.\n`);
   });
   let gw: { url: string; token: string; close?: () => Promise<void> };
-  try { gw = await mod.startGateway({ runtime, cfg, port, host, hosted, auth, sessionStore, bots, mcpConnect, sync: { enabled: !hosted && (process.env.DAEBOT_SYNC ?? "").trim().toLowerCase() !== "off" }, engineer: { enabled: engineerAllowed({ hosted: !!hosted }) } }); } catch (e) {
-    process.stderr.write(`gateway failed to start: ${String((e as Error)?.message ?? e).split("\n")[0]}\n`);
+  const syncOn = !hosted && (process.env.DAEBOT_SYNC ?? "").trim().toLowerCase() !== "off" && (embed ? embed.sync : true);
+  try { gw = await mod.startGateway({ runtime, cfg, port: embed ? 0 : port, host: embed ? "127.0.0.1" : host, hosted, auth, sessionStore, bots, mcpConnect, sync: { enabled: syncOn }, engineer: { enabled: embed ? false : engineerAllowed({ hosted: !!hosted }) } }); } catch (e) {
+    process.stderr.write(`${embed ? "Daebot could not start" : "gateway failed to start"}: ${String((e as Error)?.message ?? e).split("\n")[0]}\n`);
     return 1;
+  }
+  if (embed) {
+    try { return await embed.onReady(gw); } finally { await (gw.close?.() ?? Promise.resolve()).catch(() => {}); }
   }
   if (hosted) {
     // Never print the login secret (platform logs are not a safe place for it).
@@ -232,9 +248,9 @@ async function serve(cfg: ReturnType<typeof loadConfig>, argv: string[]): Promis
 }
 
 /** `daebot status`: who, which model, where chats live, which build. Never prints a key. */
-export function statusText(o: { version: string; cfg: Config; env: NodeJS.ProcessEnv; fromDesktop: string[]; accountName?: string; keySource?: string; modelFlag?: string; install?: string }): string {
+export function statusText(o: { version: string; cfg: Config; env: NodeJS.ProcessEnv; fromDesktop: string[]; fromTerminal?: string[]; accountName?: string; keySource?: string; modelFlag?: string; install?: string }): string {
   const { cfg, env } = o;
-  const by = (name: string) => (o.fromDesktop.includes(name) ? "from the desktop app" : env[name] ? "from the environment" : "");
+  const by = (name: string) => (o.fromTerminal?.includes(name) ? "from daebot setup" : o.fromDesktop.includes(name) ? "from the desktop app" : env[name] ? "from the environment" : "");
   const model = cfg.models.default;
   const modelFrom = o.modelFlag ? "from --model" : by("MINDCLAW_MODEL") || "Daebot's default";
   const local = model.startsWith("ollama/");
@@ -258,6 +274,7 @@ const HELP = `Usage: daebot [command] [--model <id>]
   daebot run "<prompt>"  one answer, then exit
   daebot status          account, model, where chats live, version
   daebot setup           run setup again (account, model, where chats live)
+  daebot config          every setting: account, model, chats, local models, permissions, apps, bots, the full app in your browser
   daebot update          update this command to the newest release
   daebot serve           run the local gateway (what the desktop app runs)
   --model <id>           use this model for one run    --version   print the version
@@ -307,7 +324,13 @@ export async function main(argv: string[]): Promise<number> {
   const modelFlag = argValue(argv, "--model")?.trim();
   if (flags.has("--model") && !modelFlag) { process.stderr.write("usage: daebot --model <model id> [run \"<prompt>\"]\n"); return 1; }
   if (modelFlag) process.env.MINDCLAW_MODEL = modelFlag;
-  // The desktop app's choices (active account, model, where chats live) fill what the environment leaves unset. Hosted never reads them.
+  // The terminal's own setup (terminal.json: model, where chats live) comes next, then the desktop app's choices (active account, model,
+  // where chats live) fill what is still unset. Hosted never reads either.
+  const termState = hostedEnv ? {} : (await import("./setup/terminal-state.ts")).readTerminalState();
+  const fromTerminal = hostedEnv ? [] : await (async () => {
+    const [ts, st, h] = await Promise.all([import("./setup/terminal-state.ts"), import("./setup/store.ts"), import("./home.ts")]);
+    return ts.applyTerminalState(process.env, termState, st.loadAccounts().accounts, h.daebotHome());
+  })();
   const choice = hostedEnv ? {} : readDesktopChoice();
   const fromDesktop = hostedEnv ? [] : applyDesktopChoice(process.env, choice);
   // The local model server saved in the app (setup or Settings > LLM & database: LM Studio, llama.cpp, a non-default Ollama address).
@@ -321,9 +344,23 @@ export async function main(argv: string[]): Promise<number> {
   const cmd = rest[0] ?? "chat";
   if (cmd === "help" || flags.has("--help") || flags.has("-h")) { process.stdout.write(HELP); return 0; }
   if (cmd === "update") return update(flags.has("--force"));
-  // Terminal setup: `daebot setup` always; plain `daebot` when this computer has no sign-in at all (a fresh install from daebot.live/install.sh).
+  if (cmd === "config" || cmd === "settings") {
+    if (!(process.stdin.isTTY && process.stdout.isTTY)) { process.stderr.write("daebot config needs a terminal. daebot status prints the settings.\n"); return 1; }
+    const [{ runConfigMenu }, { desktopAppPresent }] = await Promise.all([import("./setup/settings-menu.ts"), import("./setup/terminal-state.ts")]);
+    // The full app in the browser comes from this terminal's own engine, started only when asked and closed after.
+    const startEngine = () => new Promise<{ url: string; token: string; close: () => Promise<void> }>((resolve, reject) => {
+      let done: (n: number) => void = () => {};
+      const finished = new Promise<number>((r) => { done = r; });
+      serve(loadConfig(), [], { sync: !desktopAppPresent(), onReady: async (gw) => { resolve({ url: gw.url, token: gw.token, close: async () => done(0) }); return finished; } })
+        .then((code) => { if (code !== 0) reject(new Error("Daebot could not start its engine.")); }, reject);
+    });
+    return runConfigMenu({ version: version(), mindBaseUrl: cfg.mindBaseUrl, defaultModel: cfg.models.default, startEngine: cfg.mindApiKey ? startEngine : undefined, update: () => update(false) });
+  }
+  // Terminal onboarding: `daebot setup` always; plain `daebot` the first time it opens chat in a terminal (even when the desktop app already
+  // signed this computer in), and whenever the computer has no sign-in at all.
   const interactive = !!process.stdin.isTTY && !!process.stdout.isTTY;
-  const firstRun = cmd === "chat" && !hostedEnv && interactive && !cfg.mindApiKey && !cfg.openrouterKey;
+  const { needsOnboarding } = await import("./setup/terminal-state.ts");
+  const firstRun = needsOnboarding({ cmd, interactive, hosted: hostedEnv, signedIn: !!cfg.mindApiKey, devSetup: !!cfg.openrouterKey && !cfg.mindApiKey, onboarded: !!(termState as { onboarded?: boolean }).onboarded });
   if (cmd === "setup" || firstRun) {
     if (!interactive) { process.stderr.write("daebot setup needs a terminal (it asks a few questions).\n"); return 1; }
     const { runTerminalSetup } = await import("./setup/terminal-setup.ts");
@@ -331,19 +368,31 @@ export async function main(argv: string[]): Promise<number> {
     if (!r.ok) return 1;
     if (cmd === "setup") return 0;
     // Re-read what setup just saved, exactly as at startup (the environment still wins where it was set).
-    for (const k of fromDesktop) delete process.env[k];
+    for (const k of [...fromTerminal, ...fromDesktop]) delete process.env[k];
+    const [ts, st, h] = await Promise.all([import("./setup/terminal-state.ts"), import("./setup/store.ts"), import("./home.ts")]);
+    ts.applyTerminalState(process.env, ts.readTerminalState(), st.loadAccounts().accounts, h.daebotHome());
     applyDesktopChoice(process.env, readDesktopChoice());
     cfg = loadConfig();
   }
   // Zero Data Retention on every direct OpenRouter call in this process (Google Limited Use). Always on.
   installZdrFetch(() => process.env.DAEBOT_ZDR_FALLBACK || cfg.models.default);
-  if (cmd === "status") { process.stdout.write(statusText({ version: version(), cfg, env: process.env, fromDesktop, accountName: (choice as { accountName?: string }).accountName, keySource: (choice as { keySource?: string }).keySource, modelFlag, install: await installLine() })); return 0; }
+  if (cmd === "status") { process.stdout.write(statusText({ version: version(), cfg, env: process.env, fromDesktop, fromTerminal, accountName: (choice as { accountName?: string }).accountName, keySource: (choice as { keySource?: string }).keySource, modelFlag, install: await installLine() })); return 0; }
   if (cmd === "run") {
     const prompt = rest.slice(1).join(" ").trim();
     if (!prompt) { process.stderr.write('usage: daebot run "<prompt>"\n'); return 1; }
     return runHeadless(prompt, cfg);
   }
   if (cmd === "chat") {
+    // The startup banner on every interactive launch: a short LED boot of the M face, the wordmark, and who/what/where in one line.
+    if (!hostedEnv && interactive && !firstRun && !flags.has("--plain")) {
+      try {
+        const { playSplash } = await import("./setup/splash.ts");
+        const model = cfg.models.default;
+        const where = (process.env.DAEBOT_DEFAULT_HOME ?? "").trim().toLowerCase() === "computer" ? "chats on this computer" : "chats on MIND Cloud";
+        const who = (choice as { accountName?: string }).accountName || (cfg.mindApiKey ? "MIND" : "");
+        await playSplash({ version: version(), quick: true, subtitle: [who, `${model}${model.startsWith("ollama/") ? " (this computer)" : ""}`, where].filter(Boolean).join("  ·  ") });
+      } catch { /* the banner never blocks chat */ }
+    }
     // The quiet update check: a cached answer only (refreshed in the background at most once a day), so launch never waits on the network.
     if (!hostedEnv && interactive) {
       try { const n = (await import("./setup/update.ts")).launchUpdateNotice({ current: version() }); if (n) process.stderr.write(dim(`${n}\n`)); } catch { /* never blocks chat */ }

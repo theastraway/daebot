@@ -8,6 +8,7 @@ test("every documented command routes to its action", () => {
   assert.deepEqual(routeInput("/new"), { type: "new" });
   assert.deepEqual(routeInput("/resume abc123"), { type: "resume", id: "abc123" });
   assert.deepEqual(routeInput("/model"), { type: "model" });
+  assert.deepEqual(routeInput("/settings"), { type: "settings" });
   assert.deepEqual(routeInput("/shadow"), { type: "shadow" });
   assert.deepEqual(routeInput("/violations"), { type: "violations" });
   assert.deepEqual(routeInput("/cost"), { type: "cost" });
@@ -17,7 +18,7 @@ test("every documented command routes to its action", () => {
   assert.deepEqual(routeInput("/quit"), { type: "quit" });
   assert.deepEqual(routeInput("/loop make the login page premium"), { type: "send", text: "/loop make the login page premium" });
   assert.equal(routeInput("/loop").type, "error");
-  assert.equal(COMMANDS.length, 12);
+  assert.equal(COMMANDS.length, 13);
 });
 
 test("aliases, case, whitespace", () => {

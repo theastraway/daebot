@@ -52,7 +52,7 @@ export function canAnimate(out: { isTTY?: boolean }, env: Env = process.env): bo
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** Plays the splash (about 1.6 s). `out` is a TTY stream; anything else gets the plain header. */
-export async function playSplash(o: { out?: NodeJS.WriteStream; env?: Env; version?: string; subtitle?: string } = {}): Promise<void> {
+export async function playSplash(o: { out?: NodeJS.WriteStream; env?: Env; version?: string; subtitle?: string; quick?: boolean } = {}): Promise<void> {
   const out = o.out ?? process.stdout;
   const env = o.env ?? process.env;
   const sub = o.subtitle ?? "Bots forget. Daebot doesn't.";
@@ -67,17 +67,21 @@ export async function playSplash(o: { out?: NodeJS.WriteStream; env?: Env; versi
   out.write("\x1b[?25l\n"); // hide the cursor while drawing
   try {
     draw(screenLines(FACE_OPEN, p, 0), true);
-    for (let lit = 1; lit <= FACE_OPEN.length; lit++) { await sleep(55); draw(screenLines(FACE_OPEN, p, lit)); }
-    await sleep(260);
-    draw(screenLines(FACE_BLINK, p)); await sleep(110);
-    draw(screenLines(FACE_OPEN, p)); await sleep(160);
-    draw(screenLines(FACE_WINK, p)); await sleep(170);
-    draw(screenLines(FACE_OPEN, p));
+    const step = o.quick ? 30 : 55;
+    for (let lit = 1; lit <= FACE_OPEN.length; lit++) { await sleep(step); draw(screenLines(FACE_OPEN, p, lit)); }
+    if (o.quick) { await sleep(90); draw(screenLines(FACE_WINK, p)); await sleep(140); draw(screenLines(FACE_OPEN, p)); }
+    else {
+      await sleep(260);
+      draw(screenLines(FACE_BLINK, p)); await sleep(110);
+      draw(screenLines(FACE_OPEN, p)); await sleep(160);
+      draw(screenLines(FACE_WINK, p)); await sleep(170);
+      draw(screenLines(FACE_OPEN, p));
+    }
     const word = "Daebot";
     out.write(`\n${pad}`);
-    for (const ch of word) { out.write(`${p.bold}${p.on}${ch}${p.reset}`); await sleep(45); }
+    for (const ch of word) { out.write(`${p.bold}${p.on}${ch}${p.reset}`); await sleep(o.quick ? 20 : 45); }
     out.write(`${p.accent} ●${p.reset}${o.version ? `${p.dim}  ${o.version}${p.reset}` : ""}\n`);
-    out.write(`${pad}${p.dim}${sub}  Powered by MIND.${p.reset}\n\n`);
+    out.write(`${pad}${p.dim}${sub}${o.quick ? "" : "  Powered by MIND."}${p.reset}\n\n`);
   } finally {
     out.write("\x1b[?25h");
   }

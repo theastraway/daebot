@@ -372,7 +372,15 @@ export class TuiApp {
         }
         case "model": {
           this.info = { ...this.info, ...(await this.client.info()) };
-          this.pushRow({ kind: "info", text: `model: ${this.info.model ?? "(runtime default; the gateway does not report it)"}${this.folder.servedModel && this.folder.servedModel !== this.info.model ? `\nlast turn served by: ${this.folder.servedModel}` : ""}\nThe model is chosen by the runtime config (MINDCLAW_MODEL / ~/.daebot/config.json); change it there and restart.` });
+          this.pushRow({ kind: "info", text: `model: ${this.info.model ?? "(runtime default; the gateway does not report it)"}${this.folder.servedModel && this.folder.servedModel !== this.info.model ? `\nlast turn served by: ${this.folder.servedModel}` : ""}\nChange it with  daebot config  (or daebot --model <id>), then start daebot again.` });
+          break;
+        }
+        case "settings": {
+          const url = this.client.appUrl?.();
+          if (!url) { this.pushRow({ kind: "info", text: "Settings: quit and run  daebot config  (account, model, where chats live, local models, permissions, apps, bots)." }); break; }
+          const { openBrowser } = await import("../setup/terminal-setup.ts");
+          openBrowser(url);
+          this.pushRow({ kind: "info", text: "Every setting is open in your browser: the full Daebot app, running from this terminal (permissions, spend caps, apps & connectors, bots, routines, instructions).\nTerminal menu: quit and run  daebot config ." });
           break;
         }
         case "shadow": {
