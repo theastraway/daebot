@@ -139,3 +139,15 @@ test("bundled skills load cleanly and carry provenance", () => {
   assert.equal(r2.skills.length, r.skills.length);
   loadSkills({}, true);
 });
+
+test("everyday skills: morning brief and build-and-show load, need the right tools, and wake on what people actually say", () => {
+  const { skills, problems } = loadSkills({}, true);
+  assert.deepEqual(problems, []);
+  const brief = skills.find((s) => s.name === "morning-brief")!, show = skills.find((s) => s.name === "build-and-show")!;
+  assert.ok(brief && show);
+  assert.deepEqual(brief.needs, ["mind_context", "mind_query"]);
+  assert.deepEqual(show.needs, ["canvas_show"]);
+  for (const t of ["brief me", "What's on my day?", "catch me up", "what do I need to do today"]) assert.ok(brief.triggers!.test(t), t);
+  for (const t of ["make me a one-pager", "build a dashboard of the pipeline", "draw a flowchart", "put it on the canvas"]) assert.ok(show.triggers!.test(t), t);
+  assert.equal(brief.triggers!.test("fix the login bug"), false);
+});

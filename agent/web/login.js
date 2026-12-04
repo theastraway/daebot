@@ -88,7 +88,7 @@ if (nativeAuth()) {
 }
 
 // "Welcome back" only for someone who has used Daebot in this browser before (app.js sets the mark); a first visit gets a plain sign-in.
-try { if (localStorage.getItem("daebot.returning") === "1") document.getElementById("login-title").textContent = "Welcome back"; } catch { /* storage off */ }
+try { if (localStorage.getItem("daebot.returning") === "1") { document.getElementById("login-title").textContent = "Welcome back"; document.body.classList.add("returning"); } } catch { /* storage off */ }
 
 // Which methods this deployment offers.
 (async () => {
