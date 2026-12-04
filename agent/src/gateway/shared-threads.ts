@@ -9,6 +9,7 @@
 import type { MindClient } from "../types.ts";
 import type { Principal } from "../auth/users.ts";
 import { userIdFor } from "../auth/users.ts";
+import { capSet, THING_CACHE_CAP, USER_CACHE_CAP } from "./bounded.ts";
 
 export type ShareRole = "viewer" | "editor";
 
@@ -127,7 +128,7 @@ export class SharedThreads {
       if (have && this.now() - have.at < 60_000) return have.rows;
       throw reason(e, "Could not read the threads shared with you.");
     }
-    this.lists.set(me.id, { at: this.now(), rows });
+    capSet(this.lists, me.id, { at: this.now(), rows }, USER_CACHE_CAP);
     return rows;
   }
 
@@ -146,7 +147,7 @@ export class SharedThreads {
     try {
       const data = parse(await this.client(owner).call("agent_sessions", { action: "open", source_key: t.sourceKey, external_session_id: t.sessionId, runtime: "mindclaw", title: (t.title || "Daebot thread").slice(0, 200) }));
       if (!data.session_id) throw new ShareError(502, "MIND did not return the thread.");
-      this.mids.set(key, String(data.session_id));
+      capSet(this.mids, key, String(data.session_id), THING_CACHE_CAP);
       return String(data.session_id);
     } catch (e) { if (e instanceof ShareError) throw e; throw reason(e, "Could not reach MIND to share this thread."); }
   }

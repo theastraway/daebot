@@ -7,6 +7,7 @@ import type { Principal } from "../auth/users.ts";
 import { cleanVoice, ttsBodyFor } from "../bots/voice.ts";
 import { fallbackSpeech } from "../voice/speech.ts";
 import type { BotVoice } from "../bots/voice.ts";
+import { capSet, THING_CACHE_CAP } from "./bounded.ts";
 
 export const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // one push-to-talk utterance; MIND itself allows 25 MB
 export const MAX_TTS_CHARS = 3000;               // MIND allows 4000
@@ -43,9 +44,9 @@ class Limiter {
     const k = `${kind}:${id}`;
     const t = this.now();
     const live = (this.hits.get(k) ?? []).filter((x) => t - x < WINDOW_MS);
-    if (live.length >= max) { this.hits.set(k, live); return Math.max(1, Math.ceil((WINDOW_MS - (t - live[0])) / 1000)); }
+    if (live.length >= max) { capSet(this.hits, k, live, THING_CACHE_CAP); return Math.max(1, Math.ceil((WINDOW_MS - (t - live[0])) / 1000)); }
     live.push(t);
-    this.hits.set(k, live);
+    capSet(this.hits, k, live, THING_CACHE_CAP);
     return 0;
   }
   enter(id: string): boolean {
