@@ -244,7 +244,7 @@ export class SessionLogger {
 
   private async reconcileOne(id: string, o: { dryRun?: boolean; force?: boolean }): Promise<ReconcileSessionResult> {
     const base: ReconcileSessionResult = { id, status: "current", want: 0, missing: 0, appended: 0 };
-    const rec = this.d.store.load(id);
+    const rec = await this.loadRec(id);
     if (!rec || !this.mine(rec)) return { ...base, status: "gone" };
     const entry = this.st.sessions[id];
     if (entry?.closed) return { ...base, status: "closed", mid: entry.mid };
@@ -348,9 +348,15 @@ export class SessionLogger {
     if (out.length) pushReplies(id, out);
   }
 
+  /** A whole transcript without blocking the event loop when the store can (the boot profile named syncOne and reconcileOne). */
+  private loadRec(id: string): Promise<StoredSession | undefined> {
+    const st = this.d.store as { loadAsync?: (id: string) => Promise<StoredSession | undefined>; load(id: string): StoredSession | undefined };
+    return st.loadAsync ? st.loadAsync(id) : Promise.resolve(st.load(id));
+  }
+
   private async syncOne(id: string): Promise<void> {
     const entry = (this.st.sessions[id] ??= { n: 0 });
-    const rec = this.d.store.load(id);
+    const rec = await this.loadRec(id);
     if (!rec) {
       // Deleted: the MIND session is closed with a note; its transcript stays.
       if (entry.mid && !entry.closed) {
