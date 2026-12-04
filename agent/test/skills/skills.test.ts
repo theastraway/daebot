@@ -151,3 +151,13 @@ test("everyday skills: morning brief and build-and-show load, need the right too
   for (const t of ["make me a one-pager", "build a dashboard of the pipeline", "draw a flowchart", "put it on the canvas"]) assert.ok(show.triggers!.test(t), t);
   assert.equal(brief.triggers!.test("fix the login bug"), false);
 });
+
+test("inbox triage and follow-ups wake on everyday phrasing, and never send without the user's go", () => {
+  const { skills } = loadSkills({}, true);
+  const inbox = skills.find((s) => s.name === "inbox-triage")!, fu = skills.find((s) => s.name === "follow-ups")!;
+  assert.ok(inbox && fu);
+  for (const t of ["triage my email", "go through my inbox", "anything important in my inbox?", "clear my inbox"]) assert.ok(inbox.triggers!.test(t), t);
+  for (const t of ["what follow-ups do I have", "who do I owe a reply", "what am I waiting on", "any loose ends?"]) assert.ok(fu.triggers!.test(t), t);
+  assert.equal(fu.triggers!.test("build the pricing page"), false);
+  assert.match(inbox.body, /Never send/); assert.match(fu.body, /Never sent without the user's go/);
+});

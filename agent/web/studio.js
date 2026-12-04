@@ -368,7 +368,9 @@ export function initStudio({ json, h, ago, app, els }) {
   const conn = h("div", "oc-conn"); conn.append(h("i", "oc-live"), h("span", "oc-label", "Connected to"));
   const connIcons = h("div", "oc-icons"); conn.append(connIcons);
   const runs = h("div", "oc-runs"); runs.append(h("i", "oc-live"), h("span", "oc-label", "Runs on"));
-  const chipModel = h("span", "oc-chip", ""); chipModel.title = "The model new turns run on, and the router's mode";
+  conn.title = "Connected apps"; runs.title = "Where your bots run";
+  // The model is already in the app header's picker right above the Studio; the chip stays for the phone office, where that header is gone.
+  const chipModel = h("span", "oc-chip model", ""); chipModel.title = "The model new turns run on, and the router's mode";
   const chipHost = h("span", "oc-chip", "");
   const chipNeeds = h("button", "oc-chip warn"); chipNeeds.type = "button"; chipNeeds.hidden = true; chipNeeds.title = "Answer what waits on you";
   chipNeeds.addEventListener("click", () => openNeeds());

@@ -445,11 +445,15 @@ export function initVoice(o) {
   }
 
 /** Whether this browser can play an mp3 while it is still downloading. */
-  function canStreamMp3() { try { return typeof MediaSource !== "undefined" && MediaSource.isTypeSupported("audio/mpeg"); } catch { return false; } }
+  // iPhone Safari (17.1+) has only ManagedMediaSource; it needs remote playback off on the element to stream.
+  const MSE = () => (typeof ManagedMediaSource !== "undefined" ? ManagedMediaSource : typeof MediaSource !== "undefined" ? MediaSource : null);
+  function canStreamMp3() { try { const M = MSE(); return !!M && M.isTypeSupported("audio/mpeg"); } catch { return false; } }
   /** Feeds a response body into the audio element through MediaSource; returns the object URL (marked #stream), or "" when it cannot. */
   function streamInto(el, body) {
     try {
-      const ms = new MediaSource();
+      const M = MSE();
+      const ms = new M();
+      if (typeof ManagedMediaSource !== "undefined" && M === ManagedMediaSource) el.disableRemotePlayback = true;
       const url = URL.createObjectURL(ms);
       el.src = url;
       ms.addEventListener("sourceopen", async () => {
