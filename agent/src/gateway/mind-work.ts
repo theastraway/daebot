@@ -4,6 +4,7 @@
 //
 // Routes (all under /ws/mind/):
 //   GET  status                         is MIND connected here
+//   GET  apps?today=YYYY-MM-DD          the other MIND apps, each with a live one-liner where MIND answers quickly
 //   GET  maps | maps/:id                PUT maps/:id {name?, data}            POST maps {name}
 //   GET  docs?q=&page= | docs/:id       PATCH docs/:id {content, title?}      POST docs {title, content}
 //   POST docs/:id/publish               the ONLY place a link is made: the user's own click on Publish
@@ -12,7 +13,7 @@
 //   POST repos {name} | repos/:id/link {owner,name,branch?} | repos/:id/pull | repos/:id/push {message}    PUT repos/:id/file {path, content}
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Runtime } from "../types.ts";
-import { mapData, mindWork, safeRepoPath, MAX_DOC_CHARS, type MapData } from "../mind/workspace.ts";
+import { appsOverview, mapData, mindWork, safeRepoPath, MAX_DOC_CHARS, type MapData } from "../mind/workspace.ts";
 import { canvasFiles } from "../tools/canvas.ts";
 import { inlineApp } from "./canvas.ts";
 
@@ -53,6 +54,11 @@ export function createMindWorkApi(d: MindWorkDeps) {
       const bad = (msg: string) => { sendJson(res, 400, { error: msg }); return true; };
       const idOk = (v: string | undefined): v is string => !!v && ID_RE.test(v);
       try {
+        // ---- the other MIND apps (Sheets, Forms, Calendar, LIFE, CRM ...): a light list with live one-liners and links into MIND
+        if (sub[0] === "apps" && sub.length === 1 && method === "GET") {
+          const today = /^\d{4}-\d{2}-\d{2}$/.test(query.get("today") ?? "") ? query.get("today")! : new Date().toISOString().slice(0, 10);
+          sendJson(res, 200, { apps: await appsOverview(d.rest, today, sig) }); return true;
+        }
         // ---- maps
         if (sub[0] === "maps") {
           if (sub.length === 1 && method === "GET") { sendJson(res, 200, { maps: await w.listMaps(sig) }); return true; }

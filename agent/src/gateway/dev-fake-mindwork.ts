@@ -36,6 +36,11 @@ export function fakeMindWork(now = Date.now()): (r: Req) => Promise<unknown> | u
   };
   return (r) => {
     const b = (r.body ?? {}) as any;
+    if (r.root === "backend" && r.path === "/sheets/tables") return Promise.resolve({ tables: [{ name: "Leads" }, { name: "Press list" }, { name: "Launch checklist" }] });
+    if (r.root === "backend" && r.path === "/forms") return Promise.resolve([{ title: "Webinar sign-up" }]);
+    if (r.path === "/life/calendar") return Promise.resolve({ events: [{ start_time: `${r.query?.start_date}T10:00:00-05:00`, title: "Launch standup" }, { start_time: `${r.query?.start_date}T14:30:00-05:00`, title: "Press call with Sam" }] });
+    if (r.path === "/life/stats") return Promise.resolve({ total_items: 42, status_counts: { todo: 12, in_progress: 5, done: 25 }, completion_rate: 0.6 });
+    if (r.path === "/crm/contacts") return Promise.resolve({ contacts: [], total: 318 });
     if (r.root === "backend" && r.path.startsWith("/mindmaps")) {
       return (async () => {
         if (r.path === "/mindmaps" && r.method === "GET") return [...maps.values()].map(sum);
