@@ -240,3 +240,40 @@ export function mindWork(rest: Rest) {
   return api;
 }
 export type MindWork = ReturnType<typeof mindWork>;
+
+/** The other MIND apps the Workspace's Apps tab lists, with where each opens. */
+export const MIND_APPS = [
+  { key: "sheets", name: "Sheets", what: "Tables you and your agents keep: lists, trackers, small databases.", url: `${MIND_WEB}/#/sheets` },
+  { key: "forms", name: "Forms", what: "Forms that collect answers into MIND.", url: `${MIND_WEB}/#/apps` },
+  { key: "calendar", name: "Calendar", what: "Your MIND calendar, with Google and Apple events synced in.", url: "https://cal.m-i-n-d.ai" },
+  { key: "life", name: "LIFE", what: "Focuses, projects and tasks.", url: `${MIND_WEB}/#/life` },
+  { key: "crm", name: "CRM", what: "People and companies, with their history.", url: `${MIND_WEB}/#/crm` },
+  { key: "mail", name: "Mail", what: "MIND Mail over your connected inbox.", url: `${MIND_WEB}/#/email` },
+  { key: "sign", name: "Sign", what: "Send documents for signature.", url: `${MIND_WEB}/#/mindsign` },
+  { key: "budget", name: "Budget", what: "MoneyMIND: accounts, spending, budget.", url: `${MIND_WEB}/#/budget` },
+  { key: "library", name: "Library", what: "Your bookshelf and reading notes.", url: `${MIND_WEB}/#/library` },
+] as const;
+
+export interface AppSummary { key: string; name: string; what: string; url: string; line?: string; items?: { title: string; url?: string }[] }
+
+/** Every MIND app with a one-line live summary where MIND answers quickly (best effort: an app that fails is listed without one). */
+export async function appsOverview(rest: Rest, today: string, signal?: AbortSignal): Promise<AppSummary[]> {
+  const quick = <T>(p: Promise<T>): Promise<T | undefined> => Promise.race([p.catch(() => undefined), new Promise<undefined>((r) => setTimeout(() => r(undefined), 6000))]);
+  const [sheets, forms, cal, life, crm] = await Promise.all([
+    quick(rest({ method: "GET", path: "/sheets/tables", root: "backend", timeoutMs: 6000 }, signal)) as Promise<any>,
+    quick(rest({ method: "GET", path: "/forms", root: "backend", timeoutMs: 6000 }, signal)) as Promise<any>,
+    quick(rest({ method: "GET", path: "/life/calendar", query: { start_date: today, end_date: today }, timeoutMs: 6000 }, signal)) as Promise<any>,
+    quick(rest({ method: "GET", path: "/life/stats", timeoutMs: 6000 }, signal)) as Promise<any>,
+    quick(rest({ method: "GET", path: "/crm/contacts", query: { page_size: "1" }, timeoutMs: 6000 }, signal)) as Promise<any>,
+  ]);
+  const n = (k: number, one: string, many = `${one}s`) => `${k} ${k === 1 ? one : many}`;
+  return MIND_APPS.map((a) => {
+    const out: AppSummary = { ...a };
+    if (a.key === "sheets" && Array.isArray(sheets?.tables)) { out.line = n(sheets.tables.length, "table"); out.items = sheets.tables.slice(0, 5).map((t: any) => ({ title: str(t.name, 80) || "Untitled table" })); }
+    if (a.key === "forms" && Array.isArray(forms)) { out.line = n(forms.length, "form"); out.items = forms.slice(0, 5).map((f: any) => ({ title: str(f.title ?? f.name, 80) || "Untitled form" })); }
+    if (a.key === "calendar" && Array.isArray(cal?.events)) { out.line = cal.events.length ? `${n(cal.events.length, "event")} today` : "Nothing scheduled today"; out.items = cal.events.slice(0, 5).map((e: any) => ({ title: `${str(e.start_time, 25).slice(11, 16) || "All day"} ${str(e.title, 70)}`.trim() })); }
+    if (a.key === "life" && life && typeof life.total_items === "number") { const open = Object.entries((life.status_counts ?? {}) as Record<string, number>).filter(([k]) => !/done|complete/i.test(k)).reduce((x, [, v]) => x + (Number(v) || 0), 0); out.line = `${n(life.total_items, "item")}, ${open} open`; }
+    if (a.key === "crm" && crm && Number.isFinite(Number(crm.total))) out.line = n(Number(crm.total), "contact");
+    return out;
+  });
+}
