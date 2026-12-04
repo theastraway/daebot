@@ -63,6 +63,7 @@ import { createVoiceHandler } from "./voice.ts";
 import { spokenOpener } from "../home/brief.ts";
 import { createVoiceAgent, TOOL_PATH as VOICE_TOOL_PATH } from "./voiceagent.ts";
 import { noteActivity, routeOf, startLoadLog, startStallWatch } from "./load.ts";
+import { startBootProfile } from "./profile.ts";
 import { createCanvasBook, CANVAS_CSP } from "./canvas.ts";
 import { buildId, handleAppFeed } from "./appfeed.ts";
 import { createAppsHandler } from "./apps.ts";
@@ -731,6 +732,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   const onTerm = () => { try { loadLog?.emit("final"); } catch { /* the log line must never block shutdown */ } process.kill(process.pid, "SIGTERM"); };
   if (loadLog && hosted && process.env.MINDCLAW_PARENT_PIPE !== "1") process.once("SIGTERM", onTerm);
   const stallWatch = loadLog ? startStallWatch((line) => process.stdout.write(line)) : undefined;
+  const bootProfile = loadLog && hosted && process.env.DAEBOT_BOOT_PROFILE !== "0" ? startBootProfile((line) => process.stdout.write(line)) : undefined;
   /** The devices a bot with Run on a computer may run on: ONLY the computer it is pinned to (online first within that one machine); an unpinned legacy bot keeps the stable order of every carrier until the migration pins it. */
   function botDevices(owner: string, rec: { slug: string; remoteDevice?: { id: string; name: string; kind?: "machine" | "server" } }): (DeviceInfo & { online: boolean })[] {
     if (!remoteHub) return [];
@@ -4252,7 +4254,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       syncAgent?.stop();
       remoteAgent?.stop();
       if (remoteSweep) clearInterval(remoteSweep);
-      loadLog?.stop(); stallWatch?.stop(); process.removeListener("SIGTERM", onTerm);
+      loadLog?.stop(); stallWatch?.stop(); bootProfile?.stop(); process.removeListener("SIGTERM", onTerm);
       mindFeed?.stop();
       for (const c of wsConns) c.close(1001, "server shutting down");
       await manager.closeAll();
