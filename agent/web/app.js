@@ -2070,7 +2070,7 @@ const board = initBoard({
 // The canvas: what Daebot built and showed (canvas_show), hosted in the Workspace (web/canvas.js). Created first: the Workspace adopts its panel.
 canvas = initCanvas({ $, h, json, renderMarkdown });
 // The Workspace: one panel for the canvas, the board (past jobs under Done), the browser, the simulator, the terminal and Safety (web/workspace.js).
-const workspace = initWorkspace({ $, h });
+const workspace = initWorkspace({ $, h, onOpen: () => { void refreshViolCount(); } });
 void workspace;
 // One voice control: Voice chat, with Hands-free and Read answers aloud in its menu (web/voicemenu.js).
 initVoiceMenu({ $, h });
