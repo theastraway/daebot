@@ -10,7 +10,7 @@ export function createSkillLoadTool(o: { skills: () => readonly SkillFile[]; has
   return {
     spec: {
       name: "skill_load",
-      description: "Read the full text of a skill from the Skills index (its how-to, quality bar and output shape) before doing that kind of work. Pass the skill's name exactly as the index shows it (for a model card: media-<model>).",
+      description: "Read the full text of a skill listed in the Skills index (its how-to, quality bar and output shape) before doing that kind of work. Not for a skill already in your instructions as \"## Skill: <name>\": that one is loaded. Pass the name exactly as the index shows it (for a model card: media-<model>).",
       parameters: { type: "object", properties: { name: { type: "string", description: "Skill name from the index, e.g. proposal-writer" } }, required: ["name"] },
     },
     class: "read",
