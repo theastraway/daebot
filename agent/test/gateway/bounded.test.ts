@@ -28,5 +28,5 @@ test("the load line: memory, sessions, streams and event loop delay in one log l
   const s = m.snapshot({ liveSessions: 41, busySessions: 3, streams: 17 });
   m.stop();
   assert.ok(s.rssMb > 0 && s.heapMb > 0);
-  assert.match(loadLine(s), /^load rss=\d+MB heap=\d+MB live=41 busy=3 streams=17 loop p50=[\d.]+ms p99=[\d.]+ms up=\d+m$/);
+  assert.match(loadLine(s), /^load rss=\d+MB heap=\d+MB live=41 busy=3 streams=17 loop p50=[\d.]+ms p99=[\d.]+ms max=[\d.]+ms up=\d+m$/);
 });

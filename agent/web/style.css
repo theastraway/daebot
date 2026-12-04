@@ -1573,6 +1573,8 @@ html.browser-open .scroll, html.browser-open .composer-wrap { margin-right: var(
   background: radial-gradient(1200px 700px at 42% 48%, var(--o-glow), transparent 70%), linear-gradient(180deg, var(--o-bg-2), var(--o-bg) 60%);
 }
 body.studio-on .scroll, body.studio-on .composer-wrap { display: none; }
+/* In the Studio the chat's "New session / Not started" title says nothing about what is on screen: the Studio header is the title. The bot, model, voice and Workspace controls stay. */
+body.studio-on .top-title, body.studio-on #usage { visibility: hidden; }
 .studio .face-svg { color: inherit; }
 
 /* the top bar */
