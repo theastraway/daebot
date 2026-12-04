@@ -49,6 +49,7 @@ import { initBrowserPane, browserActionLabel, browserArgsForCard } from "/browse
 import { initWorkspace } from "/workspace.js";
 import { initCanvas } from "/canvas.js";
 import { initVoiceMenu } from "/voicemenu.js";
+import { initMainInstructions } from "/maininstr.js";
 import { initStudio } from "/studio.js";
 import { argSummary } from "/toolargs.js";
 import { CHAT_PLACEHOLDER, CRAFT_CAP, CRAFT_PLACEHOLDER, buildScorecard, craftOn, initCraftSwitch, moveCraft } from "/craft.js";
@@ -2016,11 +2017,8 @@ const bots = initBots({
     currentBot: () => state.curBot,
     // The main Daebot's settings live in the account menu. Open it after this click has finished bubbling (the menu's own
     // close-on-outside-click would shut it at once), bring the sidebar out first on a phone, and land on the Settings group.
-    mainSettings: () => setTimeout(() => {
-      if (getComputedStyle(els.btnMenu).display !== "none") openSidebar();
-      $("acct-btn").click();
-      const s = $("am-settings"); if (s && s.getAttribute("aria-expanded") !== "true") s.click();
-    }, 0),
+    // The main Daebot's button opens its own instructions (like every bot's); "More settings" there goes on to the account menu.
+    mainSettings: () => setTimeout(() => { if (mainInstr) mainInstr.open(); else openAccountSettings(); }, 0),
     openMain: () => { bots.setView("sessions", { silent: true }); newSession(); }, // the main Daebot's row in the Bots list
     currentId: () => state.currentId,
     refresh: () => refreshSessions(),
@@ -2076,6 +2074,16 @@ const board = initBoard({
 // The canvas: what Daebot built and showed (canvas_show), hosted in the Workspace (web/canvas.js). Created first: the Workspace adopts its panel.
 canvas = initCanvas({ $, h, json, renderMarkdown });
 // The Workspace: one panel for the canvas, the board (past jobs under Done), the browser, the simulator, the terminal and Safety (web/workspace.js).
+// The account menu's Settings group. Opened after the current click has finished bubbling (the menu's own close-on-outside-click
+// would shut it at once), with the sidebar brought out first on a phone.
+function openAccountSettings() {
+  setTimeout(() => {
+    if (getComputedStyle(els.btnMenu).display !== "none") openSidebar();
+    $("acct-btn").click();
+    const s = $("am-settings"); if (s && s.getAttribute("aria-expanded") !== "true") s.click();
+  }, 0);
+}
+const mainInstr = initMainInstructions({ $, json, onMoreSettings: openAccountSettings });
 const workspace = initWorkspace({ $, h, onOpen: () => { void refreshViolCount(); } });
 void workspace;
 // One voice control: Voice chat, with Hands-free and Read answers aloud in its menu (web/voicemenu.js).

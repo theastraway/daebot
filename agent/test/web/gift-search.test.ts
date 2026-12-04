@@ -79,7 +79,7 @@ test("header: the Instructions pill is gone; the bot name with its M face opens 
   const b = web("bots.js");
   assert.match(b, /el\.topName\.textContent = trig \? trig\.name : mainLk\.name/); // "Daebot" unless the user renamed the main Daebot (mainbot.js)
   assert.match(b, /app\.mainSettings/);
-  assert.match(web("app.js"), /mainSettings: \(\) => setTimeout\(\(\) => \{[\s\S]*?\$\("acct-btn"\)\.click\(\)/); // deferred past the click (main-settings.test.ts)
+  assert.match(web("app.js"), /mainSettings: \(\) => setTimeout\(\(\) => \{ if \(mainInstr\) mainInstr\.open\(\); else openAccountSettings\(\); \}, 0\)/); // its own instructions (main-settings.test.ts)
 });
 
 test("gift modal states MIND's real terms from the referral answer and falls back to the plain link", () => {

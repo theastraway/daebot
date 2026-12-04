@@ -456,6 +456,18 @@
   </form>
 </div>
 
+<div class="gate-token modal" id="main-instr-modal" hidden>
+  <div class="token-card bot-card caps-card" role="dialog" aria-modal="true" aria-labelledby="mi-title">
+    <div class="apps-head">
+      <div><h2 id="mi-title">Daebot's instructions</h2><p>Its DAEBOT.md: who you are, how you like answers, what it should always or never do. Every chat with your main Daebot follows it.</p></div>
+      <button class="icon-btn" id="mi-close" type="button" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+    </div>
+    <textarea class="fld-area" id="mi-text" rows="14" spellcheck="false" autocomplete="off" aria-label="Daebot's instructions" placeholder="# About me&#10;I run a small insurance claims business in New York.&#10;&#10;# How I like answers&#10;Short. Lead with the answer. Numbers with their source."></textarea>
+    <div class="instr-meta"><span id="mi-count">0 / 8,192 bytes</span><span id="mi-state" role="status" aria-live="polite"></span></div>
+    <div class="row"><button class="btn-primary" id="mi-save" type="button" disabled>Save</button><button class="btn-quiet" id="mi-revert" type="button" disabled>Revert</button><button class="btn-quiet" id="mi-more" type="button">More settings</button></div>
+  </div>
+</div>
+
 <div class="gate-token modal" id="caps-modal" hidden>
   <div class="token-card bot-card caps-card" role="dialog" aria-modal="true" aria-labelledby="caps-title">
     <div class="apps-head">
