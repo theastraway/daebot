@@ -63,6 +63,11 @@ export class SyncService {
     deps.store.subscribeRemove?.((id, owner) => { this.tombs.mark(owner ?? "owner", id, this.tick()); });
   }
 
+  /** A whole transcript off the disk without blocking the event loop when the store can (the boot profile showed sync reads here). */
+  private loadRec(id: string): Promise<StoredSession | undefined> {
+    return this.deps.store.loadAsync ? this.deps.store.loadAsync(id) : Promise.resolve(this.deps.store.load(id));
+  }
+
   private tick(): number {
     const t = Math.max((this.deps.now ?? Date.now)(), this.last + 1);
     this.last = t;
@@ -109,7 +114,7 @@ export class SyncService {
   }
 
   async get(owner: string, id: string): Promise<WireRecord | undefined> {
-    const rec = this.deps.store.load(id);
+    const rec = await this.loadRec(id);
     if (!rec || (rec.owner ?? "owner") !== owner) return undefined;
     const w = toWire(rec, this.deps.bots(owner));
     if (w || (!rec.bot && !rec.peer)) return w;
@@ -233,7 +238,8 @@ export class SyncService {
         if (!m.ok) { out.push({ id, status: m.reason === "nobot" ? "nobot" : "invalid" }); continue; }
         const rec = m.rec;
         if (this.deps.isBusy(rec.id)) { out.push({ id: rec.id, status: "busy" }); continue; }
-        const existing = this.deps.store.load(rec.id);
+        const existing = await this.loadRec(rec.id);
+        if (this.deps.isBusy(rec.id)) { out.push({ id: rec.id, status: "busy" }); continue; } // a turn started while the transcript was read
         if (existing && (existing.owner ?? "owner") !== owner) { out.push({ id: rec.id, status: "forbidden" }); continue; }
         const merged = mergeRecords(existing, rec);
         // Every session ends up with a home, and it is MIND Cloud unless the person chose a computer. A record nobody tagged is MIND Cloud; so is a NEW

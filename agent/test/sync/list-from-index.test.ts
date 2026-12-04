@@ -59,7 +59,7 @@ test("the async routines scan finds the same books as the old one, re-reads only
 test("a desktop re-pushing an unchanged session is answered 'same' from the index: no transcript read, no merge, no write", async () => {
   const store = createFileStore(mkdtempSync(join(tmpdir(), "syncpush-")));
   let reads = 0, saves = 0;
-  const counted = { ...store, load: (id: string) => { reads++; return store.load(id); }, save: (r: never, o?: never) => { saves++; return store.save(r, o); } };
+  const counted = { ...store, load: (id: string) => { reads++; return store.load(id); }, loadAsync: (id: string) => { reads++; return store.loadAsync!(id); }, save: (r: never, o?: never) => { saves++; return store.save(r, o); } };
   const svc = new SyncService({ store: counted, bots: () => undefined, isBusy: () => false, tierOf: () => "staff" });
   const r = { ...rec("p1", { title: "Weekly plan", texts: [["u1", "plan my week"], ["a1", "done"]] }), env: CLOUD_ENV };
   const w = toWire(r, undefined)!;
@@ -76,4 +76,18 @@ test("a desktop re-pushing an unchanged session is answered 'same' from the inde
   assert.equal(saves, 1);
   // Someone else's session id is never answered from the index.
   assert.notEqual((await svc.push("bob", [w2]))[0]!.status, "same");
+});
+
+test("the session store: list() is sorted once until the index changes, callers get their own array; loadAsync matches load", async () => {
+  const store = createFileStore(mkdtempSync(join(tmpdir(), "slist-")));
+  await store.save({ ...rec("a", { title: "A" }), updatedAt: 1 });
+  await store.save({ ...rec("b", { title: "B" }), updatedAt: 2 });
+  const l1 = store.list();
+  assert.deepEqual(l1.map((m) => m.id), ["b", "a"]);
+  l1.pop();
+  assert.equal(store.list().length, 2, "a caller's change never leaks into the cache");
+  await store.save({ ...rec("a", { title: "A" }), updatedAt: 3 });
+  assert.deepEqual(store.list().map((m) => m.id), ["a", "b"], "a save re-sorts");
+  assert.deepEqual(await store.loadAsync!("a"), store.load("a"));
+  assert.equal(await store.loadAsync!("missing"), undefined);
 });
