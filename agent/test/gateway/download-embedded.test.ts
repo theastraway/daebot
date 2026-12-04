@@ -65,7 +65,7 @@ test("releases.json: three platforms, https URLs on download.m-i-n-d.ai, hash + 
 test("releases.json mobile: iPhone opens TestFlight, Android is the stable daebot.live APK link", () => {
   const m = JSON.parse(readFileSync(join(WEB, "download", "releases.json"), "utf8"));
   const ios = m.mobile.ios.files[0], and = m.mobile.android.files[0];
-  assert.match(ios.url, /^https:\/\/beta\.itunes\.apple\.com\//);
+  assert.match(ios.url, /^https:\/\/(testflight\.apple\.com\/join\/|beta\.itunes\.apple\.com\/)/, "the public TestFlight invite");
   assert.equal(and.url, "https://daebot.live/download/Daebot.apk");
   assert.match(and.sha256, /^[0-9a-f]{64}$/);
   assert.ok(and.size > 1e6);
