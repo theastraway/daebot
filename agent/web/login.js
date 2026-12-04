@@ -163,7 +163,7 @@ export function pickRelease(rel, p) {
   const files = Array.isArray(entry?.files) ? entry.files.filter((f) => f && typeof f.url === "string" && /^https:\/\//.test(f.url)) : [];
   if (!files.length) return null;
   const file = (p.arm && files.find((f) => /arm64/i.test(f.file || f.url))) || files[0];
-  return { label: file.label || `Download for ${entry.label}`, url: file.url, detail: [entry.detail, file.version ? `Version ${file.version}` : "", file.size ? `${Math.round(file.size / 1048576)} MB` : ""].filter(Boolean).join(" · ") };
+  return { label: file.label || `Download for ${entry.label}`, url: file.url, detail: [entry.detail, file.version ? `Version ${file.version}` : "", file.size ? `${Math.round(file.size / 1e6)} MB` : "" /* decimal MB, as the download page and Finder show it */].filter(Boolean).join(" · ") };
 }
 async function showGetApp() {
   const box = document.getElementById("get-app");
