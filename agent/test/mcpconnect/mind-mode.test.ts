@@ -549,6 +549,9 @@ test("the prompt and mind_apps list the connected servers with tool counts and s
   n8n(mind);
   mind.seed("alice", mind.vendors.get(canon(N8N_URL))!, { name: "n8n", sealed: N8N_TOKEN, preset: "local:n8n" });
   const g = gateway(mind);
+  // MIND links the GitHub app's tool server in the background (linkIntegrations); in use that happens long before a turn. Let it land first,
+  // so the prompt is read after it, as it is for a real user.
+  for (let i = 0; i < 20 && !g.svc.list("alice").some((s) => s.integration === "github"); i++) { await g.svc.listFresh("alice"); await new Promise((r) => setTimeout(r, 20)); }
   const INTEG = { integrations_enabled: true, providers: [{ provider: "github", display_name: "GitHub", blurb: "", auth: "oauth", configured: true, connected: true, status: "connected", account_label: "theastraway", files: true }] };
   const f = (async (url: any, init: any = {}) => {
     const u = String(url);
