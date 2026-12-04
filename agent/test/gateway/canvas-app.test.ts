@@ -74,3 +74,11 @@ test("Save to MIND: an app becomes a MIND repo with every file; a page becomes a
   assert.equal(pg.body.saved, "doc"); assert.match(calls[0].body.content, /h1\{color:red\}/, "Publish saves the app as one inlined page");
   assert.ok(!calls.some((c) => /share/.test(c.path)));
 });
+
+test("Save to MIND on a MIND without repos keeps the app as one page and says so", async () => {
+  const calls: any[] = [];
+  const rest = async (r: any) => { calls.push(r); if (r.path === "/folders") return { folder: { id: "plain", name: "x" } }; if (r.path === "/documents") return { id: "d1" }; return {}; };
+  const res = await post({ title: "Tip calc", kind: "app", files: FILES }, rest);
+  assert.equal(res.body.saved, "doc"); assert.match(res.body.note, /cannot hold repos/);
+  assert.ok(calls.some((c) => c.method === "DELETE" && c.path === "/folders/plain"));
+});

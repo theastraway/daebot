@@ -163,4 +163,8 @@ test("/ws/mind/apps lists every MIND app with live one-liners; an app MIND canno
   assert.equal(by.forms.line, undefined, "forms failed: listed without a line");
   assert.match(by.calendar.url, /cal\.m-i-n-d\.ai/);
   assert.equal(s.calls.find((c) => c.path === "/life/calendar")!.query!.start_date, "2026-12-04");
+test("createRepo on a MIND without repo folders removes the plain folder it made and says so", async () => {
+  const s = restStub((c) => (c.method === "POST" ? { folder: { id: "f1", name: "x" } } : { ok: true }));
+  await assert.rejects(mindWork(s.rest as any).createRepo("x"), /cannot make repo folders/);
+  assert.deepEqual(s.calls.map((c) => `${c.method} ${c.path}`), ["POST /folders", "DELETE /folders/f1"]);
 });
