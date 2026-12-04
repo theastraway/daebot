@@ -12,13 +12,30 @@ export function topSelf(p: Profile, n = 12): string[] {
   const samples = p.samples?.length || p.nodes.reduce((s, x) => s + (x.hitCount ?? 0), 0) || 1;
   const msPer = total / samples;
   const by = new Map<string, number>();
+  const parent = new Map<number, ProfileNode>();
+  const byId = new Map<number, ProfileNode>();
+  for (const node of p.nodes) { byId.set(node.id, node); }
+  for (const node of p.nodes) for (const c of node.children ?? []) { const ch = byId.get(c); if (ch) parent.set(ch.id, node); }
+  const name = (f: ProfileNode["callFrame"]) => {
+    const file = f.url.replace(/^file:\/\/.*?\/src\//, "").replace(/^node:/, "node:");
+    return `${f.functionName || "(anonymous)"}${file ? ` ${file}:${f.lineNumber + 1}` : ""}`;
+  };
+  // Who called it: the nearest callers in our own code (src/...), so a hot fs read names the route or job that asked for it.
+  const callers = (n: ProfileNode): string => {
+    const out: string[] = [];
+    for (let q = parent.get(n.id); q && out.length < 3; q = parent.get(q.id)) {
+      const f = q.callFrame;
+      if (f.functionName === "(root)") break;
+      if (/\/src\//.test(f.url) && f.functionName) out.push(name(f));
+    }
+    return out.length ? ` <- ${out.join(" <- ")}` : "";
+  };
   for (const node of p.nodes) {
     const hits = node.hitCount ?? 0;
     if (!hits) continue;
     const f = node.callFrame;
     if (f.functionName === "(idle)" || f.functionName === "(program)") continue;
-    const file = f.url.replace(/^file:\/\/.*?\/src\//, "").replace(/^node:/, "node:");
-    const key = `${f.functionName || "(anonymous)"} ${file ? `${file}:${f.lineNumber + 1}` : ""}`.trim();
+    const key = `${name(f)}${callers(node)}`.trim();
     by.set(key, (by.get(key) ?? 0) + hits);
   }
   return [...by].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, h]) => `${((h / samples) * 100).toFixed(1)}% ${Math.round(h * msPer)}ms ${k}`);
