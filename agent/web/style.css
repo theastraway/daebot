@@ -2227,6 +2227,8 @@ button.oc-chip { cursor: pointer; border: 0; }
   .pj-col { scroll-snap-align: start; }
   .pj-cards { max-height: none; }
   .pj-search { max-width: none; margin-left: 0; }
+  .pj-pills { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin: 0 -2px; padding: 2px; }
+  .pj-pill { flex: none; }
   .pj-wrap.detail-on .pj-panel { inset: 0; width: auto; border-radius: 0; }
   .pj-grid { grid-template-columns: 1fr; }
 }

@@ -192,10 +192,24 @@ export function createVoiceHandler(o: VoiceOptions): (req: IncomingMessage, res:
         const j = (await upstream.json().catch(() => ({}))) as Record<string, unknown>;
         return json(res, 200, { text: typeof j.text === "string" ? fixWakeWords(j.text) : "", duration: typeof j.duration === "number" ? j.duration : null }, extra);
       }
-      const audio = Buffer.from(await upstream.arrayBuffer());
       // The words actually spoken (rewrite mode): the client shows them as the caption and tests read them. URI-encoded: headers are latin-1.
       const said: Record<string, string> = spokenText !== undefined ? { "x-daebot-spoken": encodeURIComponent(spokenText), "x-daebot-rewritten": rewritten ? "1" : "0" } : {};
-      res.writeHead(200, { "content-type": "audio/mpeg", "content-length": String(audio.length), "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", ...extra, ...said });
+      const head = { "content-type": "audio/mpeg", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer", ...extra, ...said };
+      // Streamed through as it arrives: the browser starts playing the first words while the rest is still being made (time to first audio).
+      if (upstream.body) {
+        res.writeHead(200, head);
+        const reader = upstream.body.getReader();
+        req.once("close", () => { void reader.cancel().catch(() => {}); }); // the listener left: stop pulling audio nobody hears
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          if (!res.write(value)) await new Promise<void>((r) => { res.once("drain", r); res.once("close", r); }); // backpressure
+          if (res.destroyed) break;
+        }
+        return void res.end();
+      }
+      const audio = Buffer.from(await upstream.arrayBuffer());
+      res.writeHead(200, { ...head, "content-length": String(audio.length) });
       return void res.end(audio);
     } catch (e) {
       if (!res.headersSent) return json(res, 502, { error: "voice_failed", message: e instanceof Error && e.name === "TimeoutError" ? "The voice service timed out." : "The voice service could not be reached." });
