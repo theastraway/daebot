@@ -62,7 +62,7 @@ export function initCanvas({ $, h, json, renderMarkdown }) {
     try {
       const r = await json("/ws/mind/canvas/save", { method: "POST", body: body(c) });
       saved.set(`${c.id}:${c.version}`, r);
-      say(r.saved === "repo" ? [document.createTextNode(`Saved to your MIND as the repo "${r.repo.name}" (${r.files} files). It is in the Code tab. `)] : [document.createTextNode("Saved to your MIND documents. It is in the Docs tab. "), link("Open in MIND", r.doc.url)]);
+      say(r.saved === "repo" ? [document.createTextNode(`Saved to your MIND as the repo "${r.repo.name}" (${r.files} files). It is in the Code tab. `)] : [document.createTextNode(`${r.note ? `${r.note} ` : ""}Saved to your MIND documents. It is in the Docs tab. `), link("Open in MIND", r.doc.url)]);
     } catch (e) { say([document.createTextNode(`Not saved: ${(e && e.message) || "error"}`)], true); } finally { keep.disabled = false; }
   });
   pub.addEventListener("click", async () => {

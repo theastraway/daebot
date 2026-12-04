@@ -196,7 +196,11 @@ export function mindWork(rest: Rest) {
     async createRepo(name: string, signal?: AbortSignal): Promise<RepoSummary> {
       const j = (await rest({ method: "POST", path: "/folders", body: { name: str(name, 120) || "Untitled repo", kind: "repo" }, noRetry: true }, signal)) as any;
       const f = j?.folder ?? {};
-      if (f.kind !== "repo") throw new Error("This MIND cannot make repo folders yet (MIND Repos is off or the update has not reached it).");
+      if (f.kind !== "repo") {
+        // An older MIND ignores kind and makes a plain folder: take it away again so nothing stray is left behind.
+        if (f.id) await rest({ method: "DELETE", path: `/folders/${enc(String(f.id))}`, noRetry: true }, signal).catch(() => undefined);
+        throw Object.assign(new Error("This MIND cannot make repo folders yet (MIND Repos is off or the update has not reached it)."), { code: "repos_unavailable" });
+      }
       return { id: String(f.id), name: str(f.name, 120), linked: false, repo: null, files: 0, url: folderUrl(String(f.id)) };
     },
     async tree(id: string, signal?: AbortSignal): Promise<{ name: string; linked: boolean; repo: any; files: RepoFile[]; changed: number }> {
