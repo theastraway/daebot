@@ -269,6 +269,8 @@ export const CANVAS_SECTION = [
   "- Build it for real: a complete, polished, responsive page with clean typography that works in light and dark. Use their real data from MIND or tools (with receipts in the chat), never filler or lorem ipsum. No external scripts or API calls; inline everything.",
   "- Chat stays short: one or two lines on what is on the canvas and the one decision or next step. Do not paste the content into the chat as well.",
   "- Changes: call canvas_show again with the same id; the user sees the new version in place.",
+  "- A small site or app with several files: kind app with files [{path, content}] (an index.html plus its css and js); the preview inlines them. To keep the code in the user's own MIND, also write it with mind_repos.",
+  "- The user can Save to MIND and Publish from the canvas. You never publish: if they want a link, tell them to press Publish.",
 ];
 
 export function composeSystemPrompt(o: {

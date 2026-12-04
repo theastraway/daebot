@@ -103,7 +103,7 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
       const xs = M.data.nodes.map((n) => n.x), ys = M.data.nodes.map((n) => n.y);
       const minX = Math.min(...xs), minY = Math.min(...ys), maxX = Math.max(...xs) + NODE_W, maxY = Math.max(...ys) + NODE_H;
       const r = stage.getBoundingClientRect(), W = Math.max(200, r.width), H = Math.max(200, r.height);
-      const k = Math.min(1.4, Math.max(0.2, Math.min((W - 40) / (maxX - minX || 1), (H - 40) / (maxY - minY || 1))));
+      const k = Math.min(1, Math.max(0.2, Math.min((W - 40) / (maxX - minX || 1), (H - 40) / (maxY - minY || 1))));
       M.view = { k, x: (W - (maxX - minX) * k) / 2 - minX * k, y: (H - (maxY - minY) * k) / 2 - minY * k };
       apply();
     }
@@ -113,6 +113,7 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
         const r = await json("/ws/mind/maps");
         M.list = r.maps || [];
         pick.replaceChildren(...M.list.map((m) => { const o = h("option", "", `${m.name} · ${m.nodes} ideas`); o.value = m.id; return o; }));
+        pick.hidden = !M.list.length; stage.hidden = !M.list.length;
         if (!M.list.length) { status(note, "No mind maps yet. Make one here, or ask Daebot to map something out for you."); M.data = null; M.cur = null; draw(); tools.hidden = true; open.hidden = true; return; }
         tools.hidden = false; status(note, "");
         await openMap(keep && M.list.some((m) => m.id === keep) ? keep : M.list[0].id);
@@ -315,6 +316,7 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
         const r = await json("/ws/mind/repos");
         C.repos = r.repos || [];
         pick.replaceChildren(...C.repos.map((x) => { const o = h("option", "", x.repo ? `${x.name} · ${x.repo.owner}/${x.repo.name}` : x.name); o.value = x.id; return o; }));
+        pick.hidden = !C.repos.length; split.hidden = !C.repos.length;
         if (!C.repos.length) { tools.hidden = true; info.hidden = true; list.replaceChildren(); view.replaceChildren(); status(note, "No MIND repos yet. Ask Daebot to build something and keep it in a MIND repo, or make an empty one here."); return; }
         tools.hidden = false; status(note, "");
         await openRepo(keep && C.repos.some((x) => x.id === keep) ? keep : C.repos[0].id);
