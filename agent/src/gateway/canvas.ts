@@ -5,7 +5,7 @@
 // for one owner's canvas only, so a script that reads its own URL learns nothing useful. Bounded in memory: tickets expire, and the
 // book holds at most MAX_TICKETS (oldest dropped first), so thousands of users cannot grow it without bound.
 import { randomBytes } from "node:crypto";
-import { MAX_CANVAS_CHARS } from "../tools/canvas.ts";
+import { MAX_CANVAS_CHARS, canvasFiles, type CanvasFile } from "../tools/canvas.ts";
 
 export const CANVAS_TICKET_MS = 10 * 60_000;
 export const MAX_TICKETS = 2_000;
@@ -22,6 +22,43 @@ export function canvasDocument(kind: string, content: string, title: string): st
   return /<html[\s>]/i.test(content) || /<!doctype/i.test(content) ? content : shell(content, "body{padding:20px;line-height:1.5}");
 }
 
+/** A multi-file app as ONE document for the sandboxed frame (which has no network at all): the entry page with its local stylesheets,
+ *  scripts and images inlined. Links to other pages and ES module imports are left as they are (they do not load in the preview). */
+export function inlineApp(files: CanvasFile[], entry: string): string {
+  const byPath = new Map(files.map((f) => [f.path, f.content]));
+  const dir = entry.includes("/") ? entry.slice(0, entry.lastIndexOf("/") + 1) : "";
+  const resolve = (ref: string): string | undefined => {
+    const r = ref.trim().split(/[?#]/)[0];
+    if (!r || /^[a-z][a-z0-9+.-]*:|^\/\//i.test(r)) return undefined;
+    const parts: string[] = [];
+    for (const seg of (r.startsWith("/") ? r.slice(1) : dir + r).split("/")) { if (!seg || seg === ".") continue; if (seg === "..") parts.pop(); else parts.push(seg); }
+    const p = parts.join("/");
+    return byPath.has(p) ? p : undefined;
+  };
+  const attr = (tag: string, name: string): string | undefined => { const m = new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, "i").exec(tag); return m ? (m[1] ?? m[2] ?? m[3]) : undefined; };
+  const MIME: Record<string, string> = { svg: "image/svg+xml", json: "application/json", txt: "text/plain", css: "text/css", js: "text/javascript" };
+  let html = byPath.get(entry) ?? "";
+  html = html.replace(/<link\b[^>]*>/gi, (tag) => {
+    if (!/rel\s*=\s*["']?stylesheet/i.test(tag)) return tag;
+    const p = resolve(attr(tag, "href") ?? "");
+    return p ? `<style data-file="${p}">\n${byPath.get(p)!.replace(/<\/style/gi, "<\\/style")}\n</style>` : tag;
+  });
+  html = html.replace(/<script\b([^>]*)>\s*<\/script>/gi, (whole, attrs: string) => {
+    const p = resolve(attr(` ${attrs}`, "src") ?? "");
+    if (!p) return whole;
+    const rest = attrs.replace(/\ssrc\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/i, "");
+    return `<script${rest} data-file="${p}">\n${byPath.get(p)!.replace(/<\/script/gi, "<\\/script")}\n</script>`;
+  });
+  html = html.replace(/(<(?:img|source|image)\b[^>]*?\s(?:src|href)\s*=\s*)(["'])([^"']*)\2/gi, (whole, pre: string, q: string, ref: string) => {
+    const p = resolve(ref);
+    if (!p) return whole;
+    const ext = p.split(".").pop()!.toLowerCase();
+    if (!MIME[ext]) return whole; // binary images cannot travel as text: left as they are
+    return `${pre}${q}data:${MIME[ext]};base64,${Buffer.from(byPath.get(p)!, "utf8").toString("base64")}${q}`;
+  });
+  return html;
+}
+
 export function createCanvasBook(now: () => number = Date.now) {
   const book = new Map<string, Ticket>();
   const sweep = () => {
@@ -31,12 +68,22 @@ export function createCanvasBook(now: () => number = Date.now) {
   };
   return {
     /** A ticket for one canvas of this owner. Returns an error string when the canvas is unusable. */
-    issue(owner: string, c: { kind?: unknown; content?: unknown; title?: unknown }): { ticket: string } | { error: string } {
-      const kind = String(c.kind ?? "html");
-      const content = typeof c.content === "string" ? c.content : "";
-      if (kind !== "html" && kind !== "svg") return { error: "only html and svg canvases are served in a frame" };
+    issue(owner: string, c: { kind?: unknown; content?: unknown; title?: unknown; files?: unknown; entry?: unknown }): { ticket: string } | { error: string } {
+      let kind = String(c.kind ?? "html");
+      const app = kind === "app";
+      let content = typeof c.content === "string" ? c.content : "";
+      if (kind === "app") {
+        // A multi-file app: its entry page with the local files inlined, then served like any html canvas.
+        const files = canvasFiles(c.files);
+        if (typeof files === "string") return { error: files };
+        const entry = (typeof c.entry === "string" && files.find((f) => f.path === c.entry)?.path) || files.find((f) => f.path === "index.html")?.path || files.find((f) => /\.html?$/i.test(f.path))?.path;
+        if (!entry) return { error: "the app has no html page" };
+        content = inlineApp(files, entry);
+        kind = "html";
+      }
+      if (kind !== "html" && kind !== "svg") return { error: "only html, svg and app canvases are served in a frame" };
       if (!content.trim()) return { error: "empty canvas" };
-      if (content.length > MAX_CANVAS_CHARS) return { error: "canvas too large" };
+      if (content.length > MAX_CANVAS_CHARS * (app ? 2 : 1)) return { error: "canvas too large" }; // an inlined app grows a little (base64 images)
       sweep();
       const ticket = randomBytes(18).toString("base64url");
       book.set(ticket, { owner, html: canvasDocument(kind, content, String(c.title ?? "Canvas").slice(0, 120)), exp: now() + CANVAS_TICKET_MS });

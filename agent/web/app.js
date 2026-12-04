@@ -396,7 +396,7 @@ function buildTool(it) {
   // canvas_show: a card that opens the canvas in the Workspace, never the page source dumped into the thread.
   if (it.tool === "canvas_show" && it.args && typeof it.args.title === "string") {
     const card = h("div", `canvas-card ${it.status}`);
-    const kind = it.args.kind === "markdown" ? "Document" : it.args.kind === "svg" ? "Drawing" : "Page";
+    const kind = it.args.kind === "markdown" ? "Document" : it.args.kind === "svg" ? "Drawing" : it.args.kind === "app" || Array.isArray(it.args.files) ? "App" : "Page";
     const txt = h("div", "cc-text"); txt.append(h("span", "cc-kind", `Canvas · ${kind}`), h("strong", "cc-title", it.args.title.slice(0, 120)));
     const open = h("button", "btn-quiet cc-open", "Open"); open.type = "button";
     open.addEventListener("click", () => { if (canvas) canvas.open(it.args.id || it.args.title); });

@@ -3016,7 +3016,8 @@ html.ws-open.browser-open .scroll, html.ws-open.browser-open .composer-wrap { ma
 /* ---- The canvas (web/canvas.js): what Daebot built and showed, in the Workspace; and its card in the chat ---- */
 .canvas-pane { display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
 .canvas-pane[hidden] { display: none; }
-.cv-bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px 6px; flex: none; }
+.cv-bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px 6px; flex: none; flex-wrap: wrap; }
+.cv-bar .cv-acts { flex-wrap: wrap; }
 .cv-picks { display: flex; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .cv-picks[hidden] { display: none; }
 .cv-pick { flex: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--ink-2); font: 600 12.5px var(--sans); cursor: pointer; }
@@ -3037,7 +3038,10 @@ html.ws-open.browser-open .scroll, html.ws-open.browser-open .composer-wrap { ma
 .cc-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 650 14.5px var(--sans); }
 .cc-open { flex: none; }
 .ws-tab-canvas::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: var(--led-deep); }
-@media (max-width: 760px) { .cv-acts .cv-act:last-child { display: none; } .cv-stage { margin: 0 8px 8px; } }
+.cv-out { margin: 0 14px 8px; color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
+.cv-out.warn { color: var(--accent); }
+.cv-out[hidden] { display: none; }
+@media (max-width: 760px) { .cv-acts .cv-act:last-child { display: none; } .cv-stage { margin: 0 8px 8px; } .cv-bar { flex-wrap: wrap; } .cv-acts { flex-wrap: wrap; margin-left: 0; } .cv-acts .cv-act:nth-child(3), .cv-acts .cv-act:nth-child(4) { display: none; } }
 
 /* ---- The user's own MIND apps in the Workspace (web/mindwork.js): Maps, Docs, Code ---- */
 .mw-pane { display: flex; flex-direction: column; min-height: 0; background: var(--surface); }

@@ -8,10 +8,13 @@
 //   GET  docs?q=&page= | docs/:id       PATCH docs/:id {content, title?}      POST docs {title, content}
 //   POST docs/:id/publish               the ONLY place a link is made: the user's own click on Publish
 //   GET  repos | repos/:id/tree | repos/:id/file?path= | repos/:id/diff[?path=]
+//   POST canvas/save {title, kind, content | files[], entry?, as?}   a page -> MIND document; an app -> MIND repo (as:"page": one inlined page)
 //   POST repos {name} | repos/:id/link {owner,name,branch?} | repos/:id/pull | repos/:id/push {message}    PUT repos/:id/file {path, content}
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Runtime } from "../types.ts";
 import { mapData, mindWork, safeRepoPath, MAX_DOC_CHARS, type MapData } from "../mind/workspace.ts";
+import { canvasFiles } from "../tools/canvas.ts";
+import { inlineApp } from "./canvas.ts";
 
 export type Rest = NonNullable<Runtime["mindRest"]>;
 type Json = Record<string, unknown>;
@@ -120,6 +123,39 @@ export function createMindWorkApi(d: MindWorkDeps) {
           if (op === "pull" && method === "POST") { sendJson(res, 200, await w.pull(id, sig)); return true; }
           if (op === "push" && method === "POST") { const b = await body(); if (!str(b.message, 300)) return bad("a commit message is needed"); sendJson(res, 200, await w.push(id, str(b.message, 300), undefined, sig)); return true; }
           return bad("unknown repo request");
+        }
+        // ---- canvas: save what Daebot built into the user's OWN MIND (nothing is shared here; Publish then calls docs/:id/publish)
+        // A page becomes a MIND document; a multi-file app becomes a MIND repo folder, or with as:"page" one self-contained page (for Publish).
+        if (sub[0] === "canvas" && sub[1] === "save" && method === "POST") {
+          const b = await body();
+          const title = str(b.title, 120) || "Canvas";
+          const files = canvasFiles(b.files);
+          if (typeof files === "string") return bad(files);
+          let note = "";
+          if (files.length && b.as !== "page") {
+            try {
+              const repo = await w.createRepo(title, sig);
+              for (const f of files) await w.writeFile(repo.id, f.path, f.content, sig);
+              sendJson(res, 200, { saved: "repo", repo: { id: repo.id, name: repo.name, url: repo.url }, files: files.length }); return true;
+            } catch (e) {
+              // A MIND without MIND Repos yet: keep the app as one self-contained page instead of failing the save.
+              if ((e as { code?: string })?.code !== "repos_unavailable") throw e;
+              note = "This MIND cannot hold repos yet, so the app was saved as one page.";
+            }
+          }
+          let kind = b.kind === "markdown" || b.kind === "svg" ? String(b.kind) : "html";
+          let content = typeof b.content === "string" ? b.content : "";
+          if (files.length) {
+            const entry = (typeof b.entry === "string" && files.find((f) => f.path === b.entry)?.path) || files.find((f) => f.path === "index.html")?.path || files.find((f) => /\.html?$/i.test(f.path))?.path;
+            if (!entry) return bad("the app has no html page");
+            content = inlineApp(files, entry); kind = "html";
+          }
+          if (!content.trim()) return bad("the canvas is empty");
+          if (content.length > MAX_DOC_CHARS) return bad("that canvas is too large to save as one document");
+          // The title carries the kind (".html", ".svg") so MIND's viewer shows the page as a page, not as text.
+          const docTitle = kind === "markdown" ? title : `${title}${title.toLowerCase().endsWith(`.${kind}`) ? "" : `.${kind}`}`;
+          const doc = await w.createDoc({ title: docTitle, content, tags: ["daebot", "canvas"] }, sig);
+          sendJson(res, 200, { saved: "doc", doc, ...(note ? { note } : {}) }); return true;
         }
         return bad("unknown request");
       } catch (e) {
