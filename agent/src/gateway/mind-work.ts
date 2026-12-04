@@ -131,10 +131,17 @@ export function createMindWorkApi(d: MindWorkDeps) {
           const title = str(b.title, 120) || "Canvas";
           const files = canvasFiles(b.files);
           if (typeof files === "string") return bad(files);
+          let note = "";
           if (files.length && b.as !== "page") {
-            const repo = await w.createRepo(title, sig);
-            for (const f of files) await w.writeFile(repo.id, f.path, f.content, sig);
-            sendJson(res, 200, { saved: "repo", repo: { id: repo.id, name: repo.name, url: repo.url }, files: files.length }); return true;
+            try {
+              const repo = await w.createRepo(title, sig);
+              for (const f of files) await w.writeFile(repo.id, f.path, f.content, sig);
+              sendJson(res, 200, { saved: "repo", repo: { id: repo.id, name: repo.name, url: repo.url }, files: files.length }); return true;
+            } catch (e) {
+              // A MIND without MIND Repos yet: keep the app as one self-contained page instead of failing the save.
+              if ((e as { code?: string })?.code !== "repos_unavailable") throw e;
+              note = "This MIND cannot hold repos yet, so the app was saved as one page.";
+            }
           }
           let kind = b.kind === "markdown" || b.kind === "svg" ? String(b.kind) : "html";
           let content = typeof b.content === "string" ? b.content : "";
@@ -148,7 +155,7 @@ export function createMindWorkApi(d: MindWorkDeps) {
           // The title carries the kind (".html", ".svg") so MIND's viewer shows the page as a page, not as text.
           const docTitle = kind === "markdown" ? title : `${title}${title.toLowerCase().endsWith(`.${kind}`) ? "" : `.${kind}`}`;
           const doc = await w.createDoc({ title: docTitle, content, tags: ["daebot", "canvas"] }, sig);
-          sendJson(res, 200, { saved: "doc", doc }); return true;
+          sendJson(res, 200, { saved: "doc", doc, ...(note ? { note } : {}) }); return true;
         }
         return bad("unknown request");
       } catch (e) {
