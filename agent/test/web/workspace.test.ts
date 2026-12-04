@@ -2,20 +2,22 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 // @ts-expect-error plain browser module
-import { WS_TOOLS, visibleTools, pickTab } from "../../web/workspace.js";
+import { WS_TOOLS, visibleTools, pickTab, safetyStatus } from "../../web/workspace.js";
 
-test("the Workspace hosts the canvas, board, browser, simulator, terminal and Safety; board and Safety are always there", () => {
+test("the Workspace hosts the canvas, board, browser, simulator, terminal and Safety; Safety is a status in the head, never a tab", () => {
   assert.deepEqual(WS_TOOLS.map((t: { key: string }) => t.key), ["canvas", "board", "browser", "simulator", "terminal", "safety"]);
   const none = visibleTools(WS_TOOLS, () => false).map((t: { key: string }) => t.key);
-  assert.deepEqual(none, ["board", "safety"]);
+  assert.deepEqual(none, ["board"]);
   const browsing = visibleTools(WS_TOOLS, (t: { key: string }) => t.key === "browser").map((t: { key: string }) => t.key);
-  assert.deepEqual(browsing, ["board", "browser", "safety"]);
+  assert.deepEqual(browsing, ["board", "browser"]);
+  assert.deepEqual(safetyStatus(0), { text: "All clear", warn: false });
+  assert.deepEqual(safetyStatus("2"), { text: "2 flagged", warn: true });
 });
 
 test("the tab it opens on: a tool that just opened, else the last one, else the board", () => {
   const tools = visibleTools(WS_TOOLS, () => true);
   assert.equal(pickTab(tools, { opened: "browser", last: "safety" }), "browser");
-  assert.equal(pickTab(tools, { last: "safety" }), "safety");
+  assert.equal(pickTab(tools, { last: "safety" }), "canvas", "Safety is not a tab to reopen on");
   assert.equal(pickTab(tools, {}), "canvas", "the canvas leads when the chat has one");
   assert.equal(pickTab(visibleTools(WS_TOOLS, () => false), {}), "board");
   assert.equal(pickTab(visibleTools(WS_TOOLS, () => false), { last: "browser" }), "board", "a tool that is gone is not reopened");
