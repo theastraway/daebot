@@ -218,7 +218,7 @@ test("handler unit: rewrite falls back to the deterministic cleanup when the wri
   const body = Buffer.from(JSON.stringify({ text: "- one `a/b/c.ts`\n- two\n- three https://x.y", rewrite: true }));
   const req: any = Object.assign((await import("node:stream")).Readable.from([body]), { method: "POST", headers: { "content-type": "application/json" } });
   const out: { status?: number; headers?: any } = {};
-  const res: any = { headersSent: false, writeHead(s: number, hd: any) { out.status = s; out.headers = hd; }, end() {} };
+  const res: any = { headersSent: false, destroyed: false, once() {}, writeHead(s: number, hd: any) { out.status = s; out.headers = hd; }, write() { return true; }, end() {} };
   await h(req, res, "/voice/tts", new URLSearchParams(), { id: "u", username: "u", owner: false, tier: "staff" } as any);
   assert.equal(out.status, 200);
   assert.doesNotMatch(bodies[0].input, /[`/]|https/);
@@ -257,4 +257,29 @@ test("fixWakeWords: misheard product names become Daebot; ordinary words are unt
   assert.equal(fixWakeWords("Good morning, Jaybot. How are you?"), "Good morning, Daebot. How are you?");
   assert.equal(fixWakeWords("hey day bot and Dave bots"), "hey Daebot and Daebots");
   assert.equal(fixWakeWords("the robot and a daybed"), "the robot and a daybed");
+});
+
+test("handler unit: TTS audio streams through as MIND makes it (time to first audio), no content-length, stops when the listener leaves", async () => {
+  let release!: () => void;
+  const gate = new Promise<void>((r) => { release = r; });
+  const upstream = new ReadableStream<Uint8Array>({
+    async start(c) { c.enqueue(new TextEncoder().encode("ID3first")); await gate; c.enqueue(new TextEncoder().encode("rest")); c.close(); },
+  });
+  const h = createVoiceHandler({ baseUrl: "http://x/developer/v1", keyFor: () => "k", fetchImpl: (async () => new Response(upstream, { status: 200 })) as unknown as typeof fetch });
+  const body = Buffer.from(JSON.stringify({ text: "Good morning." }));
+  const req: any = Object.assign((await import("node:stream")).Readable.from([body]), { method: "POST", headers: { "content-type": "application/json" } });
+  const writes: string[] = [];
+  const out: { status?: number; headers?: any; ended?: boolean } = {};
+  let firstSeen!: () => void;
+  const first = new Promise<void>((r) => { firstSeen = r; });
+  const res: any = { headersSent: false, destroyed: false, once() {}, writeHead(s: number, hd: any) { out.status = s; out.headers = hd; }, write(d: Uint8Array) { writes.push(Buffer.from(d).toString()); firstSeen(); return true; }, end() { out.ended = true; } };
+  const done = h(req, res, "/voice/tts", new URLSearchParams(), { id: "u", username: "u", owner: false, tier: "staff" } as any);
+  await first;
+  assert.deepEqual(writes, ["ID3first"], "the first audio is sent before MIND has finished");
+  assert.equal(out.ended, undefined);
+  release();
+  await done;
+  assert.deepEqual(writes, ["ID3first", "rest"]);
+  assert.equal(out.status, 200); assert.equal(out.headers["content-type"], "audio/mpeg"); assert.equal(out.headers["content-length"], undefined);
+  assert.equal(out.ended, true);
 });

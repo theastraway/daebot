@@ -430,7 +430,7 @@ export function initVoice(o) {
     stopBargeWatch();
     if (abortFetch && state === "speaking") { abortFetch.abort(); abortFetch = null; }
     try { audio.pause(); } catch { /* idle */ }
-    if (playUrl) { URL.revokeObjectURL(playUrl); playUrl = ""; }
+    if (playUrl) { URL.revokeObjectURL(playUrl.replace(/#stream$/, "")); playUrl = ""; }
     clearInterval(ticker);
     if (state === "speaking") setState("idle");
   }
@@ -444,6 +444,33 @@ export function initVoice(o) {
     } catch { playSrc = null; playAn = null; }
   }
 
+/** Whether this browser can play an mp3 while it is still downloading. */
+  function canStreamMp3() { try { return typeof MediaSource !== "undefined" && MediaSource.isTypeSupported("audio/mpeg"); } catch { return false; } }
+  /** Feeds a response body into the audio element through MediaSource; returns the object URL (marked #stream), or "" when it cannot. */
+  function streamInto(el, body) {
+    try {
+      const ms = new MediaSource();
+      const url = URL.createObjectURL(ms);
+      el.src = url;
+      ms.addEventListener("sourceopen", async () => {
+        const reader = body.getReader();
+        try {
+          const sb = ms.addSourceBuffer("audio/mpeg");
+          const settled = () => new Promise((r) => (sb.updating ? sb.addEventListener("updateend", r, { once: true }) : r()));
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            await settled(); sb.appendBuffer(value); await settled();
+          }
+          await settled();
+          if (ms.readyState === "open") ms.endOfStream();
+        } catch { try { reader.cancel(); } catch { /* gone */ } try { if (ms.readyState === "open") ms.endOfStream("network"); } catch { /* closed */ } }
+        finally { abortFetch = null; }
+      }, { once: true });
+      return url + "#stream";
+    } catch { return ""; }
+  }
+
   async function speak(text) {
     stopFiller();
     // The gateway's speech writer turns the WRITTEN answer into what a person would say on a call (rewrite: true); speakable() is only a
@@ -452,25 +479,27 @@ export function initVoice(o) {
     if (!speakable(raw) || unavailable) return convoNext();
     setState("speaking");
     const ac = new AbortController(); abortFetch = ac;
-    let blob;
+    let src = "";
     try {
       const chat = o.chatId ? o.chatId() : "";
       const res = await fetch("/voice/tts", { method: "POST", credentials: "same-origin", signal: ac.signal, headers: { ...o.authHeaders(), "content-type": "application/json" }, body: JSON.stringify({ text: raw, rewrite: true, ...(chat ? { chat } : {}), ...(o.botSlug ? { bot: o.botSlug() } : {}) }) });
       if (!(await okOrExplain(res))) { abortFetch = null; return setState("idle"); }
-      blob = await res.blob();
+      if (state !== "speaking") return;
+      // Play while it downloads where the browser can (MediaSource with mp3): the first words start in well under a second.
+      src = (canStreamMp3() && res.body ? streamInto(audio, res.body) : "") || URL.createObjectURL(await res.blob());
       o.creditsChanged();
     } catch (e) {
       abortFetch = null;
       if (e && e.name === "AbortError") return;
       setState("idle"); return o.notify("Could not fetch the spoken answer.");
     }
-    abortFetch = null;
+    if (!/^blob:.+#stream$/.test(src)) abortFetch = null; // a stream keeps its abort until the last byte
     if (state !== "speaking") return; // cancelled while downloading
-    if (playUrl) URL.revokeObjectURL(playUrl);
-    playUrl = URL.createObjectURL(blob);
-    audio.src = playUrl;
+    if (playUrl) URL.revokeObjectURL(playUrl.replace(/#stream$/, ""));
+    playUrl = src;
+    if (audio.src !== src.replace(/#stream$/, "")) audio.src = src.replace(/#stream$/, "");
     wireAnalyser();
-    audio.onended = () => { stopBargeWatch(); clearInterval(ticker); if (playUrl) { URL.revokeObjectURL(playUrl); playUrl = ""; } setState("idle"); convoNext(); };
+    audio.onended = () => { stopBargeWatch(); clearInterval(ticker); if (playUrl) { URL.revokeObjectURL(playUrl.replace(/#stream$/, "")); playUrl = ""; } setState("idle"); convoNext(); };
     audio.onerror = () => { stopBargeWatch(); clearInterval(ticker); setState("idle"); };
     try { await audio.play(); } catch { setState("idle"); return o.notify("The browser blocked audio playback. Tap the speaker button once, then try again."); }
     void startBargeWatch(); // hands-free: talking over the answer interrupts it

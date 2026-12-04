@@ -70,7 +70,7 @@ function call(h: ReturnType<typeof createVoiceHandler>, path: string, method: st
   const buf = Buffer.from(JSON.stringify(body ?? {}));
   const req: any = Object.assign(Readable.from([buf]), { method, headers: { "content-type": "application/json", "content-length": String(buf.length) } });
   const out: { status: number; body: Buffer } = { status: 0, body: Buffer.alloc(0) };
-  const res: any = { headersSent: false, writeHead(st: number) { out.status = st; }, end(d?: Buffer | string) { if (d) out.body = Buffer.from(d); } };
+  const res: any = { headersSent: false, destroyed: false, once() {}, writeHead(st: number) { out.status = st; }, write(d: Uint8Array) { out.body = Buffer.concat([out.body ?? Buffer.alloc(0), Buffer.from(d)]); return true; }, end(d?: Buffer | string) { if (d) out.body = Buffer.from(d); } };
   return h(req, res, path, new URLSearchParams(query), { id: "u", username: "u", owner: false, tier: "staff" } as any).then(() => out);
 }
 
