@@ -1,4 +1,5 @@
-// The Workspace: ONE panel where Daebot works and shows you things, instead of a header chip per tool. Its tabs are the live task
+// The Workspace: ONE panel where Daebot works and shows you things, instead of a header chip per tool. Its tabs are the canvas (what
+// Daebot built and showed, web/canvas.js), the live task
 // board (with past jobs under Done), the browser and the simulator while Daebot is using them, the terminal, and Safety (kernel
 // violations and lessons). Each tool keeps its own module and its own toggle (board.js, browser-pane.js, the simulator and terminal
 // panes, the violations drawer); the Workspace hosts their panels, shows one at a time, and drives them through those toggles, so
@@ -7,6 +8,7 @@
 
 /** The tools the Workspace hosts, in tab order. `pane` is the panel's id, `toggle` the id of the (now hidden) button that opens and closes it. */
 export const WS_TOOLS = [
+  { key: "canvas", label: "Canvas", pane: "canvas-pane", toggle: "btn-canvas" },
   { key: "board", label: "Board", pane: "board-drawer", toggle: "btn-board", always: true },
   { key: "browser", label: "Browser", pane: "browser-pane", toggle: "btn-browser" },
   { key: "simulator", label: "Simulator", pane: "sim-pane", toggle: "btn-simulator" },
@@ -51,6 +53,7 @@ export function initWorkspace({ $, h }) {
       const cnt = t.key === "board" ? $("board-count") : t.key === "safety" ? $("viol-count") : null;
       if (cnt && !cnt.hidden && cnt.textContent && cnt.textContent !== "0") b.append(h("span", "ws-tab-n", cnt.textContent));
       if (t.key === "browser" || t.key === "simulator") { if (available(t)) b.append(h("i", "ws-live")); }
+      if (t.key === "canvas") b.classList.add("ws-tab-canvas");
       b.addEventListener("click", () => show(t.key));
       tabsEl.append(b);
     }

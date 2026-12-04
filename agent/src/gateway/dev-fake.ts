@@ -120,6 +120,14 @@ export function createFakeRuntime(opts: { speed?: number; extras?: () => StudioE
             yield { type: "done", finalText: final };
             return;
           }
+          if (/canvas/i.test(msg)) {
+            // Dev/verification script: Daebot builds a page and shows it on the Workspace canvas (canvas_show).
+            yield* say("Building it.\n\n");
+            yield* tool("canvas_show", { title: "Q4 pipeline dashboard", kind: "html", id: "q4-pipeline", content: CANVAS_FIXTURE }, true, "Shown on the canvas");
+            yield* say("It's on the canvas: the Q4 pipeline with stage totals and the three deals that need you this week.");
+            yield { type: "done", finalText: final };
+            return;
+          }
           if (/many actions/i.test(msg)) {
             // Dev/verification script: a turn with 15 actions, to see the rolodex fold (newest 4 + "See all").
             for (let i = 1; i <= 15; i++) yield* tool(`action_${i}`, { step: i }, true, `result ${i}`);
@@ -279,3 +287,15 @@ function brainFixture(mind: string, focus?: string) {
   for (let i = 1; i < names.length; i++) { edges.push({ source: names[i]!, target: names[Math.floor((i - 1) / 2)]!, properties: { keywords: "related" } }); if (i % 3 === 0) edges.push({ source: names[i]!, target: names[(i * 7) % names.length]!, properties: { keywords: "works with" } }); }
   return shapeBrain({ nodes, edges }, { mind, focus, max: 90 });
 }
+
+/** Dev only: the page the scripted canvas_show call puts on the canvas (a self-contained dashboard with inline style and script). */
+const CANVAS_FIXTURE = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Q4 pipeline</title>
+<style>:root{color-scheme:light dark;--ink:#141211;--bg:#fbf6ee;--card:#fff;--line:#e8dccb;--acc:#d92d2d}@media(prefers-color-scheme:dark){:root{--ink:#f6ead8;--bg:#0f0d0b;--card:#1b1815;--line:#2e2924}}
+body{margin:0;font:15px/1.45 system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--ink);padding:24px}h1{font-size:22px;margin:0 0 4px}p.s{margin:0 0 20px;opacity:.7}
+.g{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px;margin-bottom:20px}.k{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px}.k b{display:block;font-size:24px}
+.bar{height:10px;border-radius:6px;background:var(--line);overflow:hidden;margin-top:8px}.bar i{display:block;height:100%;background:var(--acc)}
+table{width:100%;border-collapse:collapse;background:var(--card);border-radius:14px;overflow:hidden}td,th{padding:10px 12px;border-bottom:1px solid var(--line);text-align:left}</style></head>
+<body><h1>Q4 pipeline</h1><p class="s">Stage totals and what needs you this week</p>
+<div class="g"><div class="k">Prospects<b>42</b><div class="bar"><i style="width:84%"></i></div></div><div class="k">Proposals<b>11</b><div class="bar"><i style="width:44%"></i></div></div><div class="k">Closing<b>5</b><div class="bar"><i style="width:20%"></i></div></div><div class="k">Won<b id="won">$0</b></div></div>
+<table><tr><th>Deal</th><th>Stage</th><th>Next step</th></tr><tr><td>Northwind</td><td>Proposal</td><td>Send revised scope</td></tr><tr><td>Bluebird Co</td><td>Closing</td><td>Contract review Thu</td></tr><tr><td>Harbor Labs</td><td>Closing</td><td>Pricing call</td></tr></table>
+<script>let v=0;const t=86400,e=document.getElementById("won");const id=setInterval(()=>{v+=4300;if(v>=t){v=t;clearInterval(id)}e.textContent="$"+v.toLocaleString()},16)</script></body></html>`;

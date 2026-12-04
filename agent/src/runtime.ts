@@ -65,6 +65,7 @@ import { adviseTier, appendRouteLog, classOf, costSummary, describeTable, loadTa
 import { consultBeforeDone } from "./provider/router.ts";
 import { PROTOCOL_RULES } from "./studio/index.ts";
 import { parseGuards } from "./permissions/guards.ts";
+import { createCanvasTool } from "./tools/canvas.ts";
 import { brainQuery, shapeBrain } from "./studio/brain.ts";
 import { assembleStudio } from "./studio/index.ts";
 import type { StudioRowIn, StudioSessionIn } from "./studio/index.ts";
@@ -875,6 +876,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   // The desktop_* relay tools, built once from the machine tools' own specs (the computer tool's Mac spec: it never runs here, only its parameters are shown).
   let relayCache: Tool[] | undefined;
   const desktopRelayTools = (): Tool[] => (relayCache ??= createDesktopRelayTools([...builtinTools, ...(builtinTools.some((t) => t.spec.name === "computer") ? [] : [createComputerTool(undefined, undefined, { platform: "darwin", native: false })])]));
+  // canvas_show: Daebot shows what it built on the Workspace canvas (tools/canvas.ts). Shown to the user only, every session and bot.
+  const canvasTool = createCanvasTool();
   const toolsFor = (home: string, selfBot: string | undefined, peerMain = false, localTools = false): Tool[] => {
     const on = botsOn();
     const talk = on && botStore && botsCtx ? [createBotTalkTool({ bus: botsCtx.bus, owner: ownerKey, selfBot })] : [];
@@ -918,7 +921,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         return b ? { name: b.name, purpose: b.purpose, owner: hosted?.username } : { name: settings?.get().main?.name || hosted?.username || "Daebot", purpose: "The account's main memory: the person's work, decisions, people, projects and what their agents learn.", owner: hosted?.username };
       },
     });
-    const every = [...builtinTools, ...codeMap, kgTool, ...(claudeCodeTool ? [claudeCodeTool] : []), searchTool, advisorTool, ...studioTools, ...(photoTool ? [photoTool] : []), ...(documentTool ? [documentTool] : []), ...(imageTool ? [imageTool] : []), videoTool, workflowTool, ...createMindTools({
+    const every = [...builtinTools, ...codeMap, kgTool, canvasTool, ...(claudeCodeTool ? [claudeCodeTool] : []), searchTool, advisorTool, ...studioTools, ...(photoTool ? [photoTool] : []), ...(documentTool ? [documentTool] : []), ...(imageTool ? [imageTool] : []), videoTool, workflowTool, ...createMindTools({
       home, clientFor: clientForMind, roster: () => botStore?.roster() ?? [],
       refresh: botStore ? async () => { await botStore.list(); } : undefined,
     }, { user: hosted?.username }).filter((t) => on || t.spec.name !== "mind_tenants"),

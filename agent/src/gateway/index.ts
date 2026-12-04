@@ -62,6 +62,7 @@ import type { PeopleSide } from "../sync/people.ts";
 import { createVoiceHandler } from "./voice.ts";
 import { spokenOpener } from "../home/brief.ts";
 import { createVoiceAgent, TOOL_PATH as VOICE_TOOL_PATH } from "./voiceagent.ts";
+import { createCanvasBook, CANVAS_CSP } from "./canvas.ts";
 import { buildId, handleAppFeed } from "./appfeed.ts";
 import { createAppsHandler } from "./apps.ts";
 import type { AppsOptions } from "./apps.ts";
@@ -312,6 +313,8 @@ function parseJsonObject(buf: Buffer, maxDecoded = 8 * 1024 * 1024): Record<stri
 }
 
 const BASE_HEADERS = { "x-content-type-options": "nosniff", "referrer-policy": "no-referrer" };
+/** Canvas view tickets (gateway/canvas.ts): one book per process, bounded and expiring. */
+const canvasBook = createCanvasBook();
 
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   const data = JSON.stringify(body);
@@ -2201,6 +2204,17 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
 
     if (path.startsWith(VOICE_TOOL_PATH)) return voiceAgent ? voiceAgent.tool(req, res, path) : sendJson(res, 404, { error: "not found" });
 
+    // A canvas, in its sandboxed frame. The ticket IS the credential (made for this owner by POST /canvas/ticket, short-lived); the page gets
+    // its own strict policy (no network, no forms) and runs in an opaque origin, so it can never reach the app, the token or the chats.
+    if (path.startsWith("/canvas/view/")) {
+      if (method !== "GET" && method !== "HEAD") return sendJson(res, 405, { error: "method not allowed" });
+      const html = canvasBook.view(path.slice("/canvas/view/".length));
+      res.setHeader("content-security-policy", CANVAS_CSP);
+      if (!html) { res.writeHead(404, { "content-type": "text/plain; charset=utf-8", "cache-control": "no-store", ...BASE_HEADERS }); return void res.end("This canvas link expired. Reopen it from the Workspace."); }
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store", ...BASE_HEADERS });
+      return void res.end(method === "HEAD" ? undefined : html);
+    }
+
     if (path === "/health") {
       if (method !== "GET" && method !== "HEAD") return sendJson(res, 405, { error: "method not allowed" });
       return sendJson(res, 200, { ok: true, name: "mindclaw-gateway", sessions: manager.count(), build: buildId(), bots: botsOn(), ...mcpField(), ...modelInfo() });
@@ -2214,7 +2228,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     // ---- API surface: everything below needs the token (except opted-out webhooks)
-    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/brain" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/audit" || path === "/studio/layout" || path === "/studio/agents" || path.startsWith("/studio/agents/") || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/desktop/idle" || path === "/envs/rename" || path.startsWith("/work/");
+    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/canvas/ticket" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/brain" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/audit" || path === "/studio/layout" || path === "/studio/agents" || path.startsWith("/studio/agents/") || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/desktop/idle" || path === "/envs/rename" || path.startsWith("/work/");
     if (isApi) {
       if (!openHook && !authorized(req, query, false)) {
         res.setHeader("www-authenticate", "Bearer");
@@ -3158,6 +3172,13 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (path.startsWith("/voice/agent/")) return voiceAgent ? voiceAgent.handle(req, res, path, me) : sendJson(res, 404, { error: "voice is not available" });
     if (path.startsWith("/voice/")) return voice ? voice(req, res, path, _query, me) : sendJson(res, 404, { error: "voice is not available" });
     if (path.startsWith("/apps/")) return apps ? apps(req, res, path, me) : sendJson(res, 404, { error: "apps are not available" });
+    if (path === "/canvas/ticket") {
+      // The Workspace canvas asks for a view ticket for a canvas it already has (from the canvas_show call in the chat).
+      if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+      const b = await readJson(req).catch(() => ({}) as Record<string, unknown>);
+      const r = canvasBook.issue(me.id, { kind: b.kind, content: b.content, title: b.title });
+      return "error" in r ? sendJson(res, 400, r) : sendJson(res, 200, { url: `/canvas/view/${r.ticket}` });
+    }
     if (path === "/account") return accountApi(res, method);
     // The opening of a new chat: name, what needs the user, three starters (runtime.openingBrief, cached 10 minutes per bot).
     if (path === "/home/brief") {

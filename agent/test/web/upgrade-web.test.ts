@@ -53,7 +53,8 @@ test("upgrade links point at MIND's web billing page, never the API host", () =>
 
 test("the page may load Stripe.js and frame Stripe Embedded Checkout, and nothing else new", () => {
   assert.match(STATIC_CSP, /script-src 'self' https:\/\/js\.stripe\.com;/);
-  assert.match(STATIC_CSP, /frame-src https:\/\/js\.stripe\.com https:\/\/checkout\.stripe\.com https:\/\/hooks\.stripe\.com;/);
+  // 'self': the Workspace canvas frame (/canvas/view/<ticket>, served with its own strict policy, gateway/canvas.ts).
+  assert.match(STATIC_CSP, /frame-src 'self' https:\/\/js\.stripe\.com https:\/\/checkout\.stripe\.com https:\/\/hooks\.stripe\.com;/);
   assert.match(STATIC_CSP, /frame-ancestors 'none'/);
 });
 
