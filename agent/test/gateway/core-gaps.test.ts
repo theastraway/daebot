@@ -5,7 +5,7 @@ import { randomBytes } from "node:crypto";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { startGateway } from "../../src/gateway/index.ts";
-import { SessionManager } from "../../src/gateway/sessions.ts";
+import { SessionManager, MAX_LIVE_PER_OWNER, OPEN_GRACE_MS } from "../../src/gateway/sessions.ts";
 import { loadConfig } from "../../src/config.ts";
 import type { AgentSession, HistoryEvent, Runtime } from "../../src/types.ts";
 import { auth, fakeRuntime, http, parseSse, tmpStatic } from "./helpers.ts";
@@ -92,5 +92,29 @@ test("idle sweep closes an empty session after 15 minutes but keeps a used one",
   const later = Date.now() + 16 * 60_000;
   await m.sweep(later);
   assert.deepEqual(closed, [empty.id]);
+  await m.closeAll();
+});
+
+test("live sessions are capped per user: never-used ones go first, then the oldest; other users are untouched", async () => {
+  const closed: string[] = [];
+  let n = 0;
+  const rt: Runtime = {
+    listSessions: () => [],
+    async openSession(o): Promise<AgentSession> {
+      const id = `s${++n}`;
+      return { id, surface: o.surface, violations: () => [], close: async () => { closed.push(id); }, send: async function* () { yield { type: "done", finalText: "" }; } };
+    },
+  };
+  const m = new SessionManager(rt, { sweepMs: 1e9 });
+  const bob = await m.open({ surface: "web", owner: "bob" });
+  const used = await m.open({ surface: "web", owner: "alice" });
+  await m.turn(used.id, "hi", () => {});
+  for (let i = 0; i < MAX_LIVE_PER_OWNER + 10; i++) await m.open({ surface: "web", owner: "alice" });
+  assert.equal(closed.length, 0, "a chat opened a moment ago is never closed for the cap: its first message is on the way");
+  await m.sweep(Date.now() + OPEN_GRACE_MS + 1_000);
+  assert.equal(m.count(), MAX_LIVE_PER_OWNER + 1, "alice at her cap, bob kept");
+  assert.ok(m.get(used.id), "a used chat outlives never-used ones");
+  assert.ok(m.get(bob.id));
+  assert.equal(closed.length, 11);
   await m.closeAll();
 });

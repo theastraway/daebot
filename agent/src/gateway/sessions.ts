@@ -34,6 +34,13 @@ export interface SessionRow { id: string; surface: string; title: string; update
 
 export const IDLE_MS = 6 * 60 * 60 * 1000;
 export const EMPTY_IDLE_MS = 15 * 60 * 1000; // a session nobody has written to is dropped sooner
+/** Live (in-memory) sessions one user may hold at once, and in all. Past either, the least recently used idle ones are closed:
+ *  never-used ones first, then the oldest. A closed chat is still saved and reopens on its next message, so nothing is lost;
+ *  this only keeps memory bounded when one user opens chats in a loop or thousands of users are on at once. */
+export const MAX_LIVE_PER_OWNER = 64;
+export const MAX_LIVE_TOTAL = Math.max(100, Number(process.env.DAEBOT_MAX_LIVE_SESSIONS) || 20_000);
+/** A chat opened this recently is never closed for the cap (it is about to get its first message); the sweep catches up later. */
+export const OPEN_GRACE_MS = 60_000;
 
 export class SessionManager {
   private live = new Map<string, LiveSession>();
@@ -101,7 +108,18 @@ export class SessionManager {
       turnNonce: randomUUID(),
     };
     this.live.set(ls.id, ls);
+    await this.trim(owner, ls.id);
     return ls;
+  }
+
+  /** Keeps the live map within MAX_LIVE_PER_OWNER for this owner and MAX_LIVE_TOTAL overall (see the constants). */
+  private async trim(owner: string, keep: string, now = Date.now(), perOwner = MAX_LIVE_PER_OWNER, total = MAX_LIVE_TOTAL): Promise<number> {
+    const victims = (pool: LiveSession[], over: number) => pool.filter((x) => !x.busy && x.id !== keep && now - x.createdAt >= OPEN_GRACE_MS).sort((a, b) => (a.turns === 0 ? 0 : 1) - (b.turns === 0 ? 0 : 1) || a.lastUsed - b.lastUsed).slice(0, Math.max(0, over));
+    const mine = [...this.live.values()].filter((x) => x.owner === owner);
+    const out = victims(mine, mine.length - perOwner);
+    if (this.live.size - out.length > total) { const taken = new Set(out.map((x) => x.id)); out.push(...victims([...this.live.values()].filter((x) => !taken.has(x.id)), this.live.size - out.length - total)); }
+    for (const v of out) await this.close(v.id, "live session limit");
+    return out.length;
   }
 
   /** Live sessions mid-turn right now (a person's turn or a routine run): the desktop's install-when-idle waits for none. */
@@ -331,6 +349,11 @@ export class SessionManager {
         n++;
       }
     }
+    // The cap again, now that opens made during a burst are past their grace.
+    const owners = new Map<string, number>();
+    for (const ls of this.live.values()) owners.set(ls.owner, (owners.get(ls.owner) ?? 0) + 1);
+    for (const [owner, c] of owners) if (c > MAX_LIVE_PER_OWNER) n += await this.trim(owner, "", now);
+    if (this.live.size > MAX_LIVE_TOTAL) n += await this.trim("", "", now);
     return n;
   }
 
