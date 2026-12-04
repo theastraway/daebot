@@ -161,3 +161,11 @@ test("inbox triage and follow-ups wake on everyday phrasing, and never send with
   assert.equal(fu.triggers!.test("build the pricing page"), false);
   assert.match(inbox.body, /Never send/); assert.match(fu.body, /Never sent without the user's go/);
 });
+
+test("calendar skill wakes on schedule questions and never books without the user's yes", () => {
+  const cal = loadSkills({}, true).skills.find((s) => s.name === "calendar")!;
+  assert.ok(cal);
+  for (const t of ["what's next on my calendar", "am I free at 3?", "prep me for the Dana call", "reschedule my 2pm"]) assert.ok(cal.triggers!.test(t), t);
+  assert.equal(cal.triggers!.test("write a poem"), false);
+  assert.match(cal.body, /wait for the user's yes/);
+});

@@ -24,6 +24,7 @@ import type { MindCall } from "../routines/poll.ts";
 import { LocalSources } from "../routines/watchers.ts";
 import type { ScreenFeed } from "../screen/feed.ts";
 import { createAutopilot } from "./autopilot.ts";
+import { capSet, THING_CACHE_CAP, USER_CACHE_CAP } from "./bounded.ts";
 
 export const WEBHOOK_MAX_BODY = 64 * 1024;
 export const GITHUB_MAX_BODY = 1024 * 1024;
@@ -225,7 +226,7 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
       const away = otherHome(row ? homeOf(row) : undefined, rt.ownEnv?.(), d.canonEnv ? (t) => d.canonEnv!(owner, t) : undefined);
       if (away) return `not sent: that thread runs on ${away.name}; leave it to that device.`;
       if (manager.get(tid) || (row && now - row.updatedAt < ACTIVE_CHAT_MS)) return "not sent: the user is active in that thread, and a check-in must never land in their live chat. Put it in your one-line summary instead; it shows in your Heartbeat thread.";
-      nudges.set(key, n && now - n.at < 10 * 60_000 ? { n: n.n + 1, at: n.at } : { n: 1, at: now });
+      capSet(nudges, key, n && now - n.at < 10 * 60_000 ? { n: n.n + 1, at: n.at } : { n: 1, at: now }, THING_CACHE_CAP);
       const ls = await manager.open({ surface: "web", resumeId: tid, owner, bot: botId });
       if (ls.busy) return "that thread is busy right now; leave it";
       void pump(tid, `[Check-in from your Heartbeat] ${note}`, undefined, "bot");
@@ -240,7 +241,7 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
     if (hit && !fresh && Date.now() - hit.at < APPS_TTL_MS) return hit.apps;
     let apps: SetupApp[] | undefined;
     try { apps = await d.integrations?.(owner); } catch { apps = undefined; }
-    if (apps) appsCache.set(owner, { at: Date.now(), apps });
+    if (apps) capSet(appsCache, owner, { at: Date.now(), apps }, USER_CACHE_CAP);
     return apps ?? (hit && Date.now() - hit.at < 5 * 60_000 ? hit.apps : undefined);
   }
   /** True when the trigger is well-formed (a bad value is answered with its own 400 by the store, before any setup talk). */
@@ -272,7 +273,7 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
     const now = Date.now();
     if (!verifyGithubSignature(routine.secret, a.body, a.signature)) {
       if (now - (lastBadSig.get(routine.id) ?? 0) > 60_000) {   // one disk write a minute, however hard it is hammered
-        lastBadSig.set(routine.id, now);
+        capSet(lastBadSig, routine.id, now, THING_CACHE_CAP);
         book.noteHealth(routine.id, { checkedAt: now, error: a.signature ? "A delivery with a wrong signature was refused. The secret in GitHub must be the one shown here." : "A delivery without a signature was refused. Set the secret in GitHub's webhook settings." });
       }
       return { status: 401, body: { error: "bad signature" } };

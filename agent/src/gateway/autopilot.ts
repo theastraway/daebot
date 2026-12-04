@@ -27,6 +27,7 @@ import { classifyApproval, setupTopic } from "../autopilot/core.ts";
 import type { RoutineRunner, TurnResult } from "../routines/runner.ts";
 import { RoutineError } from "../routines/store.ts";
 import type { RoutineHub, Routine } from "../routines/store.ts";
+import { capSet, USER_CACHE_CAP } from "./bounded.ts";
 
 export const AUTOPILOT_CYCLE_NAME = "Company autopilot";
 export const AUTOPILOT_REPORT_NAME = "End-of-day report";
@@ -163,7 +164,7 @@ export function createAutopilot(d: AutopilotDeps) {
         rows.push({ id, name: String(p.title).trim(), total: items.length, done: items.filter((i) => i.status === "done").length,
           working: items.filter((i) => i.status === "in_progress").length, waiting: items.filter((i) => i.status === "blocked").length, next: items.filter((i) => i.status === "open").length });
       }
-      projCache.set(owner, { at: now(), rows });
+      capSet(projCache, owner, { at: now(), rows }, USER_CACHE_CAP);
       return rows;
     } catch { return hit?.rows ?? []; }
   }
