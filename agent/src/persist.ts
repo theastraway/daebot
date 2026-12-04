@@ -2,7 +2,7 @@
 // does not lose chats. Hosted: DATA_DIR=/data (a Render persistent disk). Local default: ~/.daebot/data.
 // Zero dependencies; writes are atomic (tmp + rename) and serialized per session.
 import { mkdirSync, readFileSync, readdirSync, existsSync, statSync } from "node:fs";
-import { rename, writeFile, mkdir, unlink } from "node:fs/promises";
+import { rename, writeFile, mkdir, unlink, readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { daebotHome } from "./home.ts";
@@ -86,6 +86,8 @@ export interface SessionStore {
    * callers must not mutate it (history / message-meta reads only).
    */
   loadShared?(id: string): StoredSession | undefined;
+  /** load() without blocking the event loop on the disk read (request paths on a server: a transcript can be megabytes). */
+  loadAsync?(id: string): Promise<StoredSession | undefined>;
   list(): StoredMeta[];
   /** Cheap ownership lookup (no file read after the first scan). */
   meta?(id: string): StoredMeta | undefined;
@@ -118,6 +120,7 @@ export function createFileStore(dir: string): SessionStore {
   try { mkdirSync(root, { recursive: true, mode: 0o700 }); } catch { /* surfaced on first save */ }
   const index = new Map<string, StoredMeta>();
   let scanned = false;
+  let sorted: StoredMeta[] | null = null; // list() order, rebuilt only after the index changes
   const queues = new Map<string, Promise<void>>();
   const shared = new Map<string, { mtimeMs: number; size: number; rec: StoredSession }>();
   const SHARED_MAX = 12;
@@ -133,7 +136,7 @@ export function createFileStore(dir: string): SessionStore {
       if (!n.endsWith(".json")) continue;
       try {
         const rec = JSON.parse(readFileSync(join(root, n), "utf8"));
-        if (validRecord(rec)) index.set(rec.id, metaOf(rec));
+        if (validRecord(rec)) { index.set(rec.id, metaOf(rec)); sorted = null; }
       } catch { /* a torn or foreign file is skipped, never fatal */ }
     }
   }
@@ -149,7 +152,7 @@ export function createFileStore(dir: string): SessionStore {
         const tmp = `${file}.${process.pid}.tmp`;
         await writeFile(tmp, data, { mode: 0o600 });
         await rename(tmp, file);
-        index.set(rec.id, metaOf(rec));
+        index.set(rec.id, metaOf(rec)); sorted = null;
         for (const fn of [...listeners]) { try { fn(rec, opts?.origin); } catch { /* a listener never blocks a save */ } }
       });
       queues.set(rec.id, next);
@@ -179,7 +182,15 @@ export function createFileStore(dir: string): SessionStore {
     },
     list() {
       scan();
-      return [...index.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+      // Every user's sessions live in one index: sorting it on every sync poll cost real time. Callers get a fresh array each time.
+      if (!sorted) sorted = [...index.values()].sort((a, b) => b.updatedAt - a.updatedAt);
+      return sorted.slice();
+    },
+    async loadAsync(id) {
+      try {
+        const rec = JSON.parse(await readFile(join(root, fileNameFor(id)), "utf8"));
+        return validRecord(rec) && rec.id === id ? rec : undefined;
+      } catch { return undefined; }
     },
     meta(id) {
       scan();
@@ -198,7 +209,7 @@ export function createFileStore(dir: string): SessionStore {
       const prev = queues.get(id) ?? Promise.resolve();
       await prev.catch(() => {});
       const had = index.get(id);
-      index.delete(id);
+      index.delete(id); sorted = null;
       shared.delete(id);
       await unlink(join(root, fileNameFor(id))).catch(() => {});
       for (const fn of [...removeListeners]) { try { fn(id, had?.owner); } catch { /* a listener never blocks a delete */ } }
