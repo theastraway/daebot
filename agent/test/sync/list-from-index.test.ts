@@ -1,0 +1,55 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, mkdirSync, writeFileSync, utimesSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createFileStore } from "../../src/persist.ts";
+import { recordSig } from "../../src/sync/merge.ts";
+import { SyncService } from "../../src/sync/service.ts";
+import { RoutineHub, MAIN_BOT_ID } from "../../src/routines/store.ts";
+import { rec } from "./helpers.ts";
+
+test("a sync list is served from the session index: no transcript is read or parsed, and the row is the same as before", async () => {
+  const store = createFileStore(mkdtempSync(join(tmpdir(), "synclist-")));
+  const r = { ...rec("s1", { title: "Claims triage", texts: [["u1", "q"], ["a1", "a"]] }), owner: "alice" };
+  await store.save(r);
+  let reads = 0;
+  const counted = { ...store, load: (id: string) => { reads++; return store.load(id); }, loadShared: (id: string) => { reads++; return store.loadShared!(id); } };
+  const svc = new SyncService({ store: counted, bots: () => undefined, isBusy: () => false, tierOf: () => "staff" });
+  const out = svc.list("alice", 0);
+  assert.equal(reads, 0, "the index answered");
+  assert.equal(out.rows.length, 1);
+  assert.equal(out.rows[0]!.sig, recordSig(r), "same signature a full read gives");
+  assert.equal(out.rows[0]!.title, "Claims triage");
+  // A save refreshes the index, so the next list sees the new signature without a read either.
+  const r2 = { ...r, updatedAt: r.updatedAt + 5, history: [...r.history, { type: "text", id: "a2", text: "more" } as never] };
+  await store.save(r2);
+  assert.equal(svc.list("alice", 0).rows[0]!.sig, recordSig(r2));
+  assert.equal(reads, 0);
+});
+
+test("the async routines scan finds the same books as the old one, re-reads only an owner whose bots.json changed, and finds a new bot", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "rscan-"));
+  const seg = "u_alice";
+  const botsFile = join(dir, "bots", seg, "bots.json");
+  mkdirSync(join(dir, "bots", seg, "b_00000000000a"), { recursive: true });
+  writeFileSync(botsFile, JSON.stringify({ bots: { b_00000000000a: {} } }));
+  mkdirSync(join(dir, "bots", seg, MAIN_BOT_ID), { recursive: true });
+  writeFileSync(join(dir, "bots", seg, MAIN_BOT_ID, "routines.json"), JSON.stringify({ v: 1, routines: [] }));
+  const hub = new RoutineHub(dir);
+  const ids = (bs: { botId: string }[]) => bs.map((b) => b.botId).sort();
+  const sync = ids(new RoutineHub(dir).scan((s) => s));
+  assert.deepEqual(ids(await hub.scanAsync((s) => s)), sync);
+  assert.deepEqual(sync, ["b_000000000000", "b_00000000000a"]);
+  // Unchanged: a torn bots.json with the same mtime is not re-read (the cached ids stand).
+  const t = new Date(Date.now() - 60_000);
+  utimesSync(botsFile, t, t);
+  await hub.scanAsync((s) => s);
+  writeFileSync(botsFile, "{torn"); utimesSync(botsFile, t, t);
+  assert.deepEqual(ids(await hub.scanAsync((s) => s)), sync, "same mtime: cached");
+  // Changed: a new bot appears.
+  writeFileSync(botsFile, JSON.stringify({ bots: { b_00000000000a: {}, b_00000000000b: {} } }));
+  mkdirSync(join(dir, "bots", seg, "b_00000000000b"), { recursive: true });
+  assert.deepEqual(ids(await hub.scanAsync((s) => s)), ["b_000000000000", "b_00000000000a", "b_00000000000b"]);
+  assert.deepEqual(ids(await hub.scanAsync(() => undefined)), [], "an owner that is no longer live is skipped");
+});

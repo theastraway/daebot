@@ -129,6 +129,9 @@ export class RoutineRunner {
     this.timer.unref();
     void this.tick().catch(() => {});
   }
+  private walking = false;
+  private scanning = false;
+  private scannedOnce = false;
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = null; this.d.local?.stop(); }
   isRunning(routineId: string): boolean { return this.running.has(routineId); }
 
@@ -136,38 +139,49 @@ export class RoutineRunner {
   async tick(now = this.now()): Promise<void> {
     this.stats.ticks++;
     noteActivity("job routines.tick");
-    const gap = this.lastTickAt ? now - this.lastTickAt : 0;
-    this.lastTickAt = now;
-    if (now - this.lastScan >= (this.d.scanMs ?? 60_000)) { this.lastScan = now; noteActivity("job routines.scan"); try { this.d.hub.scan(this.d.ownerOk); } catch { /* next pass */ } }
-    const jitter = this.d.jitterMs ?? 5000;
+    // The walk yields to the event loop now, so a slow one could still be going when the next timer fires: never two at once.
+    if (this.walking) return;
+    this.walking = true;
     const jobs: Promise<void>[] = [];
-    let walked = 0;
-    for (const book of this.d.hub.all()) {
-      // Thousands of books: let requests in between batches instead of holding the event loop for the whole walk.
-      if (++walked % TICK_BATCH === 0) await new Promise<void>((r) => setImmediate(r));
-      try { book.reapInterrupted((id) => this.running.has(id), STALE_RUN_MS); } catch { /* next pass */ }
-      for (const r of [...book.peek()]) {
-        if (!r.enabled || r.foreign) continue; // a foreign routine (made on another device, arrived by sync) is run there
-        if (r.kind === "trigger") {
-          const due = r.tstate?.nextPollAt;
-          if (r.trigger?.every && this.d.poll && due !== undefined && now >= due && !this.polling.has(r.id)) { const own = book.get(r.id); if (own) jobs.push(this.pollOne(book, own, now)); }
-          continue;
-        }
-        const slot = book.claimSlot(r.id, now, jitterOf(r.id, jitter));
-        if (slot === undefined) continue;
-        if (!this.d.state(book.owner, book.botId)) { this.d.hub.drop(book.owner, book.botId); break; } // the bot is gone
-        const own = book.get(r.id); if (!own) continue; // its own copy: a run holds it for minutes
-        const f = this.start1(book, own, "timer", undefined, now);
-        if (f.ok) jobs.push(f.done);
+    try {
+      const gap = this.lastTickAt ? now - this.lastTickAt : 0;
+      this.lastTickAt = now;
+      // The folder scan only finds bots that are new on disk (every known book is already loaded): it runs beside the walk, one at a
+      // time, and what it finds is walked from the next tick on.
+      if (now - this.lastScan >= (this.d.scanMs ?? 60_000) && !this.scanning) {
+        this.lastScan = now; noteActivity("job routines.scan");
+        if (!this.scannedOnce) { this.scannedOnce = true; try { this.d.hub.scan(this.d.ownerOk); } catch { /* next pass */ } } // boot: the first walk needs the books on disk
+        else { this.scanning = true; void this.d.hub.scanAsync(this.d.ownerOk).catch(() => []).finally(() => { this.scanning = false; }); }
       }
-    }
-    if (this.d.desktop) {
-      const books = this.d.hub.all();
-      if (!this.openedFired) { this.openedFired = true; this.localEvent("app_opened", "Daebot just opened on this computer."); }
-      // Sleep shows as a long silence between two ticks (a timer does not run while the computer sleeps).
-      if (gap > Math.max(90_000, 4 * (this.d.tickMs ?? 15_000))) this.localEvent("wake", `The computer woke up after about ${Math.round(gap / 60_000)} minute${Math.round(gap / 60_000) === 1 ? "" : "s"} away.`);
-      try { this.d.local?.sync(books); } catch { /* the next tick tries again */ }
-    }
+      const jitter = this.d.jitterMs ?? 5000;
+      let walked = 0;
+      for (const book of this.d.hub.all()) {
+        // Thousands of books: let requests in between batches instead of holding the event loop for the whole walk.
+        if (++walked % TICK_BATCH === 0) await new Promise<void>((r) => setImmediate(r));
+        try { book.reapInterrupted((id) => this.running.has(id), STALE_RUN_MS); } catch { /* next pass */ }
+        for (const r of [...book.peek()]) {
+          if (!r.enabled || r.foreign) continue; // a foreign routine (made on another device, arrived by sync) is run there
+          if (r.kind === "trigger") {
+            const due = r.tstate?.nextPollAt;
+            if (r.trigger?.every && this.d.poll && due !== undefined && now >= due && !this.polling.has(r.id)) { const own = book.get(r.id); if (own) jobs.push(this.pollOne(book, own, now)); }
+            continue;
+          }
+          const slot = book.claimSlot(r.id, now, jitterOf(r.id, jitter));
+          if (slot === undefined) continue;
+          if (!this.d.state(book.owner, book.botId)) { this.d.hub.drop(book.owner, book.botId); break; } // the bot is gone
+          const own = book.get(r.id); if (!own) continue; // its own copy: a run holds it for minutes
+          const f = this.start1(book, own, "timer", undefined, now);
+          if (f.ok) jobs.push(f.done);
+        }
+      }
+      if (this.d.desktop) {
+        const books = this.d.hub.all();
+        if (!this.openedFired) { this.openedFired = true; this.localEvent("app_opened", "Daebot just opened on this computer."); }
+        // Sleep shows as a long silence between two ticks (a timer does not run while the computer sleeps).
+        if (gap > Math.max(90_000, 4 * (this.d.tickMs ?? 15_000))) this.localEvent("wake", `The computer woke up after about ${Math.round(gap / 60_000)} minute${Math.round(gap / 60_000) === 1 ? "" : "s"} away.`);
+        try { this.d.local?.sync(books); } catch { /* the next tick tries again */ }
+      }
+    } finally { this.walking = false; }
     await Promise.allSettled(jobs);
   }
 

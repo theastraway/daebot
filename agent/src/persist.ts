@@ -9,6 +9,7 @@ import { daebotHome } from "./home.ts";
 import type { HistoryEvent, Message, MessageMeta, SessionState, Violation, TurnProof, HandoffCard } from "./types.ts";
 import type { BoardTask } from "./board/board.ts";
 import type { EnvTag } from "./env.ts";
+import { recordSig } from "./sync/merge.ts";
 
 export interface RunMark { id: string; status: "running" | "done" | "error" | "interrupted"; startedAt: number; updatedAt: number }
 
@@ -67,10 +68,12 @@ export function cleanTitle(raw: unknown): string | undefined {
   return t.length >= 1 && t.length <= 80 ? t : undefined;
 }
 
-export interface StoredMeta { id: string; surface: string; title: string; updatedAt: number; owner?: string; bot?: string; peer?: string; model?: string; permMode?: string; unread?: boolean; archived?: boolean; env?: EnvTag; pinnedAt?: number }
+export interface StoredMeta { id: string; surface: string; title: string; updatedAt: number; owner?: string; bot?: string; peer?: string; model?: string; permMode?: string; unread?: boolean; archived?: boolean; env?: EnvTag; pinnedAt?: number;
+  /** What device sync lists for the session, kept here so a sync list never re-reads the whole transcript (sync/service.ts). */
+  sig?: string; envAt?: number; envBy?: import("./env.ts").EnvBy }
 
 function metaOf(rec: StoredSession): StoredMeta {
-  return { id: rec.id, surface: rec.surface, title: rec.title, updatedAt: rec.updatedAt, owner: rec.owner, bot: rec.bot, peer: rec.peer, model: rec.model, ...(rec.permMode ? { permMode: rec.permMode } : {}), ...(rec.unreadFrom ? { unread: true } : {}), ...(rec.archived ? { archived: true } : {}), ...(rec.env ? { env: rec.env } : {}), ...(rec.pinnedAt ? { pinnedAt: rec.pinnedAt } : {}) };
+  return { id: rec.id, surface: rec.surface, title: rec.title, updatedAt: rec.updatedAt, owner: rec.owner, bot: rec.bot, peer: rec.peer, model: rec.model, ...(rec.permMode ? { permMode: rec.permMode } : {}), ...(rec.unreadFrom ? { unread: true } : {}), ...(rec.archived ? { archived: true } : {}), ...(rec.env ? { env: rec.env } : {}), ...(rec.pinnedAt ? { pinnedAt: rec.pinnedAt } : {}), sig: recordSig(rec), ...(rec.envAt ? { envAt: rec.envAt } : {}), ...(rec.envBy ? { envBy: rec.envBy } : {}) };
 }
 
 export interface SessionStore {

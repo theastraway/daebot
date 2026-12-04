@@ -4,6 +4,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { readFile, readdir, stat } from "node:fs/promises";
 import { TimingError, checkFilter, describeTiming, filterWords, nextRun, parseTiming, validTz } from "./clock.ts";
 import type { ActiveFilter } from "./clock.ts";
 import { TRIGGER_TYPES, checkTrigger as validateTrigger, describeTrigger, isGithub } from "./triggers.ts";
@@ -645,6 +646,47 @@ export class RoutineHub {
     return out;
   }
   get scannedAt(): number { return this.lastScanAt; }
+
+  /** Per owner folder: bots.json's mtime and the main Daebot's routines.json presence when last read, and the bot ids found then. */
+  private seen = new Map<string, { mtimeMs: number; main: boolean; ids: string[] }>();
+  /**
+   * scan() for the scheduler: the same result, without holding the event loop. Async file reads, an owner whose bots.json and main
+   * routines file are unchanged since the last pass is not re-read or re-parsed, and it yields between owners. On a hosted server with
+   * every user's folder on one disk the synchronous scan held the loop for 0.5-4 s once a minute.
+   */
+  async scanAsync(ownerOk: (seg: string) => string | undefined): Promise<RoutineBook[]> {
+    const out: RoutineBook[] = [];
+    const root = join(this.dir, "bots");
+    let owners: string[] = [];
+    try { owners = await readdir(root); } catch { return out; }
+    this.lastScanAt = this.now();
+    const live = new Set<string>();
+    let n = 0;
+    for (const seg of owners) {
+      if (++n % 8 === 0) await new Promise<void>((r) => setImmediate(r));
+      const owner = ownerOk(seg);
+      if (!owner) continue;
+      live.add(seg);
+      const mtimeMs = await stat(join(root, seg, "bots.json")).then((s) => s.mtimeMs, () => -1);
+      const main = await stat(join(root, seg, MAIN_BOT_ID, "routines.json")).then(() => true, () => false);
+      let hit = this.seen.get(seg);
+      if (!hit || hit.mtimeMs !== mtimeMs || hit.main !== main) {
+        let ids: string[] = [];
+        if (mtimeMs >= 0) {
+          try {
+            const j = JSON.parse(await readFile(join(root, seg, "bots.json"), "utf8"));
+            ids = j && j.bots && typeof j.bots === "object" ? Object.keys(j.bots).filter((id) => BOT_RE.test(id)) : [];
+          } catch { /* torn or absent: the main Daebot may still have routines */ }
+        }
+        if (main) ids.push(MAIN_BOT_ID);
+        hit = { mtimeMs, main, ids };
+        this.seen.set(seg, hit);
+      }
+      for (const id of hit.ids) { try { out.push(this.book(owner, id)); } catch { /* unreadable bot: skip */ } }
+    }
+    for (const seg of this.seen.keys()) if (!live.has(seg)) this.seen.delete(seg); // bounded by the owner folders on disk
+    return out;
+  }
 }
 
 export function describeRoutine(r: Routine): string {

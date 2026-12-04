@@ -87,9 +87,11 @@ export class SyncService {
     const rows: SyncRow[] = [];
     for (const x of all.slice(0, limit)) {
       if (x.tomb) { rows.push({ id: x.id, touchedAt: x.at, updatedAt: x.at, sig: "", title: "", deleted: true }); continue; }
-      const rec = this.deps.store.loadShared ? this.deps.store.loadShared(x.id) : this.deps.store.load(x.id);
+      // The store's index already holds what a row needs; only an index without it (an older store) reads the whole transcript.
+      const meta = this.deps.store.meta?.(x.id);
+      const rec = meta?.sig !== undefined ? { ...meta, sig: meta.sig } : (() => { const r = this.deps.store.loadShared ? this.deps.store.loadShared(x.id) : this.deps.store.load(x.id); return r ? { ...r, sig: recordSig(r) } : undefined; })();
       if (!rec) continue;
-      rows.push({ id: x.id, touchedAt: x.at, updatedAt: rec.updatedAt, sig: recordSig(rec), title: rec.title, ...(rec.env ? { env: rec.env, ...(rec.envAt ? { envAt: rec.envAt } : {}), ...(rec.envBy ? { envBy: rec.envBy } : {}) } : {}) });
+      rows.push({ id: x.id, touchedAt: x.at, updatedAt: rec.updatedAt, sig: rec.sig, title: rec.title, ...(rec.env ? { env: rec.env, ...(rec.envAt ? { envAt: rec.envAt } : {}), ...(rec.envBy ? { envBy: rec.envBy } : {}) } : {}) });
     }
     return { now: this.tick(), rows, more: all.length > limit };
   }
