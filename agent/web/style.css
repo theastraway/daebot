@@ -1588,6 +1588,8 @@ body.studio-on .scroll, body.studio-on .composer-wrap { display: none; }
 .oc-live { width: 7px; height: 7px; border-radius: 50%; background: var(--o-ok); box-shadow: 0 0 0 3px rgba(77, 255, 166, .16); }
 .oc-label { font: 700 10px var(--mono); letter-spacing: .1em; color: var(--o-ink-3); }
 .oc-icons { display: flex; gap: 4px; }
+/* A calmer Studio header: the apps and the host chips speak for themselves (labels live in the tooltips), and the model is in the app header's picker. */
+.oc-conn > .oc-label, .oc-runs > .oc-label, .studio:not(.phone) .oc-chip.model { display: none; }
 .oc-app { display: inline-flex; align-items: center; justify-content: center; width: 24px; height: 24px; border-radius: 7px; background: var(--o-white); box-shadow: 0 0 0 1px var(--o-line-2); font: 700 11px var(--sans); color: var(--o-app-ink); overflow: hidden; }
 .oc-app img { width: 16px; height: 16px; object-fit: contain; }
 .oc-app.mind { background: var(--o-mind-bg); }
