@@ -48,6 +48,7 @@ import { initSimulatorPane } from "/simulator-pane.js";
 import { initBrowserPane, browserActionLabel, browserArgsForCard } from "/browser-pane.js";
 import { initWorkspace } from "/workspace.js";
 import { initCanvas } from "/canvas.js";
+import { initVoiceMenu } from "/voicemenu.js";
 import { initStudio } from "/studio.js";
 import { argSummary } from "/toolargs.js";
 import { CHAT_PLACEHOLDER, CRAFT_CAP, CRAFT_PLACEHOLDER, buildScorecard, craftOn, initCraftSwitch, moveCraft } from "/craft.js";
@@ -2071,6 +2072,8 @@ canvas = initCanvas({ $, h, json, renderMarkdown });
 // The Workspace: one panel for the canvas, the board (past jobs under Done), the browser, the simulator, the terminal and Safety (web/workspace.js).
 const workspace = initWorkspace({ $, h });
 void workspace;
+// One voice control: Voice chat, with Hands-free and Read answers aloud in its menu (web/voicemenu.js).
+initVoiceMenu({ $, h });
 
 // ---------- Daebot Studio: the bots as workers on an isometric floor (the Studio tab; a sibling of the thread, shown instead of it) ----------
 studio = initStudio({

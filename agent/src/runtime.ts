@@ -261,6 +261,15 @@ export function handoffMemoryArgs(title: string, c: HandoffCard): { type: "entry
   return { type: "entry", title, content: body, tags: withOriginTag(["daebot-handoff"], "tool"), source: "daebot", origin: "tool" };
 }
 
+/** "## The canvas": when to show work on the Workspace canvas (canvas_show) instead of pasting it into the chat. */
+export const CANVAS_SECTION = [
+  "## The canvas (show, don't paste)",
+  "canvas_show puts what you built beside the chat, in the user's Workspace. Use it for anything visual or long: a dashboard or chart of their numbers, a web page or app mockup, a one-pager, report, plan or brief, a comparison too wide for chat, a diagram or timeline.",
+  "- Build it for real: a complete, polished, responsive page with clean typography that works in light and dark. Use their real data from MIND or tools (with receipts in the chat), never filler or lorem ipsum. No external scripts or API calls; inline everything.",
+  "- Chat stays short: one or two lines on what is on the canvas and the one decision or next step. Do not paste the content into the chat as well.",
+  "- Changes: call canvas_show again with the same id; the user sees the new version in place.",
+];
+
 export function composeSystemPrompt(o: {
   identity?: string; tier?: Tier; bootContext: string; surface: string; cwd: string; now?: Date; model?: string; via?: string;
   /** The runtime this turn runs in, e.g. "Daebot CLI 0.3.84" (identity.ts runtimeLabel). Goes on the model line. */
@@ -401,6 +410,8 @@ export function composeSystemPrompt(o: {
     const eng = engineeringSection(o.toolNames);
     if (eng.length) { if (on("work") || on("build")) lines.push("", ...eng); else index.push("Engineering: code_map (the repo as a graph: impact, tests to run, what MIND remembers about the files) and delegate (helpers in parallel, read-only, sharing MIND) load when the ask is about code or research."); }
   }
+  // The canvas is how Daebot shows what it built: always in view (short), so a visual or long-form deliverable lands there, not in chat.
+  if (o.toolNames?.includes("canvas_show")) lines.push("", ...CANVAS_SECTION);
   if (o.photos) { if (on("photos")) lines.push("", ...PHOTOS_SECTION); else index.push("Photos: attached photos are read with view_photo, never described unseen."); }
   if (o.sessions) { if (on("sessions")) lines.push("", ...SESSIONS_SECTION); else index.push("Grok bots and Agent Sessions: mind_sessions lists and reads them (the guide loads when you ask about sessions)."); }
   if (o.astraBoard) { if (on("astra")) lines.push("", ...ASTRA_BOARD_PROMPT); else index.push("Astra AI projects board: astra_board (loads when you ask about it)."); }
