@@ -4,7 +4,7 @@ import { canvasFromArgs, createCanvasTool, MAX_CANVAS_CHARS } from "../../src/to
 import { createCanvasBook, canvasDocument, CANVAS_CSP, MAX_TICKETS, CANVAS_TICKET_MS } from "../../src/gateway/canvas.ts";
 import { STATIC_CSP } from "../../src/gateway/static.ts";
 // @ts-expect-error plain browser module
-import { canvasesFrom } from "../../web/canvas.js";
+import { canvasesFrom, canvasFile } from "../../web/canvas.js";
 
 test("canvas_show validates: title, kind, content size, svg needs <svg>; the id is stable and slugged", async () => {
   assert.equal(typeof canvasFromArgs({ content: "<p>x</p>" }), "string");
@@ -56,4 +56,11 @@ test("the web canvas list: newest version per id, failed calls skipped, order of
   ]);
   assert.deepEqual(list.map((c: { id: string; version: number }) => `${c.id}@${c.version}`), ["plan@2", "chart@1"]);
   assert.equal(list[0].content, "# v2");
+});
+
+test("a canvas downloads as a file named after its title, with the right extension and type", () => {
+  assert.deepEqual(canvasFile({ title: "Q4 Pipeline / Draft!", kind: "html" }), { name: "Q4 Pipeline Draft.html", type: "text/html;charset=utf-8" });
+  assert.equal(canvasFile({ title: "Plan", kind: "markdown" }).name, "Plan.md");
+  assert.equal(canvasFile({ title: "Chart", kind: "svg" }).type, "image/svg+xml;charset=utf-8");
+  assert.equal(canvasFile({ title: "///", kind: "html" }).name, "canvas.html");
 });

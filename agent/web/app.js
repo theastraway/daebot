@@ -2177,6 +2177,7 @@ function startPresence() {
 }
 
 async function boot() {
+  try { localStorage.setItem("daebot.returning", "1"); } catch { /* storage off */ } // the sign-in page then says "Welcome back"
   renderThread();
   await ping();
   if (!token && !state.hosted) return showTokenGate();
