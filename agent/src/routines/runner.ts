@@ -12,6 +12,9 @@ import { triggerOpen } from "./poll.ts";
 import type { PollItem } from "./poll.ts";
 import { noteActivity } from "../gateway/load.ts";
 
+/** Books walked per slice of a tick before it yields to the event loop. */
+const TICK_BATCH = 25;
+
 export interface TurnResult { ok: boolean; threadId: string; finalText: string; error?: string }
 
 /** What a run is doing, as the runner sees it: one call per tool start/end, text, and the model that really answered. */
@@ -138,19 +141,23 @@ export class RoutineRunner {
     if (now - this.lastScan >= (this.d.scanMs ?? 60_000)) { this.lastScan = now; noteActivity("job routines.scan"); try { this.d.hub.scan(this.d.ownerOk); } catch { /* next pass */ } }
     const jitter = this.d.jitterMs ?? 5000;
     const jobs: Promise<void>[] = [];
+    let walked = 0;
     for (const book of this.d.hub.all()) {
+      // Thousands of books: let requests in between batches instead of holding the event loop for the whole walk.
+      if (++walked % TICK_BATCH === 0) await new Promise<void>((r) => setImmediate(r));
       try { book.reapInterrupted((id) => this.running.has(id), STALE_RUN_MS); } catch { /* next pass */ }
-      for (const r of book.list()) {
+      for (const r of [...book.peek()]) {
         if (!r.enabled || r.foreign) continue; // a foreign routine (made on another device, arrived by sync) is run there
         if (r.kind === "trigger") {
           const due = r.tstate?.nextPollAt;
-          if (r.trigger?.every && this.d.poll && due !== undefined && now >= due && !this.polling.has(r.id)) jobs.push(this.pollOne(book, r, now));
+          if (r.trigger?.every && this.d.poll && due !== undefined && now >= due && !this.polling.has(r.id)) { const own = book.get(r.id); if (own) jobs.push(this.pollOne(book, own, now)); }
           continue;
         }
         const slot = book.claimSlot(r.id, now, jitterOf(r.id, jitter));
         if (slot === undefined) continue;
         if (!this.d.state(book.owner, book.botId)) { this.d.hub.drop(book.owner, book.botId); break; } // the bot is gone
-        const f = this.start1(book, r, "timer", undefined, now);
+        const own = book.get(r.id); if (!own) continue; // its own copy: a run holds it for minutes
+        const f = this.start1(book, own, "timer", undefined, now);
         if (f.ok) jobs.push(f.done);
       }
     }
@@ -167,7 +174,7 @@ export class RoutineRunner {
   /** Fires every enabled routine whose trigger is `type` (desktop events that belong to no single routine). */
   private localEvent(type: TriggerType, text: string): number {
     let n = 0;
-    for (const book of this.d.hub.all()) for (const r of book.list()) if (r.kind === "trigger" && r.enabled && r.trigger?.type === type && this.fireTrigger(book, r, text)) n++;
+    for (const book of this.d.hub.all()) for (const r of [...book.peek()]) if (r.kind === "trigger" && r.enabled && r.trigger?.type === type) { const own = book.get(r.id); if (own && this.fireTrigger(book, own, text)) n++; }
     return n;
   }
 

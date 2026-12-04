@@ -221,6 +221,9 @@ export class RoutineBook {
   }
 
   list(): Routine[] { return this.routines.map((r) => this.view(r)); }
+  /** The live routines, NOT copied: for the scheduler's hot loop and the index only (read, never mutate or hand out). list() deep-copies every
+   *  routine and its run history, which across every bot of every user every 15 s held the hosted event loop for seconds. */
+  peek(): readonly Readonly<Routine>[] { return this.routines; }
   get(id: string): Routine | undefined { const r = ID_RE.test(id) ? this.routines.find((x) => x.id === id) : undefined; return r ? this.view(r) : undefined; }
   private mut(id: string): Routine {
     const r = ID_RE.test(id) ? this.routines.find((x) => x.id === id) : undefined;
@@ -595,7 +598,7 @@ export class RoutineHub {
   private reindex(b: RoutineBook): void {
     const k = this.key(b.owner, b.botId);
     for (const [rid, bk] of this.index) if (bk === k) this.index.delete(rid);
-    for (const r of b.list()) this.index.set(r.id, k);
+    for (const r of b.peek()) this.index.set(r.id, k);
     for (const l of this.listeners) l(b);
   }
 
