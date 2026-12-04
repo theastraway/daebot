@@ -1588,6 +1588,9 @@ export function initStudio({ json, h, ago, app, els }) {
     // Phones: the overview is the same animated floor (pinch and drag), with the phone office's cards and team row under it.
     const phone = narrow();
     els.section.classList.toggle("phone", phone);
+    // Phones: the rooms live in the bottom tab bar, so the bar under the title held only the three tool buttons (a whole extra
+    // row on every room). They sit in the title row there instead, and go back to the bar on wider screens.
+    if (phone ? tools.parentElement !== top : tools.parentElement !== bar) { if (phone) top.insertBefore(tools, timeBox); else bar.append(tools); }
     const onFloor = st.room === "overview";
     floor.hidden = !onFloor; hud.hidden = !onFloor || phone; zoomBox.hidden = !onFloor; teamStrip.hidden = !onFloor || phone; roomBox.hidden = onFloor && !phone;
     stage.classList.toggle("room", !onFloor);
