@@ -66,6 +66,12 @@ test("hosted: unauthenticated API calls are 401, the app shell is not served, / 
       assert.equal((await http(gw.url, m, p, { headers: H, body: m === "POST" ? {} : undefined })).status, 401, `${m} ${p}`);
     }
     assert.equal((await http(gw.url, "GET", "/app.js", { headers: H })).status, 401);
+    // A signed-out person opening a page lands on sign-in; scripts, API calls and non-browser clients still get a plain 401.
+    const page = await http(gw.url, "GET", "/pricing", { headers: { ...H, accept: "text/html,application/xhtml+xml" } });
+    assert.equal(page.status, 302); assert.equal(page.headers.location, "/");
+    assert.equal((await http(gw.url, "GET", "/app.js", { headers: { ...H, accept: "text/html" } })).status, 401);
+    assert.equal((await http(gw.url, "GET", "/sessions", { headers: { ...H, accept: "text/html" } })).status, 401);
+    assert.equal((await http(gw.url, "GET", "/pricing", { headers: H })).status, 401);
     const root = await http(gw.url, "GET", "/", { headers: H });
     assert.equal(root.status, 200);
     assert.match(root.body, /<title>login<\/title>/);

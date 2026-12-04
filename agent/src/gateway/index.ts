@@ -238,12 +238,17 @@ export const OAUTH_APP_COOKIE = "mc_oauth_app";
 // Reachable without a session in hosted mode (the login page and what it needs to render).
 // The download page (daebot.live/download) is public: it only links to release files hosted elsewhere.
 const HOSTED_PUBLIC_STATIC = new Set([
-  "/login.html", "/login.js", "/login.css", "/style.css", "/shell.js", "/touch.css", "/favicon.svg", "/brand/mbot.js", "/brand/mfaces.js", "/brand/daebot-head.webp",
+  "/login.html", "/login.js", "/login.css", "/style.css", "/shell.js", "/touch.css", "/favicon.svg", "/brand/mbot.js", "/brand/mfaces.js", "/brand/daebot-head.webp", "/brand/fonts/bricolage-latin.woff2",
   "/download", "/download/", "/download/index.html", "/download/download.js", "/download/download.css", "/download/releases.json", "/download/ios-latest.json",
   // The one-line terminal installers: curl -fsSL https://daebot.live/install.sh | bash, irm https://daebot.live/install.ps1 | iex
   "/install.sh", "/install.ps1",
 ]);
 const HSTS = "max-age=31536000; includeSubDomains";
+/** A browser navigating to a page (not a script, style, image or API fetch): a path with no file extension and an Accept that wants HTML. */
+export function isPageVisit(req: { headers: Record<string, string | string[] | undefined> }, path: string): boolean {
+  const accept = String(req.headers.accept ?? "");
+  return /text\/html/.test(accept) && !/\.[a-z0-9]{1,8}$/i.test(path);
+}
 
 const MAX_BODY = 1 << 20;
 const MAX_BIG_BODIES = 3; // simultaneous sends whose body is over MAX_BODY (photos)
@@ -2249,6 +2254,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         staticPath = authed && path !== "/login" ? "/index.html" : "/login.html";
         extra["cache-control"] = "no-store";
       } else if (!authed && !HOSTED_PUBLIC_STATIC.has(path)) {
+        // A person who opens a page while signed out (a shared link, an old bookmark) lands on sign-in, not on raw JSON.
+        if (isPageVisit(req, path)) { res.writeHead(302, { location: "/", "cache-control": "no-store" }); return void res.end(); }
         return sendJson(res, 401, { error: "unauthorized" });
       } else if (path === "/login.html" && authed) {
         extra["cache-control"] = "no-store";

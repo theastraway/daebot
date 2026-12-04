@@ -19,6 +19,13 @@ export function canvasesFrom(items) {
   return [...byId.values()];
 }
 
+/** The file a canvas downloads as: its title as the name, the extension and type its kind needs. */
+export function canvasFile(c) {
+  const base = String(c?.title || "canvas").replace(/[^\w .-]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) || "canvas";
+  const kind = c?.kind === "markdown" ? ["md", "text/markdown"] : c?.kind === "svg" ? ["svg", "image/svg+xml"] : ["html", "text/html"];
+  return { name: `${base}.${kind[0]}`, type: `${kind[1]};charset=utf-8` };
+}
+
 export function initCanvas({ $, h, json, renderMarkdown }) {
   const pane = $("canvas-pane"), toggle = $("btn-canvas");
   if (!pane || !toggle) return null;
@@ -28,7 +35,8 @@ export function initCanvas({ $, h, json, renderMarkdown }) {
   const acts = h("div", "cv-acts");
   const full = h("button", "btn-quiet cv-act", "Open full page"); full.type = "button";
   const copy = h("button", "btn-quiet cv-act", "Copy source"); copy.type = "button";
-  acts.append(full, copy);
+  const save = h("button", "btn-quiet cv-act", "Download"); save.type = "button";
+  acts.append(full, save, copy);
   const meta = h("p", "cv-meta", "");
   bar.append(meta, picks, acts);
   const stage = h("div", "cv-stage");
@@ -74,6 +82,13 @@ export function initCanvas({ $, h, json, renderMarkdown }) {
     void paintStage();
   }
   full.addEventListener("click", async () => { const c = current(); if (!c) return; try { window.open(await frameUrl(c), "_blank", "noopener"); } catch { /* the stage shows errors */ } });
+  save.addEventListener("click", () => {
+    const c = current(); if (!c) return;
+    const f = canvasFile(c);
+    const url = URL.createObjectURL(new Blob([c.content], { type: f.type }));
+    const a = document.createElement("a"); a.href = url; a.download = f.name; document.body.append(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  });
   copy.addEventListener("click", async () => { const c = current(); if (!c) return; try { await navigator.clipboard.writeText(c.content); copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy source"; }, 1400); } catch { copy.textContent = "Copy failed"; } });
 
   return {
