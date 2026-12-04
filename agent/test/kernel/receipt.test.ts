@@ -26,7 +26,7 @@ test("receipt: valid MIND receipt passes a fact claim", () => {
 test("receipt: nonexistent id blocked", () => {
   const v = pre("It is built.\nSURFACE✓ #c9 looked");
   assert.equal(v?.action, "block");
-  assert.match(v!.reason, /#c9 is not a call from this turn/);
+  assert.match(v!.reason, /#c9 is not a call from this chat/); // MIND receipts carry across turns (#391): the scope is the chat
 });
 test("receipt: receipt from previous turn blocked", () => {
   const old = rec("c1", "web_fetch", {}, { receipt: "surface" });
