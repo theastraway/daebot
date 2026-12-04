@@ -59,6 +59,14 @@ export function createOpening({ json, now = () => new Date() }) {
   };
 }
 
+/** When MIND has no brief for this person yet (first day, brief unavailable), the opening still offers real work to start with. */
+export const DEFAULT_STARTERS = [
+  { label: "Brief me on my day", prompt: "Brief me on my day: what needs me first, what is on today, and what moved since yesterday." },
+  { label: "What am I waiting on?", prompt: "What follow-ups do I owe, and what am I waiting on from other people?" },
+  { label: "Go through my inbox", prompt: "Triage my inbox: what needs a reply or a decision from me? Draft the obvious replies, do not send anything." },
+  { label: "Build me a one-pager", prompt: "Build me a one-pager on the canvas about what I am working on this week, from my MIND." },
+];
+
 /**
  * Paint the opening into `box`. brief may be null (first visit, still loading): the greeting shows alone with a quiet "checking" line.
  * onStart(prompt) sends a starter. loading: true while the fetch is still out.
@@ -69,7 +77,7 @@ export function paintOpening(box, brief, { h, onStart, loading = false, date = n
   if (brief && brief.line) box.append(h("p", "opening-line", brief.line));
   else if (loading) box.append(h("p", "opening-line opening-wait", "Checking what needs you…"));
   else box.append(h("p", "opening-line", "What should we work on?"));
-  const starters = brief && brief.starters && brief.starters.length ? brief.starters : [];
+  const starters = brief && brief.starters && brief.starters.length ? brief.starters : loading ? [] : DEFAULT_STARTERS;
   if (starters.length) {
     const row = h("div", "opening-starters");
     for (const s of starters) {

@@ -50,6 +50,13 @@ test("paintOpening: greeting, the line, starters that send their prompt; a quiet
   assert.equal(btn.text, "Reply to Jordan"); assert.equal(btn.title, "Draft my reply to Jordan.");
   btn.on.click(); assert.deepEqual(sent, ["Draft my reply to Jordan."]);
   assert.ok(!box.cl.has("loading"));
+  // No brief for this person (first day, MIND brief unavailable): real starters, never an empty screen; none while still loading.
+  o.paintOpening(box, null, { h, onStart: (p: string) => sent.push(p), date: new Date(2026, 10, 27, 20) });
+  assert.equal(box.kids[1].text, "What should we work on?");
+  assert.deepEqual(box.kids[2].kids.map((k: { text: string }) => k.text), o.DEFAULT_STARTERS.map((x: { label: string }) => x.label));
+  box.kids[2].kids[0].on.click(); assert.match(sent[1], /^Brief me on my day/);
+  o.paintOpening(box, null, { h, onStart: () => {}, loading: true, date: new Date(2026, 10, 27, 20) });
+  assert.equal(box.kids.length, 2, "no fallback starters while the brief is still loading");
 });
 
 test("web/app.js parses as a module (a duplicate declaration would blank the whole page)", async () => {
