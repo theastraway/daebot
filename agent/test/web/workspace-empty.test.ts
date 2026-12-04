@@ -7,7 +7,7 @@ import { EMPTY_STARTERS } from "../../web/board.js";
 const web = (f: string) => readFileSync(new URL(`../../web/${f}`, import.meta.url), "utf8");
 
 test("an empty Workspace says what it is for and offers things to build, which only fill the message box", () => {
-  assert.equal(EMPTY_STARTERS.length, 3);
+  assert.equal(EMPTY_STARTERS.length, 5);
   for (const s of EMPTY_STARTERS) { assert.ok(s.label.length <= 24, s.label); assert.ok(s.prompt.length > 10); }
   assert.ok(EMPTY_STARTERS.some((s: { prompt: string }) => s.prompt.endsWith(" ")), "an open-ended one leaves the topic to the user");
   const board = web("board.js");

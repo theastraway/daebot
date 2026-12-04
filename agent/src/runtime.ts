@@ -423,7 +423,7 @@ export function composeSystemPrompt(o: {
     lines.push(...renderSkills(sp));
     index.push(...sp.index);
   }
-  if ((F || o.skills?.length) && index.length) lines.push("", "## Skills (index; the full text loads only when the message is about it)", ...index.map((l) => `- ${l}`));
+  if ((F || o.skills?.length) && index.length) lines.push("", "## Skills (index; a skill's full text loads when the message is about it, or when the user or you name it)", ...index.map((l) => `- ${l}`));
   if (o.appleCalendar === true && on("mail")) {
     lines.push(
       "",

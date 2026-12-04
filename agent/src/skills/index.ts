@@ -158,7 +158,8 @@ export function skillsPrompt(skills: readonly SkillFile[], o: { active?: Readonl
     if (s.needs.length && o.toolNames && !s.needs.some((n) => o.toolNames!.has(n))) continue;
     const wanted = o.active?.has(s.name) ?? false;
     if (wanted && used + s.body.length <= budget) { on.push({ name: s.name, body: noKernelSpoof(s.body) }); used += s.body.length; }
-    else index.push(`${s.name}: ${s.description} (loads when the message is about it; say "${s.name}" to load it)`);
+    // The "how it loads" note is said once in the index header (runtime.ts), not on every line: the catalog is large.
+    else index.push(`${s.name}: ${s.description}`);
   }
   return { on, index };
 }
