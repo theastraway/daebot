@@ -10,6 +10,7 @@ import type { MindClient } from "../types.ts";
 import { withOriginTag } from "../mind/origin.ts";
 import type { AdminLedger, Occurrence, Task } from "./mistakes.ts";
 import { etDay } from "./mistakes.ts";
+import { noteActivity } from "./load.ts";
 
 type Writer = Pick<MindClient, "remember" | "call">;
 const SOURCE = "daebot-ledger";
@@ -154,6 +155,7 @@ export class MindFeed {
   /** Daily KPI snapshot: after 23:30 Eastern, once per day (the ledger remembers the final snapshot, so a restart does not repeat it; earlier same-day snapshots are replaced). */
   start(): void {
     const tick = () => {
+      noteActivity("job mindfeed.tick");
       const now = new Date();
       const hm = now.toLocaleTimeString("en-GB", { timeZone: "America/New_York", hour: "2-digit", minute: "2-digit", hour12: false });
       if (hm < "23:30") return;

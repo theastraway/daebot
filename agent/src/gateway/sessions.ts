@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { AgentEvent, AgentSession, DeviceBridge, MessageQuote, PhotoRef, Runtime, ModelTier } from "../types.ts";
 import type { SessionPermMode } from "../permissions/store.ts";
+import { noteActivity } from "./load.ts";
 
 export class BusyError extends Error {}
 export class NotFoundError extends Error {}
@@ -61,7 +62,7 @@ export class SessionManager {
     this.runtimeFor = opts.runtimeFor;
     this.storedOwner = opts.storedOwner;
     this.idleMs = opts.idleMs ?? IDLE_MS;
-    this.timer = setInterval(() => void this.sweep(), opts.sweepMs ?? 10 * 60 * 1000);
+    this.timer = setInterval(() => { noteActivity("job sessions.sweep"); void this.sweep(); }, opts.sweepMs ?? 10 * 60 * 1000);
     this.timer.unref();
   }
 

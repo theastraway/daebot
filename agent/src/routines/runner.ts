@@ -10,6 +10,7 @@ import { matchEvent } from "./triggers.ts";
 import type { TriggerEvent } from "./triggers.ts";
 import { triggerOpen } from "./poll.ts";
 import type { PollItem } from "./poll.ts";
+import { noteActivity } from "../gateway/load.ts";
 
 export interface TurnResult { ok: boolean; threadId: string; finalText: string; error?: string }
 
@@ -131,9 +132,10 @@ export class RoutineRunner {
   /** One pass over every timed routine. Exposed so tests can drive time. */
   async tick(now = this.now()): Promise<void> {
     this.stats.ticks++;
+    noteActivity("job routines.tick");
     const gap = this.lastTickAt ? now - this.lastTickAt : 0;
     this.lastTickAt = now;
-    if (now - this.lastScan >= (this.d.scanMs ?? 60_000)) { this.lastScan = now; try { this.d.hub.scan(this.d.ownerOk); } catch { /* next pass */ } }
+    if (now - this.lastScan >= (this.d.scanMs ?? 60_000)) { this.lastScan = now; noteActivity("job routines.scan"); try { this.d.hub.scan(this.d.ownerOk); } catch { /* next pass */ } }
     const jitter = this.d.jitterMs ?? 5000;
     const jobs: Promise<void>[] = [];
     for (const book of this.d.hub.all()) {

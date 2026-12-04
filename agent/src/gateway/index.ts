@@ -62,7 +62,7 @@ import type { PeopleSide } from "../sync/people.ts";
 import { createVoiceHandler } from "./voice.ts";
 import { spokenOpener } from "../home/brief.ts";
 import { createVoiceAgent, TOOL_PATH as VOICE_TOOL_PATH } from "./voiceagent.ts";
-import { startLoadLog } from "./load.ts";
+import { noteActivity, routeOf, startLoadLog, startStallWatch } from "./load.ts";
 import { createCanvasBook, CANVAS_CSP } from "./canvas.ts";
 import { buildId, handleAppFeed } from "./appfeed.ts";
 import { createAppsHandler } from "./apps.ts";
@@ -719,7 +719,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         },
       })
     : undefined;
-  const remoteSweep = remoteHub ? setInterval(() => remoteHub.sweep(), 30_000) : undefined;
+  const remoteSweep = remoteHub ? setInterval(() => { noteActivity("job remote.sweep"); remoteHub.sweep(); }, 30_000) : undefined;
   remoteSweep?.unref();
   // Hosted: one load line in the log every 5 minutes (memory, sessions, open streams, event loop delay), the trend at a glance.
   // The first line a minute after boot and a final one when Render stops the process (a deploy), so frequent deploys cannot hide it.
@@ -730,6 +730,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   // Hosted only (the desktop shell has its own SIGTERM handling): print the final line, then let the signal stop the process as before.
   const onTerm = () => { try { loadLog?.emit("final"); } catch { /* the log line must never block shutdown */ } process.kill(process.pid, "SIGTERM"); };
   if (loadLog && hosted && process.env.MINDCLAW_PARENT_PIPE !== "1") process.once("SIGTERM", onTerm);
+  const stallWatch = loadLog ? startStallWatch((line) => process.stdout.write(line)) : undefined;
   /** The devices a bot with Run on a computer may run on: ONLY the computer it is pinned to (online first within that one machine); an unpinned legacy bot keeps the stable order of every carrier until the migration pins it. */
   function botDevices(owner: string, rec: { slug: string; remoteDevice?: { id: string; name: string; kind?: "machine" | "server" } }): (DeviceInfo & { online: boolean })[] {
     if (!remoteHub) return [];
@@ -771,7 +772,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       return r;
     } catch (e) { const m = String((e as Error)?.message ?? e).split("\n")[0].slice(0, 160); homesLast.migration = { at: Date.now(), owners: homesLast.migration?.owners ?? [], error: m }; process.stderr.write(`env migration failed: ${m}\n`); return { error: m }; }
   } : undefined;
-  if (homeSweep) { setTimeout(() => void homeSweep(true), opts.envSweepMs ?? 15_000).unref(); const t = setInterval(() => void homeSweep(), 60 * 60_000); t.unref(); }
+  if (homeSweep) { setTimeout(() => void homeSweep(true), opts.envSweepMs ?? 15_000).unref(); const t = setInterval(() => { noteActivity("job home.sweep"); void homeSweep(); }, 60 * 60_000); t.unref(); }
   /**
    * Migration: every bot with Run on a computer on and no pin yet is pinned to its CURRENT stable home (online first, a computer before a server, the first registered), or to the
    * computer an admin names for it (`devices`: slug -> a device id). A bot already pinned is left alone. `dryRun` only reports. Returns every pin made (or that would be made).
@@ -4108,7 +4109,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       wsConns.delete(conn);
       for (const set of subscribers.values()) set.delete(conn);
     });
-    conn.on("message", (text: string) => void onFrame(conn, text));
+    conn.on("message", (text: string) => { noteActivity("ws frame"); void onFrame(conn, text); });
   }
 
   function sendFrame(c: WsConnection, f: ServerFrame): void {
@@ -4177,6 +4178,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   }
 
   const server: Server = createServer((req, res) => {
+    if (loadLog) noteActivity(`${req.method ?? "GET"} ${routeOf((req.url ?? "/").split("?")[0]!)}`);
     handle(req, res).catch((err) => {
       if (res.headersSent) return void res.end();
       if (err instanceof HttpError) return sendJson(res, err.status, { error: err.message });
@@ -4187,7 +4189,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   server.on("upgrade", onUpgrade);
 
   const pinger = setInterval(() => {
-    for (const c of wsConns) c.ping();
+    noteActivity("job ws.ping"); for (const c of wsConns) c.ping();
   }, 30_000);
   pinger.unref();
 
@@ -4199,6 +4201,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   // Company autopilot: a deploy or crash cuts off in-flight cycles. Resume them on their own once the runner has scanned the routine books
   // (its first tick), then look again every few minutes (a resume refused because the routine was busy is retried).
   const autopilotResume = (): void => {
+    noteActivity("job autopilot.resume");
     try {
       for (const r of routines?.autopilot.ensureScorecards() ?? []) process.stderr.write(`[daebot] autopilot weekly KPI scorecard routine for ${r.owner}: ${r.added ? "added (Monday 07:00)" : "could not be added"}\n`);
       for (const r of routines?.autopilot.resumeInterrupted() ?? []) process.stderr.write(`[daebot] autopilot ${r.mode} ${r.key} for ${r.owner}: ${r.started ? "resumed after a restart" : `not resumed (${r.why})`}\n`);
@@ -4249,7 +4252,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       syncAgent?.stop();
       remoteAgent?.stop();
       if (remoteSweep) clearInterval(remoteSweep);
-      loadLog?.stop(); process.removeListener("SIGTERM", onTerm);
+      loadLog?.stop(); stallWatch?.stop(); process.removeListener("SIGTERM", onTerm);
       mindFeed?.stop();
       for (const c of wsConns) c.close(1001, "server shutting down");
       await manager.closeAll();
