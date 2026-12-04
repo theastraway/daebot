@@ -176,6 +176,14 @@ test("the board survives a restart: it is saved with the session and read back f
     assert.deepEqual(rows.filter((r) => r.sessionId === sid).map((r) => [r.id, r.status, r.question]), [["t1", "stopped", "Still here?"], ["t2", "ready_to_test", undefined]]);
     const stranger = createRuntime(cfg, { provider: new FakeProvider([{ text: "x" }]), store: g.sessionStore, owner: userIdFor("bob"), bootCache: new BootCache(), hosted: { dailyUsdCap: 50, exempt: true } });
     assert.deepEqual(stranger.boardRows!(), [], "another owner's runtime reads none of it");
+    // A saved session is read off the disk once per change: the next polls (board and stranger alike) come from the cache.
+    let loads = 0;
+    const counted = { ...g.sessionStore, load: (id: string) => { loads++; return g.sessionStore.load(id); } };
+    const polled = createRuntime(cfg, { provider: new FakeProvider([{ text: "x" }]), store: counted, owner: userIdFor("alice"), bootCache: new BootCache(), hosted: { dailyUsdCap: 50, exempt: true } });
+    polled.boardRows!(); const first = loads;
+    assert.ok(first >= 1);
+    polled.boardRows!(); polled.boardRows!();
+    assert.equal(loads, first, "no transcript re-read while nothing changed");
   } finally { await g.close(); }
 });
 
