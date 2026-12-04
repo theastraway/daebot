@@ -3063,6 +3063,19 @@ html.ws-open.browser-open .scroll, html.ws-open.browser-open .composer-wrap { ma
 .ws-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
 .ws-status-dot.warn { background: var(--led-deep); }
 .ws-status + .ws-x { margin-left: 4px; }
+/* Studio on a phone: one header row. The tools sit in the title row (studio.js moves them), the bar under it is empty and goes, and
+   the row makes room: the app header above already says Daebot, and the Live room is in the bottom tab bar. */
+.studio.phone .oc-bar { display: none; }
+.studio.phone .oc-top { gap: 6px; }
+.studio.phone .oc-top .oc-tools { margin-right: 0; gap: 4px; }
+.studio.phone .oc-title, .studio.phone .oc-runs .oc-chip.live { display: none; }
+.studio.phone .oc-brand { flex: none; }
+.studio.phone .oc-runs { margin-left: 0; flex: 1; min-width: 0; }
+/* Projects on a phone: the head was a third of the screen before the first project; the explainer goes (desktop keeps it) */
+.studio.phone .pj-sub { display: none; }
+.studio.phone .pj-head { padding: 12px 14px; gap: 10px; align-items: center; }
+.studio.phone .pj-head-right { gap: 8px; align-items: center; }
+.studio.phone .oc-top .oc-tool.find, .studio.phone .oc-top .oc-tool.icon { width: 34px; height: 34px; }
 /* ---- Studio: the Audit room (studio-audit.js) ---- */
 .au-room { width: 100%; max-width: 1100px; margin: 0 auto; }
 .au-bot { max-width: 240px; }
