@@ -66,6 +66,7 @@ import { consultBeforeDone } from "./provider/router.ts";
 import { PROTOCOL_RULES } from "./studio/index.ts";
 import { parseGuards } from "./permissions/guards.ts";
 import { createCanvasTool } from "./tools/canvas.ts";
+import { createSkillLoadTool } from "./tools/skill-load.ts";
 import { brainQuery, shapeBrain } from "./studio/brain.ts";
 import { assembleStudio } from "./studio/index.ts";
 import type { StudioRowIn, StudioSessionIn } from "./studio/index.ts";
@@ -423,7 +424,9 @@ export function composeSystemPrompt(o: {
     lines.push(...renderSkills(sp));
     index.push(...sp.index);
   }
-  if ((F || o.skills?.length) && index.length) lines.push("", "## Skills (index; a skill's full text loads when the message is about it, or when the user or you name it)", ...index.map((l) => `- ${l}`));
+  if ((F || o.skills?.length) && index.length) lines.push("", o.toolNames?.includes("skill_load")
+    ? "## Skills (index; a skill's full text loads by itself when the message is about it. When a skill below fits the work and its text is not above, call skill_load with its name first)"
+    : "## Skills (index; a skill's full text loads when the message is about it, or when the user or you name it)", ...index.map((l) => `- ${l}`));
   if (o.appleCalendar === true && on("mail")) {
     lines.push(
       "",
@@ -902,6 +905,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   const desktopRelayTools = (): Tool[] => (relayCache ??= createDesktopRelayTools([...builtinTools, ...(builtinTools.some((t) => t.spec.name === "computer") ? [] : [createComputerTool(undefined, undefined, { platform: "darwin", native: false })])]));
   // canvas_show: Daebot shows what it built on the Workspace canvas (tools/canvas.ts). Shown to the user only, every session and bot.
   const canvasTool = createCanvasTool();
+  // skill_load: the full text of a skill from the compact Skills index, on demand (tools/skill-load.ts).
+  const skillLoadTool = createSkillLoadTool({ skills: () => loadSkills().skills });
   const toolsFor = (home: string, selfBot: string | undefined, peerMain = false, localTools = false): Tool[] => {
     const on = botsOn();
     const talk = on && botStore && botsCtx ? [createBotTalkTool({ bus: botsCtx.bus, owner: ownerKey, selfBot })] : [];
@@ -945,7 +950,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         return b ? { name: b.name, purpose: b.purpose, owner: hosted?.username } : { name: settings?.get().main?.name || hosted?.username || "Daebot", purpose: "The account's main memory: the person's work, decisions, people, projects and what their agents learn.", owner: hosted?.username };
       },
     });
-    const every = [...builtinTools, ...codeMap, kgTool, canvasTool, ...(claudeCodeTool ? [claudeCodeTool] : []), searchTool, advisorTool, ...studioTools, ...(photoTool ? [photoTool] : []), ...(documentTool ? [documentTool] : []), ...(imageTool ? [imageTool] : []), videoTool, workflowTool, ...createMindTools({
+    const every = [...builtinTools, ...codeMap, kgTool, canvasTool, skillLoadTool, ...(claudeCodeTool ? [claudeCodeTool] : []), searchTool, advisorTool, ...studioTools, ...(photoTool ? [photoTool] : []), ...(documentTool ? [documentTool] : []), ...(imageTool ? [imageTool] : []), videoTool, workflowTool, ...createMindTools({
       home, clientFor: clientForMind, roster: () => botStore?.roster() ?? [],
       refresh: botStore ? async () => { await botStore.list(); } : undefined,
     }, { user: hosted?.username }).filter((t) => on || t.spec.name !== "mind_tenants"),

@@ -68,8 +68,37 @@ const BATCH1: Record<string, { yes: string[]; no: string[] }> = {
   "dependency-audit": { yes: ["run a dependency audit", "npm audit this repo", "any vulnerabilities in our deps", "upgrade the dependencies"], no: ["plan my day", "teach me french"] },
 };
 
+/** Batch 2 (Dec 2026): data, money, writing, people and planning skills. Same rules as batch 1. */
+const BATCH2: Record<string, { yes: string[]; no: string[] }> = {
+  "sheets-analyst": { yes: ["look at my google sheet of leads and tell me who is overdue", "clean up the spreadsheet of contacts", "update the sheet with this week's jobs", "which rows in this workbook have no email"], no: ["write a poem", "plan my trip to Rome"] },
+  "drive-files": { yes: ["find the signed lease in my google drive", "where is the latest version of the Henderson SOW", "summarize the files in the dropbox folder for Lopez", "where did I put the insurance contract"], no: ["drive me to the airport", "write tests"] },
+  "spreadsheet-builder": { yes: ["build me a spreadsheet to track job costs", "create a budget template", "what formula for summing by month, sumifs?", "make me a tracker for my leads"], no: ["fix the login bug", "plan my day"] },
+  "email-sequence": { yes: ["write a welcome email sequence for new subscribers", "a 4 email cold email sequence for roofers", "nurture emails for webinar sign-ups", "draft a re-engagement emails series for lapsed customers"], no: ["reply to this email from Dana", "what is on my calendar"] },
+  "ad-copy": { yes: ["write google ads for my plumbing business", "facebook ads for the spring sale", "give me 15 headlines for my ad", "ad copy for the new course"], no: ["add a column to the table", "read my latest email"] },
+  "month-end-close": { yes: ["help me close the books for November", "do the month-end review", "reconcile the bank account for october", "clean up uncategorized transactions in quickbooks"], no: ["close the browser tab", "what time does the store close"] },
+  "cash-flow-forecast": { yes: ["build a 13-week cash flow forecast", "will we make payroll next month", "what is our runway", "make a cash forecast for Q1"], no: ["forecast the weather", "plan my day"] },
+  "grant-writer": { yes: ["help me write a grant application for the youth program", "draft a letter of inquiry to the Ford Foundation", "we are applying for a grant from the city", "write the program narrative and logic model"], no: ["grant access to the repo for Sam", "write tests"] },
+  "rfp-response": { yes: ["help me answer this RFP from the county", "build a compliance matrix for this tender package", "fill out this security questionnaire", "should we bid or no-bid on this"], no: ["plan my day", "write a poem"] },
+  "onboarding-plan": { yes: ["make an onboarding plan for our new hire", "first week plan for the new engineer starting monday", "a 30-60-90 for my new sales rep", "new hire checklist for the office manager"], no: ["onboard me to the codebase", "plan my trip"] },
+  "customer-health": { yes: ["which customers are at risk of churn", "do a customer health review", "renewals coming up this quarter, any risk?", "what is our churn rate"], no: ["write a blog post", "debug the server"] },
+  "incident-postmortem": { yes: ["write a postmortem for yesterday's outage", "incident report for the payment failure", "do a root cause analysis on the data loss", "five whys on the checkout bug"], no: ["write a poem", "plan my day"] },
+  "sop-writer": { yes: ["write an SOP for onboarding clients", "document our process for handling refunds", "create a checklist for closing a job", "turn this into a step-by-step guide for my assistant"], no: ["what is the weather", "debug the server"] },
+  "newsletter": { yes: ["write this month's newsletter", "draft the customer newsletter for December", "monthly email to customers about what's new", "our substack post this week"], no: ["read my newsletter subscriptions", "fix the css"] },
+  "blog-post": { yes: ["write a blog post about winter roof care", "an SEO article on hiring a public adjuster", "draft a guest post for the trade magazine", "write a linkedin article on pricing"], no: ["post this to the server log", "plan my day"] },
+  "press-release": { yes: ["write a press release for our funding round", "pitch the local paper about our grand opening", "a media pitch for the launch", "draft a news release"], no: ["press the button", "plan my day"] },
+  "case-study": { yes: ["write a case study on the Lopez project", "turn this into a customer success story", "a client story for the website", "customer spotlight for the newsletter"], no: ["study for my exam", "write tests"] },
+  "survey-builder": { yes: ["build a customer feedback survey", "design an NPS survey", "analyze these survey results", "an employee engagement survey for the team"], no: ["survey the land plot", "plan my day"] },
+  "business-plan": { yes: ["write a business plan for my bakery", "I need a business plan for an SBA loan", "3-year projections for the new shop", "help me with financial projections"], no: ["plan my day", "fix the bug"] },
+  "launch-plan": { yes: ["make a launch plan for the new course", "go-to-market plan for the app", "we are launching a new product in March", "product hunt launch checklist"], no: ["launch the rocket simulator", "plan my day"] },
+  "resume-writer": { yes: ["rewrite my resume for this job", "write a cover letter for the Acme role", "update my linkedin headline", "tailor my resume to this posting"], no: ["resume the download", "write tests"] },
+  "event-planner": { yes: ["plan a holiday party for 40 people", "plan our team offsite in Austin", "run of show for the workshop", "venue options for a client dinner"], no: ["plan my day", "write tests"] },
+  "policy-writer": { yes: ["write a remote work policy", "draft our PTO policy", "an AI use policy for the team", "update our refund policy"], no: ["what is my insurance policy number", "plan my day"] },
+  "performance-review": { yes: ["write a performance review for Sam", "help me with my self-review", "mid-year review for my assistant", "write a performance improvement plan"], no: ["review my code", "pip install requests"] },
+};
+const BATCHES: Record<string, { yes: string[]; no: string[] }> = { ...BATCH1, ...BATCH2 };
+
 function batch(skills: readonly SkillFile[]): SkillFile[] {
-  return Object.keys(BATCH1).map((n) => { const s = skills.find((x) => x.name === n); assert.ok(s, `missing skill ${n}`); return s!; });
+  return Object.keys(BATCHES).map((n) => { const s = skills.find((x) => x.name === n); assert.ok(s, `missing skill ${n}`); return s!; });
 }
 
 test("catalog: every bundled skill parses, names are unique, and folder names match skill names", () => {
@@ -92,7 +121,7 @@ test("catalog: every tool a skill names in its frontmatter is a real tool, and b
     // A connector tool (<server>__<tool>) exists only when the user connected that server: allowed by shape.
     for (const t of [...s.tools, ...s.needs]) if (!real.has(t) && !/^[a-z0-9-]+__[a-z0-9_]+$/.test(t)) bad.push(`${s.name}: frontmatter names unknown tool ${t}`);
     // Bodies: the batch-1 convention is that a backticked snake_case word is a tool (older skills also backtick argument names).
-    if (!(s.name in BATCH1)) continue;
+    if (!(s.name in BATCHES)) continue;
     for (const m of s.body.matchAll(/`([a-z][a-z0-9]*(?:_[a-z0-9]+)+)`/g)) {
       if (!real.has(m[1]) && !NOT_TOOLS.has(m[1])) bad.push(`${s.name}: body names unknown tool ${m[1]}`);
     }
@@ -128,7 +157,7 @@ test("batch 1 skills: wake on everyday phrasing and stay quiet on unrelated asks
   const all = loadSkills({}, true).skills;
   const real = realToolNames();
   for (const s of batch(all)) {
-    const { yes, no } = BATCH1[s.name];
+    const { yes, no } = BATCHES[s.name];
     for (const msg of yes) {
       const on = activeSkills(all, { message: msg, groups: groupsForMessage(msg), recent: new Set(), toolNames: real });
       assert.ok(on.has(s.name), `${s.name} should load for: ${msg}`);
@@ -140,7 +169,7 @@ test("batch 1 skills: wake on everyday phrasing and stay quiet on unrelated asks
 test("batch 1 skills: small talk loads none of them, and a typical ask fits the per-turn budget", () => {
   const all = loadSkills({}, true).skills;
   const real = realToolNames();
-  const names = new Set(Object.keys(BATCH1));
+  const names = new Set(Object.keys(BATCHES));
   for (const msg of ["hi", "thanks!", "how are you?", "ok go ahead"]) {
     const on = activeSkills(all, { message: msg, groups: groupsForMessage(msg), recent: new Set(), toolNames: real });
     assert.deepEqual([...on].filter((n) => names.has(n)), [], msg);

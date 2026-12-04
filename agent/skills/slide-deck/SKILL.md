@@ -6,6 +6,7 @@ triggers: \b(?:slide ?decks?|slides|pitch ?decks?|presentations?|keynote|powerpo
 tools: canvas_show
 needs: canvas_show
 priority: 28
+output: canvas
 license: FSL-1.1-ALv2
 source: daebot (own text)
 ---

@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import type { SkillRef } from "../focus.ts";
 import { promptInjectionProblem } from "../learn/guard.ts";
 import { embeddedSkills } from "../embedded.ts";
+import { deliveryLine } from "./deliver.ts";
 
 export const SKILL_MAX_CHARS = 16_000;
 /** Total skill text on one turn; the rest become index lines, highest priority first. */
@@ -26,6 +27,8 @@ export interface SkillFile extends SkillRef {
   license?: string;
   /** Where it was read from (a path, or "embedded"). */
   origin: string;
+  /** "canvas": the skill's deliverable is shown on the Workspace canvas (frontmatter `output: canvas`). */
+  output?: "canvas";
 }
 
 export interface SkillsPrompt { on: { name: string; body: string }[]; index: string[] }
@@ -72,6 +75,7 @@ export function parseSkill(text: string, origin: string, fallbackName?: string):
       tools: list(fm.head.tools), needs: list(fm.head.needs),
       priority: Number.isFinite(pr) ? pr : 50,
       body: fm.body, origin,
+      ...(/^canvas$/i.test(fm.head.output ?? "") ? { output: "canvas" as const } : {}),
       ...(fm.head.source ? { source: fm.head.source } : {}), ...(fm.head.license ? { license: fm.head.license } : {}),
     },
   };
@@ -144,23 +148,44 @@ export function loadSkills(env: Record<string, string | undefined> = process.env
 
 const noKernelSpoof = (s: string): string => s.replace(/\[kernel/gi, "[ kernel");
 
+/** Longest index line text after the name; the full description is in the skill itself (skill_load). */
+export const INDEX_LINE_MAX = 90;
+
+/** One short line for the index: the description's first sentence, cut at a word to INDEX_LINE_MAX. */
+export function indexLine(description: string): string {
+  const d = description.replace(/\s+/g, " ").trim();
+  const first = /^(.+?[.!?])(?:\s|$)/.exec(d)?.[1] ?? d;
+  if (first.length <= INDEX_LINE_MAX) return first.replace(/[.]$/, "");
+  const cut = first.slice(0, INDEX_LINE_MAX - 1);
+  return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 40)).replace(/[,;:]$/, "")}…`;
+}
+
+/** Model cards (media-<model>) collapse into one index line: the names are what skill_load needs. */
+const MODEL_CARD = /^media-(?!studio$|workflows$)/;
+
 /**
- * What the system prompt gets: the full bodies of the skills in play (within SKILLS_TURN_BUDGET, by priority) and an index line for every
- * other skill the session may use. With no focus (legacy prompt) every skill is an index line: the full text is a focused-context feature.
+ * What the system prompt gets: the full bodies of the skills in play (within SKILLS_TURN_BUDGET, by priority) and a compact index of
+ * every other skill the session may use (name and one short line; the media model cards share one line). The model reads a skill that
+ * is not in play with skill_load. With no focus (legacy prompt) every skill is an index line: the full text is a focused-context feature.
  */
 export function skillsPrompt(skills: readonly SkillFile[], o: { active?: ReadonlySet<string>; toolNames?: ReadonlySet<string>; budget?: number }): SkillsPrompt {
   const budget = o.budget ?? SKILLS_TURN_BUDGET;
   const on: SkillsPrompt["on"] = [];
   const index: string[] = [];
+  const cards: string[] = [];
   let used = 0;
+  const hasCanvas = o.toolNames ? o.toolNames.has("canvas_show") : true;
   const sorted = [...skills].sort((a, b) => a.priority - b.priority || a.name.localeCompare(b.name));
   for (const s of sorted) {
     if (s.needs.length && o.toolNames && !s.needs.some((n) => o.toolNames!.has(n))) continue;
     const wanted = o.active?.has(s.name) ?? false;
-    if (wanted && used + s.body.length <= budget) { on.push({ name: s.name, body: noKernelSpoof(s.body) }); used += s.body.length; }
+    const body = s.output === "canvas" ? `${s.body}\n\n${deliveryLine(hasCanvas)}` : s.body;
+    if (wanted && used + body.length <= budget) { on.push({ name: s.name, body: noKernelSpoof(body) }); used += body.length; }
+    else if (MODEL_CARD.test(s.name)) cards.push(s.name.slice("media-".length));
     // The "how it loads" note is said once in the index header (runtime.ts), not on every line: the catalog is large.
-    else index.push(`${s.name}: ${s.description}`);
+    else index.push(`${s.name}: ${indexLine(s.description)}`);
   }
+  if (cards.length) index.push(`media-<model>: one card per image or video model (${cards.join(", ")})`);
   return { on, index };
 }
 
