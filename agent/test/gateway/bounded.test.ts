@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { capSet } from "../../src/gateway/bounded.ts";
-import { createLoadMeter, loadLine } from "../../src/gateway/load.ts";
+import { createLoadMeter, drainTimings, loadLine, noteTiming } from "../../src/gateway/load.ts";
 
 test("capSet keeps a map at its cap, dropping the least recently written entries", () => {
   const m = new Map<string, number>();
@@ -29,4 +29,14 @@ test("the load line: memory, sessions, streams and event loop delay in one log l
   m.stop();
   assert.ok(s.rssMb > 0 && s.heapMb > 0);
   assert.match(loadLine(s), /^load rss=\d+MB heap=\d+MB live=41 busy=3 streams=17 loop p50=[\d.]+ms p99=[\d.]+ms max=[\d.]+ms up=\d+m$/);
+});
+
+test("timings between load lines: p50/p95 per name, bounded, cleared once drained", () => {
+  drainTimings();
+  for (const ms of [100, 200, 300, 400, 2000]) noteTiming("tts_first_byte", ms);
+  noteTiming("speech_writer", 900); noteTiming("bad", NaN); noteTiming("neg", -1);
+  assert.equal(drainTimings(), "speech_writer n=1 p50=900ms p95=900ms tts_first_byte n=5 p50=300ms p95=2000ms");
+  assert.equal(drainTimings(), "");
+  for (let i = 0; i < 100; i++) noteTiming(`name${i}`, 1);
+  assert.ok(drainTimings().split(" n=").length - 1 <= 32, "at most 32 timing names");
 });

@@ -5,6 +5,29 @@ import { monitorEventLoopDelay } from "node:perf_hooks";
 
 export const LOAD_LOG_MS = 5 * 60_000;
 
+// Timings worth watching between load lines (voice time to first audio, the speech writer). Bounded: at most TIMING_KEEP samples per
+// name per window, then reset by the load line. noteTiming is cheap enough to call on every request.
+const TIMING_KEEP = 2_000;
+const timings = new Map<string, number[]>();
+export function noteTiming(name: string, ms: number): void {
+  if (!Number.isFinite(ms) || ms < 0) return;
+  let a = timings.get(name);
+  if (!a) { if (timings.size >= 32) return; timings.set(name, (a = [])); }
+  if (a.length < TIMING_KEEP) a.push(ms);
+}
+/** "tts_first_byte n=12 p50=840ms p95=2100ms" for every timing seen since the last call, then clears them. */
+export function drainTimings(): string {
+  const out: string[] = [];
+  for (const [name, a] of [...timings].sort()) {
+    if (!a.length) continue;
+    const s = [...a].sort((x, y) => x - y);
+    const q = (p: number) => Math.round(s[Math.min(s.length - 1, Math.floor(s.length * p))]);
+    out.push(`${name} n=${s.length} p50=${q(0.5)}ms p95=${q(0.95)}ms`);
+  }
+  timings.clear();
+  return out.join(" ");
+}
+
 export interface LoadInputs { liveSessions: number; busySessions: number; streams?: number }
 export interface LoadSnapshot { rssMb: number; heapMb: number; liveSessions: number; busySessions: number; streams: number; loopP50Ms: number; loopP99Ms: number; loopMaxMs: number; uptimeMin: number }
 

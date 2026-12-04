@@ -8,6 +8,7 @@ import { cleanVoice, ttsBodyFor } from "../bots/voice.ts";
 import { fallbackSpeech } from "../voice/speech.ts";
 import type { BotVoice } from "../bots/voice.ts";
 import { capSet, THING_CACHE_CAP } from "./bounded.ts";
+import { noteTiming } from "./load.ts";
 
 export const MAX_AUDIO_BYTES = 10 * 1024 * 1024; // one push-to-talk utterance; MIND itself allows 25 MB
 export const MAX_TTS_CHARS = 3000;               // MIND allows 4000
@@ -115,6 +116,7 @@ export function createVoiceHandler(o: VoiceOptions): (req: IncomingMessage, res:
   return async (req, res, path, query, p) => {
     const isStt = path === "/voice/stt";
     const isTts = path === "/voice/tts";
+    const started = Date.now(); // time to first audio byte is measured from here (it includes the speech writer)
     const isCatalog = path === "/voice/voices" || path === "/voice/models";
     if (!isStt && !isTts && !isCatalog) return json(res, 404, { error: "not found" });
     if (isCatalog) {
@@ -168,7 +170,9 @@ export function createVoiceHandler(o: VoiceOptions): (req: IncomingMessage, res:
           if (text.length > MAX_REWRITE_INPUT) text = text.slice(0, MAX_REWRITE_INPUT);
           const chat = typeof b.chat === "string" && /^[A-Za-z0-9_-]{1,120}$/.test(b.chat) ? b.chat : undefined;
           let spoken: { text: string; rewritten: boolean } | undefined;
+          const w0 = Date.now();
           try { spoken = o.spoken ? await o.spoken(p, chat, text, AbortSignal.timeout(9_000)) : undefined; } catch { spoken = undefined; }
+          noteTiming(spoken?.rewritten ? "speech_writer" : "speech_writer_skipped", Date.now() - w0);
           const said = (spoken?.text ?? "").trim() || fallbackSpeech(text);
           if (!said) return json(res, 400, { error: "nothing_to_say", message: "There was nothing to read aloud." });
           rewritten = !!spoken?.rewritten;
@@ -200,10 +204,12 @@ export function createVoiceHandler(o: VoiceOptions): (req: IncomingMessage, res:
       if (upstream.body) {
         res.writeHead(200, head);
         const reader = upstream.body.getReader();
+        let firstByte = true;
         req.once("close", () => { void reader.cancel().catch(() => {}); }); // the listener left: stop pulling audio nobody hears
         for (;;) {
           const { done, value } = await reader.read();
           if (done) break;
+          if (firstByte) { firstByte = false; noteTiming(spokenText !== undefined ? "tts_first_byte_answer" : "tts_first_byte", Date.now() - started); }
           if (!res.write(value)) await new Promise<void>((r) => { res.once("drain", r); res.once("close", r); }); // backpressure
           if (res.destroyed) break;
         }

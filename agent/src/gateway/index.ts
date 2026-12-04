@@ -62,7 +62,7 @@ import type { PeopleSide } from "../sync/people.ts";
 import { createVoiceHandler } from "./voice.ts";
 import { spokenOpener } from "../home/brief.ts";
 import { createVoiceAgent, TOOL_PATH as VOICE_TOOL_PATH } from "./voiceagent.ts";
-import { createLoadMeter, loadLine, LOAD_LOG_MS } from "./load.ts";
+import { createLoadMeter, drainTimings, loadLine, LOAD_LOG_MS } from "./load.ts";
 import { createCanvasBook, CANVAS_CSP } from "./canvas.ts";
 import { buildId, handleAppFeed } from "./appfeed.ts";
 import { createAppsHandler } from "./apps.ts";
@@ -725,7 +725,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   const loadMeter = hosted || process.env.DAEBOT_LOAD_LOG === "1" ? createLoadMeter() : undefined;
   const loadTimer = loadMeter ? setInterval(() => {
     let streams = 0; for (const s of subscribers.values()) streams += s.size; for (const s of shareStreams.values()) streams += s.size;
-    process.stdout.write(`${loadLine(loadMeter.snapshot({ liveSessions: manager.count(), busySessions: manager.busyCount(), streams }))}\n`);
+    const t = drainTimings();
+    process.stdout.write(`${loadLine(loadMeter.snapshot({ liveSessions: manager.count(), busySessions: manager.busyCount(), streams }))}${t ? ` | ${t}` : ""}\n`);
   }, LOAD_LOG_MS) : undefined;
   loadTimer?.unref();
   /** The devices a bot with Run on a computer may run on: ONLY the computer it is pinned to (online first within that one machine); an unpinned legacy bot keeps the stable order of every carrier until the migration pins it. */

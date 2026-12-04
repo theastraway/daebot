@@ -29,3 +29,9 @@
 .dl-copy:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
 .dl-term p + p { margin-top: 8px; }
 .dl-term code { padding: 1px 6px; border-radius: 6px; background: var(--surface); border: 1px solid var(--line); font: 12px var(--mono); color: var(--ink); white-space: nowrap; }
+
+/* Phones: the panel's one column never grows past the screen (the terminal commands scroll inside their own box instead of
+   widening every card and making the whole page scroll sideways). */
+.dl-body .panel, .panel:has(.dl-card) { grid-template-columns: minmax(0, 1fr); max-width: 100vw; }
+.dl-card, .dl-term, .dl-cmd, .dl-list { min-width: 0; max-width: 100%; }
+.dl-card { max-width: min(420px, calc(100vw - 40px)); }
