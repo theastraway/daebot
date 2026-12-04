@@ -160,6 +160,7 @@
       <button class="icon-btn ws-btn" id="btn-workspace" type="button" aria-label="Workspace" aria-expanded="false" aria-controls="workspace" title="Workspace: the board, past jobs, and what Daebot is building or browsing"><svg class="ic"><use href="#i-workspace"/></svg><span class="ws-btn-label">Workspace</span><span class="badge" id="ws-count" hidden>0</span></button>
       <!-- The Workspace drives each tool through its own toggle (web/workspace.js); the toggles themselves are not shown. -->
       <span class="ws-toggles" hidden>
+        <button type="button" id="btn-canvas" hidden aria-expanded="false" aria-controls="canvas-pane">Canvas</button>
         <button class="term-chip" id="btn-terminal" type="button" hidden aria-expanded="false" aria-controls="term-pane">Terminal</button>
         <button class="term-chip" id="btn-simulator" type="button" hidden aria-expanded="false" aria-controls="sim-pane">Simulator</button>
         <button class="browser-chip" id="btn-browser" type="button" hidden aria-expanded="false" aria-controls="browser-pane">Browser</button>
@@ -216,6 +217,7 @@
   <div class="drop-overlay" id="drop-overlay" hidden aria-hidden="true"><div class="drop-card"><svg class="ic"><use href="#i-image"/></svg><span>Drop photos or a PDF to attach</span></div></div>
 
   <aside class="ws" id="workspace" aria-label="Workspace" hidden></aside>
+  <aside class="canvas-pane" id="canvas-pane" aria-label="Canvas" hidden></aside>
 
   <aside class="sim-pane" id="sim-pane" aria-label="iOS Simulator" hidden>
     <div class="sim-head">

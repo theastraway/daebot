@@ -47,6 +47,7 @@ import { initTerminalPane } from "/terminal-pane.js";
 import { initSimulatorPane } from "/simulator-pane.js";
 import { initBrowserPane, browserActionLabel, browserArgsForCard } from "/browser-pane.js";
 import { initWorkspace } from "/workspace.js";
+import { initCanvas } from "/canvas.js";
 import { initStudio } from "/studio.js";
 import { argSummary } from "/toolargs.js";
 import { CHAT_PLACEHOLDER, CRAFT_CAP, CRAFT_PLACEHOLDER, buildScorecard, craftOn, initCraftSwitch, moveCraft } from "/craft.js";
@@ -102,6 +103,8 @@ const state = {
 };
 const DRAFT = "__draft__";
 const tkey = () => state.currentId ?? DRAFT;
+/** The Workspace canvas (web/canvas.js), set once the panels exist. */
+let canvas = null;
 function transcript(id) {
   if (!state.transcripts.has(id)) state.transcripts.set(id, { items: [], usage: { in: 0, out: 0, cost: 0 }, nodes: new Map() });
   return state.transcripts.get(id);
@@ -386,6 +389,17 @@ function updateAssistant(node, it) {
   }
 }
 function buildTool(it) {
+  // canvas_show: a card that opens the canvas in the Workspace, never the page source dumped into the thread.
+  if (it.tool === "canvas_show" && it.args && typeof it.args.title === "string") {
+    const card = h("div", `canvas-card ${it.status}`);
+    const kind = it.args.kind === "markdown" ? "Document" : it.args.kind === "svg" ? "Drawing" : "Page";
+    const txt = h("div", "cc-text"); txt.append(h("span", "cc-kind", `Canvas · ${kind}`), h("strong", "cc-title", it.args.title.slice(0, 120)));
+    const open = h("button", "btn-quiet cc-open", "Open"); open.type = "button";
+    open.addEventListener("click", () => { if (canvas) canvas.open(it.args.id || it.args.title); });
+    card.append(icon("i-workspace"), txt, open);
+    it.parts = { state: h("span"), result: h("div") };
+    return card;
+  }
   const d = document.createElement("details"); d.className = `tool ${it.status}`;
   const s = document.createElement("summary");
   const chev = icon("i-chev"); chev.classList.add("chev");
@@ -408,6 +422,7 @@ function buildTool(it) {
   return d;
 }
 function refreshTool(it) {
+  if (it.tool === "canvas_show" && it.node && it.node.classList.contains("canvas-card")) { it.node.className = `canvas-card ${it.status}`; return; }
   const { state, result } = it.parts;
   it.node && (it.node.className = `tool ${it.status}`);
   state.replaceChildren();
@@ -499,6 +514,7 @@ function renderThread() {
   const gen = ++renderGen;
   threadBusy();
   const tr = transcript(tkey()), items = tr.items, total = items.length;
+  if (canvas) canvas.sync(tkey(), items);
   if (olderIO) { olderIO.disconnect(); olderIO = null; }
   els.thread.replaceChildren();
   if (!total) {
@@ -1544,6 +1560,8 @@ function onEvent(id, ev, asst, toolByReceipt) {
       if (ev.tool === "terminal" && id === state.currentId) termPane.noteTool();
       if (ev.tool === "simulator" && id === state.currentId) simPane.noteTool();
       if (ev.tool === "browser" && id === state.currentId) browserPane.noteTool();
+      // Daebot showed something on the canvas: bring the Workspace up on it.
+      if (ev.tool === "canvas_show" && id === state.currentId && canvas) canvas.sync(id, transcript(id).items, true);
       // A bot asked for a voice chat: open it on this screen (only the window showing this very thread, never a replay of a finished turn).
       if (ev.tool === "start_voice_agent" && id === state.currentId && state.busy.has(id) && !voiceChat.active()) void voiceChat.start(typeof (ev.args || {}).prompt === "string" ? ev.args.prompt : undefined);
       return null; // text after a tool starts a new block
@@ -2048,7 +2066,9 @@ const board = initBoard({
     reply: (id, text) => replyInto(id, text),
   },
 });
-// The Workspace: one panel for the board (past jobs under Done), the browser, the simulator, the terminal and Safety (web/workspace.js).
+// The canvas: what Daebot built and showed (canvas_show), hosted in the Workspace (web/canvas.js). Created first: the Workspace adopts its panel.
+canvas = initCanvas({ $, h, json, renderMarkdown });
+// The Workspace: one panel for the canvas, the board (past jobs under Done), the browser, the simulator, the terminal and Safety (web/workspace.js).
 const workspace = initWorkspace({ $, h });
 void workspace;
 
