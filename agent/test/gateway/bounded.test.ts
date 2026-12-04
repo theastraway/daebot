@@ -1,8 +1,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { capSet } from "../../src/gateway/bounded.ts";
-import { createLoadMeter, drainTimings, loadLine, noteTiming } from "../../src/gateway/load.ts";
+import { createLoadMeter, drainTimings, loadLine, noteTiming, startLoadLog } from "../../src/gateway/load.ts";
+import { readFileSync } from "node:fs";
 
 test("capSet keeps a map at its cap, dropping the least recently written entries", () => {
   const m = new Map<string, number>();
@@ -39,4 +39,19 @@ test("timings between load lines: p50/p95 per name, bounded, cleared once draine
   assert.equal(drainTimings(), "");
   for (let i = 0; i < 100; i++) noteTiming(`name${i}`, 1);
   assert.ok(drainTimings().split(" n=").length - 1 <= 32, "at most 32 timing names");
+});
+
+test("the load log: a first line soon after boot, then on the timer, and a final line on stop that carries the pending timings", async () => {
+  const lines: string[] = [];
+  const log = startLoadLog({ write: (l) => lines.push(l), inputs: () => ({ liveSessions: 2, busySessions: 0, streams: 1 }), firstMs: 20, everyMs: 60_000 });
+  await new Promise((r) => setTimeout(r, 60));
+  assert.equal(lines.length, 1, "first line after firstMs, not after the 5-minute timer");
+  assert.match(lines[0], /^load rss=\d+MB .* live=2 busy=0 streams=1 .*\n$/);
+  noteTiming("tts_first_byte", 410);
+  log.emit("final");
+  assert.match(lines[1], / final \| tts_first_byte n=1 p50=410ms p95=410ms\n$/);
+  log.stop();
+  const gw = readFileSync(new URL("../../src/gateway/index.ts", import.meta.url), "utf8");
+  assert.match(gw, /process\.once\("SIGTERM", onTerm\)/, "hosted prints the final line on SIGTERM");
+  assert.match(gw, /loadLog\?\.emit\("final"\)[\s\S]{0,120}process\.kill\(process\.pid, "SIGTERM"\)/, "then stops as before");
 });

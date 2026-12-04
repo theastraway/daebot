@@ -62,7 +62,7 @@ import type { PeopleSide } from "../sync/people.ts";
 import { createVoiceHandler } from "./voice.ts";
 import { spokenOpener } from "../home/brief.ts";
 import { createVoiceAgent, TOOL_PATH as VOICE_TOOL_PATH } from "./voiceagent.ts";
-import { createLoadMeter, drainTimings, loadLine, LOAD_LOG_MS } from "./load.ts";
+import { startLoadLog } from "./load.ts";
 import { createCanvasBook, CANVAS_CSP } from "./canvas.ts";
 import { buildId, handleAppFeed } from "./appfeed.ts";
 import { createAppsHandler } from "./apps.ts";
@@ -722,13 +722,14 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   const remoteSweep = remoteHub ? setInterval(() => remoteHub.sweep(), 30_000) : undefined;
   remoteSweep?.unref();
   // Hosted: one load line in the log every 5 minutes (memory, sessions, open streams, event loop delay), the trend at a glance.
-  const loadMeter = hosted || process.env.DAEBOT_LOAD_LOG === "1" ? createLoadMeter() : undefined;
-  const loadTimer = loadMeter ? setInterval(() => {
-    let streams = 0; for (const s of subscribers.values()) streams += s.size; for (const s of shareStreams.values()) streams += s.size;
-    const t = drainTimings();
-    process.stdout.write(`${loadLine(loadMeter.snapshot({ liveSessions: manager.count(), busySessions: manager.busyCount(), streams }))}${t ? ` | ${t}` : ""}\n`);
-  }, LOAD_LOG_MS) : undefined;
-  loadTimer?.unref();
+  // The first line a minute after boot and a final one when Render stops the process (a deploy), so frequent deploys cannot hide it.
+  const loadLog = hosted || process.env.DAEBOT_LOAD_LOG === "1" ? startLoadLog({
+    write: (line) => process.stdout.write(line),
+    inputs: () => { let streams = 0; for (const s of subscribers.values()) streams += s.size; for (const s of shareStreams.values()) streams += s.size; return { liveSessions: manager.count(), busySessions: manager.busyCount(), streams }; },
+  }) : undefined;
+  // Hosted only (the desktop shell has its own SIGTERM handling): print the final line, then let the signal stop the process as before.
+  const onTerm = () => { try { loadLog?.emit("final"); } catch { /* the log line must never block shutdown */ } process.kill(process.pid, "SIGTERM"); };
+  if (loadLog && hosted && process.env.MINDCLAW_PARENT_PIPE !== "1") process.once("SIGTERM", onTerm);
   /** The devices a bot with Run on a computer may run on: ONLY the computer it is pinned to (online first within that one machine); an unpinned legacy bot keeps the stable order of every carrier until the migration pins it. */
   function botDevices(owner: string, rec: { slug: string; remoteDevice?: { id: string; name: string; kind?: "machine" | "server" } }): (DeviceInfo & { online: boolean })[] {
     if (!remoteHub) return [];
@@ -4248,7 +4249,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       syncAgent?.stop();
       remoteAgent?.stop();
       if (remoteSweep) clearInterval(remoteSweep);
-      if (loadTimer) clearInterval(loadTimer); loadMeter?.stop();
+      loadLog?.stop(); process.removeListener("SIGTERM", onTerm);
       mindFeed?.stop();
       for (const c of wsConns) c.close(1001, "server shutting down");
       await manager.closeAll();

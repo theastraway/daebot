@@ -99,6 +99,7 @@ function react(muts) {
   else if (thinking) bot.mood = "think";
   else if (bot.mood === "talk" || bot.mood === "think") bot.mood = "idle";
   wasStreaming = streaming;
+  dock.classList.toggle("busy", streaming || thinking); // phones show the docked bot only while it is working (brand.css)
   heroize();
 }
 if (thread) {

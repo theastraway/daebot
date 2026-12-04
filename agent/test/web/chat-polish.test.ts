@@ -1,0 +1,26 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const read = (f: string) => readFileSync(new URL(`../../${f}`, import.meta.url), "utf8");
+
+test("a retracted draft becomes a short 'Rewriting' note; the gate card after it carries the reason, so it is not printed twice", () => {
+  const app = read("web/app.js");
+  assert.match(app, /const REWRITING_NOTE = "Rewriting the draft…";/);
+  assert.equal((app.match(/text: REWRITING_NOTE/g) || []).length, 2, "live stream and history replay both use it");
+  assert.doesNotMatch(app, /`rewriting: \$\{ev\.reason\}`/);
+  // The premise: every enforced retract in the runtime is followed by a gate event with the same verdict.
+  const loop = read("src/loop.ts");
+  for (const m of loop.matchAll(/yield \{ type: "retract", reason: (\w+)\.reason \};\s*\n\s*yield \{ type: "gate", verdict: (\w+),/g)) assert.equal(m[1], m[2]);
+  assert.equal((loop.match(/type: "retract"/g) || []).length, (loop.match(/yield \{ type: "retract", reason: \w+\.reason \};\s*\n\s*yield \{ type: "gate"/g) || []).length);
+});
+
+test("phones: the docked mascot comes up only while Daebot works, and a hidden mascot is never a tap target", () => {
+  const css = read("web/brand/brand.css");
+  const js = read("web/brand/brand.js");
+  assert.match(js, /dock\.classList\.toggle\("busy", streaming \|\| thinking\)/);
+  assert.match(css, /\.bot-dock:not\(\.show\):not\(\.voice-live\) m-bot \{ pointer-events: none; \}/);
+  const phone = css.slice(css.indexOf("@media (max-width: 760px)"));
+  assert.match(phone, /\.bot-dock\.show:not\(\.busy\):not\(\.voice-live\) \{ opacity: 0;/);
+  assert.match(phone, /\.bot-dock\.show:not\(\.busy\):not\(\.voice-live\) m-bot \{ pointer-events: none; \}/);
+});
