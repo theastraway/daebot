@@ -253,7 +253,8 @@ export interface MindClient {
   remember(a: { type?: "entry" | "document"; title: string; content: string; tags?: string[]; source?: string; supersedes?: string[]; origin?: MemoryOrigin }, signal?: AbortSignal): Promise<string>;
   call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<string>; // generic /developer/v1/<tool>; signal aborts the HTTP request
   /** One REST call on /developer/v1 with this client's key, parsed JSON back (the Studio Projects board, gateway/work.ts). Absent on fakes. */
-  rest?(route: { method: "GET" | "POST" | "PATCH" | "DELETE"; path: string; query?: Record<string, string>; body?: unknown; noRetry?: boolean; timeoutMs?: number }, signal?: AbortSignal): Promise<unknown>;
+  /** root "backend": MIND's API origin, for the app routes outside /developer/v1 (the mind maps at /mindmaps). */
+  rest?(route: { method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE"; path: string; query?: Record<string, string>; body?: unknown; noRetry?: boolean; timeoutMs?: number; root?: "backend" }, signal?: AbortSignal): Promise<unknown>;
 }
 
 export interface SessionSync {

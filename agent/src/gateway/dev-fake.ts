@@ -8,6 +8,7 @@ import { PhotoStore } from "../photos.ts";
 import { createServer, request as httpRequest } from "node:http";
 import { startGateway } from "./index.ts";
 import { createBotsFake } from "./dev-fake-bots.ts";
+import { fakeMindWork } from "./dev-fake-mindwork.ts";
 import { studioFixture, teamFixture, seedPeople, seedGoals, exchangeFixture, fakeMindRest, activityFixture, spendCapsFixture, auditFixture, seedOutside, layoutBots } from "./dev-fake-studio.ts";
 import type { FixtureReview, StudioExtras } from "./dev-fake-studio.ts";
 import { StudioStore } from "../studio/store.ts";
@@ -200,7 +201,8 @@ export function createFakeRuntime(opts: { speed?: number; extras?: () => StudioE
     studioGoalsWire() { return studioStore.wireGoals(); },
     studioGoalsMerge(rows) { return studioStore.mergeGoals(rows); },
     // The Projects room in dev: a fake MIND with the fixture's three projects and a few to-dos (no account needed).
-    mindRest: fakeMindRest() as unknown as Runtime["mindRest"],
+    // ...and a fake MIND for the Workspace's Maps, Docs and Code tabs (dev-fake-mindwork.ts).
+    mindRest: ((work, studio) => (r: Parameters<typeof work>[0]) => work(r) ?? studio(r))(fakeMindWork(), fakeMindRest()) as unknown as Runtime["mindRest"],
     studioAudit(q) { return audit.list(q); },
     async studioEdit(e) { const l = await builder.edit(e); return { islands: l.islands.length, updatedAt: l.updatedAt }; },
     team() { return teamFixture(); },

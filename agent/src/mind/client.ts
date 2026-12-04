@@ -197,7 +197,7 @@ export function createMindClient(cfg: Config, fetchImpl?: typeof fetch, opts: Mi
       return id ? `saved ${type} ${id}` : `saved ${type}: ${JSON.stringify(data).slice(0, 300)}`;
     },
     async rest(r, signal) {
-      return parse(await request(`${r.method} ${r.path.split("?")[0]}`, { method: r.method, path: r.path, ...(r.query ? { query: r.query } : {}), ...(r.body !== undefined ? { body: r.body as Record<string, unknown> } : {}), ...(r.noRetry ? { noRetry: true } : {}), ...(r.timeoutMs ? { timeoutMs: r.timeoutMs } : {}) }, signal));
+      return parse(await request(`${r.method} ${r.path.split("?")[0]}`, { method: r.method, path: r.path, ...(r.query ? { query: r.query } : {}), ...(r.body !== undefined ? { body: r.body as Record<string, unknown> } : {}), ...(r.noRetry ? { noRetry: true } : {}), ...(r.timeoutMs ? { timeoutMs: r.timeoutMs } : {}), ...(r.root === "backend" ? { root: "backend" as const } : {}) }, signal));
     },
     async call(tool, args, signal) {
       const name = tool.replace(/^mind_/, "");
