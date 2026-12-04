@@ -12,7 +12,7 @@ import { MediaLinks } from "../../src/tools/media-links.ts";
 import { createImageGenerateTool } from "../../src/tools/image.ts";
 import { hostedToolAllowed } from "../../src/hosted.ts";
 import { computeFocus } from "../../src/focus.ts";
-import { loadSkills } from "../../src/skills/index.ts";
+import { loadSkills, skillsPrompt, SKILLS_TURN_BUDGET } from "../../src/skills/index.ts";
 
 const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==";
 const ctx = { cwd: "/", sessionId: "sess-1" };
@@ -273,6 +273,20 @@ test("one skill per catalog model, named media-<id>, each loading cleanly and na
   const studio = loaded.skills.find((x) => x.name === "media-studio")!;
   assert.ok(studio.body.length < 16_000);
   for (const m of FALLBACK_MODELS) assert.ok(studio.body.includes(m.name), `media-studio mentions ${m.name}`);
+});
+
+test("every model skill is a full playbook and fits one turn next to media-studio", () => {
+  const loaded = loadSkills({}, true);
+  const studio = loaded.skills.find((x) => x.name === "media-studio")!;
+  const sections = ["## Best at", "## Weak at / avoid for", "## Inputs and limits", "## How it reads prompts", "## Settings recipes", "## Sample prompts", "## Failure modes and fixes", "## Pick another model when", "## Price"];
+  for (const m of FALLBACK_MODELS) {
+    const s = loaded.skills.find((x) => x.name === `media-${m.id}`)!;
+    for (const h of sections) assert.ok(s.body.includes(h), `media-${m.id} has ${h}`);
+    assert.ok(s.body.length <= 6_500, `media-${m.id} is ${s.body.length} chars (cap 6,500, gen-media-skills.py MAX_BODY)`);
+    // A turn that names the model loads media-studio and the model skill in full.
+    const p = skillsPrompt([studio, s], { active: new Set(["media-studio", s.name]), budget: SKILLS_TURN_BUDGET });
+    assert.deepEqual(p.on.map((x) => x.name).sort(), ["media-studio", s.name].sort(), `media-studio + media-${m.id} fit SKILLS_TURN_BUDGET`);
+  }
 });
 
 test("white label: no media skill, tool description or tool message names a hosting vendor", async () => {
