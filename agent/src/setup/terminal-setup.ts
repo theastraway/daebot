@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { playSplash, palette, canAnimate } from "./splash.ts";
 import { startSignIn } from "./oauth.ts";
 import { activeAccount, addAccount, dataDirFor, readSetup, saveLocalBase, saveSetup, KEY_RE } from "./store.ts";
+import { desktopAppPresent, readTerminalState, saveTerminalState } from "./terminal-state.ts";
 
 type Env = Record<string, string | undefined>;
 type Fetch = typeof fetch;
@@ -217,7 +218,7 @@ export interface SetupOptions {
 
 export interface SetupResult { ok: boolean; account?: string; model?: string; home?: "cloud" | "computer"; error?: string }
 
-async function signIn(o: SetupOptions, io: Io, env: Env): Promise<{ key: string; name: string } | undefined> {
+export async function signIn(o: SetupOptions, io: Io, env: Env): Promise<{ key: string; name: string } | undefined> {
   const c = ansi(env, io.output);
   const browser = hasBrowser(env);
   for (;;) {
@@ -272,7 +273,7 @@ export async function runTerminalSetup(o: SetupOptions): Promise<SetupResult> {
   try {
     // 1. Account
     let acct = activeAccount(env);
-    if (acct && o.mode === "rerun") {
+    if (acct) {
       const keep = await select(io, "MIND account", [
         { label: `Keep ${acct.name || "this account"}`, value: true },
         { label: "Sign in to another account", hint: "it becomes the active account in the Daebot app too", value: false },
@@ -288,7 +289,11 @@ export async function runTerminalSetup(o: SetupOptions): Promise<SetupResult> {
     // 2. Model
     io.output.write(c.dim("Looking for models on this computer and in your MIND plan...\n"));
     const [local, cloud] = await Promise.all([localModels({ fetchImpl: o.fetchImpl, env }), cloudModels({ key: acct.key, mindBaseUrl: o.mindBaseUrl, fetchImpl: o.fetchImpl })]);
-    const cur = readSetup(env);
+    // On a computer with the desktop app, the terminal keeps its own model and chat location (the app and its engineer jobs keep theirs).
+    const appHere = desktopAppPresent(env);
+    const term = readTerminalState(env);
+    const desk = readSetup(env);
+    const cur = { model: term.model ?? desk.model, home: term.home ?? desk.home };
     const rows: Choice<ModelRow | null>[] = [
       ...local.map((m) => ({ label: m.name, hint: m.hint, value: m })),
       ...cloud.filter((m) => m.allowed).slice(0, 40).map((m) => ({ label: m.name === m.id ? m.id : `${m.name}  ${m.id}`, hint: m.hint, value: m })),
@@ -297,7 +302,8 @@ export async function runTerminalSetup(o: SetupOptions): Promise<SetupResult> {
     const at = Math.max(0, rows.findIndex((r) => r.value?.id === cur.model));
     if (!local.length) io.output.write(c.dim("No local models found (install Ollama from ollama.com and pull a model to run free on this computer).\n"));
     const model = await select(io, "Pick your model", rows, cur.model ? at : 0, env);
-    io.output.write(`${c.accent("✓")} Model: ${c.bold(model ? model.id : "Daebot's default")}${model?.local ? " (this computer, free)" : ""}\n\n`);
+    io.output.write(`${c.accent("✓")} Model: ${c.bold(model ? model.id : "Daebot's default")}${model?.local ? " (this computer, free)" : ""}\n`);
+    io.output.write(appHere ? c.dim("For the terminal only. The Daebot app keeps its own model.\n\n") : "\n");
     // 3. Where chats live
     const pc = hostname().replace(/\.(local|lan|home)$/i, "").slice(0, 40) || "this computer";
     const home = await select(io, "Where should your chats live?", [
@@ -306,7 +312,8 @@ export async function runTerminalSetup(o: SetupOptions): Promise<SetupResult> {
     ], cur.home === "computer" ? 1 : 0, env);
     // Save, in the app's own format.
     if (model?.local && model.base && model.base !== DEFAULT_OLLAMA && model.base !== `http://${(env.OLLAMA_HOST ?? "").replace(/^https?:\/\//, "")}`) saveLocalBase(dataDirFor(acct, env), model.base);
-    saveSetup({ done: true, model: model ? model.id : null, home }, env);
+    saveTerminalState({ onboarded: true, model: model ? model.id : null, home }, env);
+    if (!appHere) saveSetup({ done: true, model: model ? model.id : null, home }, env);
     io.output.write(`${c.accent("✓")} Chats live: ${home === "cloud" ? "MIND Cloud" : `This computer (${pc})`}\n\n`);
     io.output.write(`${c.bold("You're set.")} From now on just type ${c.accent("daebot")}. ${c.dim("daebot setup changes this, daebot status shows it.")}\n\n`);
     return { ok: true, account: acct.name, model: model?.id, home };

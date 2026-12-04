@@ -16,6 +16,8 @@ export interface SessionClient {
   list(): Promise<SessionInfo[]>;
   violations(sessionId: string): Promise<Violation[]>;
   close(sessionId: string): Promise<void>;
+  /** The full Daebot app for this engine, with its one-time sign-in (gateway mode only). */
+  appUrl?(): string;
 }
 
 // ---------- gateway ----------
@@ -44,6 +46,7 @@ export function createGatewayClient(opts: { url: string; token: string; fetchImp
   }
 
   return {
+    appUrl: () => `${base}/?token=${opts.token}`,
     mode: "gateway",
     label: base,
     connected: () => up,

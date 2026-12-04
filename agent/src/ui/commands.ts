@@ -8,6 +8,7 @@ export const COMMANDS: CommandSpec[] = [
   { name: "new", usage: "/new", help: "start a fresh session" },
   { name: "resume", usage: "/resume <id>", help: "resume a session by id (or unique prefix)" },
   { name: "model", usage: "/model", help: "show the model in use" },
+  { name: "settings", usage: "/settings", help: "every setting: opens the full Daebot app in your browser (terminal menu: daebot config)" },
   { name: "shadow", usage: "/shadow", help: "show kernel mode (on/shadow/off) and shadow-logged violations" },
   { name: "violations", usage: "/violations", help: "list kernel violations for this session" },
   { name: "cost", usage: "/cost", help: "running cost and token usage" },
@@ -24,6 +25,7 @@ export type Action =
   | { type: "new" }
   | { type: "resume"; id: string }
   | { type: "model" }
+  | { type: "settings" }
   | { type: "shadow" }
   | { type: "violations" }
   | { type: "cost" }
@@ -63,6 +65,7 @@ export function routeInput(line: string): Action {
     case "resume":
       return cmd.args ? { type: "resume", id: cmd.args.split(/\s+/)[0] } : { type: "error", message: "usage: /resume <session id>" };
     case "model": return { type: "model" };
+    case "settings": return { type: "settings" };
     case "shadow": return { type: "shadow" };
     case "violations": return { type: "violations" };
     case "cost": return { type: "cost" };
