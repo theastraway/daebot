@@ -2072,6 +2072,12 @@ const board = initBoard({
     },
     // The reply goes through the normal durable send path, into the session the question belongs to.
     reply: (id, text) => replyInto(id, text),
+    // The empty workspace's starters: into the message box, the cursor at the end so the user finishes the sentence.
+    start: (prompt) => {
+      if (matchMedia("(max-width: 700px)").matches) board.close();
+      els.input.value = prompt; els.input.dispatchEvent(new Event("input"));
+      els.input.focus(); els.input.setSelectionRange(prompt.length, prompt.length);
+    },
   },
 });
 // The canvas: what Daebot built and showed (canvas_show), hosted in the Workspace (web/canvas.js). Created first: the Workspace adopts its panel.
