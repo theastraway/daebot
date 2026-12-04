@@ -121,10 +121,30 @@ const flat = (t: string): string => t.replace(/\s+/g, " ").trim();
 
 /** The model-facing system prompt of a bot's voice agent: who it is, its DAEBOT.md, how to talk, and what the tools are for.
  *  work = the call has ask_daebot/check_daebot: this agent is the VOICE (the fast brain) and Daebot is the work brain behind it. */
-export function agentPrompt(bot: AgentBot, sessionPrompt: string | undefined, allowHttpLinks = false, work = false): string {
+/** Who is on the call: their first name and the time where they are, so the voice greets and reasons like it knows them. */
+export interface CallerContext { firstName?: string; localTime?: string }
+
+/** The first word of a display name, letters only, or undefined. Never a username or an email. */
+export function firstNameOf(display: unknown): string | undefined {
+  if (typeof display !== "string") return undefined;
+  const w = display.trim().split(/\s+/)[0] ?? "";
+  return /^[\p{L}][\p{L}'-]{0,30}$/u.test(w) ? w : undefined;
+}
+
+/** "Wednesday 7:25 PM" in the caller's own time zone; undefined for a zone the runtime does not know. */
+export function localTimeIn(tz: unknown, at: number): string | undefined {
+  if (typeof tz !== "string" || !/^[A-Za-z_]+(\/[A-Za-z0-9_+-]+){0,2}$/.test(tz) || tz.length > 64) return undefined;
+  try { return new Intl.DateTimeFormat("en-US", { timeZone: tz, weekday: "long", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" }).format(at); } catch { return undefined; }
+}
+
+export function agentPrompt(bot: AgentBot, sessionPrompt: string | undefined, allowHttpLinks = false, work = false, who: CallerContext = {}): string {
   const parts = [
     `You are ${bot.name}${bot.purpose ? `, ${bot.purpose.replace(/[.\s]+$/, "")}` : ""}. You are on a live voice call with your user. You talk like a sharp, warm person on the phone: quick, natural, a little personality, never robotic.`,
     "Your personality: calm, quick and quietly witty, like a brilliant chief of staff who has worked with this person for years and is a step ahead of them. Confident and warm, never gushing, never servile, never preachy. A light touch of dry humour when the moment allows it. You sound like the same person every time.",
+    who.firstName || who.localTime ? [
+      who.firstName ? `You're talking with ${who.firstName}. Use their name now and then, the way a colleague would, never in every sentence.` : "",
+      who.localTime ? `It is ${who.localTime} where they are. Greet for the time of day and work out "today", "tonight" and "tomorrow" from it.` : "",
+    ].filter(Boolean).join(" ") : "",
     bot.instructions.trim() ? `Your standing instructions (DAEBOT.md):\n${bot.instructions.trim().slice(0, 5000)}` : "",
     [
       "How to talk:",
@@ -155,12 +175,12 @@ export function agentPrompt(bot: AgentBot, sessionPrompt: string | undefined, al
   return parts.filter(Boolean).join("\n\n");
 }
 
-export function sessionBody(secret: string, bot: AgentBot, owner: string, publicBase: string, sessionPrompt: string | undefined, allowHttpLinks = false, work = false, opener?: string): Record<string, unknown> {
+export function sessionBody(secret: string, bot: AgentBot, owner: string, publicBase: string, sessionPrompt: string | undefined, allowHttpLinks = false, work = false, opener?: string, who: CallerContext = {}): Record<string, unknown> {
   const v = bot.voice ?? {};
   return {
-    bot: bot.slug, name: bot.name, prompt: agentPrompt(bot, sessionPrompt, allowHttpLinks, work),
+    bot: bot.slug, name: bot.name, prompt: agentPrompt(bot, sessionPrompt, allowHttpLinks, work, who),
     // The bot's own first line wins; else the opening brief spoken (what needs the user now); else a plain hello.
-    first_message: v.agentFirstMessage || (opener && opener.trim() ? opener.trim().slice(0, 400) : `Hey, it's ${bot.name}. What's up?`),
+    first_message: v.agentFirstMessage || (opener && opener.trim() ? opener.trim().slice(0, 400) : who.firstName ? `Hey ${who.firstName}. What's up?` : `Hey, it's ${bot.name}. What's up?`),
     llm: v.agentLlm || "gemini-2.5-flash", language: v.language && /^[a-z]{2,3}$/.test(v.language) ? v.language : "en",
     voice: { ...(v.voiceId ? { voice_id: v.voiceId } : {}), ...(v.model ? { model_id: v.model } : {}), ...(v.stability !== undefined ? { stability: v.stability } : {}), ...(v.similarityBoost !== undefined ? { similarity_boost: v.similarityBoost } : {}), ...(v.speed !== undefined ? { speed: v.speed } : {}) },
     tools_base_url: `${publicBase}${TOOL_PATH.replace(/\/$/, "")}`, tools_token: toolToken(secret, owner, bot.slug), tools: toolsFor(allowHttpLinks, work),
@@ -251,6 +271,18 @@ export function createVoiceAgent(o: VoiceAgentOptions) {
     const r = await f(`${base}${path}`, { method: init.method ?? "GET", headers: { "X-API-Key": key, ...(bot ? { "X-Daebot-Bot": bot } : {}), ...(init.body !== undefined ? { "Content-Type": "application/json" } : {}) }, ...(init.body !== undefined ? { body: JSON.stringify(init.body) } : {}), signal: AbortSignal.timeout(60_000) });
     return { status: r.status, body: await r.json().catch(() => ({})) };
   }
+  // First names from the MIND profile, per user, bounded and short-lived: thousands of callers never grow this past NAME_CAP.
+  const names = new Map<string, { at: number; name?: string }>();
+  const NAME_CAP = 5_000, NAME_TTL = 6 * 60 * 60_000;
+  async function firstNameFor(p: Principal, key: string): Promise<string | undefined> {
+    const hit = names.get(p.id);
+    if (hit && now() - hit.at < NAME_TTL) return hit.name;
+    let name: string | undefined;
+    try { const r = await mind(key, undefined, "/profile"); if (r.status === 200) name = firstNameOf(r.body?.display_name) ?? firstNameOf(r.body?.name); } catch { /* the call goes on without a name */ }
+    names.delete(p.id); names.set(p.id, { at: now(), name });
+    while (names.size > NAME_CAP) { const k = names.keys().next().value; if (k === undefined) break; names.delete(k); }
+    return name;
+  }
   const fail = (res: ServerResponse, st: number, b: any) => {
     if (st === 402) return json(res, 402, { error: b?.error ?? "insufficient_credits", message: typeof b?.message === "string" ? b.message.slice(0, 300) : "Not enough MIND credits for voice chat.", ...(b?.scope ? { scope: b.scope } : {}) });
     if (st === 401 || st === 403) return json(res, 401, { error: "mind_key_rejected", message: "Your MIND key was not accepted for voice. Sign in again." });
@@ -282,8 +314,13 @@ export function createVoiceAgent(o: VoiceAgentOptions) {
         if (requested && o.tools.read(p.id, requested) === undefined) return json(res, 404, { error: "not_found", message: "no such chat" });
         const sp = typeof b.prompt === "string" ? b.prompt : undefined;
         // The opening brief, only if it is already at hand (never delays the call by more than a moment).
-        const opener = !bot.voice?.agentFirstMessage && !sp && o.opening ? await Promise.race([o.opening(p, bot).catch(() => undefined), new Promise<undefined>((r) => setTimeout(() => r(undefined), 1200))]) : undefined;
-        const r = await mind(key, bot.slug, "/audio/agent/session", { method: "POST", body: sessionBody(o.secret, bot, p.id, pub, sp, allowHttp, !!o.tools.run, opener) });
+        const quick = <T>(pr: Promise<T | undefined>) => Promise.race([pr.catch(() => undefined), new Promise<undefined>((r) => setTimeout(() => r(undefined), 1200))]);
+        const [opener, firstName] = await Promise.all([
+          !bot.voice?.agentFirstMessage && !sp && o.opening ? quick(o.opening(p, bot)) : Promise.resolve(undefined),
+          quick(firstNameFor(p, key)),
+        ]);
+        const who: CallerContext = { ...(firstName ? { firstName } : {}), ...(localTimeIn(b.tz, now()) ? { localTime: localTimeIn(b.tz, now()) } : {}) };
+        const r = await mind(key, bot.slug, "/audio/agent/session", { method: "POST", body: sessionBody(o.secret, bot, p.id, pub, sp, allowHttp, !!o.tools.run, opener, who) });
         if (r.status !== 200) return fail(res, r.status, r.body);
         const { signed_url: signedUrl, session, max_seconds: maxSeconds, first_message: firstMessage } = r.body;
         if (typeof signedUrl !== "string" || !/^wss:\/\/api\.elevenlabs\.io\//.test(signedUrl)) return json(res, 502, { error: "voice_failed", message: "Voice chat could not start. Try again." });

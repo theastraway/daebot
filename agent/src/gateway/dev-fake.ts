@@ -169,7 +169,8 @@ export function createFakeRuntime(opts: { speed?: number; extras?: () => StudioE
       sessions.set(id, meta);
       return make(id, o.surface);
     },
-    listSessions: () => [...sessions.values()],
+    // Like the real runtime: a chat opened at page load and never written to stays out of the list (no pile of empty "New session" rows).
+    listSessions: () => [...sessions.values()].filter((m) => m.title !== "New session" || recorders.has(m.id)),
     permissions,
     photos,
     // The seeded office (dev-fake-studio.ts): the Studio opens with a real floor on a laptop or a phone, no MIND account needed.

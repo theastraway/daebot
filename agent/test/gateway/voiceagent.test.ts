@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
-import { createVoiceAgent, checkToolToken, toolToken, sessionBody, agentPrompt, TOOL_PATH } from "../../src/gateway/voiceagent.ts";
+import { createVoiceAgent, checkToolToken, toolToken, sessionBody, agentPrompt, firstNameOf, localTimeIn, TOOL_PATH } from "../../src/gateway/voiceagent.ts";
 import type { AgentBot, ToolBackend, VoiceAgentOptions } from "../../src/gateway/voiceagent.ts";
 import { createStartVoiceAgentTool } from "../../src/bots/voicechat-tool.ts";
 import { hostedToolAllowed } from "../../src/hosted.ts";
@@ -23,7 +23,8 @@ function rig(over: Partial<Omit<VoiceAgentOptions, "tools">> & { tools?: Partial
   const saved: any[] = [];
   const savedChat: (string | undefined)[] = [];
   const { tools: toolOver, ...rest } = over;
-  const f = (async (url: string, init: any) => { calls.push({ url, init }); const r = mind(url, init); return new Response(JSON.stringify(r.body), { status: r.status }); }) as unknown as typeof fetch;
+  const all: { url: string; init: any }[] = [];
+  const f = (async (url: string, init: any) => { all.push({ url, init }); if (!url.endsWith("/profile")) calls.push({ url, init }); const r = mind(url, init); return new Response(JSON.stringify(r.body), { status: r.status }); }) as unknown as typeof fetch;
   const opts: VoiceAgentOptions = {
     baseUrl: "http://m/developer/v1", keyFor: (p) => (p.id === "u_alice" ? "alicekey" : undefined), secret: SECRET, publicBase: () => "https://daebot.live",
     botOf: (p, slug) => (p.id === "u_alice" && slug === "sam" ? BOT : undefined),
@@ -46,7 +47,7 @@ function rig(over: Partial<Omit<VoiceAgentOptions, "tools">> & { tools?: Partial
     const res: any = { headersSent: false, writeHead(s: number) { out.status = s; }, end(d?: string) { if (d) out.body = JSON.parse(d); } };
     return (kind === "handle" ? h.handle(req, res, path, p) : h.tool(req, res, path)).then(() => out);
   };
-  return { call, calls, posted, said, saved, savedChat };
+  return { call, calls, all, posted, said, saved, savedChat };
 }
 const bearer = (owner = "u_alice", slug = "sam") => ({ authorization: `Bearer ${toolToken(SECRET, owner, slug)}` });
 
@@ -484,4 +485,28 @@ test("a call opens with the spoken brief unless the bot has its own first line o
   const t0 = Date.now();
   await slow.call("handle", "/voice/agent/session", "POST", { bot: "sam" });
   assert.ok(Date.now() - t0 < 2500); assert.equal(JSON.parse(slow.calls[0].init.body).first_message, "Hey, it's Sam. What's up?");
+});
+
+test("Jarvis knows who it is talking to: first name from the MIND profile, local time from the caller's zone; junk is ignored", async () => {
+  assert.equal(firstNameOf("Anthony Conti"), "Anthony");
+  assert.equal(firstNameOf("anthony@x.com"), undefined);
+  assert.equal(firstNameOf(""), undefined);
+  assert.equal(firstNameOf(42), undefined);
+  const at = Date.UTC(2026, 11, 3, 23, 30);
+  assert.match(String(localTimeIn("America/New_York", at)), /Thursday, December 3.*6:30/);
+  assert.equal(localTimeIn("Not/AZone", at), undefined);
+  assert.equal(localTimeIn("../../etc", at), undefined);
+  const p = agentPrompt(BOT, undefined, false, false, { firstName: "Anthony", localTime: "Thursday, December 3 at 6:30 PM" });
+  assert.match(p, /talking with Anthony/); assert.match(p, /6:30 PM where they are/);
+  assert.doesNotMatch(agentPrompt(BOT, undefined), /talking with/);
+  const plain = { ...BOT, voice: { ...BOT.voice, agentFirstMessage: undefined } };
+  assert.equal(sessionBody(SECRET, plain, "u", "https://d", undefined, false, false, undefined, { firstName: "Anthony" }).first_message, "Hey Anthony. What's up?");
+  // End to end: the profile is read once per user (cached), and the session prompt carries the name and time.
+  const r = rig({}, (url) => url.endsWith("/profile") ? { status: 200, body: { display_name: "Alice Smith" } } : { status: 200, body: { signed_url: WSS, session: "s", max_seconds: 900, first_message: "Yo" } });
+  assert.equal((await r.call("handle", "/voice/agent/session", "POST", { bot: "sam", tz: "Europe/London" })).status, 200);
+  await r.call("handle", "/voice/agent/session", "POST", { bot: "sam", tz: "Europe/London" });
+  const sessions = r.calls.filter((c) => c.url.endsWith("/audio/agent/session"));
+  const prompt = JSON.parse(sessions[0].init.body).prompt;
+  assert.match(prompt, /talking with Alice/); assert.match(prompt, /where they are/);
+  assert.equal(r.all.filter((c) => c.url.endsWith("/profile")).length, 1, "cached per user");
 });

@@ -41,6 +41,9 @@ export function parseEvent(raw) {
 }
 
 /** opts: { api(path, init), els: { dock, status, stop, bars }, notify(text), botSlug(), chatId()? , onSaved(sessionId) } */
+/** The caller's IANA time zone, so the voice knows what time it is for them. */
+export const callerTz = () => { try { return Intl.DateTimeFormat().resolvedOptions().timeZone || ""; } catch { return ""; } };
+
 export function initVoiceAgent(o) {
   const { els } = o;
   let live = null;     // { ws, ctx, stream, node, play, sources:Set, conversationId, slug, startedAt, ended }
@@ -69,7 +72,7 @@ export function initVoiceAgent(o) {
     show(true); say("Starting voice chat…");
     let sess;
     try {
-      const res = await o.api("/voice/agent/session", { method: "POST", body: JSON.stringify({ bot: slug, ...(prompt ? { prompt } : {}), ...(chat ? { chat } : {}) }) });
+      const res = await o.api("/voice/agent/session", { method: "POST", body: JSON.stringify({ bot: slug, ...(prompt ? { prompt } : {}), ...(chat ? { chat } : {}), ...(callerTz() ? { tz: callerTz() } : {}) }) });
       sess = await res.json().catch(() => ({}));
       if (!res.ok) { show(false); o.notify(sess.message || "Voice chat could not start."); return { ok: false, reason: sess.error || "failed" }; }
     } catch (e) { show(false); if (e.message !== "unauthorized") o.notify("Voice chat could not start."); return { ok: false, reason: "failed" }; }
