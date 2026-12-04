@@ -2014,7 +2014,13 @@ const bots = initBots({
     exchangesGroup: () => (xchg ? xchg.group() : null),
     exchangeUnread: (id) => (xchg ? xchg.unreadFor(id) : 0),
     currentBot: () => state.curBot,
-    mainSettings: () => $("acct-btn").click(),
+    // The main Daebot's settings live in the account menu. Open it after this click has finished bubbling (the menu's own
+    // close-on-outside-click would shut it at once), bring the sidebar out first on a phone, and land on the Settings group.
+    mainSettings: () => setTimeout(() => {
+      if (getComputedStyle(els.btnMenu).display !== "none") openSidebar();
+      $("acct-btn").click();
+      const s = $("am-settings"); if (s && s.getAttribute("aria-expanded") !== "true") s.click();
+    }, 0),
     openMain: () => { bots.setView("sessions", { silent: true }); newSession(); }, // the main Daebot's row in the Bots list
     currentId: () => state.currentId,
     refresh: () => refreshSessions(),
