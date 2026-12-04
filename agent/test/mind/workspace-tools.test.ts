@@ -148,3 +148,9 @@ test("mindWork.listRepos keeps only repo folders", async () => {
   const repos = await mindWork(s.rest as any).listRepos();
   assert.deepEqual(repos.map((r) => [r.id, r.linked]), [["b", true]]);
 });
+
+test("createRepo on a MIND without repo folders removes the plain folder it made and says so", async () => {
+  const s = restStub((c) => (c.method === "POST" ? { folder: { id: "f1", name: "x" } } : { ok: true }));
+  await assert.rejects(mindWork(s.rest as any).createRepo("x"), /cannot make repo folders/);
+  assert.deepEqual(s.calls.map((c) => `${c.method} ${c.path}`), ["POST /folders", "DELETE /folders/f1"]);
+});
