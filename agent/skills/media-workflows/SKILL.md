@@ -33,7 +33,7 @@ Think like a node canvas: every deliverable is a graph. Inputs (a product photo,
 ## Templates (built in)
 - **product-ad**: product photo -> clean packshot (Nano Banana 2.1) -> 3 scene composites -> pick hero -> 5 s animate (Kling 3.0) -> video upscale (Topaz). About $0.74.
 - **social-short**: character sheet -> 3 storyboard frames that reference it -> 3 clips from those frames (Wan 3.0, 9:16). About $0.76.
-- **brand-kit**: 3 logo concepts (Ideogram V3) -> pick -> business card, storefront and avatar mockups on the chosen mark. About $0.13.
+- **brand-kit**: 3 logo concepts (Ideogram V3) -> pick -> business card, storefront and avatar mockups on the chosen mark (Nano Banana 2.1 with the mark as a reference; Ideogram V3 takes no references). About $0.13.
 - **talking-avatar**: portrait -> studio headshot, identity kept -> avatar video driven by a voice track (OmniHuman 2.0). About $1.20 for 15 s: confirm.
 - **thumbnail-set**: 4 concepts with the headline set in (GPT Image 2.6) -> pick -> 2x upscale. Optional face photo. About $0.19.
 - **ugc-ad**: 2 selfie-style creator stills holding the product -> pick -> 8 s phone-style clip with the spoken line (Veo 3.1 Fast). About $0.38.
@@ -47,12 +47,12 @@ Change a template by passing a full `workflow` (copy its nodes, edit models or p
 - **Real-estate tour**: per-room stills (or the user's photos) -> one slow camera move per room (Kling 3.0 or Wan 3.0, 5 s) -> optional upscale. Never invent rooms the user did not show.
 - **Product turntable or reveal**: front and back views generated from the same reference, then first/last-frame animation between them.
 - **Explainer**: storyboard frames with text set by GPT Image 2.6, then short clips; keep spoken lines for a model with native sound (Veo 3.1 Fast) or a voice track.
-- **Music or voice-driven**: a voice track goes to an avatar model (OmniHuman 2.0 up to 5 min, Kling Avatar Pro for 1080p) or as audio to Seedance 2.5.
+- **Music or voice-driven**: a voice track goes to an avatar model (OmniHuman 2.0 up to 5 min, Kling Avatar Pro for 1080p) or as an audio reference to Seedance 2.5 (30 s of reference audio at most, and not together with a start_photo).
 
 ## Choosing the model per node
 Pick by job, cheapest model that meets the bar; the per-model skills (media-nano-banana-2.1, media-kling-3.0, media-veo-3.1, ...) carry the limits and prompt tips.
 - Edits, composites, keeping a product or face: Nano Banana 2.1 (references). Many cheap variations: FLUX.3 Klein. Spelled text and layouts: GPT Image 2.6. Logos: Ideogram V3. Photoreal hero stills: Imagen 4 Ultra or Seedream 5.5. Product imagery from a reference: FLUX.2 Pro. Large print: Kling Image 4.0 or an upscale step.
-- Animate a still: Kling 3.0 (first/last frame), Wan 3.0 (value), MiniMax H3 (acting). Native sound and dialogue: Veo 3.1 Fast for drafts, Veo 3.1 only for the final hero (about $1.40 a clip). Multi-shot or many references: Seedance 2.5 (Flash for drafts). Reference-locked product or character: Kling 4.0. Talking head: OmniHuman 2.0. Edit a clip: Gemini Omni Flash 1.2. Finish: Topaz Image Upscale / Topaz Video Upscale.
+- Animate a still: Kling 3.0 (first/last frame), Wan 3.0 (value), MiniMax H3 (acting; its clips always come with sound). Native sound and dialogue: Veo 3.1 Fast for drafts, Veo 3.1 only for the final hero (about $1.40 a clip). Multi-shot or many references: Seedance 2.5 (Flash for drafts). Reference-locked product or character: Kling 4.0. Talking head: OmniHuman 2.0. Edit a clip: Gemini Omni Flash 1.2. Finish: Topaz Image Upscale / Topaz Video Upscale.
 - Never put an expensive model on a step without saying so in the plan; if the user chose a model, keep it; ask before any swap.
 
 ## Quality gates
