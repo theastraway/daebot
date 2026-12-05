@@ -94,7 +94,7 @@ const TOOL_GROUP: Record<string, Group> = {
  *  "decision" group dead-ended any delegation not phrased with "decide" (2026-12-02: "brief Wren, Juno... with bot_talk" was refused). */
 export const CORE_TOOLS = new Set([
   "mind_query", "mind_remember", "web_search", "web_fetch", "read_file", "write_file", "edit_file", "glob", "grep", "bash", "process", "bot_talk", "bot_self", "advisor",
-  "decide", "mind_decision_record", "skill_load",
+  "decide", "mind_decision_record",
 ]);
 
 export function groupOfTool(name: string): Group | undefined { return TOOL_GROUP[name]; }
@@ -131,8 +131,6 @@ export interface SkillRef {
   tools: readonly string[];
   /** The skill is offered only when the session has at least one of these tools (empty = always). */
   needs: readonly string[];
-  /** "canvas": the result is shown on the Workspace canvas (skills/deliver.ts). */
-  output?: "canvas";
 }
 
 /** Which file skills are in play: group in focus, own trigger on the message, a recently used tool of the skill, or the skill named outright; never one whose `needs` the session lacks. */

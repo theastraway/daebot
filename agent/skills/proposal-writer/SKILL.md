@@ -6,7 +6,6 @@ triggers: \b(?:proposals?|(?:a|the|my|price) quotes? (?:for|to)|quote (?:for|me)
 tools: canvas_show, mind_query
 needs: mind_query
 priority: 30
-output: canvas
 license: FSL-1.1-ALv2
 source: daebot (own text)
 ---
