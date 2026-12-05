@@ -40,6 +40,30 @@ export function canvasFiles(raw: unknown): CanvasFile[] | string {
   return out;
 }
 
+/**
+ * The outside scripts a page asks for: <script src> on another host, and ES module imports from a URL. The canvas frame's policy refuses
+ * every one of them (no network), so a page that draws its content with a library from a CDN comes up as its static header and nothing
+ * else (Dec 5 2026, a costed plan on the sandbox). canvas_show refuses such a page and tells the model to put the code inline instead.
+ */
+export function outsideScripts(html: string): string[] {
+  const out = new Set<string>();
+  for (const m of html.matchAll(/<script\b[^>]*?\ssrc\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))/gi)) {
+    const src = (m[1] ?? m[2] ?? m[3] ?? "").trim();
+    if (/^(?:[a-z][a-z0-9+.-]*:)?\/\//i.test(src) && !/^data:/i.test(src)) out.add(src);
+  }
+  for (const m of html.matchAll(/\b(?:import\s*\(\s*|import\b[^;'"()]*?\bfrom\s*|import\s+)["']((?:https?:)?\/\/[^"']+)["']/g)) out.add(m[1]);
+  return [...out];
+}
+
+const outsideNote = (where: string, urls: string[]): string =>
+  `${where} loads ${urls.length === 1 ? "a script" : "scripts"} from the web (${urls.slice(0, 3).join(", ")}${urls.length > 3 ? ", ..." : ""}). The canvas has no network, so ${urls.length === 1 ? "it" : "they"} would not load and the page would come up blank under its header. Write the code inline in a <script> (no CDN libraries: draw charts with inline SVG or CSS), or put the content in the page as plain HTML (tables, lists), and call canvas_show again.`;
+
+/** Markdown sent as an html page (kind html is the default): plain text with markdown structure and no tags at all. */
+export function looksLikeMarkdown(content: string): boolean {
+  if (/<[a-z!/][^>]*>/i.test(content)) return false;
+  return /^\s{0,3}#{1,6}\s+\S/m.test(content) || /^\s*\|.*\|\s*$/m.test(content) && /^\s*\|?\s*:?-{3,}/m.test(content) || /^\s*(?:[-*]|\d+\.)\s+\S/m.test(content);
+}
+
 /** Validates and normalises a canvas_show call. Returns an error string for the model when the call is unusable. */
 export function canvasFromArgs(args: Record<string, unknown>): CanvasDoc | string {
   const title = String(args.title ?? "").replace(/[\u0000-\u001f]/g, " ").trim().slice(0, 120);
@@ -55,12 +79,23 @@ export function canvasFromArgs(args: Record<string, unknown>): CanvasDoc | strin
     const want = typeof args.entry === "string" ? args.entry.trim().replace(/^\.\//, "") : "";
     const entry = (want && files.find((f) => f.path === want)) || files.find((f) => f.path === "index.html") || files.find((f) => /\.html?$/i.test(f.path));
     if (!entry) return "an app needs an HTML entry page (index.html)";
+    for (const f of files) {
+      if (!/\.(?:html?|m?js)$/i.test(f.path)) continue;
+      const urls = outsideScripts(/\.m?js$/i.test(f.path) ? `<script>${f.content}</script>` : f.content);
+      if (urls.length) return outsideNote(f.path, urls);
+    }
     return { title, kind: "app", content: "", id: autoId, files, entry: entry.path };
   }
   if (!CANVAS_KINDS.includes(kind)) return `kind must be ${CANVAS_KINDS.join(", ")}`;
   if (!content.trim()) return "content is empty";
   if (content.length > MAX_CANVAS_CHARS) return `content is ${content.length} characters; the canvas takes at most ${MAX_CANVAS_CHARS}. Trim it or split it into two canvases.`;
   if (kind === "svg" && !/<svg[\s>]/i.test(content)) return "kind svg needs an <svg> element";
+  if (kind === "html") {
+    const urls = outsideScripts(content);
+    if (urls.length) return outsideNote("The page", urls);
+    // Markdown under the default kind would be shown as raw text in a frame: show it as the document it is.
+    if (looksLikeMarkdown(content)) return { title, kind: "markdown", content, id: autoId };
+  }
   return { title, kind, content, id: autoId };
 }
 

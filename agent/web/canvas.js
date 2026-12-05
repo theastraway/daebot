@@ -4,6 +4,14 @@
 // page: it gets a short-lived view ticket (POST /canvas/ticket) and loads in a sandboxed frame with its own strict policy (gateway/canvas.ts).
 // Built with createElement and textContent only.
 
+/** Markdown sent as an html page (kind html is the default): no tags at all, and markdown structure. Shown as the document it is,
+ *  never as raw text in a frame. The same test as canvasFromArgs (src/tools/canvas.ts looksLikeMarkdown), for transcripts made before it. */
+export function looksLikeMarkdown(content) {
+  const t = String(content ?? "");
+  if (/<[a-z!/][^>]*>/i.test(t)) return false;
+  return /^\s{0,3}#{1,6}\s+\S/m.test(t) || (/^\s*\|.*\|\s*$/m.test(t) && /^\s*\|?\s*:?-{3,}/m.test(t)) || /^\s*(?:[-*]|\d+\.)\s+\S/m.test(t);
+}
+
 /** The canvases in a transcript, newest version per id, in the order they first appeared. */
 export function canvasesFrom(items) {
   const byId = new Map();
@@ -15,7 +23,7 @@ export function canvasesFrom(items) {
     const files = Array.isArray(a.files) ? a.files.filter((f) => f && typeof f.path === "string" && typeof f.content === "string").map((f) => ({ path: f.path, content: f.content })) : [];
     const isApp = a.kind === "app" || files.length > 0;
     if (isApp ? !files.length : typeof a.content !== "string" || !a.content.trim()) continue;
-    const kind = isApp ? "app" : a.kind === "markdown" || a.kind === "svg" ? a.kind : "html";
+    const kind = isApp ? "app" : a.kind === "markdown" || a.kind === "svg" ? a.kind : looksLikeMarkdown(a.content) ? "markdown" : "html";
     const id = String(a.id || a.title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "canvas";
     const prev = byId.get(id);
     byId.set(id, { id, title: a.title.slice(0, 120), kind, content: isApp ? "" : a.content, ...(isApp ? { files, entry: typeof a.entry === "string" ? a.entry : undefined } : {}), version: prev ? prev.version + 1 : 1, receiptId: it.receiptId });

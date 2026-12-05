@@ -18,7 +18,10 @@ const FILES = [
 ];
 
 test("canvas_show kind app: files validated, entry found, paths refused when they escape", () => {
-  const c = canvasFromArgs({ title: "Tip calc", kind: "app", files: FILES });
+  // The fixture's index.html also asks for a CDN script (for inlineApp below): the canvas cannot load it, so canvas_show refuses that page.
+  assert.match(String(canvasFromArgs({ title: "Tip calc", kind: "app", files: FILES })), /index\.html loads a script from the web \(https:\/\/cdn\.example\/x\.js\)/);
+  const local = FILES.map((f) => (f.path === "index.html" ? { ...f, content: f.content.replace('<script src="https://cdn.example/x.js"></script>', "") } : f));
+  const c = canvasFromArgs({ title: "Tip calc", kind: "app", files: local });
   assert.ok(typeof c !== "string");
   assert.equal(c.kind, "app"); assert.equal(c.entry, "index.html"); assert.equal(c.files!.length, 4);
   assert.match(String(canvasFromArgs({ title: "x", kind: "app", files: [{ path: "a.css", content: "" }] })), /index\.html/);
