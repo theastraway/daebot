@@ -43,6 +43,24 @@ export function nextNodeId(nodes) {
   return `n${max + 1}`;
 }
 
+/** A Workspace deep link: #ws/doc/<id>, #ws/map/<id>, #ws/repo/<id>[/<file path>], #ws/sheet/<id>, #ws/form/<id>, #ws/life[/<id>].
+ *  Returns {kind, id, path?} or null. Ids are MIND's (letters, digits, _ . : -); a repo file path must stay inside the repo. */
+export function parseWsLink(hash) {
+  const m = /^#ws\/(doc|map|repo|sheet|form|life)(?:\/([A-Za-z0-9_.:-]{1,100}))?(?:\/(.+))?$/.exec(String(hash || ""));
+  if (!m) return null;
+  const [, kind, id, rest] = m;
+  if (!id && kind !== "life") return null;
+  if (rest && kind !== "repo") return null;
+  let path = "";
+  if (rest) {
+    try { path = decodeURIComponent(rest); } catch { return null; }
+    const parts = path.split("/").filter((p) => p && p !== ".");
+    if (!parts.length || parts.some((p) => p === ".." || p === ".git") || /[\\\u0000-\u001f]/.test(path) || path.length > 400) return null;
+    path = parts.join("/");
+  }
+  return { kind, id: id || "", ...(path ? { path } : {}) };
+}
+
 export function initMindWork({ $, h, json, renderMarkdown }) {
   const tabs = {
     maps: { pane: $("maps-pane"), toggle: $("btn-maps") },
@@ -128,7 +146,7 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
         pick.value = id; open.href = r.map.url; open.hidden = false; setDirty(false); draw(); fitView();
       } catch (e) { status(note, err(e), true); }
     }
-    loaders.maps = () => loadList(M.cur);
+    loaders.maps = () => { const want = M.want; M.want = ""; return loadList(want || M.cur); };
     pick.addEventListener("change", () => void openMap(pick.value));
     fresh.addEventListener("click", async () => {
       const name = prompt("Name the new map", "New map"); if (!name || !name.trim()) return;
@@ -226,7 +244,8 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
           li.append(b); list.append(li);
         }
         status(note, (r.docs || []).length ? "" : D.q ? `Nothing matches "${D.q}".` : "No documents yet. Ask Daebot to write one, or make one here.");
-        if (!D.cur && r.docs?.length && !matchMedia("(max-width: 700px)").matches) void openDoc(r.docs[0].id);
+        if (D.want) { const id = D.want; D.want = ""; await openDoc(id); }
+        else if (!D.cur && r.docs?.length && !matchMedia("(max-width: 700px)").matches) void openDoc(r.docs[0].id);
       } catch (e) { status(note, err(e), true); }
     }
     function isHtml(d) { return /\.html?$/i.test(d.title) || /^\s*(<!doctype html|<html)/i.test(d.content.slice(0, 200)); }
@@ -300,9 +319,10 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
   {
     const pane = tabs.code.pane;
     const pick = h("select", "mw-select"); pick.setAttribute("aria-label", "Your MIND repos");
-    const fresh = btn("New repo"), changes = btn("Changes"), pull = btn("Pull"), push = btn("Commit & push", "btn-primary mw-btn");
+    const fresh = btn("New repo"), changes = btn("Changes"), history = btn("History"), branches = btn("Branches"), pull = btn("Pull"), push = btn("Commit & push", "btn-primary mw-btn");
+    const gh = h("a", "mw-link", "GitHub"); gh.target = "_blank"; gh.rel = "noopener"; gh.hidden = true;
     const bar = h("div", "mw-bar"); bar.append(pick, fresh);
-    const tools = h("div", "mw-tools"); tools.append(changes, pull, push);
+    const tools = h("div", "mw-tools"); tools.append(changes, history, branches, pull, push, gh);
     const info = h("p", "mw-sub"); info.hidden = true;
     const note = h("p", "mw-note"); note.hidden = true;
     const split = h("div", "mw-split");
@@ -331,7 +351,8 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
         C.tree = t;
         info.textContent = `${t.files.length} file${t.files.length === 1 ? "" : "s"} · ${t.changed} changed · ${t.linked && t.repo ? `GitHub ${t.repo.owner}/${t.repo.name}${t.repo.branch ? ` (${t.repo.branch})` : ""}` : "not linked to GitHub"}`;
         info.hidden = false;
-        push.hidden = !t.linked; pull.hidden = !t.linked; push.disabled = !t.changed;
+        push.hidden = !t.linked; pull.hidden = !t.linked; push.disabled = !t.changed; history.hidden = !t.linked; branches.hidden = !t.linked;
+        gh.hidden = !(t.linked && t.repo); if (t.linked && t.repo) gh.href = `https://github.com/${encodeURIComponent(t.repo.owner)}/${encodeURIComponent(t.repo.name)}`;
         list.replaceChildren();
         let lastDir = "";
         for (const f of treeRows(t.files)) {
@@ -345,11 +366,31 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
           li.append(b); list.append(li);
         }
         if (!t.linked) paintLink();
+        if (C.wantPath) { const p = C.wantPath; C.wantPath = ""; if (t.files.some((f) => f.path === p)) await openFile(p); }
       } catch (e) { status(note, err(e), true); }
     }
+    /** A GitHub repo name from the folder's: letters, numbers, dots, dashes and underscores. */
+    const ghName = (n) => String(n || "").trim().replace(/[^A-Za-z0-9._-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 100) || "mind-repo";
     function paintLink() {
+      const make = h("form", "mw-linkform");
+      make.append(h("p", "mw-sub", "Put this repo on GitHub: make a new, empty GitHub repo on the GitHub you connected in MIND. Your files go up as its first commit when you push."));
+      const nm = h("input", "mw-input"); nm.value = ghName(C.repos.find((x) => x.id === C.cur)?.name); nm.setAttribute("aria-label", "New GitHub repo name");
+      const privL = h("label", "mw-check"); const priv = h("input"); priv.type = "checkbox"; priv.checked = true; privL.append(priv, " Private");
+      const mk = btn("Create on GitHub", "btn-primary mw-btn"); mk.type = "submit";
+      const mrow = h("div", "mw-tools"); mrow.append(nm, privL, mk); make.append(mrow);
+      make.addEventListener("submit", async (ev) => {
+        ev.preventDefault();
+        const name = ghName(nm.value);
+        if (!priv.checked && !confirm(`Make "${name}" a PUBLIC GitHub repo? Anyone will be able to see its code once you push.`)) return;
+        mk.disabled = true; status(note, "Making the GitHub repo…");
+        try {
+          const r = await json(`/ws/mind/repos/${encodeURIComponent(C.cur)}/create-github`, { method: "POST", body: JSON.stringify({ name, private: priv.checked }) });
+          await loadRepos(C.cur);
+          status(note, `Made github.com/${r.repo.owner}/${r.repo.name} (${r.repo.private ? "private" : "public"}). Commit & push sends your files as its first commit.`);
+        } catch (e) { mk.disabled = false; status(note, err(e), true); }
+      });
       const box = h("form", "mw-linkform");
-      box.append(h("p", "mw-sub", "Link this repo to an existing GitHub repo (GitHub must be connected in MIND) to pull and push."));
+      box.append(h("p", "mw-sub", "Or link this repo to an existing GitHub repo (GitHub must be connected in MIND) to pull and push."));
       const owner = h("input", "mw-input"); owner.placeholder = "owner"; owner.setAttribute("aria-label", "GitHub owner");
       const name = h("input", "mw-input"); name.placeholder = "repo"; name.setAttribute("aria-label", "GitHub repo name");
       const go = btn("Link"); go.type = "submit";
@@ -360,7 +401,48 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
         try { await json(`/ws/mind/repos/${encodeURIComponent(C.cur)}/link`, { method: "POST", body: JSON.stringify({ owner: owner.value.trim(), name: name.value.trim() }) }); await openRepo(C.cur); }
         catch (e) { go.disabled = false; status(note, err(e), true); }
       });
-      view.replaceChildren(box);
+      view.replaceChildren(make, box);
+    }
+    async function showHistory() {
+      try {
+        const d = await json(`/ws/mind/repos/${encodeURIComponent(C.cur)}/log?limit=50`);
+        split.classList.add("has-doc");
+        const head = h("div", "mw-vhead");
+        const back = btn("Back", "btn-quiet mw-btn mw-back"); back.addEventListener("click", () => { split.classList.remove("has-doc"); view.replaceChildren(); });
+        head.append(back, h("h3", "mw-vtitle", d.commits.length ? `History of ${d.branch}` : `No commits on ${d.branch || "this branch"} yet`));
+        const out = h("ol", "mw-commits");
+        for (const c of d.commits) {
+          const li = h("li", "mw-commit");
+          const top = h("div", "mw-commit-top");
+          const sha = c.url ? Object.assign(h("a", "mw-link mono", c.sha.slice(0, 7)), { href: c.url, target: "_blank", rel: "noopener" }) : h("span", "mono", c.sha.slice(0, 7));
+          top.append(sha, h("span", "mw-commit-m", c.message.split("\n")[0]));
+          if (c.synced) top.append(h("span", "mw-badge add", "in MIND"));
+          li.append(top, h("p", "mw-row-s", [c.author, ago(c.date)].filter(Boolean).join(" · ")));
+          out.append(li);
+        }
+        if (!d.commits.length) out.append(h("li", "mw-sub", "The GitHub repo is empty. Commit & push sends your files as its first commit."));
+        view.replaceChildren(head, out);
+      } catch (e) { status(note, err(e), true); }
+    }
+    async function showBranches() {
+      try {
+        const d = await json(`/ws/mind/repos/${encodeURIComponent(C.cur)}/branches`);
+        split.classList.add("has-doc");
+        const head = h("div", "mw-vhead");
+        const back = btn("Back", "btn-quiet mw-btn mw-back"); back.addEventListener("click", () => { split.classList.remove("has-doc"); view.replaceChildren(); });
+        head.append(back, h("h3", "mw-vtitle", `${d.branches.length} branch${d.branches.length === 1 ? "" : "es"}`));
+        const out = h("ul", "mw-commits");
+        for (const b of d.branches) {
+          const li = h("li", "mw-commit"); const top = h("div", "mw-commit-top");
+          top.append(h("span", "mono", b.name));
+          if (b.current) top.append(h("span", "mw-badge add", "this repo follows it"));
+          if (b.default) top.append(h("span", "mw-badge mod", "default"));
+          if (b.protected) top.append(h("span", "mw-row-s", "protected"));
+          li.append(top, h("p", "mw-row-s mono", b.sha.slice(0, 7))); out.append(li);
+        }
+        if (!d.branches.length) out.append(h("li", "mw-sub", "No branches yet: the GitHub repo is empty."));
+        view.replaceChildren(head, out);
+      } catch (e) { status(note, err(e), true); }
     }
     async function openFile(path) {
       if (C.dirty && !confirm("This file has changes that are not saved. Leave it?")) return;
@@ -406,6 +488,8 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
       catch (e) { status(note, err(e), true); }
     });
     changes.addEventListener("click", () => void showChanges());
+    history.addEventListener("click", () => void showHistory());
+    branches.addEventListener("click", () => void showBranches());
     pull.addEventListener("click", async () => {
       pull.disabled = true; status(note, "Pulling from GitHub…");
       try { const r = await json(`/ws/mind/repos/${encodeURIComponent(C.cur)}/pull`, { method: "POST", body: "{}" }); status(note, r.status === "completed" ? `Pulled: ${r.result?.files_pulled ?? 0} files in, ${r.result?.files_unchanged ?? 0} unchanged.` : `Pull ${r.status}${r.error ? `: ${r.error}` : ""}`, r.status === "failed"); await openRepo(C.cur); }
@@ -414,39 +498,320 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
     push.addEventListener("click", async () => {
       const msg = prompt("Commit message", "Update from Daebot"); if (!msg || !msg.trim()) return;
       push.disabled = true; status(note, "Pushing to GitHub…");
-      try { const r = await json(`/ws/mind/repos/${encodeURIComponent(C.cur)}/push`, { method: "POST", body: JSON.stringify({ message: msg.trim() }) }); status(note, r.committed ? `Pushed ${r.files} file${r.files === 1 ? "" : "s"}${r.commitSha ? ` as ${String(r.commitSha).slice(0, 7)}` : ""}.` : `Nothing to push (${r.reason || "no changes"}).`); await openRepo(C.cur); }
+      try { const r = await json(`/ws/mind/repos/${encodeURIComponent(C.cur)}/push`, { method: "POST", body: JSON.stringify({ message: msg.trim() }) }); status(note, r.committed ? `Pushed ${r.files} file${r.files === 1 ? "" : "s"}${r.firstCommit ? " as the repo's first commit" : ""}${r.commitSha ? ` (${String(r.commitSha).slice(0, 7)})` : ""}.` : `Nothing to push (${r.reason || "no changes"}).`); await openRepo(C.cur); }
       catch (e) { status(note, err(e), true); push.disabled = false; }
     });
-    loaders.code = () => loadRepos(C.cur);
+    loaders.code = () => { const want = C.want; C.want = ""; return loadRepos(want || C.cur); };
   }
 
-  // ------------------------------------------------------------------ Apps (the other MIND apps: a light view, each opens in MIND)
+  // ------------------------------------------------------------------ Apps: the other MIND apps. Sheets, Forms and LIFE are edited right
+  // here (the user's own MIND, through /ws/mind/sheets|forms|life); the rest open in MIND. Nothing here is shared except a form the user
+  // publishes with its own button (it asks first).
+  const A = { view: "all", table: "", form: "", formDraft: null, lifeQ: "", lifeDone: false };
   if (tabs.apps.pane) {
     const pane = tabs.apps.pane;
+    const seg = h("div", "mw-seg"); seg.setAttribute("role", "tablist"); seg.setAttribute("aria-label", "MIND apps");
+    const views = [["all", "All apps"], ["sheets", "Sheets"], ["forms", "Forms"], ["life", "LIFE"]];
+    const segBtns = {};
+    for (const [k, label] of views) { const b = btn(label, "mw-seg-b"); b.setAttribute("role", "tab"); b.addEventListener("click", () => setView(k)); segBtns[k] = b; seg.append(b); }
     const note = h("p", "mw-note"); note.hidden = true;
-    const grid = h("ul", "mw-apps"); grid.setAttribute("aria-label", "Your MIND apps");
-    pane.append(h("p", "mw-sub", "Your other MIND apps. Ask Daebot to work in any of them; open one to use it in MIND."), note, grid);
-    loaders.apps = async () => {
+    const body = h("div", "mw-appbody");
+    pane.append(seg, note, body);
+    const setView = (k, id) => {
+      A.view = k;
+      if (k === "sheets" && id) A.table = id;
+      if (k === "forms" && id) { A.form = id; A.formDraft = null; }
+      for (const [key, b] of Object.entries(segBtns)) b.setAttribute("aria-selected", String(key === k));
+      status(note, "");
+      return k === "sheets" ? loadSheets() : k === "forms" ? loadForms() : k === "life" ? loadLife() : loadAll();
+    };
+    const openLink = (href, label = "Open in MIND") => { const a = h("a", "mw-link", label); a.href = href; a.target = "_blank"; a.rel = "noopener"; return a; };
+
+    async function loadAll() {
       status(note, "Loading…");
       try {
         const d = new Date(); const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
         const r = await json(`/ws/mind/apps?today=${today}`);
-        grid.replaceChildren();
+        if (A.view !== "all") return;
+        const grid = h("ul", "mw-apps"); grid.setAttribute("aria-label", "Your MIND apps");
         for (const a of r.apps || []) {
           const li = h("li", "mw-app");
           const top = h("div", "mw-app-top"); top.append(h("strong", "mw-app-n", a.name));
-          const open = h("a", "mw-link", "Open"); open.href = a.url; open.target = "_blank"; open.rel = "noopener"; open.setAttribute("aria-label", `Open ${a.name} in MIND`);
-          top.append(open); li.append(top, h("p", "mw-app-w", a.what));
+          const acts = h("span", "mw-app-acts");
+          if (a.key === "sheets" || a.key === "forms" || a.key === "life") { const ed = btn("Edit here", "btn-quiet mw-btn mw-app-edit"); ed.setAttribute("aria-label", `Edit ${a.name} here`); ed.addEventListener("click", () => void setView(a.key)); acts.append(ed); }
+          const open = openLink(a.url, "Open"); open.setAttribute("aria-label", `Open ${a.name} in MIND`); acts.append(open);
+          top.append(acts); li.append(top, h("p", "mw-app-w", a.what));
           if (a.line) li.append(h("p", "mw-app-l", a.line));
           if (a.items?.length) { const ul = h("ul", "mw-app-items"); for (const it of a.items) ul.append(h("li", "", it.title)); li.append(ul); }
           grid.append(li);
         }
+        body.replaceChildren(h("p", "mw-sub", "Your other MIND apps. Edit Sheets, Forms and LIFE here; the others open in MIND."), grid);
         status(note, "");
       } catch (e) { status(note, err(e), true); }
-    };
+    }
+
+    // ---- Sheets: pick a table, edit cells in place (each change saves), add and delete rows, add columns.
+    function cellInput(col, val, onSave) {
+      let el;
+      if (col.type === "checkbox") { el = h("input", "mw-cell-c"); el.type = "checkbox"; el.checked = !!val; el.addEventListener("change", () => onSave(el.checked)); }
+      else if (col.type === "select") {
+        el = h("select", "mw-cell"); const blank = h("option", "", ""); blank.value = ""; el.append(blank);
+        for (const o of col.options || []) { const op = h("option", "", o); op.value = o; el.append(op); }
+        el.value = val == null ? "" : String(val); el.addEventListener("change", () => onSave(el.value || null));
+      } else {
+        el = h("input", "mw-cell"); el.type = col.type === "number" ? "number" : col.type === "date" ? "date" : col.type === "url" ? "url" : "text";
+        el.value = val == null ? "" : String(val); let was = el.value;
+        const commit = () => { if (el.value === was) return; was = el.value; onSave(col.type === "number" ? (el.value === "" ? null : Number(el.value)) : el.value); };
+        el.addEventListener("change", commit); el.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); el.blur(); } });
+      }
+      el.setAttribute("aria-label", col.name);
+      return el;
+    }
+    async function loadSheets() {
+      status(note, "Loading your tables…");
+      try {
+        const r = await json("/ws/mind/sheets");
+        if (A.view !== "sheets") return;
+        const tables = r.tables || [];
+        const pick = h("select", "mw-select"); pick.setAttribute("aria-label", "Your tables");
+        pick.replaceChildren(...tables.map((t) => { const o = h("option", "", `${t.name} · ${t.rowCount} rows`); o.value = t.id; return o; }));
+        const fresh = btn("New table"), addCol = btn("Add column");
+        const bar = h("div", "mw-bar"); bar.append(pick, fresh, addCol, openLink("https://m-i-n-d.ai/#/sheets"));
+        const box = h("div", "mw-gridbox");
+        body.replaceChildren(bar, box);
+        pick.hidden = !tables.length; addCol.hidden = !tables.length;
+        fresh.addEventListener("click", async () => {
+          const name = prompt("Name the new table", ""); if (!name || !name.trim()) return;
+          try { const t = await json("/ws/mind/sheets", { method: "POST", body: JSON.stringify({ name: name.trim(), columns: [{ name: "Name", type: "text" }, { name: "Notes", type: "text" }] }) }); A.table = t.table.id; await loadSheets(); } catch (e) { status(note, err(e), true); }
+        });
+        addCol.addEventListener("click", async () => {
+          const name = prompt("Column name", ""); if (!name || !name.trim()) return;
+          const type = (prompt("Type: text, number, checkbox, select, date or url", "text") || "text").trim().toLowerCase();
+          const options = type === "select" ? (prompt("Choices, separated by commas", "") || "").split(",").map((x) => x.trim()).filter(Boolean) : undefined;
+          try { await json(`/ws/mind/sheets/${encodeURIComponent(A.table)}/columns`, { method: "POST", body: JSON.stringify({ name: name.trim(), type, options }) }); await openTable(A.table); } catch (e) { status(note, err(e), true); }
+        });
+        if (!tables.length) { status(note, "No tables yet. Make one here, or ask Daebot to start one."); return; }
+        status(note, "");
+        pick.addEventListener("change", () => void openTable(pick.value));
+        const id = tables.some((t) => t.id === A.table) ? A.table : tables[0].id;
+        pick.value = id;
+        await openTable(id, box);
+      } catch (e) { status(note, err(e), true); }
+    }
+    async function openTable(id, box = body.querySelector(".mw-gridbox")) {
+      if (!box) return;
+      A.table = id;
+      try {
+        const r = await json(`/ws/mind/sheets/${encodeURIComponent(id)}`);
+        const cols = r.table.columns || [];
+        const tbl = h("table", "mw-grid"); tbl.setAttribute("aria-label", r.table.name);
+        const hr = h("tr"); for (const c of cols) { const th = h("th", "", c.name); th.title = c.type; hr.append(th); } hr.append(h("th", "mw-grid-x", ""));
+        const thead = h("thead"); thead.append(hr);
+        const tb = h("tbody");
+        const rowEl = (row) => {
+          const tr = h("tr");
+          for (const c of cols) {
+            const td = h("td");
+            td.append(cellInput(c, row.cells[c.id], async (v) => {
+              try { await json(`/ws/mind/sheets/${encodeURIComponent(id)}/rows/${encodeURIComponent(row.id)}`, { method: "PATCH", body: JSON.stringify({ cells: { [c.id]: v } }) }); row.cells[c.id] = v; status(note, "Saved."); }
+              catch (e) { status(note, err(e), true); }
+            }));
+            tr.append(td);
+          }
+          const x = btn("×", "btn-quiet mw-btn mw-grid-del"); x.setAttribute("aria-label", "Delete this row");
+          x.addEventListener("click", async () => { if (!confirm("Delete this row?")) return; try { await json(`/ws/mind/sheets/${encodeURIComponent(id)}/rows/${encodeURIComponent(row.id)}`, { method: "DELETE" }); tr.remove(); status(note, "Row deleted."); } catch (e) { status(note, err(e), true); } });
+          const td = h("td", "mw-grid-x"); td.append(x); tr.append(td);
+          return tr;
+        };
+        for (const row of r.rows || []) tb.append(rowEl(row));
+        tbl.append(thead, tb);
+        const add = btn("Add row");
+        add.addEventListener("click", async () => { try { const n = await json(`/ws/mind/sheets/${encodeURIComponent(id)}/rows`, { method: "POST", body: JSON.stringify({ cells: {} }) }); const tr = rowEl(n.row); tb.append(tr); tr.querySelector("input,select")?.focus(); } catch (e) { status(note, err(e), true); } });
+        const foot = h("div", "mw-tools"); foot.append(add);
+        if (r.total > (r.rows || []).length) foot.append(h("span", "mw-sub", `Showing ${(r.rows || []).length} of ${r.total} rows. Open in MIND for the rest.`));
+        const scroll = h("div", "mw-gridscroll"); scroll.append(tbl);
+        box.replaceChildren(scroll, foot);
+        if (!cols.length) status(note, "This table has no columns yet. Add one.");
+      } catch (e) { status(note, err(e), true); }
+    }
+
+    // ---- Forms: edit a form's name, description and fields; publish or take it down (asks first); see what came in.
+    const FIELD_TYPES = [["short_text", "Short text"], ["long_text", "Long text"], ["email", "Email"], ["phone", "Phone"], ["number", "Number"], ["select", "One choice"], ["multi_select", "Several choices"], ["date", "Date"], ["checkbox", "Checkbox"]];
+    async function loadForms() {
+      status(note, "Loading your forms…");
+      try {
+        const r = await json("/ws/mind/forms");
+        if (A.view !== "forms") return;
+        const forms = r.forms || [];
+        const pick = h("select", "mw-select"); pick.setAttribute("aria-label", "Your forms");
+        pick.replaceChildren(...forms.map((f) => { const o = h("option", "", `${f.name}${f.published ? "" : " (not published)"}`); o.value = f.id; return o; }));
+        const fresh = btn("New form");
+        const bar = h("div", "mw-bar"); bar.append(pick, fresh, openLink("https://m-i-n-d.ai/#/apps"));
+        const box = h("div", "mw-formbox");
+        body.replaceChildren(bar, box);
+        pick.hidden = !forms.length;
+        fresh.addEventListener("click", async () => {
+          const name = prompt("Name the new form", ""); if (!name || !name.trim()) return;
+          try { const f = await json("/ws/mind/forms", { method: "POST", body: JSON.stringify({ name: name.trim(), fields: [{ label: "Name", type: "short_text", required: true, maps_to: "name" }, { label: "Email", type: "email", required: true, maps_to: "email" }] }) }); A.form = f.form.id; A.formDraft = null; await loadForms(); } catch (e) { status(note, err(e), true); }
+        });
+        if (!forms.length) { status(note, "No forms yet. Make one here; it stays private until you publish it."); return; }
+        status(note, "");
+        pick.addEventListener("change", () => { if (A.formDraft?.dirty && !confirm("This form has changes that are not saved. Leave it?")) { pick.value = A.form; return; } A.form = pick.value; A.formDraft = null; paintForm(forms.find((f) => f.id === pick.value), box); });
+        const cur = forms.find((f) => f.id === A.form) || forms[0];
+        pick.value = cur.id; A.form = cur.id;
+        paintForm(A.formDraft && A.formDraft.id === cur.id ? A.formDraft : cur, box);
+      } catch (e) { status(note, err(e), true); }
+    }
+    function paintForm(f, box) {
+      const draft = A.formDraft && A.formDraft.id === f.id ? A.formDraft : (A.formDraft = { ...f, fields: (f.fields || []).map((x) => ({ ...x, options: [...(x.options || [])] })), dirty: false });
+      const save = btn("Save", "btn-primary mw-btn"); save.disabled = !draft.dirty;
+      const dirty = () => { draft.dirty = true; save.disabled = false; save.textContent = "Save"; };
+      const name = h("input", "mw-input"); name.value = draft.name; name.setAttribute("aria-label", "Form name"); name.addEventListener("input", () => { draft.name = name.value; dirty(); });
+      const desc = h("textarea", "mw-input mw-ta"); desc.value = draft.description || ""; desc.placeholder = "What this form is for (shown above the questions)"; desc.setAttribute("aria-label", "Form description"); desc.addEventListener("input", () => { draft.description = desc.value; dirty(); });
+      const pubState = h("p", "mw-sub");
+      const pub = btn(draft.published ? "Unpublish" : "Publish…");
+      const subsB = btn(`Answers (${draft.submissions || 0})`);
+      const paintPub = () => {
+        pubState.replaceChildren(draft.published ? h("span", "", "Published. Anyone with the link can fill it: ") : h("span", "", "Not published: nobody can fill it yet."));
+        if (draft.published && draft.publicUrl) pubState.append(openLink(draft.publicUrl, draft.publicUrl));
+        pub.textContent = draft.published ? "Unpublish" : "Publish…";
+      };
+      paintPub();
+      pub.addEventListener("click", async () => {
+        const going = !draft.published;
+        if (going && !confirm(`Publish "${draft.name}"? Anyone with its link will be able to fill it in, and answers come into your MIND.`)) return;
+        pub.disabled = true;
+        try { const r = await json(`/ws/mind/forms/${encodeURIComponent(f.id)}`, { method: "PATCH", body: JSON.stringify({ published: going }) }); draft.published = r.form.published; draft.publicUrl = r.form.publicUrl; paintPub(); status(note, going ? "Published." : "Taken down: the link no longer works."); }
+        catch (e) { status(note, err(e), true); } finally { pub.disabled = false; }
+      });
+      const list = h("ol", "mw-fields");
+      const paintFields = () => {
+        list.replaceChildren();
+        draft.fields.forEach((fd, i) => {
+          const li = h("li", "mw-field");
+          const label = h("input", "mw-input"); label.value = fd.label; label.placeholder = "Question"; label.setAttribute("aria-label", `Question ${i + 1}`); label.addEventListener("input", () => { fd.label = label.value; dirty(); });
+          const type = h("select", "mw-select mw-ftype"); type.setAttribute("aria-label", `Answer type for question ${i + 1}`);
+          for (const [v, t] of FIELD_TYPES) { const o = h("option", "", t); o.value = v; type.append(o); }
+          type.value = fd.type; type.addEventListener("change", () => { fd.type = type.value; dirty(); paintFields(); });
+          const reqL = h("label", "mw-check"); const req = h("input"); req.type = "checkbox"; req.checked = !!fd.required; req.addEventListener("change", () => { fd.required = req.checked; dirty(); }); reqL.append(req, " Required");
+          const up = btn("↑", "btn-quiet mw-btn mw-mini"); up.setAttribute("aria-label", "Move up"); up.disabled = i === 0; up.addEventListener("click", () => { draft.fields.splice(i - 1, 0, draft.fields.splice(i, 1)[0]); dirty(); paintFields(); });
+          const rm = btn("Remove", "btn-quiet mw-btn mw-mini"); rm.addEventListener("click", () => { draft.fields.splice(i, 1); dirty(); paintFields(); });
+          const row = h("div", "mw-field-row"); row.append(label, type);
+          const row2 = h("div", "mw-field-row"); row2.append(reqL, up, rm);
+          li.append(row);
+          if (fd.type === "select" || fd.type === "multi_select") {
+            const opts = h("input", "mw-input"); opts.value = (fd.options || []).join(", "); opts.placeholder = "Choices, separated by commas"; opts.setAttribute("aria-label", `Choices for question ${i + 1}`);
+            opts.addEventListener("input", () => { fd.options = opts.value.split(",").map((x) => x.trim()).filter(Boolean); dirty(); });
+            li.append(opts);
+          }
+          li.append(row2);
+          list.append(li);
+        });
+      };
+      paintFields();
+      const addF = btn("Add question"); addF.addEventListener("click", () => { draft.fields.push({ label: "", type: "short_text", required: false, options: [] }); dirty(); paintFields(); list.lastElementChild?.querySelector("input")?.focus(); });
+      save.addEventListener("click", async () => {
+        save.disabled = true; save.textContent = "Saving…";
+        try {
+          const r = await json(`/ws/mind/forms/${encodeURIComponent(f.id)}`, { method: "PATCH", body: JSON.stringify({ name: draft.name, description: draft.description || "", fields: draft.fields.filter((x) => x.label && x.label.trim()) }) });
+          A.formDraft = null; status(note, "Saved."); paintForm(r.form, box);
+        } catch (e) { save.disabled = false; save.textContent = "Save"; status(note, err(e), true); }
+      });
+      const subsBox = h("div", "mw-subs"); subsBox.hidden = true;
+      subsB.addEventListener("click", async () => {
+        if (!subsBox.hidden) { subsBox.hidden = true; return; }
+        try {
+          const r = await json(`/ws/mind/forms/${encodeURIComponent(f.id)}/submissions`);
+          const rows = r.submissions || [];
+          subsBox.replaceChildren();
+          if (!rows.length) subsBox.append(h("p", "mw-sub", "No answers yet."));
+          else {
+            const keys = [...new Set(rows.flatMap((x) => Object.keys(x.data || {})))].slice(0, 12);
+            const t = h("table", "mw-grid mw-grid-ro"); const hr = h("tr"); hr.append(h("th", "", "When")); for (const k of keys) hr.append(h("th", "", k)); const th = h("thead"); th.append(hr);
+            const tb = h("tbody"); for (const x of rows) { const tr = h("tr"); tr.append(h("td", "", ago(x.createdAt))); for (const k of keys) tr.append(h("td", "", x.data?.[k] == null ? "" : String(x.data[k]))); tb.append(tr); }
+            t.append(th, tb); const sc = h("div", "mw-gridscroll"); sc.append(t); subsBox.append(sc);
+          }
+          subsBox.hidden = false;
+        } catch (e) { status(note, err(e), true); }
+      });
+      const head = h("div", "mw-tools"); head.append(pub, subsB, save);
+      const foot = h("div", "mw-tools"); foot.append(addF);
+      const scroll = h("div", "mw-formscroll"); scroll.append(name, desc, pubState, subsBox, list, foot);
+      box.replaceChildren(head, scroll);
+    }
+
+    // ---- LIFE: search, add, rename, set status / priority / due date, mark done.
+    const LIFE_STATUS = [["thought", "Thought"], ["ready", "Ready"], ["action", "Action"], ["active_mind", "In focus"], ["completed", "Done"]];
+    const LIFE_PRIO = [["none", "No priority"], ["low", "Low"], ["medium", "Medium"], ["high", "High"], ["urgent", "Urgent"]];
+    const sel = (pairs, val, label) => { const s = h("select", "mw-select mw-lsel"); s.setAttribute("aria-label", label); for (const [v, t] of pairs) { const o = h("option", "", t); o.value = v; s.append(o); } s.value = val; return s; };
+    async function loadLife() {
+      const search = h("input", "mw-input"); search.type = "search"; search.placeholder = "Search LIFE"; search.value = A.lifeQ; search.setAttribute("aria-label", "Search your LIFE items");
+      const doneL = h("label", "mw-check"); const done = h("input"); done.type = "checkbox"; done.checked = A.lifeDone; doneL.append(done, " Show done");
+      const bar = h("div", "mw-bar"); bar.append(search, doneL, openLink("https://m-i-n-d.ai/#/life"));
+      const addF = h("form", "mw-tools"); const nt = h("input", "mw-input"); nt.placeholder = "Add an item"; nt.setAttribute("aria-label", "New LIFE item"); const go = btn("Add"); go.type = "submit"; addF.append(nt, go);
+      const list = h("ul", "mw-life"); list.setAttribute("aria-label", "LIFE items");
+      body.replaceChildren(bar, addF, list);
+      let t = 0;
+      search.addEventListener("input", () => { clearTimeout(t); t = setTimeout(() => { A.lifeQ = search.value.trim(); void fill(); }, 300); });
+      done.addEventListener("change", () => { A.lifeDone = done.checked; void fill(); });
+      addF.addEventListener("submit", async (ev) => {
+        ev.preventDefault(); if (!nt.value.trim()) return; go.disabled = true;
+        try { await json("/ws/mind/life", { method: "POST", body: JSON.stringify({ title: nt.value.trim(), status: "ready" }) }); nt.value = ""; await fill(); status(note, "Added."); } catch (e) { status(note, err(e), true); } finally { go.disabled = false; }
+      });
+      async function patch(it, p) { try { const r = await json(`/ws/mind/life/${encodeURIComponent(it.id)}`, { method: "PATCH", body: JSON.stringify(p) }); Object.assign(it, r.item); status(note, "Saved."); } catch (e) { status(note, err(e), true); } }
+      async function fill() {
+        status(note, "Loading…");
+        try {
+          const q = new URLSearchParams(); if (A.lifeQ) q.set("q", A.lifeQ); if (A.lifeDone) q.set("done", "1");
+          const r = await json(`/ws/mind/life${q.toString() ? `?${q}` : ""}`);
+          list.replaceChildren();
+          for (const it of r.items || []) {
+            const li = h("li", `mw-litem${it.done ? " done" : ""}`); li.dataset.id = it.id;
+            const ck = h("input", "mw-lck"); ck.type = "checkbox"; ck.checked = it.done; ck.setAttribute("aria-label", `Done: ${it.title}`);
+            ck.addEventListener("change", async () => {
+              try { if (ck.checked) await json(`/ws/mind/life/${encodeURIComponent(it.id)}/complete`, { method: "POST", body: "{}" }); else await json(`/ws/mind/life/${encodeURIComponent(it.id)}`, { method: "PATCH", body: JSON.stringify({ status: "ready" }) }); li.classList.toggle("done", ck.checked); status(note, ck.checked ? "Marked done." : "Opened again."); }
+              catch (e) { ck.checked = !ck.checked; status(note, err(e), true); }
+            });
+            const title = h("input", "mw-input mw-ltitle"); title.value = it.title; title.setAttribute("aria-label", "Title");
+            let was = it.title; title.addEventListener("change", () => { const v = title.value.trim(); if (!v) { title.value = was; return; } if (v !== was) { was = v; void patch(it, { title: v }); } });
+            title.addEventListener("keydown", (ev) => { if (ev.key === "Enter") { ev.preventDefault(); title.blur(); } });
+            const st = sel(LIFE_STATUS, it.status, `Status of ${it.title}`); st.addEventListener("change", () => void patch(it, { status: st.value }));
+            const pr = sel(LIFE_PRIO, it.priority, `Priority of ${it.title}`); pr.addEventListener("change", () => void patch(it, { priority: pr.value }));
+            const due = h("input", "mw-input mw-ldue"); due.type = "date"; due.value = (it.dueDate || "").slice(0, 10); due.setAttribute("aria-label", `Due date of ${it.title}`); due.addEventListener("change", () => void patch(it, { dueDate: due.value || null }));
+            const row = h("div", "mw-lrow"); row.append(ck, title);
+            const meta = h("div", "mw-lmeta"); meta.append(st, pr, due);
+            li.append(row, meta); list.append(li);
+          }
+          status(note, (r.items || []).length ? "" : A.lifeQ ? `Nothing matches "${A.lifeQ}".` : "Nothing open in LIFE. Add an item above.");
+          if (A.lifeFocus) { const el = list.querySelector(`[data-id="${CSS.escape(A.lifeFocus)}"]`); if (el) { el.classList.add("hl"); el.scrollIntoView({ block: "center" }); } A.lifeFocus = ""; }
+        } catch (e) { status(note, err(e), true); }
+      }
+      await fill();
+    }
+    loaders.apps = () => setView(A.view);
+    A.setView = setView;
+  }
+
+  /** Opens one thing in the Workspace (a deep link, #ws/<kind>/<id>): its tab comes up on it. */
+  function open(link) {
+    if (!link) return false;
+    const key = { map: "maps", doc: "docs", repo: "code", sheet: "apps", form: "apps", life: "apps" }[link.kind];
+    const t = tabs[key]; if (!t || !t.pane) return false;
+    if (link.kind === "map") M.want = link.id;
+    if (link.kind === "doc") D.want = link.id;
+    if (link.kind === "repo") { C.want = link.id; C.wantPath = link.path || ""; }
+    if (key === "apps") {
+      A.view = link.kind === "sheet" ? "sheets" : link.kind === "form" ? "forms" : "life";
+      if (link.kind === "sheet" && link.id) A.table = link.id;
+      if (link.kind === "form" && link.id) { A.form = link.id; A.formDraft = null; }
+      if (link.kind === "life" && link.id) { A.lifeFocus = link.id; A.lifeQ = ""; A.lifeDone = true; }
+    }
+    if (t.pane.hidden) t.toggle.click(); else void loaders[key]?.();
+    return true;
   }
 
   return {
+    open,
     /** Daebot just changed a map, a document or a repo (a mind_maps / mind_docs / mind_repos call finished): refresh that tab if it is open, or open it when asked. */
     noteTool(tool, open = false) {
       const key = tool === "mind_maps" ? "maps" : tool === "mind_docs" ? "docs" : tool === "mind_repos" ? "code" : "";
