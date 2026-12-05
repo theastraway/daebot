@@ -1279,6 +1279,7 @@ async function ensureSession() {
       const draft = state.transcripts.get(DRAFT);
       if (draft && !state.transcripts.has(sessionId)) { state.transcripts.set(sessionId, draft); state.transcripts.delete(DRAFT); }
       state.currentId = sessionId;
+      simPane.sync();
       browserPane.sync();
       return sessionId;
     })().finally(() => { opening = null; });
