@@ -32,6 +32,7 @@ export function hubFor(stateDir: string | undefined, secretKey: string | undefin
   return h;
 }
 
+const WF_FOLDER = "Daebot Workflows";
 const running = new Map<string, number>(); // owner -> runs in flight (process-wide)
 
 export interface ServiceDeps {
@@ -130,10 +131,18 @@ export class WorkflowService {
     if (!rest) return;
     const doc = mindDocOf(w.def);
     const signal = AbortSignal.timeout(20_000);
-    const create = async (): Promise<string | undefined> => {
-      const j = (await rest({ method: "POST", path: "/documents", body: { ...doc, source: "Daebot Workflows", folder: "Daebot Workflows", tags: ["daebot-workflow"] }, noRetry: true, timeoutMs: 20_000 }, signal)) as any;
+    const post = async (folder?: string): Promise<string | undefined> => {
+      const j = (await rest({ method: "POST", path: "/documents", body: { ...doc, source: "Daebot Workflows", ...(folder ? { folder } : {}), tags: ["daebot-workflow"] }, noRetry: true, timeoutMs: 20_000 }, signal)) as any;
       const id = j?.id ?? j?.document_id ?? j?.doc_id;
       return id ? String(id) : undefined;
+    };
+    // Filed in the folder "Daebot Workflows". MIND refuses an unknown folder name (422), so the folder is made once on first use;
+    // if that is not possible the copy is filed by MIND itself.
+    const create = async (): Promise<string | undefined> => {
+      try { return await post(WF_FOLDER); } catch (e) {
+        if (!/folder/i.test((e as Error).message)) throw e;
+        try { await rest({ method: "POST", path: "/folders", body: { name: WF_FOLDER }, noRetry: true }, signal); return await post(WF_FOLDER); } catch { return post(); }
+      }
     };
     try {
       let id: string | undefined;
