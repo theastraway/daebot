@@ -78,8 +78,6 @@ import { AngerLedger } from "./anger.ts";
 import { MindFeed } from "./mind-feed.ts";
 import { createWorkApi } from "./work.ts";
 import { createMindWorkApi } from "./mind-work.ts";
-import { createWorkflowsApi, createWorkflowHooks, HOOK_RE as WF_HOOK_RE } from "./workflows.ts";
-import { WorkflowScheduler } from "../workflows/scheduler.ts";
 import { fetchUsage, setAdditional, UsageError, fetchPlans, startCheckout, checkoutStatus, fetchMode, setMode } from "./usage.ts";
 import { loadSkills } from "../skills/index.ts";
 import { fetchSpendCaps, putSpendCaps, SpendCapsError, toMindBody, validBotId } from "./spendcaps.ts";
@@ -424,17 +422,6 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       : undefined,
   });
   const botsOn = (): boolean => (opts.botsEnabled ? opts.botsEnabled() : botsEnabled());
-  // ---- Workflows (workflows/*): each account's own workspace through its own runtime. One clock for the process; webhooks by secret.
-  const workflowsOf = (owner: string) => {
-    if (owner === OWNER.id) return opts.runtime.workflows;
-    if (!auth || !auth.store.principal(owner)) return undefined;
-    return manager.runtimeOf(owner).workflows;
-  };
-  const workflowHook = createWorkflowHooks({
-    hub: () => opts.runtime.workflows?.hub, serviceFor: workflowsOf, readBody: (r, n) => readBody(r, n), sendJson, clientIp: (r) => clientIp(r),
-    log: (l) => process.stderr.write(`[daebot] ${l}\n`),
-  });
-  const workflowClock = opts.runtime.workflows ? new WorkflowScheduler({ hub: opts.runtime.workflows.hub, serviceFor: workflowsOf, log: (l) => process.stderr.write(`[daebot] ${l}\n`) }) : undefined;
   const mcp = opts.mcpConnect;
   const mcpOn = (): boolean => !!mcp?.enabled();
   const mcpField = (): { mcp?: boolean } => (mcp ? { mcp: mcpOn() } : {}); // only reported where the feature is wired in
@@ -2237,9 +2224,6 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (hosted && path.startsWith("/api/shared/")) return sharedKeyApi(req, res, path, query);
     if (hosted && path === PROVISION_PATH) return provisionApi(req, res);
 
-    // A workflow's webhook (Workspace > Workflows): authenticated by the secret in the URL alone, answered before the cookie checks.
-    const wfHook = WF_HOOK_RE.exec(path);
-    if (wfHook) return workflowHook(req, res, wfHook[1], wfHook[2]);
     // A routine's webhook: authenticated by the secret in the URL alone (a service calling in has no login), so it is answered before the cookie checks.
     const routineHook = /^\/hooks\/(r_[0-9a-f]{12})\/([A-Za-z0-9_-]{16,64})$/.exec(path);
     if (routineHook && routines && botsOn()) return routines.webhook(req, res, routineHook[1], routineHook[2]);
@@ -2343,7 +2327,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     // ---- API surface: everything below needs the token (except opted-out webhooks)
-    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/canvas/ticket" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/brain" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/audit" || path === "/studio/layout" || path === "/studio/agents" || path.startsWith("/studio/agents/") || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/desktop/idle" || path === "/envs/rename" || path.startsWith("/work/") || path.startsWith("/ws/mind/") || path === "/ws/workflows" || path.startsWith("/ws/workflows/");
+    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/canvas/ticket" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/brain" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/audit" || path === "/studio/layout" || path === "/studio/agents" || path.startsWith("/studio/agents/") || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/desktop/idle" || path === "/envs/rename" || path.startsWith("/work/") || path.startsWith("/ws/mind/");
     if (isApi) {
       if (!openHook && !authorized(req, query, false)) {
         res.setHeader("www-authenticate", "Bearer");
@@ -3488,12 +3472,6 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       const ov = outsideView(outside.list(me.id), ((view as { departments?: { slot: number }[] }).departments ?? []).map((d) => d.slot));
       return sendJson(res, 200, ov ? { ...view, outside: ov } : view);
     }
-    if (path === "/ws/workflows" || path.startsWith("/ws/workflows/")) {
-      // The Workspace's Workflows tab: this user's own workflow workspace (gateway/workflows.ts).
-      const api = createWorkflowsApi({ service: manager.runtimeOf(me.id).workflows, readJson: (r) => readJson(r), sendJson });
-      if (await api.handle(req, res, path, method)) return;
-      return sendJson(res, 404, { error: "not found" });
-    }
     if (path.startsWith("/ws/mind/")) {
       // The Workspace's Maps, Docs and Code tabs: this user's own mind maps, MIND documents and MIND Repos (gateway/mind-work.ts).
       const rt = manager.runtimeOf(me.id);
@@ -4312,7 +4290,6 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     server.listen(opts.port ?? 7777, host, () => resolve());
   });
   routines?.runner.start(); // the one timer loop (unref'd; stopped in close)
-  workflowClock?.start(); // workflow schedules (unref'd; stopped in close)
   // Company autopilot: a deploy or crash cuts off in-flight cycles. Resume them on their own once the runner has scanned the routine books
   // (its first tick), then look again every few minutes (a resume refused because the routine was busy is retried).
   const autopilotResume = (): void => {
@@ -4362,7 +4339,6 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (resumeFirst) clearTimeout(resumeFirst);
       if (resumeEvery) clearInterval(resumeEvery);
       routines?.runner.stop();
-      workflowClock?.stop();
       engineer?.stop();
       if (!hosted) ccJobs.stopAll("Daebot is closing");
       syncAgent?.stop();

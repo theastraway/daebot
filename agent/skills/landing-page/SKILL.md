@@ -6,6 +6,7 @@ triggers: \b(?:landing ?pages?|(?:home ?page|website|web ?page) copy|sales page|
 tools: canvas_show, write_file
 needs: canvas_show
 priority: 29
+output: canvas
 license: FSL-1.1-ALv2
 source: daebot (own text)
 ---

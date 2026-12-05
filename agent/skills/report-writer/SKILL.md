@@ -6,6 +6,7 @@ triggers: \b(?:write (?:me )?(?:up )?(?:a |an |the )?(?:report|brief|memo|summar
 tools: canvas_show, mind_remember
 needs: mind_query, canvas_show
 priority: 30
+output: canvas
 license: FSL-1.1-ALv2
 source: daebot (own text)
 ---

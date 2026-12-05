@@ -66,6 +66,7 @@ import { consultBeforeDone } from "./provider/router.ts";
 import { PROTOCOL_RULES } from "./studio/index.ts";
 import { parseGuards } from "./permissions/guards.ts";
 import { createCanvasTool } from "./tools/canvas.ts";
+import { createSkillLoadTool } from "./tools/skill-load.ts";
 import { brainQuery, shapeBrain } from "./studio/brain.ts";
 import { assembleStudio } from "./studio/index.ts";
 import type { StudioRowIn, StudioSessionIn } from "./studio/index.ts";
@@ -99,11 +100,6 @@ import { createImageGenerateTool } from "./tools/image.ts";
 import { createVideoGenerateTool, MediaClient } from "./tools/media.ts";
 import { MediaLinks } from "./tools/media-links.ts";
 import { createMediaWorkflowTool } from "./tools/media-workflow.ts";
-import { createWorkflowTool } from "./tools/workflow.ts";
-import { WorkflowService, capsFor, hubFor } from "./workflows/service.ts";
-import type { WorkflowHub } from "./workflows/store.ts";
-import { createSafeFetch } from "./mcpconnect/ssrf.ts";
-import { localSecret } from "./mcpconnect/local-secret.ts";
 import { WorkflowStore } from "./tools/media-workflow-store.ts";
 import { PhotoStore, messageWithPhotos } from "./photos.ts";
 import { HistoryRecorder, messageWithQuote, withMessageIds } from "./events.ts";
@@ -431,7 +427,9 @@ export function composeSystemPrompt(o: {
     lines.push(...renderSkills(sp));
     index.push(...sp.index);
   }
-  if ((F || o.skills?.length) && index.length) lines.push("", "## Skills (index; a skill's full text loads when the message is about it, or when the user or you name it)", ...index.map((l) => `- ${l}`));
+  if ((F || o.skills?.length) && index.length) lines.push("", o.toolNames?.includes("skill_load")
+    ? "## Skills (index; a skill's full text loads by itself when the message is about it. When a skill below fits the work and its text is not above, call skill_load with its name first)"
+    : "## Skills (index; a skill's full text loads when the message is about it, or when the user or you name it)", ...index.map((l) => `- ${l}`));
   if (o.appleCalendar === true && on("mail")) {
     lines.push(
       "",
@@ -534,8 +532,6 @@ export interface RuntimeOverrides {
   /** Remote MCP servers (default: parsed from MINDCLAW_MCP_SERVERS). */
   mcpServers?: McpServerConfig[];
   mcpFetch?: typeof fetch;
-  /** The process's workflow hub (tests inject one; default: DATA_DIR/workflows). */
-  workflowHub?: WorkflowHub;
   /** DAEBOT_BILLING=mind: the tier + credits cache shared with the gateway (the provider feeds it from MIND's response headers). */
   credits?: MindCredits;
   /** Bots + per-user settings live under this dir; the bus ref is set by startGateway. Absent = no bots on this runtime. */
@@ -718,17 +714,6 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     media: mediaClient, image: imageTool, video: videoTool,
     store: new WorkflowStore({ file: stateDir ? joinPath(stateDir, "media-workflows", `${ownerKey.replace(/[^A-Za-z0-9._-]/g, "_")}.json`) : undefined }),
   });
-  // Workflows (workflows/*): this owner's own isolated workflow workspace in DATA_DIR/workflows/<owner>.json, run with this runtime's
-  // own MIND client (the user's key). Credentials are sealed with DAEBOT_SECRET_KEY (hosted) or this install's local secret (desktop).
-  // Plan caps: admins, the owner login and uncapped users are unlimited; a MIND free (Explorer) plan gets the free caps.
-  const wfHub: WorkflowHub = overrides.workflowHub ?? hubFor(stateDir, (overrides.env ?? process.env).DAEBOT_SECRET_KEY || (!hosted && stateDir ? localSecret(joinPath(stateDir, "mcp")) : undefined));
-  const wfHttp = createSafeFetch({ timeoutMs: 20_000, maxBytes: 1_000_000, maxRedirects: 3 });
-  const workflows = new WorkflowService({
-    hub: wfHub, owner: ownerKey, mind: () => client,
-    http: (url, init) => wfHttp(url, { ...init, redirects: "public" }),
-    caps: async () => capsFor({ exempt: !hosted || exempt, mindTier: mindBilled && credits ? (await credits.get(billingKey()).catch(() => undefined))?.tier : undefined }),
-  });
-  const userWorkflowTool = createWorkflowTool({ service: () => workflows });
   // Every session of this owner is logged to their own MIND as an Agent Session, from every device (see mind/session-log.ts). Off only when
   // there is no data dir to remember the cursors in, or the host says so (tests).
   const sessionLog = overrides.store?.subscribe && stateDir && overrides.sessionLog !== false && cfg.mindApiKey
@@ -923,6 +908,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   const desktopRelayTools = (): Tool[] => (relayCache ??= createDesktopRelayTools([...builtinTools, ...(builtinTools.some((t) => t.spec.name === "computer") ? [] : [createComputerTool(undefined, undefined, { platform: "darwin", native: false })])]));
   // canvas_show: Daebot shows what it built on the Workspace canvas (tools/canvas.ts). Shown to the user only, every session and bot.
   const canvasTool = createCanvasTool();
+  // skill_load: the full text of a skill from the compact Skills index, on demand (tools/skill-load.ts).
+  const skillLoadTool = createSkillLoadTool({ skills: () => loadSkills().skills });
   const toolsFor = (home: string, selfBot: string | undefined, peerMain = false, localTools = false): Tool[] => {
     const on = botsOn();
     const talk = on && botStore && botsCtx ? [createBotTalkTool({ bus: botsCtx.bus, owner: ownerKey, selfBot })] : [];
@@ -966,7 +953,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         return b ? { name: b.name, purpose: b.purpose, owner: hosted?.username } : { name: settings?.get().main?.name || hosted?.username || "Daebot", purpose: "The account's main memory: the person's work, decisions, people, projects and what their agents learn.", owner: hosted?.username };
       },
     });
-    const every = [...builtinTools, ...codeMap, kgTool, canvasTool, ...(claudeCodeTool ? [claudeCodeTool] : []), searchTool, advisorTool, ...studioTools, ...(photoTool ? [photoTool] : []), ...(documentTool ? [documentTool] : []), ...(imageTool ? [imageTool] : []), videoTool, workflowTool, ...(!selfBot && !peerMain ? [userWorkflowTool] : []), ...createMindTools({
+    const every = [...builtinTools, ...codeMap, kgTool, canvasTool, skillLoadTool, ...(claudeCodeTool ? [claudeCodeTool] : []), searchTool, advisorTool, ...studioTools, ...(photoTool ? [photoTool] : []), ...(documentTool ? [documentTool] : []), ...(imageTool ? [imageTool] : []), videoTool, workflowTool, ...createMindTools({
       home, clientFor: clientForMind, roster: () => botStore?.roster() ?? [],
       refresh: botStore ? async () => { await botStore.list(); } : undefined,
     }, { user: hosted?.username }).filter((t) => on || t.spec.name !== "mind_tenants"),
@@ -1554,7 +1541,6 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       try { await L.store.flush(2); } catch { /* the delta is kept and flushed later */ }
       return true;
     },
-    workflows,
     mindRest: (r, signal) => (client.rest ? client.rest(r, signal) : Promise.reject(new Error("MIND is not connected on this runtime"))),
     async studio(extra) {
       const bots = botStore ? await botStore.list() : [];
