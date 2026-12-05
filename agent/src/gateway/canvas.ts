@@ -69,7 +69,11 @@ export type CanvasView = { kind: "page"; html: string; owner: string } | { kind:
  *    fallback (or collapsed to nothing inside a shrink-to-fit box) stays that small in a wide frame and overflows a phone (Dec 5 2026, sandbox at 1440: an "Active Projects" map drew at
  *    about 40% of the canvas, tiny and unreadable). Such an SVG (160px or wider, not sized by the page's own CSS, not inside another
  *    SVG) gets a viewBox if it has none and takes its container's width, its height following, at most the frame's height. Icons and
- *    SVGs the page sized itself are left as they are.
+ *    SVGs the page sized itself are left as they are;
+ *  - draws connector lines as lines: an SVG <path> with an arrow marker, a stroked open <path> (no Z: a line, not a shape) or a
+ *    stroked <polyline>, with no fill anywhere, takes SVG's
+ *    default black fill, so an elbow connector becomes a black wedge (the sandbox lookbook diagram, Dec 5 2026). Such a line whose
+ *    fill is still that default gets fill="none". A fill the page set (attribute, style or CSS) is kept.
  */
 export const CANVAS_PRELUDE = `<script data-canvas-prelude>(function(){
 function mem(){var m=new Map();return{get length(){return m.size},key:function(i){var k=Array.from(m.keys())[i];return k===undefined?null:k},getItem:function(k){k=String(k);return m.has(k)?m.get(k):null},setItem:function(k,v){m.set(String(k),String(v))},removeItem:function(k){m.delete(String(k))},clear:function(){m.clear()}}}
@@ -79,7 +83,9 @@ var said={};function note(t){if(said[t])return;said[t]=1;var put=function(){var 
 document.addEventListener("securitypolicyviolation",function(e){if(String(e.effectiveDirective||e.violatedDirective).indexOf("script-src")===0&&e.blockedURI&&e.blockedURI!=="inline")note("Part of this page could not load: it asks for a script from the web ("+String(e.blockedURI).slice(0,80)+"), and pages on the canvas cannot load outside scripts. Ask Daebot to rebuild it with the code inline.")});
 window.addEventListener("error",function(e){if(e&&e.message)note("Part of this page did not finish drawing: "+String(e.message).slice(0,160))});
 function fit(){var list=document.querySelectorAll("svg");for(var i=0;i<list.length;i++){var s=list[i];if(s.hasAttribute("data-canvas-fit")||s.parentElement&&s.parentElement.closest("svg"))continue;var r=s.getBoundingClientRect(),aw=parseFloat(s.getAttribute("width")),ah=parseFloat(s.getAttribute("height"));if(s.style.width||/%/.test(s.getAttribute("width")||""))continue;var vb=(s.getAttribute("viewBox")||"").replace(/,/g," ").split(" ").filter(Boolean).map(Number),vw=vb.length===4?vb[2]:0;var fixed=aw>=160&&Math.abs(r.width-aw)<1,fallback=!s.hasAttribute("width")&&vw>0&&Math.abs(r.width-300)<1,collapsed=!s.hasAttribute("width")&&vw>=160&&r.width<1&&s.getClientRects().length>0;if(!fixed&&!fallback&&!collapsed)continue;if(!s.hasAttribute("viewBox")){if(!(aw>0&&ah>0))continue;s.setAttribute("viewBox","0 0 "+aw+" "+ah)}s.setAttribute("data-canvas-fit","");if(collapsed){var a=s.parentElement;while(a&&a.clientWidth<1)a=a.parentElement;var cs=a?getComputedStyle(a):null,w=a?a.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight):innerWidth-32;s.style.width=Math.max(160,Math.round(w))+"px";s.style.height="auto";s.style.maxHeight="calc(100vh - 32px)";continue}s.style.width="100%";s.style.maxWidth="100%";s.style.height="auto";s.style.maxHeight="calc(100vh - 32px)"}}
-document.addEventListener("DOMContentLoaded",fit);window.addEventListener("load",function(){fit();setTimeout(fit,400);setTimeout(fit,1500)});
+function lines(){var list=document.querySelectorAll("svg path,svg polyline");for(var i=0;i<list.length;i++){var p=list[i];if(p.hasAttribute("fill")||p.style.fill)continue;var marked=p.hasAttribute("marker-end")||p.hasAttribute("marker-start")||p.hasAttribute("marker-mid")||!!(p.style.markerEnd||p.style.markerStart||p.style.markerMid),stroked=p.hasAttribute("stroke")||!!p.style.stroke,poly=p.tagName.toLowerCase()==="polyline"&&stroked,open=p.tagName.toLowerCase()==="path"&&stroked&&!/[Zz]/.test(p.getAttribute("d")||"Z");if(!marked&&!poly&&!open)continue;if(getComputedStyle(p).fill!=="rgb(0, 0, 0)")continue;p.setAttribute("fill","none")}}
+function tidy(){fit();lines()}
+document.addEventListener("DOMContentLoaded",tidy);window.addEventListener("load",function(){tidy();setTimeout(tidy,400);setTimeout(tidy,1500)});
 })();</script>`;
 
 /** A served canvas page with the prelude first: right after <head> (or <html>, or the doctype), so it runs before any of the page's own scripts. */
