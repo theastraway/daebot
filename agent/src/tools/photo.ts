@@ -13,8 +13,8 @@ import type { PhotoMeta, PhotoStore } from "../photos.ts";
 import { cap, errMsg, fail, ok } from "./util.ts";
 
 export const DEFAULT_VISION: VisionConfig = {
-  model: "google/gemini-2.5-flash-lite",
-  fallback: ["anthropic/claude-haiku-5.5"],
+  model: "anthropic/claude-haiku-5.5",
+  fallback: ["openai/gpt-6-luna"],
   freeModel: "google/gemma-4-31b-it:free",
 };
 
