@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { createAuthContext } from "../../src/auth/index.ts";
 import { OWNER, userIdFor } from "../../src/auth/users.ts";
 import { MindOAuth } from "../../src/auth/mind-auth.ts";
-import { createRuntimeHub } from "../../src/auth/tenancy.ts";
+import { LOCAL_ONLY, createRuntimeHub } from "../../src/auth/tenancy.ts";
 import { UserStore } from "../../src/auth/users.ts";
 import { DailyCostCap } from "../../src/hosted.ts";
 import { createRuntime } from "../../src/runtime.ts";
@@ -206,4 +206,19 @@ test("the Studio Projects board reaches a signed-in user's OWN MIND: the hosted 
     const hit = w.fake.seen.slice(before).find((s) => s.path.endsWith("/profile"));
     assert.equal(hit?.key, w.keys.alice);
   } finally { w.close(); }
+});
+
+// Dec 5 2026: a signed-in user's runtime is a wrapper around their own createRuntime(); members it did not forward simply vanished
+// (videos 404'd as "This video is no longer available", the Workflows tab was empty). Every member a full runtime has must reach the user.
+test("a signed-in user's runtime exposes every member of a full runtime (videos, workflows, lessons, goals), except the local-only ones", async () => {
+  const w = await world();
+  try {
+    const full = createRuntime(baseCfg({ mindBaseUrl: w.fake.base, mindApiKey: w.keys.alice }), { provider: w.provider, owner: "probe", hosted: { dailyUsdCap: 50, sharedCap: w.globalCap } }) as unknown as Record<string, unknown>;
+    const user = w.auth.runtimeFor(w.principal("alice")) as unknown as Record<string, unknown>;
+    const missing = Object.keys(full).filter((k) => full[k] !== undefined && user[k] === undefined && !(LOCAL_ONLY as readonly string[]).includes(k));
+    assert.deepEqual(missing, [], `forward these in src/auth/tenancy.ts (FORWARDED_TOO), or list them in LOCAL_ONLY: ${missing.join(", ")}`);
+    assert.equal(typeof user.mediaOutput, "function");
+    assert.ok(user.workflows);
+    assert.equal(await (user.mediaOutput as (j: string) => Promise<unknown>)("mj_nope"), undefined);
+  } finally { await w.close(); }
 });
