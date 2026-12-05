@@ -1,5 +1,7 @@
 // The user's word wins, offline: the prompt carries the rules, a desktop turn is told its computer is attached, the conduct graders grade
 // canned replies the way the live eval does, and receipt lines never reach the text a person reads.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DESKTOP_TURN_PROMPT, USER_WINS } from "../../src/runtime.ts";
@@ -50,4 +52,20 @@ test("receipts never reach the reader: stripReceiptLines removes MIND✓ / SURFA
   assert.equal(stripReceiptLines(raw), "Bestie status: accepted.\nHow's your day?");
   assert.equal(stripReceiptLines("no receipts here"), "no receipts here");
   assert.equal(stripReceiptLines(""), "");
+});
+
+// Dec 5 2026 (sandbox): the model put its whole answer on the receipt line ("SURFACE✓ #c1 The cup is cream..."), and stripping receipt
+// lines left an empty bubble. The words stay; only the markers go. Kernel and web must agree.
+test("a reply that is all receipt lines keeps its words without the markers (kernel and web)", () => {
+  const raw = "SURFACE✓ #c1 The cup is cream with a speckled glaze. It stands on a linen runner.";
+  const want = "The cup is cream with a speckled glaze. It stands on a linen runner.";
+  assert.equal(stripReceiptLines(raw), want);
+  assert.equal(stripReceiptLines("- **SURFACE✓** #c2 — It is live."), "It is live.");
+  assert.equal(stripReceiptLines("SURFACE✓ #c1 looked -> ok\nThe answer."), "The answer.");
+  const app = readFileSync(join(import.meta.dirname, "..", "..", "web", "app.js"), "utf8");
+  const src = ["RECEIPT_LINES", "RECEIPT_MARKS"].map((n) => app.match(new RegExp(`^const ${n} = .*$`, "m"))![0]).join("\n");
+  const fn = app.match(/^const shownText = \(t\) => \{[\s\S]*?^\};$/m)![0];
+  const shownText = new Function("WITHHELD_MARK", `${src}\n${fn}\nreturn shownText;`)("⁣") as (t: string) => string;
+  assert.equal(shownText(raw), want);
+  assert.equal(shownText("SURFACE✓ #c1 looked -> ok\nThe answer."), "The answer.");
 });
