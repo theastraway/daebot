@@ -6,7 +6,6 @@ triggers: \b(?:dashboards?|kpis?|metrics (?:page|board|view)|scoreboard|numbers 
 tools: canvas_show
 needs: canvas_show
 priority: 27
-output: canvas
 license: FSL-1.1-ALv2
 source: daebot (own text)
 ---

@@ -49,6 +49,7 @@ import { initBrowserPane, browserActionLabel, browserArgsForCard } from "/browse
 import { initWorkspace } from "/workspace.js";
 import { initCanvas } from "/canvas.js";
 import { initMindWork } from "/mindwork.js";
+import { initWorkflows } from "/workflows.js";
 import { initVoiceMenu } from "/voicemenu.js";
 import { initMainInstructions } from "/maininstr.js";
 import { initStudio } from "/studio.js";
@@ -109,6 +110,7 @@ const tkey = () => state.currentId ?? DRAFT;
 /** The Workspace canvas (web/canvas.js), set once the panels exist. */
 let canvas = null;
 let mindWork = null;
+let workflowsTab = null;
 function transcript(id) {
   if (!state.transcripts.has(id)) state.transcripts.set(id, { items: [], usage: { in: 0, out: 0, cost: 0 }, nodes: new Map() });
   return state.transcripts.get(id);
@@ -1578,6 +1580,7 @@ function onEvent(id, ev, asst, toolByReceipt) {
       if (it) { it.status = ev.ok ? "ok" : "fail"; it.preview = ev.preview; if (it.parts) refreshTool(it); }
       // Daebot changed a map, a document or a repo in the user's MIND: the open Maps / Docs / Code tab shows it at once.
       if (/^mind_(maps|docs|repos)$/.test(ev.tool) && ev.ok && id === state.currentId && mindWork) mindWork.noteTool(ev.tool);
+      if (ev.tool === "workflow" && ev.ok && id === state.currentId && workflowsTab) workflowsTab.noteTool();
       // Daebot proposed an MCP server: put the consent card in the thread (only the card's Connect button can connect it).
       if (ev.tool === "terminal" && id === state.currentId) termPane.noteTool();
       if (ev.tool === "simulator" && id === state.currentId) simPane.noteTool();
@@ -2088,6 +2091,8 @@ const board = initBoard({
 canvas = initCanvas({ $, h, json, renderMarkdown });
 // Maps, Docs and Code: the user's own MIND apps in the Workspace (web/mindwork.js). Created before the Workspace adopts their panels.
 mindWork = initMindWork({ $, h, json, renderMarkdown });
+// Workflows: the user's own automation workflows in the Workspace (web/workflows.js).
+workflowsTab = initWorkflows({ $, h, json });
 // The Workspace: one panel for the canvas, the board (past jobs under Done), the browser, the simulator, the terminal and Safety (web/workspace.js).
 // The account menu's Settings group. Opened after the current click has finished bubbling (the menu's own close-on-outside-click
 // would shut it at once), with the sidebar brought out first on a phone.
