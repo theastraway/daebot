@@ -1,6 +1,6 @@
 ---
 name: media-pixverse-v6-max
-description: PixVerse V6 Max (PixVerse) video: stylized and anime motion; low cost per second.
+description: PixVerse V6 Max (PixVerse) video: cinematic and ad footage; low cost per second.
 triggers: \bpixverse\b
 needs: video_generate
 priority: 45

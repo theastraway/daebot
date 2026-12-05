@@ -20,13 +20,13 @@ Model id: `minimax-h3-image`. Tool: `image_generate`. Made by MiniMax.
 
 ## Weak at / avoid for
 - Text-to-image only in Daebot: no reference photos or edits.
-- Your prompt is rewritten into a detailed English prompt first, so the seed does not reproduce an image and short prompts get the model's choices.
-- auto aspect lets the rewriter pick the shape: set aspect_ratio when it matters.
+- Your prompt is sent as written (prompt expansion is off), so a fixed seed repeats an image and short prompts stay short: describe the scene fully.
+- Default aspect is 1:1. aspect_ratio auto turns prompt expansion back on (the model picks the shape and adds detail, and seeds stop repeating).
 - Text still needs proofreading (names, prices, dates); hands can go wrong.
 
 ## Inputs and limits (the live catalog wins if it differs)
 - Prompt up to 5,000 characters.
-- Aspect ratios: auto, 1:1, 5:4, 4:3, 3:2, 16:9, 21:9, 4:5, 3:4, 2:3, 9:16 (default auto).
+- Aspect ratios: auto, 1:1, 5:4, 4:3, 3:2, 16:9, 21:9, 4:5, 3:4, 2:3, 9:16 (default 1:1).
 - Resolutions: 1k, 2k, 4k (default 2k).
 - Also takes: seed.
 
@@ -42,7 +42,7 @@ Model id: `minimax-h3-image`. Tool: `image_generate`. Made by MiniMax.
 - Default 2k costs the same as 1k: never drop to 1k to save money.
 - Final or print: 4k (about $0.031).
 - Instagram feed 4:5 or 1:1; Stories/Reels cover 9:16; YouTube thumbnail 16:9; Pinterest 2:3; banner 21:9.
-- Volume concepts: run several prompt variants at 2k instead of reusing a seed.
+- Volume concepts: keep the seed and change one phrase per image, or run several prompt variants at 2k.
 - Start frame for MiniMax H3: generate at the video's shape (9:16 or 16:9) since the clip follows the image.
 
 ## Sample prompts
@@ -52,7 +52,7 @@ Model id: `minimax-h3-image`. Tool: `image_generate`. Made by MiniMax.
 - A clean infographic, 4:5: title "3 Steps to Better Sleep" across the top; three panels stacked below, each with a simple icon and one line: "Dim the lights", "No screens after 10", "Same wake time". Flat vector, navy and cream.
 
 ## Failure modes and fixes
-- Problem: same seed gives a different image. Fix: expected with prompt rewriting; vary the prompt instead.
+- Problem: same seed gives a different image. Fix: you used aspect auto (expansion on); set a fixed aspect_ratio.
 - Problem: extra or missing objects. Fix: "exactly N" and "no other ...".
 - Problem: odd shape with auto. Fix: set aspect_ratio.
 - Problem: misspelled words. Fix: shorter quoted lines, proofread; for exact copy use Qwen Image 3 Pro or GPT Image 2.6.

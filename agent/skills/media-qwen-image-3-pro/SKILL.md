@@ -20,7 +20,7 @@ Model id: `qwen-image-3-pro`. Tool: `image_generate`. Made by Alibaba.
 
 ## Weak at / avoid for
 - 1k and 2k only; no 4k (upscale with Topaz Image Upscale).
-- Prompt rewriting is always on here and may alter quoted text or add stray lettering: proofread every word.
+- MIND sends your prompt verbatim (the upstream rewriter is switched off), so write the whole scene yourself; still proofread every word.
 - Accented Latin text (diacritics) and very small type are the usual spelling failures.
 - Only 3 input images; not the best for keeping a person's identity through an edit.
 
