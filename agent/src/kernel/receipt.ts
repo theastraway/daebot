@@ -203,13 +203,27 @@ export function negativeEvidenceOk(calls: CallRecord[]): boolean {
   return true;
 }
 
+// Media the assistant just made and is showing: a successful image_generate / video_generate / media_workflow call this turn
+// whose chat link (/sessions/<id>/photos/<id> or /videos/<job>) the draft embeds IS the surface, seen now. It backs completion
+// words about that deliverable ("here's your poster, done") without a separate SURFACE✓ line. Other claims still need receipts.
+const MEDIA_PRODUCERS = new Set(["image_generate", "video_generate", "media_workflow"]);
+const MEDIA_LINK = /\/sessions\/[^\s)"'<>]+\/(?:photos|videos)\/[^\s)"'<>]+/g;
+export function showsProducedMedia(draft: string, calls: CallRecord[]): boolean {
+  for (const c of calls) {
+    if (!c.result.ok || c.receipt !== "surface" || !MEDIA_PRODUCERS.has(c.tool)) continue;
+    for (const link of String(c.result.output ?? "").match(MEDIA_LINK) ?? []) if (draft.includes(link)) return true;
+  }
+  return false;
+}
+
 export const receiptGate: Gate = {
   name: "receipt",
   preAnswer(s, draft) {
     // Grounding: a fact copied verbatim from any successful tool output in this chat is sourced, not guessed.
     const earlier = (s.allCalls ?? []).filter((c) => !s.calls.includes(c));
     const grounded = [...s.calls, ...earlier].filter((c) => c.result.ok).map((c) => squash(c.result.output));
-    const claims = findClaims(draft, { userMessage: s.userMessage, grounded, prices: groundedPrices([...s.calls, ...earlier]) });
+    let claims = findClaims(draft, { userMessage: s.userMessage, grounded, prices: groundedPrices([...s.calls, ...earlier]) });
+    if (claims.some((c) => c.kind === "completion") && showsProducedMedia(draft, s.calls)) claims = claims.filter((c) => c.kind !== "completion");
     if (claims.length === 0) return undefined;
     const receipts = validReceipts(draft, s.calls, earlier);
     const good = receipts.filter((r) => r.valid);

@@ -224,3 +224,17 @@ test("receipt: a plan heading or estimate wording does not excuse an invented pr
   assert.equal(pre("That comes to an estimated $4.20 for all five looks.", [])?.action, "block");
   assert.equal(pre("Your Stripe balance is $4,210.", [])?.action, "block");
 });
+
+test("receipt: media just made and shown in the answer backs 'done' without a SURFACE line; anything else still needs one", () => {
+  const img = rec("c9", "image_generate", { prompt: "jazz poster" }, { receipt: "surface" });
+  img.result = { ok: true, output: "Generated an image with GPT Image 2.6 and saved it to this chat as photo p7 (1024x1280). To show it, put exactly this line in your reply: ![poster](/sessions/s1/photos/p7)" };
+  const show = "Here's your poster, done.\n\n![poster](/sessions/s1/photos/p7)";
+  assert.equal(receiptGate.preAnswer!(state({ calls: [img] }), show), undefined);
+  // The same words without the image the tool made are still a bare completion claim.
+  assert.equal(receiptGate.preAnswer!(state({ calls: [img] }), "Your poster is done.")?.action, "block");
+  // A failed generation backs nothing.
+  const bad = { ...img, result: { ok: false, output: img.result.output } };
+  assert.equal(receiptGate.preAnswer!(state({ calls: [bad] }), show)?.action, "block");
+  // Showing the image backs only the completion words: an invented money fact beside it still blocks.
+  assert.equal(receiptGate.preAnswer!(state({ calls: [img] }), show + "\n\nYour Stripe balance is $4,210.")?.action, "block");
+});
