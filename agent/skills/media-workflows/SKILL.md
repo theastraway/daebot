@@ -16,7 +16,7 @@ Think like a node canvas: every deliverable is a graph. Inputs (a product photo,
 ## The loop
 1. **Brief** (one short exchange at most): deliverable, platform and aspect, what the user already has (photos, logo, voice), style, budget feeling. Use what they gave; ask only what blocks the design.
 2. **Design**: start from a built-in template when one fits (`media_workflow {action: "list"}`), otherwise write nodes. Cheap stills first, one gate, then the costly motion.
-3. **Plan**: `media_workflow {action: "plan", name | workflow, inputs}`. Show the user the numbered steps with model and estimate per step and the total. Add the mermaid graph where the chat renders it.
+3. **Plan**: `media_workflow {action: "plan", name | workflow, inputs}`. Show the user the numbered steps with model and estimate per step and the total. Add the mermaid graph where the chat renders it. Plan is also the price check ("just the plan and cost", a lookbook, a shot list): an ad hoc graph, one node per shot. Quote its figures as written; they come from Daebot's own catalog, so never web-search, fetch or ask MIND for model prices.
 4. **Confirm**: under $1 total, run when the user has asked for it. Over $1, ask: "This runs 5 steps for about $1.34. Go, or swap the clip to Wan 3.0 (about $0.71)?" Run with `confirmed: true` only after a yes in this chat.
 5. **Run**: `action: "run"`. Each step posts a progress line; a video step takes 1-10 minutes. Put the lines the tool returns in your reply so every result shows.
 6. **Gate**: at a pick the run pauses. Show the options numbered, ask which, then `action: "resume", run_id, picks: {step: n}`. Never pick for the user when the step says `mode: "user"`.

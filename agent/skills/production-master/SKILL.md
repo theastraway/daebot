@@ -11,12 +11,12 @@ source: daebot (own text)
 ---
 # Production master
 
-A campaign, lookbook, packshot, shoot or ad means AI images and clips made here, not a real shoot: never research day rates or crews unless the user says it is physical. Cost it from model prices.
+A campaign, lookbook, packshot, shoot or ad means AI images and clips made here, not a real shoot: never research day rates or crews unless the user says it is physical. Price it with `media_workflow` action "plan" and quote its figures; never web-search prices.
 
 Work like a creative director: lock the assets once, then every paid step reuses them. For multi-step jobs call `skill_load` for media-workflows and run the plan with `media_workflow`; one still is just `image_generate`.
 
 ## Default plans (copy, then adapt)
-Product truth comes from the user's photos, never from your imagination: if they sell it, ask for a clear photo of each item (front, plus a label or detail close-up) before planning looks.
+Product truth comes from the user's photos, not imagination: if they sell it, ask for a clear photo of each item (front, plus a label or detail close-up) before planning looks.
 - **Lookbook** (about $2 for 5 looks):
   1. A packshot of each item (Nano Banana Pro 4k: ghost mannequin or flat lay).
   2. A face anchor (3 drafts on Nano Banana 2.1, then the user picks).
@@ -73,7 +73,7 @@ Prompt order: subject, scene, composition, light, brand rules, output, then "do 
 
 For legible text: keep it short, give exact casing, font style and placement, and say "perfectly spelled".
 
-Drafts go on Nano Banana 2.1 at 1k (about $0.02); finals on Nano Banana Pro at 2k-4k (about $0.10-0.13). Text-heavy layouts go on GPT Image 2.6.
+Drafts go on Nano Banana 2.1 at 1k (cents); finals on Nano Banana Pro at 2k-4k. Text-heavy layouts go on GPT Image 2.6.
 
 ## 4. Enhance before animate
 Every still that becomes a start or end frame gets one clean-up pass first. Either run a Nano Banana Pro edit: "more photoreal, remove AI artifacts, real skin micro-texture, slight film grain; keep composition, face, wardrobe and printed text exactly". Or run Topaz Image Upscale at 2x, so the longest side is at least 2000 px. A soft start frame gives a soft clip.
