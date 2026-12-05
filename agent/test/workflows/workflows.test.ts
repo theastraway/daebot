@@ -338,3 +338,19 @@ test("a MIND outage never blocks a save", async () => {
   assert.ok(r.ok);
   assert.equal(svc.list()[0].mindDocId, undefined);
 });
+
+test("the MIND copy makes its folder when MIND does not have it yet", async () => {
+  const reqs: { method: string; path: string; body?: any }[] = [];
+  let folder = false;
+  const { mind } = fakeMind();
+  mind.rest = async (r) => {
+    reqs.push({ method: r.method, path: r.path, body: r.body });
+    if (r.path === "/folders") { folder = true; return { folder: { id: "f1" } }; }
+    if (r.method === "POST" && (r.body as any)?.folder && !folder) throw new Error("MIND 422: Folder not found: 'Daebot Workflows'");
+    return { id: "doc9" };
+  };
+  const svc = new WorkflowService({ hub: new WorkflowHub({ secretKey: SECRET }), owner: "u1", mind: () => mind, caps: async () => CAPS.standard });
+  assert.ok((await svc.save({ name: "foldered", nodes: [{ id: "s", type: "trigger" }, { id: "t", type: "text", params: { template: "x" } }], edges: [{ from: "s", to: "t" }] })).ok);
+  assert.deepEqual(reqs.map((r) => `${r.method} ${r.path}`), ["POST /documents", "POST /folders", "POST /documents"]);
+  assert.equal(svc.list()[0].mindDocId, "doc9");
+});
