@@ -9,6 +9,8 @@ import { createServer, request as httpRequest } from "node:http";
 import { startGateway } from "./index.ts";
 import { createBotsFake } from "./dev-fake-bots.ts";
 import { fakeMindWork } from "./dev-fake-mindwork.ts";
+import { WorkflowHub } from "../workflows/store.ts";
+import { WorkflowService, CAPS } from "../workflows/service.ts";
 import { studioFixture, teamFixture, seedPeople, seedGoals, exchangeFixture, fakeMindRest, activityFixture, spendCapsFixture, auditFixture, seedOutside, layoutBots } from "./dev-fake-studio.ts";
 import type { FixtureReview, StudioExtras } from "./dev-fake-studio.ts";
 import { StudioStore } from "../studio/store.ts";
@@ -217,6 +219,11 @@ export function createFakeRuntime(opts: { speed?: number; extras?: () => StudioE
     studioGoalsMerge(rows) { return studioStore.mergeGoals(rows); },
     // The Projects room in dev: a fake MIND with the fixture's three projects and a few to-dos (no account needed).
     // ...and a fake MIND for the Workspace's Maps, Docs and Code tabs (dev-fake-mindwork.ts).
+    // Workflows tab: an in-memory workspace over a scripted MIND (the dev fake has no real MIND).
+    workflows: new WorkflowService({
+      hub: new WorkflowHub({ secretKey: "dev-fake-secret-key-0123456789abcdef" }), owner: "owner", caps: async () => CAPS.standard,
+      mind: () => ({ context: async () => "", query: async (q: string) => `MIND (dev fake) answered: ${q.slice(0, 80)}`, remember: async () => JSON.stringify({ id: "dev-doc-1" }), call: async (t: string, a: Record<string, unknown>) => JSON.stringify({ tool: t, action: a.action, items: [] }) }),
+    }),
     mindRest: ((work, studio) => (r: Parameters<typeof work>[0]) => work(r) ?? studio(r))(fakeMindWork(), fakeMindRest()) as unknown as Runtime["mindRest"],
     studioAudit(q) { return audit.list(q); },
     async studioEdit(e) { const l = await builder.edit(e); return { islands: l.islands.length, updatedAt: l.updatedAt }; },
