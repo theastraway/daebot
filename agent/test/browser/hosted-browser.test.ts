@@ -9,7 +9,10 @@ import { hostedToolAllowed } from "../../src/hosted.ts";
 import { createBrowserTool } from "../../src/tools/browser.ts";
 import { isBlockedAddress, hostnameRefused, vetTarget } from "../../browser-service/src/netpolicy.ts";
 import { cdpAllowed, navigationAllowed, validKey } from "../../browser-service/src/policy.ts";
-import { cgroupFreeMb } from "../../browser-service/src/mem.ts";
+import { cgroupFreeMb, treeRssMb } from "../../browser-service/src/mem.ts";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
 const TOKEN = "t".repeat(32);
 
@@ -139,4 +142,21 @@ test("free-memory floor reads cgroup v2 then v1", () => {
   assert.equal(cgroupFreeMb((p) => { if (p in v2) return v2[p]; throw new Error("no"); }), 256);
   assert.equal(cgroupFreeMb((p) => { if (p === "/sys/fs/cgroup/memory.max") return "max"; if (p === "/sys/fs/cgroup/memory.current") return "1"; throw new Error("no"); }), undefined);
   assert.equal(cgroupFreeMb(() => { throw new Error("no"); }), undefined);
+});
+
+test("a browser's memory is its process tree's PSS (shared pages split), RSS only where PSS cannot be read", () => {
+  const proc = mkdtempSync(join(tmpdir(), "proc-"));
+  const mk = (pid: number, ppid: number, rssPages: number, pssKb?: number) => {
+    mkdirSync(join(proc, String(pid)));
+    const fields = ["S", String(ppid), ...Array(19).fill("0"), String(rssPages)];
+    writeFileSync(join(proc, String(pid), "stat"), `${pid} (chrome) ${fields.join(" ")}`);
+    if (pssKb !== undefined) writeFileSync(join(proc, String(pid), "smaps_rollup"), `Rss: 999999 kB\nPss:  ${pssKb} kB\n`);
+  };
+  mk(10, 1, 25_600, 51_200); // root: RSS 100 MB, PSS 50 MB
+  mk(11, 10, 25_600, 30_720); // renderer: PSS 30 MB
+  mk(12, 11, 2_560); // no smaps_rollup: RSS 10 MB
+  mk(20, 1, 999_999, 999_999); // not in the tree
+  assert.equal(treeRssMb(10, proc), 90);
+  assert.equal(treeRssMb(undefined, proc), 0);
+  assert.equal(treeRssMb(10, join(proc, "missing")), 0);
 });
