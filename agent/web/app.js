@@ -165,6 +165,7 @@ simPane = initSimulatorPane({
   boot: $("sim-boot"),
   shutdown: $("sim-shutdown"),
   record: $("sim-record"),
+  shot: $("sim-shot"),
   status: $("sim-status"),
   stage: $("sim-stage"),
   tools: $("sim-tools"),

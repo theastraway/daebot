@@ -102,7 +102,7 @@ export function extractRecipients(args: unknown): string[] {
   return [...out].sort();
 }
 
-export function factsOf(tool: string, cls: ToolClass, args: Record<string, unknown> | undefined, cwd: string): CallFacts {
+export function factsOf(tool: string, cls: ToolClass, args: Record<string, unknown> | undefined, cwd: string, o: { browserUrl?: () => string | undefined } = {}): CallFacts {
   const a = args ?? {};
   const f: CallFacts = { tool, cls, cwd: normPath(cwd), paths: [], recipients: extractRecipients(a), signature: callSignature(tool, a) };
   // Newlines are command separators: they become ";" BEFORE whitespace is collapsed, so a multi-line command is never one "simple" allow-listed command.
@@ -121,7 +121,8 @@ export function factsOf(tool: string, cls: ToolClass, args: Record<string, unkno
   // A click must not pick up a URL the model stuffed into the arguments.
   if (tool === "browser") {
     const action = typeof a.action === "string" ? a.action : "";
-    const liveUrl = browserLive().url;
+    // A hosted browser passes its own (per-user) page; the desktop pane uses the process-wide one.
+    const liveUrl = o.browserUrl ? o.browserUrl() : browserLive().url;
     let raw = "";
     if ((action === "open" || action === "navigate") && typeof a.url === "string") raw = a.url;
     else if (action === "navigate" && typeof a.to === "string" && /^https?:\/\//i.test(a.to)) raw = a.to;

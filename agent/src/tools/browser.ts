@@ -13,8 +13,8 @@ import { browserBridge } from "../browser/bridge.ts";
 import type { BrowserBridge, BrowserNotice } from "../browser/bridge.ts";
 import { activeTabId, controlOf } from "../browser/host.ts";
 import type { BrowserHost } from "../browser/host.ts";
-import { browserLive, elementForCall, resetBrowserLive, setBrowserLive } from "../browser/live.ts";
-import type { LiveElement } from "../browser/live.ts";
+import { desktopLive, elementForCall } from "../browser/live.ts";
+import type { LiveElement, LiveStore } from "../browser/live.ts";
 import { classForClickKind, classifyClick, isSecretField, navigationAllowed, stripSecretText } from "../browser/policy.ts";
 import { captureJpeg, centerOf, clickAt, focusClick, insertText, pageHasSelector, pageHasText, pressKey, readPage, scrollBy } from "../browser/driver.ts";
 
@@ -80,8 +80,20 @@ async function settle(host: BrowserHost, tabId: string, ms: number): Promise<voi
   if (host.snapshot().tabs.every((t) => t.id !== tabId)) return;
 }
 
-export function createBrowserTool(injected?: BrowserHost): Tool {
+export interface BrowserToolOptions {
+  /** This browser's last read (classFor and the permission card read it). Default: the desktop pane's. */
+  live?: LiveStore;
+  /** Replaces the tool description (the hosted browser is not a desktop pane). */
+  description?: string;
+  /** Said when the host is not connected. */
+  unavailable?: string;
+  /** Checked before every call: a plan or cap refusal, or undefined to go ahead. */
+  gate?: () => Promise<string | undefined>;
+}
+
+export function createBrowserTool(injected?: BrowserHost, o: BrowserToolOptions = {}): Tool & { liveUrl(): string | undefined } {
   const host = () => hostOf(injected);
+  const lv = o.live ?? desktopLive;
   return {
     class: "write",
     receipt: "surface",
@@ -89,14 +101,14 @@ export function createBrowserTool(injected?: BrowserHost): Tool {
       const action = args.action;
       if (action === "tabs" || action === "read" || action === "screenshot" || action === "wait") return "read";
       if (action === "click") {
-        const el = elementForCall(args);
+        const el = elementForCall(args, lv.get().elements);
         return classForClickKind(classifyClick(el));
       }
       return "write";
     },
     spec: {
       name: "browser",
-      description: "Daebot's own browser pane in the desktop window. The user watches the same pane and can take over. Sign-ins the user makes there persist, and you may use those sites, but cookies, storage, and passwords never come back to you. " +
+      description: o.description ?? "Daebot's own browser pane in the desktop window. The user watches the same pane and can take over. Sign-ins the user makes there persist, and you may use those sites, but cookies, storage, and passwords never come back to you. " +
         "Prefer read (page text and element refs) over screenshot. Actions: tabs; open {url}; navigate {url} or {to: back|forward|reload}; read; screenshot; click {ref} or {x,y}; type {ref, text, submit?}; key {key}; scroll {ref?, direction, amount?}; wait {text|selector|ms, timeout?}; close {tab}. " +
         "Refs come from the latest read and are resolved for you. There is no action that evaluates JavaScript. Do not type into password or payment fields; ask the user to type those in the pane. " +
         "A click that submits a form, pays, places an order, sends, posts, publishes, or deletes needs the user's go before it runs. If the result says the user has control, stop and wait for them to give the pane back.",
@@ -122,33 +134,36 @@ export function createBrowserTool(injected?: BrowserHost): Tool {
         required: ["action"],
       },
     },
+    liveUrl: () => lv.get().url,
     async run(args): Promise<ToolResult> {
       const h = host();
       const action = args.action;
-      if (!h.connected()) return fail(BROWSER_UNAVAILABLE);
+      if (o.gate) { const why = await o.gate(); if (why) return fail(why); }
+      if (h.refresh) { try { await h.refresh(); } catch { /* the cached state is used */ } }
+      if (!h.connected()) return fail(o.unavailable ?? BROWSER_UNAVAILABLE);
       if (action === "evaluate" || action === "eval" || args.expression !== undefined || args.javascript !== undefined) {
         return fail("browser: there is no evaluate action. Read the page, then click or type using a ref.");
       }
       try {
         if (action === "tabs") return listTabs(h);
-        if (action === "open") return await openTab(h, args);
-        if (action === "navigate") return await navigate(h, args);
-        if (action === "close") return await closeTab(h, args);
+        if (action === "open") return await openTab(lv, h, args);
+        if (action === "navigate") return await navigate(lv, h, args);
+        if (action === "close") return await closeTab(lv, h, args);
         const tab = requireTab(h, args.tab);
         if (typeof tab !== "string") return tab;
         const held = paused(h, tab);
         if (held && action !== "tabs") return held;
-        if (action === "read") return await read(h, tab);
+        if (action === "read") return await read(lv, h, tab);
         if (action === "screenshot") return await shot(h, tab);
-        if (action === "click") return await click(h, tab, args);
-        if (action === "type") return await typeInto(h, tab, args);
+        if (action === "click") return await click(lv, h, tab, args);
+        if (action === "type") return await typeInto(lv, h, tab, args);
         if (action === "key") return await key(h, tab, args);
-        if (action === "scroll") return await scroll(h, tab, args);
+        if (action === "scroll") return await scroll(lv, h, tab, args);
         if (action === "wait") return await waitFor(h, tab, args);
         return fail("browser: action must be tabs, open, navigate, read, screenshot, click, type, key, scroll, wait, or close");
       } catch (e) {
         const msg = String((e as Error)?.message ?? e).split("\n")[0].slice(0, 300);
-        if (/browser unavailable/.test(msg)) return fail(BROWSER_UNAVAILABLE);
+        if (/browser unavailable/.test(msg)) return fail(o.unavailable ?? BROWSER_UNAVAILABLE);
         if (/user has control/.test(msg)) return fail(USER_HAS_CONTROL);
         return fail(msg.startsWith("browser:") ? msg : `browser: ${msg}`);
       }
@@ -163,7 +178,7 @@ function listTabs(h: BrowserHost): ToolResult {
   return ok(lines.join("\n"), { tabs });
 }
 
-async function openTab(h: BrowserHost, args: Record<string, unknown>): Promise<ToolResult> {
+async function openTab(lv: LiveStore, h: BrowserHost, args: Record<string, unknown>): Promise<ToolResult> {
   const url = typeof args.url === "string" ? args.url.trim() : "";
   if (!url) return fail("browser: url is required for open");
   const why = checkUrl(h, url);
@@ -172,12 +187,12 @@ async function openTab(h: BrowserHost, args: Record<string, unknown>): Promise<T
   const tabId = typeof raw?.tabId === "string" ? raw.tabId : undefined;
   if (!tabId) return fail("browser: the desktop app did not open a tab");
   const finalUrl = typeof raw.url === "string" && raw.url ? raw.url : url;
-  setBrowserLive({ url: finalUrl, tabId, elements: [] });
+  lv.set({ url: finalUrl, tabId, elements: [] });
   note(h, null);
   return ok(`opened ${tabId} ${finalUrl}`, { tab: tabId, url: finalUrl, title: raw.title ?? "" });
 }
 
-async function navigate(h: BrowserHost, args: Record<string, unknown>): Promise<ToolResult> {
+async function navigate(lv: LiveStore, h: BrowserHost, args: Record<string, unknown>): Promise<ToolResult> {
   const tab = requireTab(h, args.tab);
   if (typeof tab !== "string") return tab;
   const held = paused(h, tab);
@@ -189,29 +204,29 @@ async function navigate(h: BrowserHost, args: Record<string, unknown>): Promise<
     if (why) return fail(why);
     const raw = await h.call("navigate", { tabId: tab, to: "url", url }) as { url?: string; title?: string };
     const finalUrl = typeof raw?.url === "string" ? raw.url : url;
-    setBrowserLive({ url: finalUrl, tabId: tab, elements: [] });
+    lv.set({ url: finalUrl, tabId: tab, elements: [] });
     return ok(`navigated ${tab} to ${finalUrl}`, { tab, url: finalUrl });
   }
   if (to !== "back" && to !== "forward" && to !== "reload") return fail("browser: navigate needs a url, or to set to back, forward, or reload");
   const raw = await h.call("navigate", { tabId: tab, to }) as { url?: string; title?: string };
-  if (typeof raw?.url === "string") setBrowserLive({ url: raw.url, tabId: tab, elements: [] });
+  if (typeof raw?.url === "string") lv.set({ url: raw.url, tabId: tab, elements: [] });
   return ok(`${to} ${tab}${raw?.url ? ` now ${raw.url}` : ""}`, { tab, url: raw?.url });
 }
 
-async function closeTab(h: BrowserHost, args: Record<string, unknown>): Promise<ToolResult> {
+async function closeTab(lv: LiveStore, h: BrowserHost, args: Record<string, unknown>): Promise<ToolResult> {
   const tab = requireTab(h, args.tab);
   if (typeof tab !== "string") return tab;
   const held = paused(h, tab);
   if (held) return held;
   await h.call("close", { tabId: tab });
-  if (browserLive().tabId === tab) resetBrowserLive();
+  if (lv.get().tabId === tab) lv.reset();
   return ok(`closed ${tab}`);
 }
 
-async function read(h: BrowserHost, tab: string): Promise<ToolResult> {
+async function read(lv: LiveStore, h: BrowserHost, tab: string): Promise<ToolResult> {
   const page = await readPage(h, tab);
   const url = h.snapshot().tabs.find((t) => t.id === tab)?.url ?? "";
-  setBrowserLive({ url, tabId: tab, elements: page.elements });
+  lv.set({ url, tabId: tab, elements: page.elements });
   const listing = page.elements.length ? page.elements.map(elementLine).join("\n") : "(no interactive elements)";
   const body = `${page.text}\n\nInteractive elements (refs stay until the next read):\n${listing}`;
   const wrapped = quoteUntrusted(`Page in Daebot's browser${url ? ` at ${url}` : ""}`, stripSecretText(body), 20_000);
@@ -233,8 +248,8 @@ async function shot(h: BrowserHost, tab: string): Promise<ToolResult> {
   };
 }
 
-async function click(h: BrowserHost, tab: string, args: Record<string, unknown>): Promise<ToolResult> {
-  const el = elementForCall(args);
+async function click(lv: LiveStore, h: BrowserHost, tab: string, args: Record<string, unknown>): Promise<ToolResult> {
+  const el = elementForCall(args, lv.get().elements);
   let x: number | undefined;
   let y: number | undefined;
   if (el) {
@@ -249,10 +264,10 @@ async function click(h: BrowserHost, tab: string, args: Record<string, unknown>)
   return ok(`clicked ${el ? el.ref : `${x},${y}`}${el?.name ? ` ${JSON.stringify(el.name)}` : ""}${kind !== "plain" ? ` (${kind})` : ""}`, { tab, ref: el?.ref, kind });
 }
 
-async function typeInto(h: BrowserHost, tab: string, args: Record<string, unknown>): Promise<ToolResult> {
+async function typeInto(lv: LiveStore, h: BrowserHost, tab: string, args: Record<string, unknown>): Promise<ToolResult> {
   if (typeof args.text !== "string") return fail("browser: text is required for type");
   if (args.text.length > TEXT_MAX) return fail(`browser: text is too long (max ${TEXT_MAX} chars)`);
-  const el = elementForCall(args);
+  const el = elementForCall(args, lv.get().elements);
   if (!el) return fail("browser: type needs a ref from the latest read");
   if (el.secret || isSecretField(el)) {
     note(h, { kind: "refusal", text: "Daebot cannot type passwords or payment details. Type it yourself in this pane." });
@@ -272,8 +287,8 @@ async function key(h: BrowserHost, tab: string, args: Record<string, unknown>): 
   return ok(`pressed ${k}`, { tab });
 }
 
-async function scroll(h: BrowserHost, tab: string, args: Record<string, unknown>): Promise<ToolResult> {
-  const el = typeof args.ref === "string" ? elementForCall(args) : undefined;
+async function scroll(lv: LiveStore, h: BrowserHost, tab: string, args: Record<string, unknown>): Promise<ToolResult> {
+  const el = typeof args.ref === "string" ? elementForCall(args, lv.get().elements) : undefined;
   const point = el ? centerOf(el) : { x: 200, y: 200 };
   if (!point) return fail("browser: that element is not visible");
   const direction = args.direction === "up" || args.direction === "left" || args.direction === "right" ? args.direction : "down";

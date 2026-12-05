@@ -7,6 +7,8 @@ export interface BrowserHost {
   snapshot(): BrowserSnapshot;
   call(op: string, args: Record<string, unknown>, timeoutMs?: number): Promise<unknown>;
   notice?(n: BrowserNotice | null): void;
+  /** A remote host re-reads who has control and which tabs exist before a tool call. */
+  refresh?(): Promise<void>;
 }
 
 export function controlOf(host: BrowserHost, tabId: string | undefined): "agent" | "user" {

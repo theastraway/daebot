@@ -1,4 +1,5 @@
-// iOS Simulator pane. Local only. A screenshot arrives about once a second over SSE.
+// iOS Simulator pane. On a Mac desktop a screenshot arrives about once a second over SSE. On daebot.live (hosted: true) the
+// simulator runs on a Mac build host and the stream carries the latest picture that host sent back.
 // The picture is assigned as an image, and every label is textContent. A fixture banner is
 // created only when the gateway says fixture: true (the shots harness). A real Simulator never does.
 
@@ -87,6 +88,10 @@ export function initSimulatorPane(opts) {
       opts.record.textContent = recording ? "Stop recording" : "Record a clip";
       opts.record.setAttribute("aria-pressed", String(recording));
     }
+    // Hosted (daebot.live): the simulator runs on a Mac build host. A clip would stay on that Mac, so Record is hidden; Refresh asks for a new picture.
+    if (opts.record) opts.record.hidden = !!st.hosted;
+    if (opts.shot) opts.shot.hidden = !(st.hosted && st.available);
+    if (opts.tools) opts.tools.hidden = !!st.hosted && !st.available;
     let banner = pane.querySelector(".sim-banner");
     if (st.fixture === true) {
       if (!banner) {
@@ -192,6 +197,7 @@ export function initSimulatorPane(opts) {
   opts.boot?.addEventListener("click", () => { void act("boot"); });
   opts.shutdown?.addEventListener("click", () => { void act("shutdown"); });
   opts.record?.addEventListener("click", () => { void act("record", { op: recording ? "stop" : "start" }); });
+  opts.shot?.addEventListener("click", () => { if (status) { status.textContent = "Asking the Mac for a new picture…"; status.hidden = false; } void act("screenshot"); });
 
   return {
     noteTool() { void refresh(); },

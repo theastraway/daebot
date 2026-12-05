@@ -149,7 +149,7 @@ test("a paired Mac on the hub receives the pane's boot, and GET /devices says so
   } finally { await gw.close(); }
 });
 
-test("hosted deployment: the simulator pane and /devices are 404", async () => {
+test("hosted deployment: /devices is 404 and the simulator pane says it needs the Mac app", async () => {
   const st = tmpStatic();
   writeFileSync(join(st.dir, "login.html"), "<!doctype html><title>login</title>");
   const token = randomBytes(18).toString("hex");
@@ -163,9 +163,16 @@ test("hosted deployment: the simulator pane and /devices are 404", async () => {
     const open = await http(gw.url, "POST", "/sessions", { headers, body: { surface: "web" } });
     const id = JSON.parse(open.body).sessionId as string;
     assert.equal((await http(gw.url, "GET", "/devices", { headers })).status, 404);
-    assert.equal((await http(gw.url, "GET", `/sessions/${id}/simulator`, { headers })).status, 404);
-    assert.equal((await http(gw.url, "GET", `/sessions/${id}/simulator/stream`, { headers })).status, 404);
-    assert.equal((await http(gw.url, "POST", `/sessions/${id}/simulator`, { headers, body: { action: "boot" } })).status, 404);
+    // Nothing runs on this host: the pane answers with the "needs the Daebot Mac app" state, and an action is refused.
+    const st = await http(gw.url, "GET", `/sessions/${id}/simulator`, { headers });
+    assert.equal(st.status, 200, st.body);
+    const body = JSON.parse(st.body);
+    assert.equal(body.hosted, true);
+    assert.equal(body.available, false);
+    assert.match(String(body.note), /Mac app/);
+    const boot = await http(gw.url, "POST", `/sessions/${id}/simulator`, { headers, body: { action: "boot" } });
+    assert.equal(boot.status, 409);
+    assert.match(boot.body, /Mac app/);
   } finally { await gw.close(); }
 });
 
@@ -208,7 +215,7 @@ test("a shared-thread guest cannot open the simulator pane", async () => {
     assert.match(denied.body, /forbidden/);
     assert.equal((await http(gw.url, "GET", `/sessions/${id}/simulator/stream`, { headers: bob })).status, 403);
     const owner = await http(gw.url, "GET", `/sessions/${id}/simulator`, { headers: alice });
-    assert.equal(owner.status, 404);
+    assert.equal(owner.status, 200, "the owner sees the hosted state (needs the Mac app)");
   } finally { await gw.close(); await fake.close(); }
 });
 
