@@ -385,3 +385,27 @@ test("the turn loop shows a tool's step notices while it runs, before its toolEn
   const seq = ev.filter((e) => e.type === "toolStart" || e.type === "notice" || e.type === "toolEnd").map((e) => (e.type === "notice" ? `notice:${(e as any).text}` : e.type));
   assert.deepEqual(seq, ["toolStart", "notice:Product ad: step 1/5 packshot on Nano Banana 2.1", "notice:Product ad: step 2/5 scene", "toolEnd"]);
 });
+
+test("plan prices a lookbook without generating, and its figures pass the receipt gate (invented ones do not)", async () => {
+  const { receiptGate } = await import("../../src/kernel/receipt.ts");
+  const { tool, bodies, ctx } = await rig();
+  const lookbook = {
+    nodes: [
+      { id: "face", kind: "image", label: "face anchor", model: "nano-banana-2.1", n: 3, prompt: "Model portrait, natural light" },
+      { id: "pick_face", kind: "pick", from: "face", mode: "user" },
+      ...[1, 2, 3, 4].map((i) => ({ id: `look${i}`, kind: "image", label: `linen look ${i}`, model: "nano-banana-pro", references: ["pick_face"], prompt: `Linen shirt look ${i}, coastal light`, params: { aspect_ratio: "4:5" } })),
+    ],
+  };
+  const r = await tool.run({ action: "plan", workflow: lookbook }, ctx);
+  assert.equal(r.ok, true, r.output);
+  assert.equal(bodies.length, 0, "a plan spends nothing");
+  assert.match(r.output, /face \(face anchor\): image Nano Banana 2\.1 x3 - about \$0\.067 \(\$0\.022 each\)/);
+  assert.match(r.output, /Total: about \$0\.47 or more/);
+  assert.ok(!VENDOR.test(r.output));
+  const call = { receiptId: "c1", call: { id: "t1", name: "media_workflow", args: { action: "plan" } }, tool: "media_workflow", class: "read" as const, receipt: "surface" as const, result: r, at: 0 };
+  const state = (calls: any[]) => ({ sessionId: "s1", booted: true, turnIndex: 1, userMessage: "I sell linen shirts. Make me a lookbook... just show me the plan and cost first, don't generate yet.", userMessageIndex: 1, calls, allCalls: calls, confirmations: [], shadow: false });
+  const draft = "Here is the lookbook plan:\n1. Face anchor: 3 drafts on Nano Banana 2.1, $0.022 each ($0.067).\n2. Four looks on Nano Banana Pro, $0.10 each.\nTotal: $0.47. Say go and I'll generate it.";
+  assert.equal(receiptGate.preAnswer!(state([call]) as any, draft), undefined);
+  assert.equal(receiptGate.preAnswer!(state([]) as any, draft)?.action, "block", "without the plan call the figures are unsourced");
+  assert.equal(receiptGate.preAnswer!(state([call]) as any, draft.replace("$0.47", "$0.14"))?.action, "block", "an invented total blocks");
+});

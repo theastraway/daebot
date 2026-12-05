@@ -157,3 +157,34 @@ test("receipt: a fact in an offer or plan is not a claim; a fact the turn's tool
   assert.equal(pre("The regression re-run costs $1.50.", [grounded]), undefined);
   assert.equal(pre("The regression re-run costs $1.50.", [])?.action, "block");
 });
+
+// ---- prices from Daebot's own media catalog (Dec 5 2026: "show me the plan and cost first" looped on the gate and web-searched prices)
+const planCall = (id = "c4") => ({
+  ...rec(id, "media_workflow", { action: "plan" }, { receipt: "surface" }),
+  result: { ok: true, output: "1. looks: image Nano Banana Pro x4 - about $0.40 ($0.101 each)\nTotal: about $0.47 or more", meta: { estimateUsd: 0.4704, steps: [{ id: "face", count: 3, estimateUsd: 0.0672, eachUsd: 0.0224 }, { id: "looks", count: 4, estimateUsd: 0.4032, eachUsd: 0.1008 }] } },
+});
+test("receipt: a dollar figure matches a tool output's price as a number, rounded as written", () => {
+  const out = { ...rec("c1", "mind_query", {}, { receipt: "mind" }), result: { ok: true, output: "Starter tier: $0.040 per run" } };
+  assert.equal(pre("A run costs $0.04.", [out]), undefined);
+  assert.equal(pre("A run costs $0.05.", [out])?.action, "block");
+});
+test("receipt: media catalog estimates (meta) source the plan's prices; invented ones still block", () => {
+  assert.equal(pre("Face drafts are $0.022 each and $0.067 for all three. The 4 looks are $0.10 each. Total: $0.47.", [planCall()]), undefined);
+  const v = pre("The 4 looks are $0.10 each. Upscales are $0.25 each.", [planCall()]);
+  assert.equal(v?.action, "block");
+  assert.match(v!.reason, /claim '\$0\.25'/);
+  assert.match(v!.reason, /media_workflow action "plan"/);
+  // A sourced unit price does not carry an invented total in the same sentence.
+  assert.match(pre("Looks are $0.10 each, $0.90 total.", [planCall()])?.reason ?? "", /claim '\$0\.90'/);
+});
+test("receipt: catalog prices count only from media tools; a plan from an earlier turn still sources its figures", () => {
+  const other = { ...rec("c1", "bash", {}), result: { ok: true, output: "ok", meta: { estimateUsd: 0.47 } } };
+  assert.equal(pre("Total: $0.47.", [other])?.action, "block");
+  const p = planCall("c1");
+  assert.equal(receiptGate.preAnswer!(state({ calls: [], allCalls: [p] }), "Total: $0.47."), undefined);
+});
+test("receipt: no plan call, no price: the block points at media_workflow plan, not the web", () => {
+  const v = pre("The lookbook costs $0.14.", []);
+  assert.equal(v?.action, "block");
+  assert.match(v!.reason, /run media_workflow action "plan" .*never web-search model prices/);
+});

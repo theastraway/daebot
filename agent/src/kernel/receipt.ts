@@ -65,6 +65,47 @@ function squash(s: string): string {
   return s.toLowerCase().replace(/\s+/g, "");
 }
 
+// ---- price grounding
+// A dollar figure is sourced when a successful tool output in this chat states the same price. Compared as numbers, not text:
+// "$0.04" quotes "$0.040", and "$0.34" quotes a $0.336 catalog price rounded to the cents the answer shows (half a unit of
+// the last digit written). An invented price, or a total nobody computed, still needs a receipt.
+const DOLLAR = /\$\s?(\d[\d,]*(?:\.\d+)?)/g;
+// Daebot's own media tools price from its media catalog (MIND /developer/v1/media/models, the from_usd per unit): the figures
+// they compute (meta.estimateUsd, meta.eachUsd, meta.costUsd, per step) are catalog prices, a legitimate source for a quote.
+export const MEDIA_PRICE_TOOLS = new Set(["media_workflow", "image_generate", "video_generate"]);
+
+function dollarValue(raw: string): number {
+  return Number(raw.replace(/,/g, ""));
+}
+
+function metaPrices(v: unknown, out: number[], depth = 0): void {
+  if (depth > 3 || !v || typeof v !== "object") return;
+  if (Array.isArray(v)) { for (const x of v.slice(0, 200)) metaPrices(x, out, depth + 1); return; }
+  for (const [k, x] of Object.entries(v as Record<string, unknown>)) {
+    if (/usd$/i.test(k) && typeof x === "number" && Number.isFinite(x)) out.push(x);
+    else if (typeof x === "object") metaPrices(x, out, depth + 1);
+  }
+}
+
+/** Prices the chat's successful tool calls stated: every $ figure in an output, plus the catalog figures media tools computed. */
+export function groundedPrices(calls: CallRecord[]): number[] {
+  const out: number[] = [];
+  for (const c of calls) {
+    if (!c.result.ok) continue;
+    for (const m of c.result.output.matchAll(DOLLAR)) out.push(dollarValue(m[1]));
+    if (MEDIA_PRICE_TOOLS.has(c.tool)) metaPrices(c.result.meta, out);
+  }
+  return out;
+}
+
+function priceSourced(fact: string, prices: readonly number[]): boolean {
+  const m = /^\$\s?(\d[\d,]*(?:\.(\d+))?)$/.exec(fact.trim());
+  if (!m || !prices.length) return false;
+  const v = dollarValue(m[1]);
+  const tol = 0.5 * 10 ** -(m[2]?.length ?? 0) + 1e-9;
+  return prices.some((p) => Math.abs(p - v) <= tol);
+}
+
 // opts.userMessage: a fact that appears in the latest user message is exempt only when the same sentence
 // carries attribution ("you said", "per your message", ...). An unattributed echo is still a claim.
 // First completion word in `sent` that really asserts finished work; undefined for plans, wishes, negations and adjective uses.
@@ -84,7 +125,8 @@ function completionClaim(sent: string): string | undefined {
 }
 
 // opts.grounded: squashed outputs of this turn's tool calls; a fact that appears verbatim in one is sourced, not guessed.
-export function findClaims(draft: string, opts: { userMessage?: string; grounded?: string[] } = {}): Claim[] {
+// opts.prices: prices those calls stated (groundedPrices); a dollar figure equal to one is sourced too.
+export function findClaims(draft: string, opts: { userMessage?: string; grounded?: string[]; prices?: number[] } = {}): Claim[] {
   const claims: Claim[] = [];
   const text = claimText(draft);
   const userText = squash(normApos(opts.userMessage ?? ""));
@@ -97,13 +139,15 @@ export function findClaims(draft: string, opts: { userMessage?: string; grounded
       const comp = completionClaim(sent);
       if (comp) claims.push({ kind: "completion", text: comp.toLowerCase(), ...(RECORD_ATTRIBUTION.test(sent) ? { attributed: true } : {}) });
       const planned = NOT_A_CLAIM_SENTENCE.test(sent);
+      if (planned) continue;
       for (const re of FACT_PATTERNS) {
-        const m = re.exec(sent);
-        if (!m) continue;
-        if (planned) continue;
-        if (opts.grounded?.some((g) => g.includes(squash(m[0])))) continue;
-        if (userText && ATTRIBUTION.test(sent) && userText.includes(squash(m[0]))) continue;
-        claims.push({ kind: "fact", text: m[0] });
+        // Every match: a sourced unit price must not carry an invented total in the same sentence.
+        for (const m of sent.matchAll(new RegExp(re.source, re.flags.includes("g") ? re.flags : re.flags + "g"))) {
+          if (opts.grounded?.some((g) => g.includes(squash(m[0])))) continue;
+          if (opts.prices && priceSourced(m[0], opts.prices)) continue;
+          if (userText && ATTRIBUTION.test(sent) && userText.includes(squash(m[0]))) continue;
+          claims.push({ kind: "fact", text: m[0] });
+        }
       }
     }
   }
@@ -165,7 +209,7 @@ export const receiptGate: Gate = {
     // Grounding: a fact copied verbatim from any successful tool output in this chat is sourced, not guessed.
     const earlier = (s.allCalls ?? []).filter((c) => !s.calls.includes(c));
     const grounded = [...s.calls, ...earlier].filter((c) => c.result.ok).map((c) => squash(c.result.output));
-    const claims = findClaims(draft, { userMessage: s.userMessage, grounded });
+    const claims = findClaims(draft, { userMessage: s.userMessage, grounded, prices: groundedPrices([...s.calls, ...earlier]) });
     if (claims.length === 0) return undefined;
     const receipts = validReceipts(draft, s.calls, earlier);
     const good = receipts.filter((r) => r.valid);
@@ -175,7 +219,9 @@ export const receiptGate: Gate = {
       const bad = receipts.find((r) => !r.valid);
       const badNote = bad ? ` (your receipt ${bad.why})` : "";
       const kind = first.kind === "negative" ? "MIND✓ #cN after querying" : first.kind === "completion" ? "SURFACE✓ #cN" : "MIND✓ #cN or SURFACE✓ #cN";
-      return block(`claim '${first.text}' has no valid receipt${badNote}: run a check and cite it as ${kind}`);
+      // A price: the one right source is Daebot's own media catalog, never a provider's pricing page.
+      const priceHint = first.kind === "fact" && first.text.startsWith("$") ? `; for a media price or plan cost, run media_workflow action "plan" (or image_generate / video_generate) and quote its figures, never web-search model prices` : "";
+      return block(`claim '${first.text}' has no valid receipt${badNote}: run a check and cite it as ${kind}${priceHint}`);
     }
     const comp = claims.find((c) => c.kind === "completion" && !c.attributed);
     if (comp && !good.some((r) => r.kind === "surface")) {
