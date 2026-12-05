@@ -405,3 +405,50 @@ test("deleting a chat deletes its photos", async () => {
     assert.equal(await w.rt.photos!.read(s.id, "p1"), undefined);
   } finally { await w.close(); }
 });
+
+// ---------------------------------------------------------------- pasted https image links (Dec 5 2026 eval: a pasted product link failed)
+const fakeFetch = (body: Buffer, type = "", status = 200) => (async () => new Response(status === 404 ? null : new Uint8Array(body), { status, headers: type ? { "content-type": type } : {} })) as never;
+
+test("view_photo: reads a pasted https image link, even in a chat with no photos", async () => {
+  const store = new PhotoStore({ dir: mkdtempSync(join(tmpdir(), "vp-")), owner: "u_alice" });
+  const stub = new Stub(() => ({ text: "A white cup." }));
+  const tool = createViewPhotoTool({ store, provider: stub, fetch: fakeFetch(png(40, 40, 1), "application/octet-stream") });
+  const r = await tool.run({ photo: "https://example.com/cup.png", question: "describe the cup" }, ctx());
+  assert.equal(r.ok, true, r.output);
+  assert.equal(r.output, "A white cup.");
+  const img = stub.seen[0].messages[1].images?.[0] ?? "";
+  assert.match(img, /^data:image\/png;base64,/);
+  assert.match(String(stub.seen[0].messages[1].content), /image from https:\/\/example\.com\/cup\.png/);
+});
+
+test("view_photo: a chat photo and a pasted link together", async () => {
+  const { store } = await rig();
+  const stub = new Stub(() => ({ text: "same cup" }));
+  const tool = createViewPhotoTool({ store, provider: stub, fetch: fakeFetch(jpeg(40, 40, 2), "image/jpeg") });
+  const r = await tool.run({ photo: "p1, https://example.com/a.jpg", question: "same cup?" }, ctx());
+  assert.equal(r.ok, true, r.output);
+  assert.equal(stub.seen[0].messages[1].images?.length, 2);
+});
+
+test("view_photo: a link that is not an image, or answers an error, fails plainly without calling the vision model", async () => {
+  const store = new PhotoStore({ dir: mkdtempSync(join(tmpdir(), "vp-")), owner: "u_alice" });
+  const stub = new Stub(() => ({ text: "x" }));
+  const html = createViewPhotoTool({ store, provider: stub, fetch: fakeFetch(Buffer.from("<html>hi</html>"), "text/html") });
+  const a = await html.run({ photo: "https://example.com/page", question: "what is it" }, ctx());
+  assert.equal(a.ok, false);
+  assert.match(a.output, /not a JPEG, PNG, WebP or GIF/);
+  const gone = createViewPhotoTool({ store, provider: stub, fetch: fakeFetch(Buffer.alloc(0), "", 404) });
+  const b = await gone.run({ photo: "https://example.com/x.jpg", question: "what is it" }, ctx());
+  assert.match(b.output, /HTTP 404/);
+  assert.equal(stub.seen.length, 0);
+});
+
+test("view_photo: private addresses are refused by the default guarded fetch", async () => {
+  const store = new PhotoStore({ dir: mkdtempSync(join(tmpdir(), "vp-")), owner: "u_alice" });
+  const stub = new Stub(() => ({ text: "x" }));
+  const tool = createViewPhotoTool({ store, provider: stub });
+  const r = await tool.run({ photo: "https://127.0.0.1/x.png", question: "what" }, ctx());
+  assert.equal(r.ok, false);
+  assert.match(r.output, /not allowed|could not open/);
+  assert.equal(stub.seen.length, 0);
+});
