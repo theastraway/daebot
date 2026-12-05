@@ -119,7 +119,7 @@ export function createFakeRuntime(opts: { speed?: number; extras?: () => StudioE
             yield* tool("view_photo", { photo: ids, question: msg.trim() || "Read everything on the photo exactly." }, true, "Roof estimate, 3 line items. Total: $5,211.50");
             yield* say(`SURFACE✓ #c${calls} looked at the photo -> estimate total\nThe total printed on the estimate is **$5,211.50**.`);
             total += 0.0001;
-            yield { type: "usage", usage: { promptTokens: 284, completionTokens: 60, costUsd: 0.0001 }, totalCostUsd: total, model: "google/gemini-2.5-flash-lite" };
+            yield { type: "usage", usage: { promptTokens: 284, completionTokens: 60, costUsd: 0.0001 }, totalCostUsd: total, model: "anthropic/claude-haiku-5.5" };
             yield { type: "done", finalText: final };
             return;
           }
