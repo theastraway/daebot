@@ -7,10 +7,9 @@
 
 import { chromium } from "playwright-core";
 import type { Browser, BrowserContext, BrowserServer, CDPSession, Page } from "playwright-core";
-import { readdirSync, readFileSync } from "node:fs";
 import { keyAllowed, navigationAllowed, cdpAllowed } from "./policy.ts";
-import { cgroupFreeMb } from "./mem.ts";
-export { cgroupFreeMb };
+import { cgroupFreeMb, treeRssMb } from "./mem.ts";
+export { cgroupFreeMb, treeRssMb };
 
 export interface Limits {
   maxSessions: number;
@@ -108,36 +107,6 @@ const CHROME_ARGS = (proxyPort: number, l: Pick<Limits, "rendererLimit" | "jsHea
   `--js-flags=--max-old-space-size=${l.jsHeapMb}`,
   "--disable-features=DnsOverHttps,InterestFeedContentSuggestions,MediaRouter,OptimizationHints",
 ];
-
-/** RSS of a process and all its descendants, in MB (Linux /proc). 0 where /proc is not available. */
-export function treeRssMb(rootPid: number | undefined, procDir = "/proc"): number {
-  if (!rootPid) return 0;
-  let entries: string[];
-  try { entries = readdirSync(procDir); } catch { return 0; }
-  const parent = new Map<number, number>();
-  const rss = new Map<number, number>();
-  for (const e of entries) {
-    if (!/^\d+$/.test(e)) continue;
-    try {
-      const stat = readFileSync(`${procDir}/${e}/stat`, "utf8");
-      const close = stat.lastIndexOf(")");
-      const fields = stat.slice(close + 2).split(" ");
-      parent.set(Number(e), Number(fields[1]));
-      rss.set(Number(e), Number(fields[21]) * 4096);
-    } catch { /* the process exited */ }
-  }
-  let total = 0;
-  const stack = [rootPid];
-  const seen = new Set<number>();
-  while (stack.length) {
-    const p = stack.pop()!;
-    if (seen.has(p)) continue;
-    seen.add(p);
-    total += rss.get(p) ?? 0;
-    for (const [c, pp] of parent) if (pp === p) stack.push(c);
-  }
-  return Math.round(total / (1024 * 1024));
-}
 
 export class Pool {
   readonly limits: Limits;
