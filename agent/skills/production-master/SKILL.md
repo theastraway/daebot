@@ -2,7 +2,7 @@
 name: production-master
 description: Direct production-quality AI campaigns end to end: concept, locked character, product and location anchors, keyframes, enhance, motion, voice, sound and finish, so every image and clip stays on brand and consistent.
 group: media-workflows
-triggers: \b(?:campaign|lookbook|packshots?|e-?commerce (?:photos?|images?|shots?)|product (?:photos?|shoot|campaign|ad)|fashion (?:film|editorial|shoot)|editorial|brand film|commercial|ad creatives?|ugc|casting|cast (?:a|my) (?:model|character)|anchors?|consistent (?:character|model|face|product|look)|ai (?:influencer|model)|scene builder|location (?:plate|master)|keyframes?|start (?:and|&) end frames?|trend ?jack\w*|production[- ]quality|art direct\w*|creative direct\w*)\b
+triggers: \b(?:(?:ad|brand|product|fashion|marketing|image|video|photo) campaigns?|lookbook|packshots?|e-?commerce (?:photos?|images?|shots?)|product (?:photos?|shoot|campaign|ad)|fashion (?:film|editorial|shoot)|editorial|brand film|commercial|ad creatives?|ugc|casting|cast (?:a|my) (?:model|character)|anchors?|consistent (?:character|model|face|product|look)|ai (?:influencer|model)|scene builder|location (?:plate|master)|keyframes?|start (?:and|&) end frames?|trend ?jack\w*|production[- ]quality|art direct\w*|creative direct\w*)\b
 tools: image_generate, video_generate, media_workflow
 needs: image_generate, video_generate
 priority: 44
