@@ -21,7 +21,7 @@ test("policy: env and file override a tier's model; bad values keep the default;
   assert.equal(f.light.effort, undefined);
   const broken = loadPolicy({ DAEBOT_ROUTING_POLICY: "/x.json" }, () => "{not json");
   assert.equal(broken.frontier.model, DEFAULT_POLICY.frontier.model);
-  assert.match(describePolicy(DEFAULT_POLICY), /frontier: anthropic\/claude-fable-5\.2 \(effort medium\)/);
+  assert.match(describePolicy(DEFAULT_POLICY), /frontier: anthropic\/claude-opus-5\.5 \(effort medium\)/);
 });
 
 test("classifyTurn: the labelled scenarios all land on their tier", () => {

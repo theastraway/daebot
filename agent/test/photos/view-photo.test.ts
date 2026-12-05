@@ -59,7 +59,7 @@ test("view_photo: asks the default vision model (pinned, no tools) with the ques
   assert.equal(r.ok, true);
   assert.equal(r.output, "Total: $5,211.50");
   assert.equal(stub.seen.length, 1);
-  assert.equal(stub.seen[0].model, "google/gemini-2.5-flash-lite");
+  assert.equal(stub.seen[0].model, "anthropic/claude-haiku-5.5");
   assert.equal(stub.seen[0].pinned, true, "the vision call must not fall onto the chat fallbacks");
   assert.equal(stub.seen[0].tools, 0);
   const [sys, user] = stub.seen[0].messages;
@@ -72,7 +72,7 @@ test("view_photo: asks the default vision model (pinned, no tools) with the ques
   assert.match(user.images![0], /^data:image\/jpeg;base64,/);
   assert.deepEqual(Buffer.from(user.images![0].split(",")[1], "base64"), jpeg(1024, 700, 0), "the stored bytes, unchanged");
   assert.equal(r.meta?.costUsd, 0.000087);
-  assert.equal(r.meta?.model, "google/gemini-2.5-flash-lite");
+  assert.equal(r.meta?.model, "anthropic/claude-haiku-5.5");
   assert.equal(r.meta?.fellBack, false);
   assert.equal(r.meta?.inputTokens, 284);
 });
@@ -101,18 +101,18 @@ test("view_photo never raises a permission card, in any mode (it only reads what
 });
 
 test("view_photo: when the first model fails the fallback model answers; cost is what was spent, and fellBack says so", async () => {
-  const { stub, tool } = await rig({ step: (model) => (model.startsWith("google/") ? { throws: new ProviderHttpError(500, "boom") } : { text: "Total: $5,211.50", cost: 0.00018 }) });
+  const { stub, tool } = await rig({ step: (model) => (model.startsWith("anthropic/") ? { throws: new ProviderHttpError(500, "boom") } : { text: "Total: $5,211.50", cost: 0.00018 }) });
   const r = await tool.run({ photo: "p1", question: "total?" }, ctx());
   assert.equal(r.ok, true);
-  assert.deepEqual(stub.seen.map((s) => s.model), ["google/gemini-2.5-flash-lite", "anthropic/claude-haiku-5.5"]);
+  assert.deepEqual(stub.seen.map((s) => s.model), ["anthropic/claude-haiku-5.5", "openai/gpt-6-luna"]);
   assert.ok(stub.seen.every((s) => s.pinned));
-  assert.equal(r.meta?.model, "anthropic/claude-haiku-5.5");
+  assert.equal(r.meta?.model, "openai/gpt-6-luna");
   assert.equal(r.meta?.fellBack, true);
   assert.equal(r.meta?.costUsd, 0.00018);
 });
 
 test("view_photo: a model that answers with nothing (the chat model did that on images) counts as a failure and the next one is tried", async () => {
-  const { stub, tool } = await rig({ step: (model) => (model.startsWith("google/") ? { text: "   ", cost: 0.00001 } : { text: "Total: $5,211.50", cost: 0.00018 }) });
+  const { stub, tool } = await rig({ step: (model) => (model.startsWith("anthropic/") ? { text: "   ", cost: 0.00001 } : { text: "Total: $5,211.50", cost: 0.00018 }) });
   const r = await tool.run({ photo: "p1", question: "total?" }, ctx());
   assert.equal(r.ok, true);
   assert.equal(stub.seen.length, 2);
@@ -283,7 +283,7 @@ test("the hosted allowlist contains view_photo (and still refuses host tools)", 
 
 test("config: vision models default to the measured pair and read DAEBOT_VISION_MODEL / _FALLBACK / _FREE_MODEL", () => {
   const empty = { MINDCLAW_CONFIG: "/nonexistent/cfg.json" } as NodeJS.ProcessEnv;
-  assert.deepEqual(loadConfig(empty).vision, { model: "google/gemini-2.5-flash-lite", fallback: ["anthropic/claude-haiku-5.5"], freeModel: "google/gemma-4-31b-it:free" });
+  assert.deepEqual(loadConfig(empty).vision, { model: "anthropic/claude-haiku-5.5", fallback: ["openai/gpt-6-luna"], freeModel: "google/gemma-4-31b-it:free" });
   assert.deepEqual(loadConfig({ ...empty, DAEBOT_VISION_MODEL: "a/b", DAEBOT_VISION_FALLBACK: "c/d, e/f ,", DAEBOT_VISION_FREE_MODEL: "g/h:free" }).vision, { model: "a/b", fallback: ["c/d", "e/f"], freeModel: "g/h:free" });
   assert.deepEqual(DEFAULT_VISION, loadConfig(empty).vision);
 });
@@ -351,7 +351,7 @@ test("hosted + MIND billing, paid plan: the model is told about the photo, calls
     // the vision call: user's key, default vision model, the image as an image_url part, and only that one model tried
     const vision = w.llm.filter((c) => c.model !== "chat/default");
     assert.equal(vision.length, 1);
-    assert.equal(vision[0].model, "google/gemini-2.5-flash-lite");
+    assert.equal(vision[0].model, "anthropic/claude-haiku-5.5");
     assert.equal(vision[0].key, w.alice);
     const parts = vision[0].body.messages.find((m: any) => m.role === "user").content;
     assert.equal(parts[0].type, "text");
@@ -364,7 +364,7 @@ test("hosted + MIND billing, paid plan: the model is told about the photo, calls
     assert.equal(end.ok, true);
     assert.match(end.preview, /\$5,211\.50/);
     const usage = ev.filter((e) => e.type === "usage") as any[];
-    assert.ok(usage.some((u) => u.model === "google/gemini-2.5-flash-lite" && u.usage.costUsd > 0), "vision cost is reported");
+    assert.ok(usage.some((u) => u.model === "anthropic/claude-haiku-5.5" && u.usage.costUsd > 0), "vision cost is reported");
     const done = ev.at(-1) as any;
     assert.match(done.finalText, /\$5,211\.50/);
     assert.ok(!ev.some((e) => e.type === "gate" && (e as any).verdict.gate === "receipt"), "the surface receipt of view_photo backs the quoted total");
