@@ -188,3 +188,39 @@ test("receipt: no plan call, no price: the block points at media_workflow plan, 
   assert.equal(v?.action, "block");
   assert.match(v!.reason, /run media_workflow action "plan" .*never web-search model prices/);
 });
+
+// Dec 5 2026 (sandbox): a costed lookbook plan delivered on the canvas. With its prices from media_workflow plan, the whole plan (table,
+// step lines, totals) passes; the same plan with a price nobody quoted is still blocked: an invented money fact is never an estimate.
+const lookbookPlan = () => ({
+  ...rec("c5", "media_workflow", { action: "plan" }, { receipt: "surface" }),
+  result: { ok: true, output: "Total: about $0.82", meta: { estimateUsd: 0.82, steps: [{ id: "packshots", count: 5, estimateUsd: 0.10, eachUsd: 0.02 }, { id: "looks", count: 5, estimateUsd: 0.50, eachUsd: 0.10 }] } },
+});
+const LOOKBOOK = [
+  "# Linen Lookbook",
+  "5 looks · one consistent model",
+  "",
+  "## Plan & cost breakdown",
+  "| # | Step | Model | Cost |",
+  "|---|---|---|---|",
+  "| 1 | Packshots | Seedream 5.5 | $0.10 |",
+  "| 2 | Looks | Nano Banana Pro | $0.50 |",
+  "",
+  "→ Seedream 5.5 at $0.02 each × 5 = **$0.10**",
+  "",
+  "## Total estimate: **~$0.82**",
+  "",
+  "- Photos of each shirt",
+  "- Model description",
+].join("\n");
+test("receipt: a costed plan whose prices media_workflow quoted passes, table and all", () => {
+  assert.equal(pre(LOOKBOOK, [lookbookPlan()]), undefined);
+  assert.deepEqual(findClaims(LOOKBOOK, { prices: [0.82, 0.10, 0.02, 0.50] }), []);
+});
+test("receipt: a plan heading or estimate wording does not excuse an invented price", () => {
+  const v = pre(LOOKBOOK.replace("| $0.50 |", "| $0.65 |"), [lookbookPlan()]);
+  assert.equal(v?.action, "block");
+  assert.match(v!.reason, /claim '\$0\.65'/);
+  assert.equal(pre("## Plan & cost breakdown\n| Step | Cost |\n|---|---|\n| Build | $0.50 |", [])?.action, "block");
+  assert.equal(pre("That comes to an estimated $4.20 for all five looks.", [])?.action, "block");
+  assert.equal(pre("Your Stripe balance is $4,210.", [])?.action, "block");
+});

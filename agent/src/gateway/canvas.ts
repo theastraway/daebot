@@ -55,6 +55,35 @@ export function appFilePath(raw: string): string | undefined {
 interface Ticket { owner: string; html?: string; files?: Map<string, string>; entry?: string; exp: number; chars: number }
 export type CanvasView = { kind: "page"; html: string; owner: string } | { kind: "app"; entry: string; owner: string };
 
+/**
+ * A short script put first in every canvas page the frame serves (not in what is saved or published). Found Dec 5 2026 on the sandbox: a
+ * costed plan page showed its title, subtitle and first heading, and nothing under them, at 390 and 1440 alike. The page built its body
+ * in script, and that script died on its first line: the frame has an opaque origin (no allow-same-origin, on purpose), so reading
+ * localStorage, sessionStorage or document.cookie THROWS there, and a page that remembers a theme or a choice never gets past it (a
+ * script from a CDN, refused by the frame's policy, ends the same way). The prelude:
+ *  - gives the page working in-memory localStorage and sessionStorage, and an empty cookie, where reading them would throw, so a
+ *    page written for a normal tab runs to the end (nothing is kept, and nothing is shared with Daebot: the origin stays opaque);
+ *  - shows a small note at the foot of the page when a script still fails (an error, or an outside script the policy refused), so a
+ *    half-drawn page says what went wrong instead of ending in blank space.
+ */
+export const CANVAS_PRELUDE = `<script data-canvas-prelude>(function(){
+function mem(){var m=new Map();return{get length(){return m.size},key:function(i){var k=Array.from(m.keys())[i];return k===undefined?null:k},getItem:function(k){k=String(k);return m.has(k)?m.get(k):null},setItem:function(k,v){m.set(String(k),String(v))},removeItem:function(k){m.delete(String(k))},clear:function(){m.clear()}}}
+["localStorage","sessionStorage"].forEach(function(n){try{void window[n]}catch(e){try{Object.defineProperty(window,n,{value:mem(),configurable:true})}catch(_){}}});
+try{void document.cookie}catch(e){try{Object.defineProperty(document,"cookie",{get:function(){return""},set:function(){},configurable:true})}catch(_){}}
+var said={};function note(t){if(said[t])return;said[t]=1;var put=function(){var d=document.createElement("div");d.setAttribute("data-canvas-note","");d.setAttribute("role","status");d.textContent=t;d.style.cssText="position:sticky;bottom:0;margin:16px 0 0;padding:10px 14px;font:13px/1.4 system-ui,sans-serif;background:#fff4e5;color:#5c3b00;border-top:1px solid #f0c987;z-index:2147483647";document.body.appendChild(d)};if(document.body)put();else document.addEventListener("DOMContentLoaded",put)}
+document.addEventListener("securitypolicyviolation",function(e){if(String(e.effectiveDirective||e.violatedDirective).indexOf("script-src")===0&&e.blockedURI&&e.blockedURI!=="inline")note("Part of this page could not load: it asks for a script from the web ("+String(e.blockedURI).slice(0,80)+"), and pages on the canvas cannot load outside scripts. Ask Daebot to rebuild it with the code inline.")});
+window.addEventListener("error",function(e){if(e&&e.message)note("Part of this page did not finish drawing: "+String(e.message).slice(0,160))});
+})();</script>`;
+
+/** A served canvas page with the prelude first: right after <head> (or <html>, or the doctype), so it runs before any of the page's own scripts. */
+export function withCanvasPrelude(html: string): string {
+  if (html.includes("data-canvas-prelude")) return html;
+  const at = /<head\b[^>]*>/i.exec(html) ?? /<html\b[^>]*>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html);
+  if (!at) return CANVAS_PRELUDE + html;
+  const i = at.index + at[0].length;
+  return html.slice(0, i) + CANVAS_PRELUDE + html.slice(i);
+}
+
 /** Wraps a canvas body into a full document: svg is centred on a plain page; html is served as written (a fragment gets a minimal shell). */
 export function canvasDocument(kind: string, content: string, title: string): string {
   const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -140,7 +169,7 @@ export function createCanvasBook(now: () => number = Date.now) {
       if (content.length > MAX_CANVAS_CHARS) return { error: "canvas too large" };
       sweep();
       const ticket = randomBytes(18).toString("base64url");
-      const html = canvasDocument(kind, content, String(c.title ?? "Canvas").slice(0, 120));
+      const html = withCanvasPrelude(canvasDocument(kind, content, String(c.title ?? "Canvas").slice(0, 120)));
       put(ticket, { owner, html, exp: now() + CANVAS_TICKET_MS, chars: html.length });
       sweep();
       return { ticket };
@@ -158,7 +187,8 @@ export function createCanvasBook(now: () => number = Date.now) {
       if (!t?.files) return undefined;
       const p = appFilePath(rawPath);
       if (!p || !t.files.has(p)) return undefined;
-      return { path: p, content: t.files.get(p)!, type: appType(p), owner: t.owner };
+      const content = t.files.get(p)!;
+      return { path: p, content: /\.html?$/i.test(p) ? withCanvasPrelude(content) : content, type: appType(p), owner: t.owner };
     },
     size: () => book.size,
     chars: () => chars,
