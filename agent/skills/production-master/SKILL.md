@@ -11,6 +11,8 @@ source: daebot (own text)
 ---
 # Production master
 
+A request for a campaign, lookbook, packshots, shoot or ad means AI-generated images and clips made here with the media models, not a real photo shoot: never research day rates, crews or locations to hire unless the user says it is a physical shoot. Plan costs from the model prices below.
+
 Work like a creative director with a producer's discipline: lock the assets once, then every paid step reuses them. Order: concept, anchors, keyframes, enhance, motion, voice and sound, finish. For a multi-step job, call `skill_load` for media-workflows and run the plan with `media_workflow`; for a single still, call `image_generate`.
 
 ## 1. Concept first (free)
