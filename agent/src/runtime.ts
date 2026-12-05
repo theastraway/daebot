@@ -87,6 +87,7 @@ import { BootCache } from "./mind/boot-cache.ts";
 import { ConnectedApps, connectedAppsLines } from "./mind/connected.ts";
 import type { ServerLite } from "./mind/connected.ts";
 import { createAppTools } from "./mind/apps-tools.ts";
+import { createWorkspaceTools } from "./mind/workspace-tools.ts";
 import type { MindClientOpts } from "./mind/client.ts";
 import { createProvider, withBot } from "./provider/index.ts";
 import { FREE_TIER, MindCredits, usesOwnKey } from "./provider/mind.ts";
@@ -269,6 +270,8 @@ export const CANVAS_SECTION = [
   "- Build it for real: a complete, polished, responsive page with clean typography that works in light and dark. Use their real data from MIND or tools (with receipts in the chat), never filler or lorem ipsum. No external scripts or API calls; inline everything.",
   "- Chat stays short: one or two lines on what is on the canvas and the one decision or next step. Do not paste the content into the chat as well.",
   "- Changes: call canvas_show again with the same id; the user sees the new version in place.",
+  "- A small site or app with several files: kind app with files [{path, content}] (an index.html plus its css and js); the preview inlines them. To keep the code in the user's own MIND, also write it with mind_repos.",
+  "- The user can Save to MIND and Publish from the canvas. You never publish: if they want a link, tell them to press Publish.",
 ];
 
 export function composeSystemPrompt(o: {
@@ -956,6 +959,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     }, { user: hosted?.username }).filter((t) => on || t.spec.name !== "mind_tenants"),
       // mail, calendar, contacts (the apps' synced data) + mind_apps. A bot reads them as the user's main account (like mind:"main") and can change nothing.
       ...(appsOn() ? createAppTools({ clientFor: clientForMind, readOnly: !!selfBot, connected: connectedApps, servers: serverLites }) : []),
+      // mind_maps, mind_docs, mind_repos: what Daebot builds lands in the user's own MIND apps (the Workspace's Maps, Docs and Code tabs). A bot reads only.
+      ...(appsOn() ? createWorkspaceTools({ clientFor: clientForMind, readOnly: !!selfBot }) : []),
       // mind_sessions: the user's own Agent Sessions (their Grok bots). Main sessions only: a bot or a peer-driven turn never directs the user's other agents.
       ...(!selfBot && !peerMain ? [createMindSessionsTool({ client: () => clientForMind("main"), replyClient: () => sessionClient, user: hosted?.username })] : []),
       // astra_board: the Astra AI projects board, for the owner / admin main session only (static class outward keeps it from staff and public; a bot or a peer-driven turn never gets it). Offered only when PORTAL_DAEBOT_TOKEN is set.

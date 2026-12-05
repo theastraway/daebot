@@ -168,6 +168,10 @@
       <!-- The Workspace drives each tool through its own toggle (web/workspace.js); the toggles themselves are not shown. -->
       <span class="ws-toggles" hidden>
         <button type="button" id="btn-canvas" hidden aria-expanded="false" aria-controls="canvas-pane">Canvas</button>
+        <button type="button" id="btn-maps" hidden aria-expanded="false" aria-controls="maps-pane">Maps</button>
+        <button type="button" id="btn-docs" hidden aria-expanded="false" aria-controls="docs-pane">Docs</button>
+        <button type="button" id="btn-code" hidden aria-expanded="false" aria-controls="code-pane">Code</button>
+        <button type="button" id="btn-mindapps" hidden aria-expanded="false" aria-controls="mindapps-pane">Apps</button>
         <button class="term-chip" id="btn-terminal" type="button" hidden aria-expanded="false" aria-controls="term-pane">Terminal</button>
         <button class="term-chip" id="btn-simulator" type="button" hidden aria-expanded="false" aria-controls="sim-pane">Simulator</button>
         <button class="browser-chip" id="btn-browser" type="button" hidden aria-expanded="false" aria-controls="browser-pane">Browser</button>
@@ -225,6 +229,11 @@
 
   <aside class="ws" id="workspace" aria-label="Workspace" hidden></aside>
   <aside class="canvas-pane" id="canvas-pane" aria-label="Canvas" hidden></aside>
+  <!-- The user's own MIND apps in the Workspace (web/mindwork.js): mind maps, MIND documents, MIND Repos. -->
+  <aside class="mw-pane" id="maps-pane" aria-label="Mind maps" hidden></aside>
+  <aside class="mw-pane" id="docs-pane" aria-label="MIND documents" hidden></aside>
+  <aside class="mw-pane" id="code-pane" aria-label="MIND Repos" hidden></aside>
+  <aside class="mw-pane" id="mindapps-pane" aria-label="Your MIND apps" hidden></aside>
 
   <aside class="sim-pane" id="sim-pane" aria-label="iOS Simulator" hidden>
     <div class="sim-head">
