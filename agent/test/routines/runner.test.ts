@@ -3,6 +3,10 @@ import assert from "node:assert/strict";
 import { RoutineHub, RoutineError, secretMatches } from "../../src/routines/store.ts";
 import { RoutineRunner } from "../../src/routines/runner.ts";
 import { BOT, OWNER, rig } from "./rig.ts";
+import { holdEventLoop } from "../support/hold-event-loop.ts";
+
+// The code under test arms unref()'d timers; without this, tests that wait on them are cancelled (see the helper).
+holdEventLoop();
 
 const MIN = 60_000;
 const timed = (hub: RoutineHub, expression = "*/2 * * * *") => hub.book(OWNER, BOT).add({ name: "tick", prompt: "write the time", kind: "timed", timing: { expression, tz: "UTC" } });

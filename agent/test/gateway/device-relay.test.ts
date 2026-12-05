@@ -15,6 +15,10 @@ import type { AgentEvent, AgentSession, DeviceReply, Runtime } from "../../src/t
 import { FakeProvider, baseCfg, call } from "../core/helpers.ts";
 import { startFakeMind } from "./fake-mind.ts";
 import { auth, http, parseSse, tmpStatic } from "./helpers.ts";
+import { holdEventLoop } from "../support/hold-event-loop.ts";
+
+// The code under test arms unref()'d timers; without this, tests that wait on them are cancelled (see the helper).
+holdEventLoop();
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const rnd = () => randomBytes(18).toString("hex");
@@ -157,8 +161,11 @@ async function bootLocal(log: Parameters<typeof deviceRuntime>[0], timeoutMs?: n
 function startSend(base: string, id: string, H: Record<string, string>, body: Record<string, unknown>) {
   let acc = "";
   let found!: (id: string) => void;
-  const deviceCall = new Promise<string>((r) => { found = r; });
+  let missing!: (e: Error) => void;
+  const deviceCall = new Promise<string>((r, j) => { found = r; missing = j; });
   const done = http(base, "POST", `/sessions/${id}/send`, { headers: H, body, onChunk: (c) => { acc += c; const m = /"type":"device_call","id":"([^"]+)"/.exec(acc); if (m) found(m[1]); } });
+  // A stream that ends (or fails) without a device_call fails the test with what it carried, instead of waiting forever.
+  done.then((r) => missing(new Error(`the send ended without a device_call: ${String(r.body).slice(0, 600)}`)), (e) => missing(e));
   return { done, deviceCall };
 }
 
@@ -266,6 +273,8 @@ async function hostedRig(provider: FakeProvider) {
   return { gw, keys, login, close: async () => { await gw.close(); await fake.close(); } };
 }
 
+// The sends below avoid agenda words ("today", "my day", ...): an agenda question first reads MIND and writes the opening
+// brief with the cheap model (runtime agendaFactsNow), which would spend one of the FakeProvider's scripted replies.
 test("hosted, end to end: the real apple_calendar tool asks the device; another user's answer is refused (403) and only the owner's resumes the turn", async () => {
   const provider = new FakeProvider([{ calls: [call("c1", "apple_calendar", { action: "status" })] }, { text: "Access is on." }]);
   const r = await hostedRig(provider);
@@ -273,7 +282,7 @@ test("hosted, end to end: the real apple_calendar tool asks the device; another 
     const A = await r.login(r.keys.alice);
     const B = await r.login(r.keys.bob);
     const sid = JSON.parse((await http(r.gw.url, "POST", "/sessions", { headers: A, body: { surface: "web", title: "cal" } })).body).sessionId as string;
-    const s = startSend(r.gw.url, sid, A, { text: "what is on my calendar today", capabilities: ["apple_calendar"] });
+    const s = startSend(r.gw.url, sid, A, { text: "what is on my calendar", capabilities: ["apple_calendar"] });
     const callId = await s.deviceCall;
     // bob cannot answer alice's request, by id or by guessing
     assert.equal((await http(r.gw.url, "POST", `/sessions/${sid}/device-result`, { headers: B, body: { id: callId, ok: true, result: { access: "granted" } } })).status, 403);
@@ -299,7 +308,7 @@ test("hosted, end to end: a turn WITHOUT the capability is never offered the too
   try {
     const A = await r.login(r.keys.alice);
     const sid = JSON.parse((await http(r.gw.url, "POST", "/sessions", { headers: A, body: { surface: "web", title: "cal" } })).body).sessionId as string;
-    const res = await http(r.gw.url, "POST", `/sessions/${sid}/send`, { headers: A, body: { text: "what is on my calendar today" } });
+    const res = await http(r.gw.url, "POST", `/sessions/${sid}/send`, { headers: A, body: { text: "what is on my calendar" } });
     assert.equal(res.status, 200);
     const evs = parseSse(res.body);
     assert.ok(!evs.some((e) => e.type === "device_call"));

@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
+// @ts-expect-error plain browser module
 import { COUNTER, countedUrl } from "../../web/download/download.js";
 
 test("installer links on download.m-i-n-d.ai go through the MIND download counter", () => {

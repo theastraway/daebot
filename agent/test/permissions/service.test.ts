@@ -4,6 +4,10 @@ import { mkdtempSync, readFileSync, writeFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { PermissionService, factsOf } from "../../src/permissions/index.ts";
+import { holdEventLoop } from "../support/hold-event-loop.ts";
+
+// The code under test arms unref()'d timers; without this, tests that wait on them are cancelled (see the helper).
+holdEventLoop();
 
 const dir = () => mkdtempSync(join(tmpdir(), "perm-"));
 const bash = (command: string) => factsOf("bash", "write", { command }, "/proj");
