@@ -1,6 +1,6 @@
 ---
 name: media-ltx-2.5-pro
-description: LTX 2.5 Pro (Lightricks) video: spoken dialogue from quoted text; high frame rate.
+description: LTX 2.5 Pro (Lightricks) video: spoken dialogue from quoted text; 1080p with native sound.
 triggers: \bltx\b
 needs: video_generate
 priority: 45
