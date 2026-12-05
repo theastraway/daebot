@@ -15,6 +15,8 @@ export const WS_TOOLS = [
   { key: "docs", label: "Docs", pane: "docs-pane", toggle: "btn-docs" },
   { key: "code", label: "Code", pane: "code-pane", toggle: "btn-code" },
   { key: "mindapps", label: "Apps", pane: "mindapps-pane", toggle: "btn-mindapps" },
+  // The user's own automation workflows (web/workflows.js): what Daebot builds with the workflow tool lands here.
+  { key: "workflows", label: "Workflows", pane: "workflows-pane", toggle: "btn-workflows" },
   { key: "browser", label: "Browser", pane: "browser-pane", toggle: "btn-browser" },
   { key: "simulator", label: "Simulator", pane: "sim-pane", toggle: "btn-simulator" },
   { key: "terminal", label: "Terminal", pane: "term-pane", toggle: "btn-terminal" },

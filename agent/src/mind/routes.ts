@@ -187,6 +187,18 @@ export function routeFor(toolIn: string, args: Record<string, unknown>): Route {
         move_documents: (a) => ({ method: "POST", path: "/documents/move", body: clean(a) }),
         set_route: (a) => ({ method: "PUT", path: `/folders/routes/${need(a, "source_type", tool, "set_route")}`, body: clean(a, ["source_type"]) }),
       });
+    case "automate": {
+      // MIND-native automations (/developer/v1/automations): the user's scheduled and event rules on MIND itself.
+      const aid = () => need(args, "automation_id", tool, action);
+      if (action === "list" || !action) return { method: "GET", path: "/automations" };
+      if (action === "runs") return { method: "GET", path: "/automations/runs", query: toQuery(pick(args, ["limit"])) };
+      if (action === "history") return { method: "GET", path: `/automations/${aid()}/history`, query: toQuery(pick(args, ["limit"])) };
+      if (action === "run_now") return { method: "POST", path: `/automations/${aid()}/run`, body: {}, noRetry: true };
+      if (action === "create") return { method: "POST", path: "/automations", body: clean(args), noRetry: true };
+      if (action === "update") return { method: "PATCH", path: `/automations/${aid()}`, body: clean(args, ["automation_id"]) };
+      if (action === "delete") return { method: "DELETE", path: `/automations/${aid()}` };
+      throw new Error(`automate: unsupported action '${action}'`);
+    }
     case "social":
       if (action === "create_thought") return { method: "POST", path: "/social/thoughts", body: clean(args) };
       if (action === "feed") return { method: "GET", path: "/social/feed", query: toQuery(clean(args)) };
