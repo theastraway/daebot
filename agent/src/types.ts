@@ -467,6 +467,8 @@ export interface Runtime {
   botBoardRows?(botId: string): import("./board/board.ts").BoardRow[];
   /** One REST call on the user's own MIND (/developer/v1) with THIS runtime's key: the Studio Projects board (gateway/work.ts). */
   mindRest?: NonNullable<MindClient["rest"]>;
+  /** This owner's workflow workspace (workflows/service.ts): the Daebot tool, the Workspace tab and the scheduler use it. */
+  workflows?: import("./workflows/service.ts").WorkflowService;
   /** Daebot Studio: the user's bots as workers on the floor (studio/index.ts), from this owner's bots, sessions, board rows and pending permission cards. */
   studio?(extra: { exchanges: readonly import("./studio/index.ts").StudioExchangeIn[] }): Promise<import("./studio/index.ts").StudioView & { live?: ReturnType<import("./agents/hub.ts").HelperHub["list"]> }>;
   /** The Studio's Brain: the real knowledge graph of the owner's main MIND (mind "main") or one bot's own MIND (mind = the bot id), around a node or from its hubs (studio/brain.ts). */
