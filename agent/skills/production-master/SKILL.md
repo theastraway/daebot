@@ -17,14 +17,8 @@ Work like a creative director: lock the assets once, then every paid step reuses
 
 ## Default plans (copy, then adapt)
 Product truth comes from the user's photos, not imagination: if they sell it, ask for a clear photo of each item (front, plus a label or detail close-up) before planning looks.
-- **Lookbook** (about $2 for 5 looks):
-  1. A packshot of each item (Nano Banana Pro 4k: ghost mannequin or flat lay).
-  2. A face anchor (3 drafts on Nano Banana 2.1, then the user picks).
-  3. A full-body anchor from the face (Nano Banana Pro 2k).
-  4. One location plate per look.
-  5. Each look as a scene build: plate, then the item packshot, then the full-body anchor, then the face anchor (Nano Banana Pro 2k, same look line).
-  6. Optional: Topaz Image Upscale 2x on the picks.
-- **Packshot set** (about $0.40): photos, then 3 stagings, then the user picks, then a 4k final and a 2x upscale.
+- **Lookbook**: run the built-in `lookbook` template (`media_workflow` plan, name "lookbook", inputs item_photo, item, model, place, look). It makes a packshot, then 3 face drafts for the user to pick, then a full-body anchor, then 5 location plates, then 5 looks built from plate, packshot, body and face. For several garments, copy it and give each look its own packshot.
+- **Packshot set**: run the built-in `packshot-set` template (3 stagings at 4k, then a pick, then a 2x upscale). Staging by category is in section 2.
 - **Campaign**: an approved hero still, then next-shot frames, then reframes per platform (9:16, 4:5, 1:1, 16:9); animate only the formats that will run.
 - **Fashion film**: anchors and plates, then beat-map keyframes, then enhance, then the frame diff, then chained Kling 3.0 clips, then grade and sound.
 - **UGC**: a creator anchor holding the packshot, then a selfie-style frame, then a Veo 3.1 Fast clip with the quoted line.
