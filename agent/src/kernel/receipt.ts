@@ -37,11 +37,12 @@ const RECEIPT_LINE = new RegExp(RECEIPT_PREFIX + String.raw`(MIND✓|SURFACE✓)
 /** The answer as a person reads it: receipt lines (MIND✓ / SURFACE✓) are for the kernel's gate, never shown. Blank lines left behind are collapsed. */
 export function stripReceiptLines(text: string): string {
   if (!text || !/(MIND|SURFACE)✓/.test(text)) return text;
-  return text
-    .replace(new RegExp(RECEIPT_PREFIX + String.raw`(?:MIND✓|SURFACE✓).*(?:\r?\n|$)`, "gm"), "")
-    .replace(/\n{3,}/g, "\n\n")
-    .replace(/^\s*\n+/, "")
-    .replace(/\s+$/, "");
+  const tidy = (t: string) => t.replace(/\n{3,}/g, "\n\n").replace(/^\s*\n+/, "").replace(/\s+$/, "");
+  const out = tidy(text.replace(new RegExp(RECEIPT_PREFIX + String.raw`(?:MIND✓|SURFACE✓).*(?:\r?\n|$)`, "gm"), ""));
+  if (out) return out;
+  // The whole reply sat on receipt lines ("SURFACE✓ #c1 The cup is cream..."): keep the words, drop only the markers, so the
+  // person never gets an empty bubble (Dec 5 2026, sandbox).
+  return tidy(text.replace(new RegExp(RECEIPT_PREFIX + String.raw`(?:MIND✓|SURFACE✓)(?:\*\*)?(?:[ \t]+#c\d+\b)?[ \t:—-]*`, "gm"), ""));
 }
 
 function normApos(s: string): string {

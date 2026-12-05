@@ -387,7 +387,14 @@ function closeThink(tr) { const th = tr.curThink; if (th && !th.done) { th.done 
 const WITHHELD_MARK = "[WITHHELD by the receipt gate: the user never saw this draft. Do not refer to it as shown.]";
 // Receipt lines (MIND✓ #c3 ... / SURFACE✓ ...) are the kernel's evidence for the gate, never part of the answer a person reads (agent/src/kernel/receipt.ts stripReceiptLines).
 const RECEIPT_LINES = /^[ \t]*(?:[-*\u2022]|\d+[.)])?[ \t]*(?:\*\*)?(?:MIND\u2713|SURFACE\u2713).*(?:\r?\n|$)/gm;
-const shownText = (t) => String(t || "").split(WITHHELD_MARK).join("").replace(RECEIPT_LINES, "").replace(/\n{3,}/g, "\n\n").replace(/^\s*\n+/, "");
+const RECEIPT_MARKS = /^[ \t]*(?:[-*\u2022]|\d+[.)])?[ \t]*(?:\*\*)?(?:MIND\u2713|SURFACE\u2713)(?:\*\*)?(?:[ \t]+#c\d+\b)?[ \t:\u2014-]*/gm;
+const shownText = (t) => {
+  const raw = String(t || "").split(WITHHELD_MARK).join("");
+  const tidy = (x) => x.replace(/\n{3,}/g, "\n\n").replace(/^\s*\n+/, "");
+  const out = tidy(raw.replace(RECEIPT_LINES, ""));
+  // A reply that is all receipt lines ("SURFACE\u2713 #c1 The cup is cream..."): show the words without the markers, never an empty bubble.
+  return out.trim() ? out : tidy(raw.replace(RECEIPT_MARKS, ""));
+};
 function updateAssistant(node, it) {
   node.replaceChildren(renderMarkdown(shownText(it.text)));
   node.classList.toggle("streaming", !!it.streaming);
