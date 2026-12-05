@@ -13,8 +13,9 @@ test("a retracted draft becomes a short 'Rewriting' note; the gate card after it
   const loop = read("src/loop.ts");
   for (const m of loop.matchAll(/yield \{ type: "retract", reason: (\w+)\.reason \};\s*\n\s*yield \{ type: "gate", verdict: (\w+),/g)) assert.equal(m[1], m[2]);
   // The one retract that is not a gate verdict: a deliverable's document moved to the canvas (skills/deliver.ts). It shows the same
-  // "Rewriting" note and is followed by the canvas_show call, not by a gate card.
-  const canvasMoves = (loop.match(/type: "retract", reason: "moving the document to the canvas"/g) || []).length;
+  // "Rewriting" note and is followed by the canvas_show call, not by a gate card. Same retract when the document is already on the canvas
+  // and the draft pasted it into the chat too (canvasTrimDue): one yield, two reasons.
+  const canvasMoves = (loop.match(/type: "retract", reason: move \? "moving the document to the canvas" : "the document is already on the canvas"/g) || []).length;
   assert.equal(canvasMoves, 1);
   assert.equal((loop.match(/type: "retract"/g) || []).length - canvasMoves, (loop.match(/yield \{ type: "retract", reason: \w+\.reason \};\s*\n\s*yield \{ type: "gate"/g) || []).length);
 });
