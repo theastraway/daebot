@@ -73,6 +73,11 @@ export interface HubOptions {
 
 interface UserSlot { runtime: Runtime; key: string; refreshing?: Promise<boolean> }
 
+/** Runtime members forwarded as they are (functions bound to the user's own runtime). */
+export const FORWARDED_TOO = ["mediaOutput", "workflows", "lessons", "voteLesson", "archiveSession", "studioBrain", "studioGoals", "studioGoalsWire", "studioGoalsMerge", "mindUsername"] as const;
+/** Runtime members a hosted user's runtime deliberately does not expose (they act on the machine Daebot runs on). */
+export const LOCAL_ONLY = ["runDesktopTool", "refreshLocal"] as const;
+
 export function createRuntimeHub(o: HubOptions): { runtimeFor(p: Principal): Runtime; userCap(uid: string): DailyCostCap; evict(uid: string): void; rekey(uid: string, key: string): boolean } {
   const runtimes = new Map<string, Runtime>(); // keyed by `${userId}:${tier}` so a tier change rebuilds
   const slots = new Map<string, UserSlot>(); // userId -> the live credential slot of their cached runtime (rekey swaps the key in place)
@@ -201,6 +206,16 @@ export function createRuntimeHub(o: HubOptions): { runtimeFor(p: Principal): Run
       // The Studio Projects board (gateway/work.ts): this user's own MIND, with this user's own key (the inner runtime's client).
       ...(inner.mindRest ? { mindRest: inner.mindRest } : {}),
     };
+    // Members the gateway reads off a signed-in user's runtime that the list above does not spell out. Before Dec 5 2026 these were
+    // missing, so every hosted user got 404 for their own videos ("This video is no longer available"), an empty Workflows tab, and no
+    // lessons, Brain or Goals room. test/core/user-runtime.test.ts fails when a new Runtime member is neither forwarded nor in LOCAL_ONLY.
+    const fwd = slot.runtime as unknown as Record<string, unknown>;
+    const src = inner as unknown as Record<string, unknown>;
+    for (const k of FORWARDED_TOO) {
+      const v = src[k];
+      if (v === undefined || fwd[k] !== undefined) continue;
+      fwd[k] = typeof v === "function" ? (...a: unknown[]) => (v as (...x: unknown[]) => unknown).apply(inner, a) : v;
+    }
     return slot.runtime;
   }
 
