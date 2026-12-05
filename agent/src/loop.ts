@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { effectiveClass } from "./tool-class.ts";
 import { computeFocus, isAutomatedMessage, type SkillRef, type TurnFocus } from "./focus.ts";
-import { CANVAS_NUDGE, canvasDue } from "./skills/deliver.ts";
+import { CANVAS_NUDGE, CANVAS_TRIM_NUDGE, canvasDue, canvasTrimDue } from "./skills/deliver.ts";
 import { SECRET_TOOLS, godsEyeLine, godsEyeOffNote, godsEyeOnNote, godsEyeToggle } from "./tools/secret-tools.ts";
 import { nextDigest } from "./provider/router.ts";
 import { withServedModel } from "./identity.ts";
@@ -506,13 +506,18 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         }
 
         // ---- final draft: a deliverable skill's document belongs on the canvas, not in the chat (once per turn; skills/deliver.ts).
-        if (!canvasNudged && !answerNow && canvasDue({ skills: deps.skills, active: roundSkills, offered: new Set(offered.map((t) => t.spec.name)), calledThisTurn: state.calls.map((c) => c.tool), draft: text })) {
-          canvasNudged = true;
-          yield { type: "retract", reason: "moving the document to the canvas" };
-          messages.push({ role: "assistant", content: `${WITHHELD_MARK}\n${text}` });
-          messages.push({ role: "system", content: CANVAS_NUDGE });
-          yield* emitUsage();
-          continue;
+        // Also once per turn: the document is already on the canvas but the draft pastes it into the chat again; the chat gets one or two lines.
+        if (!canvasNudged && !answerNow) {
+          const due = { skills: deps.skills, active: roundSkills, offered: new Set(offered.map((t) => t.spec.name)), calledThisTurn: state.calls.map((c) => c.tool), draft: text };
+          const move = canvasDue(due);
+          if (move || canvasTrimDue(due)) {
+            canvasNudged = true;
+            yield { type: "retract", reason: move ? "moving the document to the canvas" : "the document is already on the canvas" };
+            messages.push({ role: "assistant", content: `${WITHHELD_MARK}\n${text}` });
+            messages.push({ role: "system", content: move ? CANVAS_NUDGE : CANVAS_TRIM_NUDGE });
+            yield* emitUsage();
+            continue;
+          }
         }
 
         // ---- final draft: pre_answer

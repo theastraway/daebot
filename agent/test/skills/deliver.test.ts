@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { hostedToolAllowed, hostedCallAllowed } from "../../src/hosted.ts";
-import { CANVAS_NUDGE, canvasDue, deliveryLine, looksLikeDocument } from "../../src/skills/deliver.ts";
+import { CANVAS_NUDGE, CANVAS_TRIM_NUDGE, canvasDue, canvasTrimDue, deliveryLine, looksLikeDocument } from "../../src/skills/deliver.ts";
 import { INDEX_LINE_MAX, indexLine, loadSkills, skillsPrompt } from "../../src/skills/index.ts";
 import { createSkillLoadTool } from "../../src/tools/skill-load.ts";
 import { createAgentSession } from "../../src/loop.ts";
@@ -74,6 +74,36 @@ test("loop: a deliverable pasted into chat is retracted once and the model puts 
   const ev2 = await collect(s2.send("write a proposal"));
   assert.equal(ev2.filter((e) => e.type === "retract").length, 1);
   assert.equal(p2.requests.length, 2);
+});
+
+test("canvasTrimDue: canvas_show already ran this turn but the draft pastes the document into the chat too", () => {
+  const skills = [{ name: "proposal-writer", output: "canvas" as const }, { name: "tutor" }];
+  const base = { skills, active: new Set(["proposal-writer"]), offered: new Set(["canvas_show"]), calledThisTurn: ["canvas_show"], draft: PROPOSAL };
+  assert.equal(canvasTrimDue(base), true);
+  assert.equal(canvasTrimDue({ ...base, calledThisTurn: ["mind_query"] }), false, "not on the canvas yet (canvasDue's case)");
+  assert.equal(canvasTrimDue({ ...base, draft: "The proposal is on the canvas. Check the price." }), false, "a short reply is right");
+  assert.equal(canvasTrimDue({ ...base, active: new Set(["tutor"]) }), false, "not a deliverable skill");
+  assert.equal(canvasTrimDue({ ...base, offered: new Set(["mind_query"]) }), false, "no canvas in this session");
+});
+
+test("loop: a deliverable shown on the canvas AND pasted into chat is retracted once; the chat gets the short reply", async () => {
+  const canvas = fakeTool("canvas_show", "read", "Shown on the canvas");
+  const provider = new FakeProvider([
+    { calls: [call("k1", "canvas_show", { title: "Lakeview Dental proposal", kind: "html", content: "<h1>Proposal</h1>" })] },
+    { text: PROPOSAL + "\n\nOn the canvas: the same proposal as a page." },
+    { text: "The proposal is on the canvas: $4,500 flat. Check the start date." },
+  ]);
+  const session = createAgentSession({
+    id: "s3", surface: "web", provider, kernel: new FakeKernel(), tools: [canvas], sync: new FakeSync(),
+    cfg: baseCfg(), cwd: process.cwd(), systemPrompt: "SYS", bootContext: "BOOT", focus: true,
+    skills: [{ name: "proposal-writer", group: "proposal-writer", triggers: /\bproposal\b/i, tools: ["canvas_show"], needs: [], output: "canvas" }],
+  });
+  const ev = await collect(session.send("write a one-page proposal for Lakeview Dental"));
+  assert.equal(ev.filter((e) => e.type === "retract").length, 1, "the pasted copy is taken back once");
+  assert.equal(canvas.calls.length, 1, "canvas_show is not called again");
+  const done = ev.find((e) => e.type === "done") as { finalText: string };
+  assert.ok(done.finalText.length < 200, done.finalText);
+  assert.ok(provider.requests[2].messages.some((m) => m.role === "system" && m.content === CANVAS_TRIM_NUDGE));
 });
 
 test("compact index: one short line per skill, the media model cards share one line, and the whole index stays small", () => {
