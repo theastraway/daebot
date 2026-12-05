@@ -23,6 +23,9 @@
   --warn: #9a6a14;
   --warn-soft: #f6ecd6;
   --focus: #1d1c1a;
+  /* Mind-map node colours (Workspace Maps tab). Pastel fills with fixed dark ink, the same in both themes. */
+  --map-blue: #e3edfb; --map-blue-line: #6f9be0; --map-teal: #dff3f1; --map-teal-line: #4aa79c; --map-green: #e3f2e6; --map-green-line: #5d9c6c;
+  --map-amber: #fbf0d6; --map-amber-line: #d6a23a; --map-purple: #ece6fb; --map-purple-line: #8c74d8; --map-ink: #141211;
   --shadow: 0 1px 2px rgba(20,18,17,.05), 0 10px 28px -14px rgba(20,18,17,.22);
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
   --display: "Bricolage Grotesque", -apple-system, BlinkMacSystemFont, "SF Pro Display", system-ui, sans-serif;
@@ -3004,9 +3007,10 @@ html.ws-open.browser-open .scroll, html.ws-open.browser-open .composer-wrap { ma
 /* The docked panel is narrow next to the chat: the tabs name it, so the title gives its room to them. */
 @media (max-width: 1800px) { .ws-title { display: none; } }
 .ws-tabs { display: flex; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; scroll-padding-inline: 28px; }
-.ws-tabs.fade-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
-.ws-tabs.fade-l { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
-.ws-tabs.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
+/* Edge fades are masks: only the alpha of the gradient matters, so plain black is not a theme colour. */
+.ws-tabs.fade-r { -webkit-mask-image: linear-gradient(to right, black calc(100% - 32px), transparent); mask-image: linear-gradient(to right, black calc(100% - 32px), transparent); }
+.ws-tabs.fade-l { -webkit-mask-image: linear-gradient(to left, black calc(100% - 32px), transparent); mask-image: linear-gradient(to left, black calc(100% - 32px), transparent); }
+.ws-tabs.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, black 32px, black calc(100% - 32px), transparent); mask-image: linear-gradient(to right, transparent, black 32px, black calc(100% - 32px), transparent); }
 .ws-tabs::-webkit-scrollbar { display: none; }
 .ws-tab { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; border: 0; border-radius: 999px; background: none; color: var(--ink-2); font: 600 13px var(--sans); cursor: pointer; white-space: nowrap; }
 .ws-tab:hover { background: var(--surface-2); color: var(--ink); }
@@ -3087,10 +3091,10 @@ html.ws-open.browser-open .scroll, html.ws-open.browser-open .composer-wrap { ma
 .mw-node rect { fill: var(--surface); stroke: var(--line-strong); stroke-width: 1.5; }
 .mw-node text { fill: var(--ink); font: 600 13px var(--sans); pointer-events: none; }
 .mw-node.sel rect { stroke: var(--ink); stroke-width: 2.5; }
-.mw-node.c-blue rect { fill: #e3edfb; stroke: #6f9be0; } .mw-node.c-teal rect { fill: #dff3f1; stroke: #4aa79c; } .mw-node.c-green rect { fill: #e3f2e6; stroke: #5d9c6c; }
-.mw-node.c-amber rect { fill: #fbf0d6; stroke: #d6a23a; } .mw-node.c-purple rect { fill: #ece6fb; stroke: #8c74d8; }
-.mw-node.c-blue text, .mw-node.c-teal text, .mw-node.c-green text, .mw-node.c-amber text, .mw-node.c-purple text { fill: #141211; }
-.mw-node.sel.c-blue rect, .mw-node.sel.c-teal rect, .mw-node.sel.c-green rect, .mw-node.sel.c-amber rect, .mw-node.sel.c-purple rect { stroke: #141211; }
+.mw-node.c-blue rect { fill: var(--map-blue); stroke: var(--map-blue-line); } .mw-node.c-teal rect { fill: var(--map-teal); stroke: var(--map-teal-line); } .mw-node.c-green rect { fill: var(--map-green); stroke: var(--map-green-line); }
+.mw-node.c-amber rect { fill: var(--map-amber); stroke: var(--map-amber-line); } .mw-node.c-purple rect { fill: var(--map-purple); stroke: var(--map-purple-line); }
+.mw-node.c-blue text, .mw-node.c-teal text, .mw-node.c-green text, .mw-node.c-amber text, .mw-node.c-purple text { fill: var(--map-ink); }
+.mw-node.sel.c-blue rect, .mw-node.sel.c-teal rect, .mw-node.sel.c-green rect, .mw-node.sel.c-amber rect, .mw-node.sel.c-purple rect { stroke: var(--map-ink); }
 .mw-split { display: grid; grid-template-columns: minmax(160px, 34%) 1fr; flex: 1; min-height: 0; margin: 10px 12px 12px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--bg); }
 .mw-list { margin: 0; padding: 6px; list-style: none; overflow-y: auto; border-right: 1px solid var(--line); background: var(--surface); }
 .mw-row { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; min-height: 40px; padding: 7px 10px; border: 0; border-radius: 9px; background: none; color: var(--ink); text-align: left; cursor: pointer; }
@@ -3101,7 +3105,7 @@ html.ws-open.browser-open .scroll, html.ws-open.browser-open .composer-wrap { ma
 .mw-file { flex-direction: row; align-items: center; justify-content: space-between; min-height: 34px; font-family: var(--mono); }
 .mw-file .mw-row-t { font: 500 12.5px var(--mono); }
 .mw-badge { flex: none; padding: 0 6px; border-radius: 999px; font: 700 10.5px/18px var(--sans); text-transform: uppercase; letter-spacing: .04em; }
-.mw-badge.add { background: rgba(63,122,82,.14); color: var(--ok); } .mw-badge.mod { background: var(--warn-soft); color: var(--warn); }
+.mw-badge.add { background: color-mix(in srgb, var(--ok) 14%, transparent); color: var(--ok); } .mw-badge.mod { background: var(--warn-soft); color: var(--warn); }
 .mw-view { display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
 .mw-vhead { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--line); flex: none; flex-wrap: wrap; }
 .mw-vtitle { flex: 1; min-width: 120px; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 650 14.5px var(--sans); }
@@ -3117,7 +3121,7 @@ html.ws-open.browser-open .scroll, html.ws-open.browser-open .composer-wrap { ma
 .mw-diff-f { margin: 12px 14px 4px; font: 650 12.5px var(--mono); color: var(--ink-2); }
 .mw-diff-b { margin: 0 12px; padding: 8px 0; border: 1px solid var(--line); border-radius: 10px; background: var(--surface); font: 12.5px/1.5 var(--mono); overflow-x: auto; }
 .mw-diff-b span { display: block; padding: 0 10px; white-space: pre; }
-.dl-add { background: rgba(63,122,82,.13); color: var(--ok); } .dl-del { background: var(--accent-soft); color: var(--accent); } .dl-hunk { color: var(--env-remote); } .dl-meta { color: var(--ink-3); }
+.dl-add { background: color-mix(in srgb, var(--ok) 13%, transparent); color: var(--ok); } .dl-del { background: var(--accent-soft); color: var(--accent); } .dl-hunk { color: var(--env-remote); } .dl-meta { color: var(--ink-3); }
 .mw-apps { flex: 1; min-height: 0; align-content: start; display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 10px; margin: 0; padding: 10px 12px 14px; list-style: none; overflow-y: auto; }
 .mw-app { display: flex; flex-direction: column; gap: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--bg); }
 .mw-app-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
