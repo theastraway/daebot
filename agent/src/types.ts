@@ -124,6 +124,8 @@ export interface Tool {
   unavailable?: string;
   /** Set only on tools that come from a connected MCP server: where the server really is and what the server calls the tool. The per-user coder grant is decided on this, never on the model's text. */
   mcp?: { server: string; host: string; tool: string };
+  /** Browser tools: the URL of the page this browser last read or opened (the permission card's domain comes from it, never from the model's arguments). */
+  liveUrl?(): string | undefined;
   run(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult>;
 }
 
@@ -303,7 +305,7 @@ export interface NoticeAction { kind: "move_to_cloud" | "run_here"; label: strin
 export type AgentEvent =
   | { type: "text"; delta: string }                                   // streaming assistant text
   | { type: "toolStart"; receiptId: string; tool: string; args: Record<string, unknown> }
-  | { type: "toolEnd"; receiptId: string; tool: string; ok: boolean; preview: string; /** mind_decision_record: the receipt id it filed */ decisionId?: string }
+  | { type: "toolEnd"; receiptId: string; tool: string; ok: boolean; preview: string; /** mind_decision_record: the receipt id it filed */ decisionId?: string; /** A routed simulator job only: the screenshot, back to the web user who asked (devices/simulator-hosted.ts). */ images?: string[] }
   // kernel intervened (or would have). tool/args: the call a pre-tool gate refused or held (the Studio audit trail reads them).
   | { type: "gate"; verdict: GateVerdict; enforced: boolean; tool?: string; args?: Record<string, unknown> }
   | { type: "confirm"; id: string; tool: string; args: Record<string, unknown>; reason: string } // needs a new user message

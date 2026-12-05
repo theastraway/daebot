@@ -27,26 +27,45 @@ export interface LivePage {
   elements: LiveElement[];
 }
 
-let page: LivePage = { elements: [] };
-
-export function browserLive(): LivePage {
-  return page;
+/** One browser's last read. The desktop gateway has one; a hosted gateway has one per user (src/browser/remote.ts). */
+export interface LiveStore {
+  get(): LivePage;
+  set(next: Partial<LivePage> & { elements?: LiveElement[] }): void;
+  reset(): void;
 }
 
-export function setBrowserLive(next: Partial<LivePage> & { elements?: LiveElement[] }): void {
-  page = {
-    url: "url" in next ? next.url : page.url,
-    tabId: "tabId" in next ? next.tabId : page.tabId,
-    elements: next.elements ?? page.elements,
+export function createLiveStore(): LiveStore {
+  let page: LivePage = { elements: [] };
+  return {
+    get: () => page,
+    set(next) {
+      page = {
+        url: "url" in next ? next.url : page.url,
+        tabId: "tabId" in next ? next.tabId : page.tabId,
+        elements: next.elements ?? page.elements,
+      };
+    },
+    reset() { page = { elements: [] }; },
   };
 }
 
+/** The desktop browser pane's store (one per process). */
+export const desktopLive: LiveStore = createLiveStore();
+
+export function browserLive(): LivePage {
+  return desktopLive.get();
+}
+
+export function setBrowserLive(next: Partial<LivePage> & { elements?: LiveElement[] }): void {
+  desktopLive.set(next);
+}
+
 export function resetBrowserLive(): void {
-  page = { elements: [] };
+  desktopLive.reset();
 }
 
 /** The element a click or type names. An x,y click hits the smallest box that contains the point. */
-export function elementForCall(args: Record<string, unknown>, elements: readonly LiveElement[] = page.elements): LiveElement | undefined {
+export function elementForCall(args: Record<string, unknown>, elements: readonly LiveElement[] = desktopLive.get().elements): LiveElement | undefined {
   if (typeof args.ref === "string" && args.ref) return elements.find((e) => e.ref === args.ref);
   const x = typeof args.x === "number" ? args.x : Number(args.x);
   const y = typeof args.y === "number" ? args.y : Number(args.y);

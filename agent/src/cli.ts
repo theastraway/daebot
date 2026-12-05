@@ -185,7 +185,12 @@ async function serve(cfg: ReturnType<typeof loadConfig>, argv: string[], embed?:
     const [{ loadDeviceId }, { detectEnv }, { daebotHome }, { join: pjoin }] = await Promise.all([import("./sync/remote-agent.ts"), import("./env.ts"), import("./home.ts"), import("node:path")]);
     envTag = detectEnv({ deviceId: loadDeviceId(pjoin(daebotHome(), "device-id")) });
   }
-  const runtime = createRuntime(cfg, { envTag, mcpConnect, hosted: hostedRt ? { ...hostedRt, sharedCap: globalCap, exempt: true, adminKey: cfg.mindApiKey || undefined, username: process.env.DAEBOT_OWNER_USERNAME?.trim() || (process.env.DAEBOT_ADMINS ?? "").split(",")[0]?.trim() || "owner" } : undefined, store: sessionStore, credits, bots, ...(!hosted ? { scopeUpgrade: (key: string) => import("./mind/scope-upgrade.ts").then((m) => m.upgradeViaDaebot({ url: (process.env.DAEBOT_SYNC_URL ?? "").trim() || "https://daebot.live", key })) } : {}) });
+  // Hosted: the owner access-code login gets its own hosted browser too (daebot-browser service, when configured).
+  // DAEBOT_BROWSER=embedded: the browser service runs as a loopback child of this process (browser/embedded.ts) and sets DAEBOT_BROWSER_URL/TOKEN.
+  if (hostedRt) await import("./browser/embedded.ts").then((m) => m.startEmbeddedBrowser()).catch((e) => process.stderr.write(`hosted browser: ${String((e as Error)?.message ?? e).slice(0, 200)}\n`));
+  const ownerBrowser = hostedRt ? (await import("./browser/remote.ts")).hostedBrowserFor("owner") : undefined;
+  const ownerSim = hostedRt ? await import("./devices/simulator-hosted.ts").then((m) => m.createHostedSimulatorTool(m.hostedSimRouterFor({ userId: "owner", admin: true }))) : undefined;
+  const runtime = createRuntime(cfg, { envTag, mcpConnect, hosted: hostedRt ? { ...hostedRt, browser: ownerBrowser, simulator: ownerSim, sharedCap: globalCap, exempt: true, adminKey: cfg.mindApiKey || undefined, username: process.env.DAEBOT_OWNER_USERNAME?.trim() || (process.env.DAEBOT_ADMINS ?? "").split(",")[0]?.trim() || "owner" } : undefined, store: sessionStore, credits, bots, ...(!hosted ? { scopeUpgrade: (key: string) => import("./mind/scope-upgrade.ts").then((m) => m.upgradeViaDaebot({ url: (process.env.DAEBOT_SYNC_URL ?? "").trim() || "https://daebot.live", key })) } : {}) });
   let auth: AuthContext | undefined;
   if (hosted && globalCap) {
     try {

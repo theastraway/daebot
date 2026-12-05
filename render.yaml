@@ -20,6 +20,12 @@ services:
     envVars:
       - key: DATA_DIR
         value: /data
+      # Hosted browser (Workspace > Browser tab). Unset = off. "embedded" installs Chromium's headless shell at build time
+      # (scripts/browser-install.mjs) and runs it as a loopback child with a scrubbed environment (src/browser/embedded.ts).
+      # Limits: BROWSER_MAX_SESSIONS (1), BROWSER_MIN_FREE_MB (220), BROWSER_JS_HEAP_MB (160), BROWSER_IDLE_MINUTES (5), BROWSER_MAX_SESSION_MINUTES (30).
+      # A separate private service instead: set DAEBOT_BROWSER_URL and DAEBOT_BROWSER_TOKEN (agent/browser-service).
+      # - key: DAEBOT_BROWSER
+      #   value: embedded
       # ---- secrets: set these in the Render dashboard (sync: false = never stored in this file)
       - key: MIND_API_KEY
         sync: false

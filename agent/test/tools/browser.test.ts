@@ -271,7 +271,7 @@ test("public tier drops browser, staff may read, hosted and remote sessions do n
     elements: [{ ref: "e1", tag: "button", type: "submit", role: "button", name: "Place order", text: "Place order", id: "", autocomplete: "", aria: "", placeholder: "", label: "", x: 0, y: 0, w: 10, h: 10, secret: false }],
   });
   assert.equal(tierAllows("staff", tool, { action: "click", ref: "e1" }), false);
-  assert.equal(hostedToolAllowed("browser"), false);
+  // The local Chromium never runs on the hosted server; its browser is the per-user remote host (browser/remote.ts, runtime hostedDeviceTools).
   const names = filterHostedTools(createBuiltinTools()).map((t) => t.spec.name);
   assert.equal(names.includes("browser"), false);
   assert.deepEqual(names, ["web_fetch", "gods_eye", "apple_calendar"]);

@@ -17,7 +17,7 @@ import { createFakeSimulatorService, simulatorFakeEnabled } from "../../src/devi
 import { routeSimulatorRequest } from "../../src/devices/simulator-remote.ts";
 import { RemoteHub } from "../../src/remote/hub.ts";
 import { deviceSupport } from "../../src/devices/index.ts";
-import { hostedToolAllowed } from "../../src/hosted.ts";
+import { filterHostedTools } from "../../src/hosted.ts";
 import { tierAllows } from "../../src/kernel/tier.ts";
 import { effectiveClass } from "../../src/tool-class.ts";
 import { botSessionTools } from "../../src/runtime.ts";
@@ -254,7 +254,8 @@ test("the tool is not offered on win32 or linux, and the public tier and hosted 
   assert.equal(missed.output, MSG_UNAVAILABLE);
   const win = await createSimulatorTool({ platform: "win32" }).run({ action: "boot", name: "iPhone 16" }, ctx);
   assert.equal(win.output, MSG_UNAVAILABLE);
-  assert.equal(hostedToolAllowed("simulator"), false);
+  // The hosted server never keeps the local simctl tool; its own simulator tool goes to a paired Mac (devices/simulator-hosted.ts).
+  assert.equal(filterHostedTools(createBuiltinTools({ simulator: true })).some((t) => t.spec.name === "simulator"), false);
   const tool = createSimulatorTool({ platform: "darwin", service: service(harness()) });
   assert.equal(tierAllows("public", tool), false);
   assert.equal(tierAllows("public", tool, { action: "list" }), false);

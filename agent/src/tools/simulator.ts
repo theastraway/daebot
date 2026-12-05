@@ -75,7 +75,9 @@ export async function runSimulatorJob(
   const args = { action: sim.action, ...(sim.args ?? {}) };
   emit({ type: "toolStart", receiptId: "sim", tool: "simulator", args });
   const r = await t.run(args, { cwd: daebotHome(), sessionId: job.sessionId, signal });
-  emit({ type: "toolEnd", receiptId: "sim", tool: "simulator", ok: r.ok, preview: r.output.slice(0, 240) });
+  // A web user's job waits for this (devices/simulator-hosted.ts): the screenshot goes back with it, one JPEG at most.
+  const shot = r.images?.find((u) => u.startsWith("data:image/jpeg;base64,") && u.length < 3_000_000);
+  emit({ type: "toolEnd", receiptId: "sim", tool: "simulator", ok: r.ok, preview: r.output.slice(0, 240), ...(shot ? { images: [shot] } : {}) });
   if (!r.ok) throw new Error(r.output.slice(0, 300));
-  emit({ type: "notice", level: "info", text: r.output.slice(0, 500) });
+  emit({ type: "notice", level: "info", text: r.output.slice(0, 2000) });
 }
