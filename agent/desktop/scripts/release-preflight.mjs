@@ -38,7 +38,7 @@ add("toolchain", "node >= 22.18", nodeMajor > 22 || (nodeMajor === 22 && nodeMin
 const here = fileURLToPath(new URL("..", import.meta.url));
 add("toolchain", "dependencies installed (electron-builder)", existsSync(join(here, "node_modules", "electron-builder")) ? "ok" : "missing", here, `cd ${here} && npm install`);
 add("toolchain", "bun (gateway binary staging)", run("bun", ["--version"]).status === 0 ? "ok" : "missing", "", "Install bun: curl -fsSL https://bun.sh/install | bash (scripts/stage-bin.mjs compiles the gateway with it).");
-{ const cp = run(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "check-public.mjs"), "--strict"]);
+{ const cp = run(process.execPath, [join(dirname(fileURLToPath(import.meta.url)), "check-public.mjs"), "--strict"], { timeout: 300000 }); // the gitleaks scan takes about 2.5 min; the 30 s default killed it and read as a dirty tree
   add("toolchain", "public tree clean (check-public.mjs)", cp.status === 0 ? "ok" : "missing", cp.status === 0 ? (cp.stdout || "").trim() : (cp.stderr || "").trim().split("\n").slice(0, 4).join(" | "),
     "Remove the secrets / private hosts / client names it lists. Denylist: DAEBOT_PUBLIC_DENYLIST or ~/code/daebot-skills-private/public-denylist.txt."); }
 { const pd = (process.env.DAEBOT_PRIVATE_SKILLS_DIR ?? "").trim();
