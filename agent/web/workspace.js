@@ -57,6 +57,19 @@ export function initWorkspace({ $, h, onOpen }) {
   const isOpen = (t) => !t.paneEl.hidden;
   const available = (t) => !t.toggleEl.hidden;
 
+  // More tabs than fit: the strip scrolls, a fade marks each side that has more, and a mouse wheel scrolls it sideways.
+  function edges() {
+    const more = tabsEl.scrollWidth - tabsEl.clientWidth;
+    tabsEl.classList.toggle("fade-l", more > 2 && tabsEl.scrollLeft > 2);
+    tabsEl.classList.toggle("fade-r", more > 2 && tabsEl.scrollLeft < more - 2);
+  }
+  tabsEl.addEventListener("scroll", edges, { passive: true });
+  tabsEl.addEventListener("wheel", (e) => {
+    if (tabsEl.scrollWidth <= tabsEl.clientWidth || Math.abs(e.deltaY) <= Math.abs(e.deltaX)) return;
+    e.preventDefault(); tabsEl.scrollLeft += e.deltaY;
+  }, { passive: false });
+  if (typeof ResizeObserver === "function") new ResizeObserver(edges).observe(tabsEl);
+
   function paintTabs(active) {
     tabsEl.replaceChildren();
     for (const t of visibleTools(tools, available)) {
@@ -69,6 +82,8 @@ export function initWorkspace({ $, h, onOpen }) {
       b.addEventListener("click", () => show(t.key));
       tabsEl.append(b);
     }
+    tabsEl.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest", inline: "nearest" });
+    edges();
     // Safety: a quiet status, never a tab. It names what the kernel flagged in this chat and opens the record.
     const vc = $("viol-count"), st = safetyStatus(vc && !vc.hidden ? vc.textContent : 0);
     status.replaceChildren(h("i", `ws-status-dot${st.warn ? " warn" : ""}`), h("span", "", `Safety · ${st.text}`));

@@ -3001,9 +3001,14 @@ html.ws-open .scroll, html.ws-open .composer-wrap { margin-right: var(--ws-w, cl
 html.ws-open.browser-open .scroll, html.ws-open.browser-open .composer-wrap { margin-right: var(--ws-w, clamp(420px, 42vw, 760px)); }
 .ws-head { display: flex; align-items: center; gap: 10px; min-height: 52px; padding: 8px 10px 8px 16px; border-bottom: 1px solid var(--line); flex: none; }
 .ws-title { margin: 0; font: 650 15px var(--sans); flex: none; }
-.ws-tabs { display: flex; gap: 4px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+/* The docked panel is narrow next to the chat: the tabs name it, so the title gives its room to them. */
+@media (max-width: 1800px) { .ws-title { display: none; } }
+.ws-tabs { display: flex; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; scroll-padding-inline: 28px; }
+.ws-tabs.fade-r { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 32px), transparent); }
+.ws-tabs.fade-l { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 32px), transparent); }
+.ws-tabs.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); mask-image: linear-gradient(to right, transparent, #000 32px, #000 calc(100% - 32px), transparent); }
 .ws-tabs::-webkit-scrollbar { display: none; }
-.ws-tab { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 12px; border: 0; border-radius: 999px; background: none; color: var(--ink-2); font: 600 13px var(--sans); cursor: pointer; white-space: nowrap; }
+.ws-tab { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; border: 0; border-radius: 999px; background: none; color: var(--ink-2); font: 600 13px var(--sans); cursor: pointer; white-space: nowrap; }
 .ws-tab:hover { background: var(--surface-2); color: var(--ink); }
 .ws-tab[aria-selected="true"] { background: var(--ink); color: var(--bg); }
 .ws-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
