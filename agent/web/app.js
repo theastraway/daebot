@@ -31,6 +31,7 @@ import { fetchRetrying } from "/retry.js";
 import { initUsage } from "/usage.js";
 import { initUpgrade, upgradeAllowed } from "/upgrade.js";
 import { initMindFree, isFreeUsageUp } from "/mindfree.js";
+import { tableAt, buildTable } from "/mdtable.js";
 import { initSpendCaps } from "/spendcaps.js";
 import { initConnections } from "/connections.js";
 import { initBoard } from "/board.js";
@@ -245,6 +246,9 @@ function renderMarkdown(src) {
       frag.append(codeBlock(fence[1], body.join("\n")));
       continue;
     }
+    // A GFM pipe table (header, separator with alignment colons, rows): web/mdtable.js.
+    const table = line.includes("|") ? tableAt(lines, i) : null;
+    if (table) { flushPara(); flushList(); frag.append(buildTable(document, table, inline)); i = table.next; continue; }
     const h = /^(#{1,4})\s+(.*)$/.exec(line);
     const li = /^\s*(?:[-*]|\d+\.)\s+(.*)$/.exec(line);
     if (h) { flushPara(); flushList(); const e = document.createElement(h[1].length <= 2 ? "h3" : "h4"); inline(e, h[2]); frag.append(e); }
