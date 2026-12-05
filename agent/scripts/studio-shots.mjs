@@ -2,10 +2,11 @@
 //   PLAYWRIGHT_MJS=/path/to/playwright/index.mjs node scripts/studio-shots.mjs <url-with-token> <out-dir> [room ...]
 // A room name can carry a click after a colon ("overview:.sd-bot" clicks the first bot); errors in the page are printed at the end.
 import fs from "node:fs";
+import { screenshotLaunchOptions } from "./pw-chrome.mjs";
 const { chromium } = await import(process.env.PLAYWRIGHT_MJS || "playwright");
 const [url, out = "shots", ...rooms] = process.argv.slice(2);
 fs.mkdirSync(out, { recursive: true });
-const browser = await chromium.launch(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {});
+const browser = await chromium.launch(screenshotLaunchOptions()); // see pw-chrome.mjs: sandboxed frames at an emulated scale
 const only = process.env.ONLY || "";
 const sizes = [["desktop", 1440, 900, false], ["phone", 390, 844, true]].filter((s) => !only || only.includes(s[0]));
 const schemes = (process.env.SCHEMES || "dark,light").split(",");
