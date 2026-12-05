@@ -138,6 +138,13 @@ export function createFakeRuntime(opts: { speed?: number; extras?: () => StudioE
             yield { type: "done", finalText: final };
             return;
           }
+          if (/\bplan\b/i.test(msg) && /canvas/i.test(msg)) {
+            // Dev/verification script: a costed plan as a markdown canvas (its pipe table is drawn by web/mdtable.js).
+            yield* tool("canvas_show", { title: "Linen Lookbook", kind: "markdown", id: "linen-lookbook", content: "# Linen Lookbook\n5 looks · one consistent model\n\n## Plan & cost breakdown\n| # | Step | Model | Cost |\n|---|---|---|--:|\n| 1 | Packshots | Seedream 5.5 | $0.10 |\n| 2 | Face anchor | Nano Banana Pro | $0.17 |\n| 3 | Full-body anchor | Nano Banana Pro | $0.10 |\n| 4 | Location plates | Flux 3 Klein | $0.05 |\n| 5 | Scene builds | Nano Banana Pro | $0.50 |\n\n**Total estimate: ~$0.92**\n\n- Photos of each shirt\n- Model description" }, true, "Shown on the canvas");
+            yield* say("The plan is on the canvas: five steps and what each costs.");
+            yield { type: "done", finalText: final };
+            return;
+          }
           if (/canvas/i.test(msg)) {
             // Dev/verification script: Daebot builds a page and shows it on the Workspace canvas (canvas_show).
             yield* say("Building it.\n\n");

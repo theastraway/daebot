@@ -8,6 +8,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { startGateway } from "../../src/gateway/index.ts";
+import { CANVAS_PRELUDE } from "../../src/gateway/canvas.ts";
 import { DailyCostCap } from "../../src/hosted.ts";
 import { createAuthContext } from "../../src/auth/index.ts";
 import { createRuntime } from "../../src/runtime.ts";
@@ -68,7 +69,8 @@ test("hosted: an app's files are served per ticket, to the frame only, with CORS
     assert.equal(mod.headers["access-control-allow-origin"], "*");
     assert.match(String(mod.headers["content-type"]), /^text\/javascript/);
     assert.equal(mod.body, "export const n = 42;");
-    assert.equal((await http(gw.url, "GET", `${base}about.html`, { headers: H })).body, "<!doctype html><p>About</p>");
+    // An html file is served with the canvas prelude first (gateway/canvas.ts CANVAS_PRELUDE: storage that works in the opaque origin).
+    assert.equal((await http(gw.url, "GET", `${base}about.html`, { headers: H })).body, `<!doctype html>${CANVAS_PRELUDE}<p>About</p>`);
     assert.match(String((await http(gw.url, "GET", `${base}style.css`, { headers: H })).headers["content-type"]), /^text\/css/);
     assert.equal((await http(gw.url, "GET", `${base}js/main.js`, { headers: { ...H, cookie: alice } })).status, 200, "the owner's own visit");
 

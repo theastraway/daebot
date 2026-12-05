@@ -55,6 +55,48 @@ export function appFilePath(raw: string): string | undefined {
 interface Ticket { owner: string; html?: string; files?: Map<string, string>; entry?: string; exp: number; chars: number }
 export type CanvasView = { kind: "page"; html: string; owner: string } | { kind: "app"; entry: string; owner: string };
 
+/**
+ * A short script put first in every canvas page the frame serves (not in what is saved or published). Found Dec 5 2026 on the sandbox: a
+ * costed plan page showed its title, subtitle and first heading, and nothing under them, at 390 and 1440 alike. The page built its body
+ * in script, and that script died on its first line: the frame has an opaque origin (no allow-same-origin, on purpose), so reading
+ * localStorage, sessionStorage or document.cookie THROWS there, and a page that remembers a theme or a choice never gets past it (a
+ * script from a CDN, refused by the frame's policy, ends the same way). The prelude:
+ *  - gives the page working in-memory localStorage and sessionStorage, and an empty cookie, where reading them would throw, so a
+ *    page written for a normal tab runs to the end (nothing is kept, and nothing is shared with Daebot: the origin stays opaque);
+ *  - shows a small note at the foot of the page when a script still fails (an error, or an outside script the policy refused), so a
+ *    half-drawn page says what went wrong instead of ending in blank space;
+ *  - fits diagrams to the frame: an SVG sized only by its own width/height attributes (width="600") or left at the browser's 300px
+ *    fallback (or collapsed to nothing inside a shrink-to-fit box) stays that small in a wide frame and overflows a phone (Dec 5 2026, sandbox at 1440: an "Active Projects" map drew at
+ *    about 40% of the canvas, tiny and unreadable). Such an SVG (160px or wider, not sized by the page's own CSS, not inside another
+ *    SVG) gets a viewBox if it has none and takes its container's width, its height following, at most the frame's height. Icons and
+ *    SVGs the page sized itself are left as they are;
+ *  - draws connector lines as lines: an SVG <path> with an arrow marker, a stroked open <path> (no Z: a line, not a shape) or a
+ *    stroked <polyline>, with no fill anywhere, takes SVG's
+ *    default black fill, so an elbow connector becomes a black wedge (the sandbox lookbook diagram, Dec 5 2026). Such a line whose
+ *    fill is still that default gets fill="none". A fill the page set (attribute, style or CSS) is kept.
+ */
+export const CANVAS_PRELUDE = `<script data-canvas-prelude>(function(){
+function mem(){var m=new Map();return{get length(){return m.size},key:function(i){var k=Array.from(m.keys())[i];return k===undefined?null:k},getItem:function(k){k=String(k);return m.has(k)?m.get(k):null},setItem:function(k,v){m.set(String(k),String(v))},removeItem:function(k){m.delete(String(k))},clear:function(){m.clear()}}}
+["localStorage","sessionStorage"].forEach(function(n){try{void window[n]}catch(e){try{Object.defineProperty(window,n,{value:mem(),configurable:true})}catch(_){}}});
+try{void document.cookie}catch(e){try{Object.defineProperty(document,"cookie",{get:function(){return""},set:function(){},configurable:true})}catch(_){}}
+var said={};function note(t){if(said[t])return;said[t]=1;var put=function(){var d=document.createElement("div");d.setAttribute("data-canvas-note","");d.setAttribute("role","status");d.textContent=t;d.style.cssText="position:sticky;bottom:0;margin:16px 0 0;padding:10px 14px;font:13px/1.4 system-ui,sans-serif;background:#fff4e5;color:#5c3b00;border-top:1px solid #f0c987;z-index:2147483647";document.body.appendChild(d)};if(document.body)put();else document.addEventListener("DOMContentLoaded",put)}
+document.addEventListener("securitypolicyviolation",function(e){if(String(e.effectiveDirective||e.violatedDirective).indexOf("script-src")===0&&e.blockedURI&&e.blockedURI!=="inline")note("Part of this page could not load: it asks for a script from the web ("+String(e.blockedURI).slice(0,80)+"), and pages on the canvas cannot load outside scripts. Ask Daebot to rebuild it with the code inline.")});
+window.addEventListener("error",function(e){if(e&&e.message)note("Part of this page did not finish drawing: "+String(e.message).slice(0,160))});
+function fit(){var list=document.querySelectorAll("svg");for(var i=0;i<list.length;i++){var s=list[i];if(s.hasAttribute("data-canvas-fit")||s.parentElement&&s.parentElement.closest("svg"))continue;var r=s.getBoundingClientRect(),aw=parseFloat(s.getAttribute("width")),ah=parseFloat(s.getAttribute("height"));if(s.style.width||/%/.test(s.getAttribute("width")||""))continue;var vb=(s.getAttribute("viewBox")||"").replace(/,/g," ").split(" ").filter(Boolean).map(Number),vw=vb.length===4?vb[2]:0;var fixed=aw>=160&&Math.abs(r.width-aw)<1,fallback=!s.hasAttribute("width")&&vw>0&&Math.abs(r.width-300)<1,collapsed=!s.hasAttribute("width")&&vw>=160&&r.width<1&&s.getClientRects().length>0;if(!fixed&&!fallback&&!collapsed)continue;if(!s.hasAttribute("viewBox")){if(!(aw>0&&ah>0))continue;s.setAttribute("viewBox","0 0 "+aw+" "+ah)}s.setAttribute("data-canvas-fit","");if(collapsed){var a=s.parentElement;while(a&&a.clientWidth<1)a=a.parentElement;var cs=a?getComputedStyle(a):null,w=a?a.clientWidth-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight):innerWidth-32;s.style.width=Math.max(160,Math.round(w))+"px";s.style.height="auto";s.style.maxHeight="calc(100vh - 32px)";continue}s.style.width="100%";s.style.maxWidth="100%";s.style.height="auto";s.style.maxHeight="calc(100vh - 32px)"}}
+function lines(){var list=document.querySelectorAll("svg path,svg polyline");for(var i=0;i<list.length;i++){var p=list[i];if(p.hasAttribute("fill")||p.style.fill)continue;var marked=p.hasAttribute("marker-end")||p.hasAttribute("marker-start")||p.hasAttribute("marker-mid")||!!(p.style.markerEnd||p.style.markerStart||p.style.markerMid),stroked=p.hasAttribute("stroke")||!!p.style.stroke,poly=p.tagName.toLowerCase()==="polyline"&&stroked,open=p.tagName.toLowerCase()==="path"&&stroked&&!/[Zz]/.test(p.getAttribute("d")||"Z");if(!marked&&!poly&&!open)continue;if(getComputedStyle(p).fill!=="rgb(0, 0, 0)")continue;p.setAttribute("fill","none")}}
+function tidy(){fit();lines()}
+document.addEventListener("DOMContentLoaded",tidy);window.addEventListener("load",function(){tidy();setTimeout(tidy,400);setTimeout(tidy,1500)});
+})();</script>`;
+
+/** A served canvas page with the prelude first: right after <head> (or <html>, or the doctype), so it runs before any of the page's own scripts. */
+export function withCanvasPrelude(html: string): string {
+  if (html.includes("data-canvas-prelude")) return html;
+  const at = /<head\b[^>]*>/i.exec(html) ?? /<html\b[^>]*>/i.exec(html) ?? /<!doctype[^>]*>/i.exec(html);
+  if (!at) return CANVAS_PRELUDE + html;
+  const i = at.index + at[0].length;
+  return html.slice(0, i) + CANVAS_PRELUDE + html.slice(i);
+}
+
 /** Wraps a canvas body into a full document: svg is centred on a plain page; html is served as written (a fragment gets a minimal shell). */
 export function canvasDocument(kind: string, content: string, title: string): string {
   const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -140,7 +182,7 @@ export function createCanvasBook(now: () => number = Date.now) {
       if (content.length > MAX_CANVAS_CHARS) return { error: "canvas too large" };
       sweep();
       const ticket = randomBytes(18).toString("base64url");
-      const html = canvasDocument(kind, content, String(c.title ?? "Canvas").slice(0, 120));
+      const html = withCanvasPrelude(canvasDocument(kind, content, String(c.title ?? "Canvas").slice(0, 120)));
       put(ticket, { owner, html, exp: now() + CANVAS_TICKET_MS, chars: html.length });
       sweep();
       return { ticket };
@@ -158,7 +200,8 @@ export function createCanvasBook(now: () => number = Date.now) {
       if (!t?.files) return undefined;
       const p = appFilePath(rawPath);
       if (!p || !t.files.has(p)) return undefined;
-      return { path: p, content: t.files.get(p)!, type: appType(p), owner: t.owner };
+      const content = t.files.get(p)!;
+      return { path: p, content: /\.html?$/i.test(p) ? withCanvasPrelude(content) : content, type: appType(p), owner: t.owner };
     },
     size: () => book.size,
     chars: () => chars,

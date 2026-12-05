@@ -291,3 +291,33 @@ test("unknown tool and invalid JSON args return errors without running anything"
   assert.match(tm[0].content, /unknown tool/);
   assert.match(tm[1].content, /not valid JSON/);
 });
+
+// Dec 5 2026: one unverified plan answer showed "Safety · 4 flagged" (3 receipt-gate blocks of the same answer + the shipped record).
+test("Safety count: one unverified answer is one finding; distinct answers and other findings still count", async () => {
+  const kernel = createKernel({ shadow: false, enabled: true });
+  const { session } = make({
+    kernel,
+    rounds: [
+      { text: "Your balance is $4,210." }, { text: "Balance: $4,210." }, { text: "It is $4,210." }, // turn 1: blocked 3x, ships unverified
+      { text: "You owe $312.40." }, { text: "Hi, how can I help?" },                                  // turn 2: blocked once, then a clean answer
+      { text: "Spend is $9.99." }, { text: "Spend: $9.99." }, { text: "$9.99 it is." },               // turn 3: another unverified answer
+    ],
+  });
+  const t1 = await collect(session.send("what is my balance"));
+  assert.ok(((t1.at(-1) as any).finalText as string).endsWith(UNVERIFIED_FOOTER));
+  assert.equal(kernel.violations().length, 3, "the kernel still logs every block it made");
+  let v = session.violations();
+  assert.equal(v.length, 1, "one answer, one finding");
+  assert.equal(v[0].gate, "receipt");
+  assert.equal((v[0].detail as any)?.shippedUnverified, true);
+
+  await collect(session.send("and what do I owe"));
+  v = session.violations();
+  assert.equal(v.length, 2, "a blocked draft that was rewritten cleanly is its own finding, counted once");
+  assert.equal(v.filter((x) => /\$312\.40/.test(x.reason)).length, 1);
+
+  await collect(session.send("and my spend"));
+  v = session.violations();
+  assert.equal(v.length, 3, "a second unverified answer is a second finding");
+  assert.equal(v.filter((x) => (x.detail as any)?.shippedUnverified).length, 2);
+});
