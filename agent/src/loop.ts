@@ -703,7 +703,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     let facts: CallFacts | undefined;
     let ruleEval: ReturnType<PermissionService["evaluate"]> = { effect: "none" };
     if (perms) {
-      facts = safe(() => factsOf(tool.spec.name, effectiveClass(tool, args), args, cwd), undefined);
+      facts = safe(() => factsOf(tool.spec.name, effectiveClass(tool, args), args, cwd, tool.liveUrl ? { browserUrl: () => tool.liveUrl!() } : {}), undefined);
       if (facts) ruleEval = safe(() => perms.evaluate(facts!), { effect: "none" } as typeof ruleEval);
       if (ruleEval.effect === "deny" && ruleEval.rule) {
         perms.noteUse(ruleEval.rule);

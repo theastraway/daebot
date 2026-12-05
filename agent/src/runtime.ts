@@ -50,7 +50,9 @@ import { createLoopTool, expandLoopCommand } from "./agents/loop.ts";
 import { CRAFT_CAPABILITY, expandCraftMessage } from "./agents/craft.ts";
 import { createBrowserCapture } from "./likeness/measure.ts";
 import { browserBridge } from "./browser/bridge.ts";
-import { bridgeHost } from "./tools/browser.ts";
+import { bridgeHost, createBrowserTool } from "./tools/browser.ts";
+import { HOSTED_BROWSER_DESCRIPTION, HOSTED_BROWSER_PLAN, HOSTED_BROWSER_UNAVAILABLE } from "./browser/remote.ts";
+import type { RemoteBrowserHost } from "./browser/remote.ts";
 import { HelperHub } from "./agents/hub.ts";
 import { createWorktreeOps } from "./agents/worktree.ts";
 import { createStudioTools } from "./tools/studio.ts";
@@ -510,6 +512,10 @@ export interface HostedRuntimeOptions {
   mindClient?: MindClientOpts;
   /** This server's own admin MIND key: used only to ask MIND to add chat:read/chat:write to the key a user handed Daebot (see mind/scope-upgrade.ts). */
   adminKey?: string;
+  /** This user's hosted browser (daebot-browser service), when the deployment has one. Offered as the `browser` tool. */
+  browser?: RemoteBrowserHost;
+  /** The iOS Simulator routed to a Mac build host (devices/simulator-hosted.ts), when this user has one. */
+  simulator?: Tool;
 }
 
 export interface RuntimeOverrides {
@@ -627,6 +633,16 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         isFree: mindBilled && credits ? async () => (await credits.get(billingKey()))?.tier === FREE_TIER : undefined,
       })
     : undefined;
+  // The hosted browser is a paid-plan feature on MIND billing: a free (Explorer) user is told how to get it; admins and uncapped accounts always have it.
+  const browserGate = async (): Promise<string | undefined> => {
+    if (!hosted || exempt) return undefined;
+    if (mindBilled && credits) { try { if ((await credits.get(billingKey()))?.tier === FREE_TIER) return HOSTED_BROWSER_PLAN; } catch { /* unknown plan: allowed, the turn itself is billed */ } }
+    return undefined;
+  };
+  const hostedDeviceTools = (): Tool[] => [
+    ...(hosted?.browser ? [createBrowserTool(hosted.browser, { live: hosted.browser.live, description: HOSTED_BROWSER_DESCRIPTION, unavailable: HOSTED_BROWSER_UNAVAILABLE, gate: browserGate })] : []),
+    ...(hosted?.simulator ? [hosted.simulator] : []),
+  ];
   // advisor: one frontier-model call for a stuck point (tools/advisor.ts); same billing path as web_search. Offered when a model endpoint exists.
   // The Studio's own state (counters, pipelines) and the tools that write it. A session's caller is its bot, or "main".
   const studioStore = stateDir ? new StudioStore({ dir: joinPath(stateDir, "studio"), owner: ownerKey, now: hosted?.now ? () => hosted.now!().getTime() : undefined }) : undefined;
@@ -989,7 +1005,9 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     const decision = peerMain ? [] : [createTaskDecisionTool({ mind: home === "main" ? boardMind : createBoardMind(clientForMind(home), { clientNames: cfg.clientNames }), board: boardIO })];
     const withMcp = [...(overrides.mcpConnect && !selfBot && !peerMain ? [...every, createMcpConnectTool(overrides.mcpConnect, ownerKey, appsLookup)] : every), ...decision, ...(selfBot || peerMain ? [] : [boardTool])];
     // MIND Cloud: a turn sent from the Daebot desktop app also gets the desktop's machine tools as desktop_* (offered only on such a turn; they run on the user's computer).
-    const all = hosted ? [...filterHostedTools(withMcp), ...desktopRelayTools()] : withMcp;
+    // Hosted device tools: the user's own isolated browser in the daebot-browser service, and the iOS Simulator on a Mac build host.
+    // They replace the local browser and simulator tools (those need the desktop app or this machine's Xcode).
+    const all = hosted ? [...filterHostedTools(withMcp), ...desktopRelayTools(), ...hostedDeviceTools()] : withMcp;
     return selfBot ? botSessionTools(all, { localTools: localTools && !hosted }) : all;
   };
   // The effective coder grant: the operator's (DAEBOT_CODERS) plus the tenant's own repo list from Settings. Read live: an edit applies on the next session.

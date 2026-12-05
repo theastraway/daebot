@@ -15,6 +15,8 @@ import type { EntryCodes, RuntimeAllowList } from "./provision.ts";
 import type { Principal, UserStore } from "./users.ts";
 import type { CoderGrant } from "../kernel/coder.ts";
 import { fallbackSpeech } from "../voice/speech.ts";
+import { hostedBrowserFor } from "../browser/remote.ts";
+import { createHostedSimulatorTool, hostedSimRouterFor } from "../devices/simulator-hosted.ts";
 
 export interface AuthContext {
   store: UserStore;
@@ -137,6 +139,9 @@ export function createRuntimeHub(o: HubOptions): { runtimeFor(p: Principal): Run
         sourceKey: (surface) => `daebot-${surface}`,
         adminKey: o.baseCfg.mindApiKey || undefined,
         mindClient: { getKey: () => slot.key, onUnauthorized: creds.kind === "oauth" ? refresher(p.id, slot) : undefined },
+        // The user's own isolated browser in the daebot-browser service (when this deployment has one) and the routed Simulator.
+        browser: hostedBrowserFor(p.id),
+        simulator: createHostedSimulatorTool(hostedSimRouterFor({ userId: p.id, admin: p.tier === "admin" })),
       },
     });
     // The tier is forced here: a caller can never open a session above the signed-in user's tier.

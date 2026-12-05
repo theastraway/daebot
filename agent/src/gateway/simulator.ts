@@ -3,6 +3,9 @@
 // When this machine cannot run a simulator, a boot/shutdown/record is handed to the paired Mac.
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { SimulatorService, SimulatorStatus } from "../devices/simulator-service.ts";
+import type { SimHost } from "../devices/simulator-hosted.ts";
+import { MSG_HOST_OFFLINE, MSG_WEB_NO_HOST } from "../devices/simulator-hosted.ts";
+import type { ToolResult } from "../types.ts";
 
 export type SessionAccess = "ok" | "forbidden" | "missing";
 
@@ -187,4 +190,89 @@ async function streamShots(res: ServerResponse, ctx: SimulatorCtx): Promise<void
     await sleep(frameMs);
   }
   if (!res.writableEnded) res.end();
+}
+
+// ---- Hosted (daebot.live): the Simulator runs on a Mac build host (devices/simulator-hosted.ts). Nothing runs here.
+// GET state says honestly whether a Mac is attached; boot/shutdown/screenshot are routed to it; the stream shows the latest
+// picture the host sent back (from the pane or from Daebot's own simulator calls).
+
+
+export interface HostedSimulatorCtx {
+  viewer: boolean;
+  access(sessionId: string): SessionAccess;
+  host(): SimHost | undefined;
+  run(sessionId: string, action: string, args: Record<string, unknown>): Promise<ToolResult>;
+  devices(sessionId: string): Promise<{ udid: string; state: string; name: string; runtime: string }[]>;
+  lastShot(): { image: string; at: number } | undefined;
+  sendJson(res: ServerResponse, status: number, body: unknown): void;
+  readJson(req: IncomingMessage): Promise<Record<string, unknown>>;
+  /** Stream poll interval for a new picture. Default 1500 ms. */
+  frameMs?: number;
+}
+
+const HOSTED_ACTIONS = new Set(["boot", "shutdown", "screenshot"]);
+
+/** What the Workspace Simulator tab shows. A shared admin host is never named to anyone. */
+export async function hostedSimStatus(sessionId: string, ctx: HostedSimulatorCtx): Promise<Record<string, unknown>> {
+  const base = { hosted: true, idb: false, recording: false, selected: null as string | null, devices: [] as unknown[] };
+  const host = ctx.host();
+  if (!host) return { ...base, available: false, note: MSG_WEB_NO_HOST };
+  if (!host.mac.online) return { ...base, available: false, note: host.shared ? "The shared Mac build host is offline right now." : MSG_HOST_OFFLINE(host.mac.name) };
+  const devices = await ctx.devices(sessionId).catch(() => []);
+  const booted = devices.find((d) => d.state === "Booted");
+  return {
+    ...base, available: true, devices, selected: booted?.udid ?? null,
+    note: host.shared ? "Runs on the shared Mac build host. The picture updates after each action." : `Runs on your Mac "${host.mac.name}". The picture updates after each action.`,
+  };
+}
+
+export async function hostedSimulatorApi(req: IncomingMessage, res: ServerResponse, path: string, method: string, ctx: HostedSimulatorCtx): Promise<boolean> {
+  const stream = STREAM_RE.exec(path);
+  const frame = FRAME_RE.exec(path);
+  const state = STATE_RE.exec(path);
+  const hit = stream ?? frame ?? state;
+  if (!hit) return false;
+  const sessionId = decodeSeg(hit[1]);
+  if (!sessionId) { ctx.sendJson(res, 400, { error: "bad id" }); return true; }
+  if (ctx.viewer || ctx.access(sessionId) === "forbidden") {
+    ctx.sendJson(res, 403, { error: "forbidden", message: "The iOS Simulator is only visible to the owner of this chat." });
+    return true;
+  }
+  if (ctx.access(sessionId) === "missing") { ctx.sendJson(res, 404, { error: "no such session" }); return true; }
+  if (frame) {
+    const shot = ctx.lastShot();
+    if (!shot) { ctx.sendJson(res, 404, { error: "no picture yet" }); return true; }
+    res.writeHead(200, { "content-type": "image/jpeg", "cache-control": "no-store", "x-content-type-options": "nosniff" });
+    res.end(Buffer.from(shot.image, "base64"));
+    return true;
+  }
+  if (stream) {
+    if (method !== "GET") { ctx.sendJson(res, 405, { error: "method not allowed" }); return true; }
+    res.writeHead(200, SSE_HEADERS);
+    let closed = false;
+    res.on("close", () => { closed = true; });
+    let sent = 0;
+    const ms = Math.min(10_000, Math.max(200, ctx.frameMs ?? 1500));
+    let beat = 0;
+    while (!closed && !res.writableEnded && !res.destroyed) {
+      const shot = ctx.lastShot();
+      if (shot && shot.at !== sent) { sent = shot.at; writeEvent(res, "frame", { image: shot.image, at: shot.at }); }
+      if (++beat % 10 === 0) res.write(": ping\n\n");
+      await new Promise((r) => setTimeout(r, ms));
+    }
+    if (!res.writableEnded) res.end();
+    return true;
+  }
+  if (method === "GET") { ctx.sendJson(res, 200, await hostedSimStatus(sessionId, ctx)); return true; }
+  if (method !== "POST") { ctx.sendJson(res, 405, { error: "method not allowed" }); return true; }
+  const body = await ctx.readJson(req);
+  const action = typeof body.action === "string" ? body.action : "";
+  if (!HOSTED_ACTIONS.has(action)) { ctx.sendJson(res, 400, { error: "action must be boot, shutdown or screenshot" }); return true; }
+  if (!ctx.host()) { ctx.sendJson(res, 409, { error: MSG_WEB_NO_HOST }); return true; }
+  const r = await ctx.run(sessionId, action, selOf(body));
+  if (!r.ok) { ctx.sendJson(res, 409, { error: r.output.slice(0, 400) }); return true; }
+  // A fresh picture after boot or shutdown, so the tab shows what happened.
+  if (action !== "screenshot") await ctx.run(sessionId, "screenshot", selOf(body)).catch(() => undefined);
+  ctx.sendJson(res, 200, { ok: true, ...(await hostedSimStatus(sessionId, ctx)) });
+  return true;
 }

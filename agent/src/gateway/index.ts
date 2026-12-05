@@ -96,6 +96,9 @@ import { isSimulatorPath, simulatorApi } from "./simulator.ts";
 import { browserSupport, deviceSupport } from "../devices/index.ts";
 import { MSG_UNAVAILABLE } from "../devices/simulator-mac.ts";
 import { pairedMac, routeSimulatorRequest, withPairedMac } from "../devices/simulator-remote.ts";
+import { devicesFromList, feedSimJob, MSG_WEB_NO_HOST, runOnHost, setHostedSimulator, simHostFor } from "../devices/simulator-hosted.ts";
+import type { SimHost } from "../devices/simulator-hosted.ts";
+import { hostedSimulatorApi } from "./simulator.ts";
 import { createFakeSimulatorService, simulatorFakeEnabled } from "../devices/simulator-fake.ts";
 import { simulatorService, useSimulatorService } from "../devices/simulator-service.ts";
 import type { SimulatorService } from "../devices/simulator-service.ts";
@@ -103,6 +106,8 @@ import { createSimulatorTool, runSimulatorJob } from "../tools/simulator.ts";
 import { announcePty, attachPtyBackend, withTerminalBackend } from "../devices/pty-bridge.ts";
 import { terminalRegistry } from "../tools/terminal.ts";
 import { browserApi, isBrowserPath } from "./browser.ts";
+import { hostedBrowserApi } from "./browser-hosted.ts";
+import { hostedBrowserFor, HOSTED_BROWSER_PLAN_USER } from "../browser/remote.ts";
 import { createBrowserBridge, installBrowserBridge } from "../browser/bridge.ts";
 import type { BrowserBridge } from "../browser/bridge.ts";
 import type { TerminalRegistry } from "../tools/terminal.ts";
@@ -822,6 +827,29 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (!o.dryRun && out.pins.length) { remoteHub.nudge(owner); syncAgent?.noteBotsChanged(); }
     return out;
   } : undefined;
+
+  // ---- iOS Simulator for web users (devices/simulator-hosted.ts): jobs go to the user's own paired Mac, or (admins and the
+  // owner only) to the shared build host DAEBOT_SIM_HOST_USER. The last picture per user feeds the Workspace Simulator tab.
+  const simShots = new Map<string, { image: string; at: number }>();
+  const simLists = new Map<string, { at: number; devices: ReturnType<typeof devicesFromList> }>();
+  function simSharedOwner(): string | undefined {
+    const u = (process.env.DAEBOT_SIM_HOST_USER ?? "").trim().toLowerCase();
+    if (!u || !auth?.store.enabled) return undefined;
+    return auth.store.list().find((x) => x.username.toLowerCase() === u)?.id;
+  }
+  function simHostOf(userId: string, admin: boolean): SimHost | undefined {
+    return remoteHub ? simHostFor(remoteHub, { userId, admin, sharedOwner: simSharedOwner() }) : undefined;
+  }
+  if (hosted && remoteHub) {
+    setHostedSimulator(async (who, sessionId, action, args, signal) => {
+      const host = simHostOf(who.userId, who.admin);
+      if (!host) return { ok: false, output: MSG_WEB_NO_HOST };
+      const r = await runOnHost(remoteHub, host, { sessionId, action, args }, { signal });
+      const shot = r.images?.[0];
+      if (shot) { simShots.set(who.userId, { image: shot.replace(/^data:image\/jpeg;base64,/, ""), at: Date.now() }); if (simShots.size > 2000) simShots.delete(simShots.keys().next().value as string); }
+      return r;
+    });
+  }
 
   /** A Windows or Linux desktop asked this Mac to drive the Simulator. Erase is not queued. */
   async function forwardSimulator(owner: string, sessionId: string, action: string, args: Record<string, unknown>): Promise<{ ok: true; deviceName: string } | { ok: false; status: number; error: string }> {
@@ -1567,6 +1595,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     const error = typeof b.error === "string" ? b.error : undefined;
     const upd = remoteHub.progress(me.id, job.deviceId, jobId, { done: b.done === true, error });
     if (!upd) return sendJson(res, 409, { error: "job is not running" });
+    // A web user's simulator job: the person who asked is waiting for this answer (devices/simulator-hosted.ts).
+    if (job.simulator && feedSimJob(jobId, Array.isArray(b.events) ? b.events : [], b.done === true, error)) return sendJson(res, 200, { ok: true, abort: upd.abort === true });
     const e = remoteRuns.get(jobId);
     if (e) {
       const evs = Array.isArray(b.events) ? b.events.slice(0, 1000) : [];
@@ -2957,6 +2987,15 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     return notice;
   }
 
+  /** The hosted browser is a paid-plan feature (MIND billing): admins, the owner and DAEBOT_UNCAPPED_USERS always have it. */
+  const uncappedUsers = new Set((process.env.DAEBOT_UNCAPPED_USERS ?? "").split(",").map((u) => u.trim().toLowerCase()).filter(Boolean));
+  async function hostedBrowserGate(p: Principal): Promise<string | undefined> {
+    if (p.owner || p.tier === "admin" || uncappedUsers.has(p.username.trim().toLowerCase())) return undefined;
+    const key = billingKeyOf(p);
+    if (!auth?.credits || !key) return undefined;
+    const b = await auth.credits.get(key).catch(() => undefined);
+    return b?.tier === FREE_TIER ? HOSTED_BROWSER_PLAN_USER : undefined;
+  }
   function billingKeyOf(p: Principal): string | undefined {
     return auth ? auth.billingKey(p) : opts.cfg?.mindApiKey || undefined;
   }
@@ -3236,6 +3275,34 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         const rt = manager.runtimeOf(me.id);
         return rt.history?.(id) || rt.sessionInfo?.(id) ? "ok" : "missing";
       };
+      if (hosted) {
+        const admin = me.owner || me.tier === "admin";
+        const sim = (sid: string, action: string, args: Record<string, unknown>) => {
+          const host = simHostOf(me.id, admin);
+          if (!host) return Promise.resolve({ ok: false, output: MSG_WEB_NO_HOST });
+          if (action === "boot" || action === "shutdown") simLists.delete(me.id);
+          return runOnHost(remoteHub!, host, { sessionId: sid, action, args }, { timeoutMs: 60_000 }).then((r) => {
+            const shot = r.images?.[0];
+            if (shot) simShots.set(me.id, { image: shot.replace(/^data:image\/jpeg;base64,/, ""), at: Date.now() });
+            return r;
+          });
+        };
+        if (await hostedSimulatorApi(req, res, path, method, {
+          viewer: !!viewer, access: known, sendJson, readJson,
+          host: () => simHostOf(me.id, admin),
+          run: sim,
+          devices: async (sid) => {
+            const hit = simLists.get(me.id);
+            if (hit && Date.now() - hit.at < 20_000) return hit.devices;
+            const r = await sim(sid, "list", {});
+            const devices = r.ok ? devicesFromList(r.output) : [];
+            simLists.set(me.id, { at: Date.now(), devices });
+            return devices;
+          },
+          lastShot: () => simShots.get(me.id),
+        })) return;
+        return sendJson(res, 404, { error: "not found" });
+      }
       if (await simulatorApi(req, res, path, method, {
         hosted: !!hosted, viewer: !!viewer, access: known, service: simSvc(), sendJson, readJson,
         frameMs: opts.simulatorFrameMs,
@@ -3251,6 +3318,14 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         const rt = manager.runtimeOf(me.id);
         return rt.history?.(id) || rt.sessionInfo?.(id) ? "ok" : "missing";
       };
+      // Hosted: the signed-in user's own isolated browser in the daebot-browser service (src/browser/remote.ts).
+      const remoteHost = hosted ? hostedBrowserFor(me.id) : undefined;
+      if (remoteHost) {
+        if (await hostedBrowserApi(req, res, path, method, {
+          viewer: !!viewer, access: known, host: remoteHost, sendJson, readJson,
+          gate: () => hostedBrowserGate(me),
+        })) return;
+      }
       const readBrowserJson = (r: IncomingMessage) => readJson(r, path === "/browser/result" ? 4 << 20 : MAX_BODY);
       if (await browserApi(req, res, path, _query, method, {
         hosted: !!hosted, viewer: !!viewer, bridge: browserBus, access: known, sendJson, readJson: readBrowserJson, heartbeatMs: opts.browserHeartbeatMs, shots: opts.browserShots === true,
