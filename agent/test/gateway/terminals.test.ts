@@ -224,7 +224,8 @@ test("SSE tells the pane when a burst overflowed the read cap, and a dead socket
     assert.equal(g.subs(), 1);
     const flood = "y".repeat(80_000);
     g.children[0].stdout.emit("data", Buffer.from(flood));
-    const body = await sse.waitFor(/event: data/);
+    // Wait for the whole event (it ends with a blank line): the 30 KB data line can arrive in several socket chunks.
+    const body = await sse.waitFor(/event: data\r?\ndata: [^\n]*\n\r?\n/);
     const data = named(body).find((e) => e.event === "data");
     assert.equal(typeof data?.data.text, "string");
     assert.ok(String(data?.data.text).endsWith("y"));

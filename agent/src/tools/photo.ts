@@ -11,6 +11,7 @@ import { MindBillingError } from "../provider/mind.ts";
 import { ProviderHttpError } from "../provider/openrouter.ts";
 import type { PhotoMeta, PhotoStore } from "../photos.ts";
 import { cap, errMsg, fail, ok } from "./util.ts";
+import { createSafeFetch, SsrfError, type SafeFetch } from "../mcpconnect/ssrf.ts";
 
 export const DEFAULT_VISION: VisionConfig = {
   model: "anthropic/claude-haiku-5.5",
@@ -22,6 +23,8 @@ const MAX_ALL = 8;           // "all" reads the newest this many photos of the c
 const MAX_QUESTION = 2000;
 const MAX_ANSWER = 12_000;
 const ATTEMPT_MS = 60_000;
+const MAX_URL_BYTES = 15_000_000; // a pasted image link: the vision models take up to about this much
+const MAX_URLS = 4;
 
 const SYSTEM = [
   "You read photos for another assistant, which cannot see them. Answer only from what is visible in the photo or photos.",
@@ -37,12 +40,46 @@ export interface ViewPhotoOptions {
   /** MIND free tier (Explorer): only the free vision model may be used. Absent = never free. */
   isFree?: () => Promise<boolean> | boolean;
   attemptMs?: number;
+  /** Fetch for pasted https image links (SSRF-guarded). Default: the shared safe fetch. */
+  fetch?: SafeFetch;
 }
 
 const FREE_BUSY = "The free vision model is busy right now (its shared pool is rate limited). Try the photo again in a minute, or use a paid MIND plan for a faster vision model.";
 const BUSY = "The vision model is busy right now (rate limited). Try the photo again in a minute.";
 
 const isBusy = (e: unknown): boolean => (e instanceof ProviderHttpError && e.status === 429) || /\b429\b|rate.?limit/i.test(String((e as Error)?.message ?? e));
+
+const IMAGE_MIME = /^image\/(?:jpeg|png|webp|gif)$/;
+function sniff(b: Buffer): string | undefined {
+  if (b[0] === 0xff && b[1] === 0xd8) return "image/jpeg";
+  if (b.subarray(0, 4).toString("hex") === "89504e47") return "image/png";
+  if (b.subarray(0, 4).toString() === "RIFF" && b.subarray(8, 12).toString() === "WEBP") return "image/webp";
+  if (b.subarray(0, 3).toString() === "GIF") return "image/gif";
+  return undefined;
+}
+
+/** Split the photo argument into chat photo ids and pasted https image links. */
+export function splitPhotoArg(raw: unknown): { ids: string; urls: string[] } {
+  const parts = (Array.isArray(raw) ? raw.map(String) : typeof raw === "string" ? raw.split(/[\s,;]+/) : []).map((x) => x.trim()).filter(Boolean);
+  const urls = parts.filter((x) => /^https?:\/\//i.test(x));
+  return { ids: parts.filter((x) => !/^https?:\/\//i.test(x)).join(","), urls };
+}
+
+async function loadUrl(get: SafeFetch, url: string, signal?: AbortSignal): Promise<{ url: string; label: string } | { error: string }> {
+  const short = url.length > 80 ? url.slice(0, 77) + "..." : url;
+  try {
+    const res = await get(url, { signal, redirects: "public", headers: { accept: "image/*" } });
+    if (!res.ok) return { error: `view_photo: the link ${short} answered HTTP ${res.status}. Ask the user to attach the photo instead.` };
+    const data = Buffer.from(await res.arrayBuffer());
+    const declared = (res.headers.get("content-type") ?? "").split(";")[0].trim().toLowerCase();
+    const mime = IMAGE_MIME.test(declared) ? declared : sniff(data);
+    if (!mime) return { error: `view_photo: the link ${short} is not a JPEG, PNG, WebP or GIF image (${declared || "unknown type"}). Ask the user to attach the photo instead.` };
+    return { url: `data:${mime};base64,${data.toString("base64")}`, label: `image from ${short}` };
+  } catch (e) {
+    const why = e instanceof SsrfError ? "that address is not allowed" : errMsg(e).slice(0, 120);
+    return { error: `view_photo: could not open ${short} (${why}). Ask the user to attach the photo instead.` };
+  }
+}
 
 function wanted(raw: unknown, have: PhotoMeta[]): { ok: true; photos: PhotoMeta[]; capped: boolean } | { ok: false; error: string } {
   const list = (v: unknown): string[] => (Array.isArray(v) ? v : typeof v === "string" ? v.split(/[\s,;]+/) : []).map((x) => String(x).trim().toLowerCase()).filter(Boolean);
@@ -71,12 +108,12 @@ export function createViewPhotoTool(o: ViewPhotoOptions): Tool {
     spec: {
       name: "view_photo",
       description:
-        "Read photos the user attached to this chat, using a vision model. You cannot see photos yourself, so call this before you say anything about one. " +
+        "Read photos the user attached to this chat, or an image link they pasted, using a vision model. You cannot see photos yourself, so call this before you say anything about one. " +
         "Ask a specific question tied to what the user wants (for example \"read every line item, amount and total exactly\"). Photos are listed in the user's message as [photo p1: ...]. Costs a fraction of a cent.",
       parameters: {
         type: "object",
         properties: {
-          photo: { type: "string", description: "A photo id from the user's message (p1), several ids separated by commas, or \"all\" for the photos of this chat (newest 8)." },
+          photo: { type: "string", description: "A photo id from the user's message (p1), several ids separated by commas, \"all\" for the photos of this chat (newest 8), or an https image link the user pasted (up to 4)." },
           question: { type: "string", description: "What to find out, specific to the user's request. Say what to read exactly (items, amounts, totals, names, dates)." },
         },
         required: ["photo", "question"],
@@ -88,20 +125,30 @@ export function createViewPhotoTool(o: ViewPhotoOptions): Tool {
       if (!question) return fail("view_photo: question is required (say what to read or find in the photo)");
       if (question.length > MAX_QUESTION) return fail(`view_photo: question is over ${MAX_QUESTION} characters`);
       const have = o.store.list(ctx.sessionId);
-      if (have.length === 0) return fail("view_photo: this chat has no photos. Tell the user none arrived and ask them to attach it again.");
-      const pick = wanted(args.photo, have);
-      if (!pick.ok) return fail(pick.error);
-
-      const loaded: { meta: PhotoMeta; url: string }[] = [];
-      for (const meta of pick.photos) {
-        const r = await o.store.read(ctx.sessionId, meta.id);
-        if (!r) return fail(`view_photo: ${meta.id} could not be read from storage. Ask the user to attach it again.`);
-        loaded.push({ meta, url: `data:${r.meta.mime};base64,${r.data.toString("base64")}` });
+      const arg = splitPhotoArg(args.photo);
+      if (arg.urls.length > MAX_URLS) return fail(`view_photo: at most ${MAX_URLS} links per call`);
+      const loaded: { label: string; url: string; id?: string }[] = [];
+      let pick: ReturnType<typeof wanted> = { ok: true, photos: [], capped: false };
+      if (arg.ids || arg.urls.length === 0) {
+        if (have.length === 0) return fail("view_photo: this chat has no photos. Tell the user none arrived and ask them to attach it again.");
+        pick = wanted(arg.ids, have);
+        if (!pick.ok) return fail(pick.error);
+        for (const meta of pick.photos) {
+          const r = await o.store.read(ctx.sessionId, meta.id);
+          if (!r) return fail(`view_photo: ${meta.id} could not be read from storage. Ask the user to attach it again.`);
+          loaded.push({ id: meta.id, label: `${meta.id} (${meta.name}, ${meta.width}x${meta.height})`, url: `data:${r.meta.mime};base64,${r.data.toString("base64")}` });
+        }
+      }
+      const get = o.fetch ?? createSafeFetch({ timeoutMs: 20_000, maxBytes: MAX_URL_BYTES, maxRedirects: 3 });
+      for (const u of arg.urls) {
+        const r = await loadUrl(get, u, ctx.signal);
+        if ("error" in r) return fail(r.error);
+        loaded.push(r);
       }
 
       const free = await Promise.resolve(o.isFree?.()).catch(() => false);
       const models = free ? [vision.freeModel] : [...new Set([vision.model, ...vision.fallback])];
-      const listing = loaded.map((l) => `${l.meta.id} (${l.meta.name}, ${l.meta.width}x${l.meta.height})`).join("; ");
+      const listing = loaded.map((l) => l.label).join("; ");
       const messages: Message[] = [
         { role: "system", content: SYSTEM },
         { role: "user", content: `${question}\n\n${loaded.length === 1 ? "Photo" : "Photos, in this order"}: ${listing}`, images: loaded.map((l) => l.url) },
@@ -127,8 +174,8 @@ export function createViewPhotoTool(o: ViewPhotoOptions): Tool {
           continue;
         }
         if (!text.trim()) { errors.push(new Error(`${model} returned no text`)); continue; }
-        const meta = { costUsd: spent, inputTokens: inTok, outputTokens: outTok, model, fellBack: i > 0, photos: loaded.map((l) => l.meta.id), free };
-        const note = pick.capped ? `\n[Only the newest ${MAX_ALL} of ${have.length} photos were read; ask for the others by id.]` : "";
+        const meta = { costUsd: spent, inputTokens: inTok, outputTokens: outTok, model, fellBack: i > 0, photos: loaded.flatMap((l) => (l.id ? [l.id] : [])), links: arg.urls.length, free };
+        const note = pick.ok && pick.capped ? `\n[Only the newest ${MAX_ALL} of ${have.length} photos were read; ask for the others by id.]` : "";
         return ok(cap(text.trim(), MAX_ANSWER) + note, meta);
       }
 
