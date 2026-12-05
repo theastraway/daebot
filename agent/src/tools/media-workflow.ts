@@ -41,6 +41,7 @@ export function createMediaWorkflowTool(o: MediaWorkflowOptions): Tool {
         `Built-in templates: ${TEMPLATES.map((t) => t.name).join(", ")}. ` +
         "Node: {id, kind: image|video|upscale|pick, model, prompt (may use {{text_input}}), start, end, references[], source_video, audio, from (pick/upscale), n (variations 1-4), mode (pick: user|first), params {aspect_ratio, resolution, duration, seed, negative_prompt, quality, audio, upscale_factor}}. " +
         "A reference is a node id, $input_name, a chat photo id (p1), a clip job id (mj_...) or an https link. " +
+        "plan is also how you price media without making it (\"show me the plan and cost first\", a lookbook, a shot list): plan an ad hoc graph, one node per shot, and quote its per-step and total figures; they come from Daebot's own media catalog, so never web-search or fetch model prices. " +
         `Always plan first and show the user the steps and the estimate. A run estimated over $${CONFIRM_OVER_USD} total is refused until the user agrees and you call again with confirmed: true. ` +
         "After a run, put the lines it returns in your reply so the user sees every result. Name models by model name only.",
       parameters: {
@@ -172,7 +173,7 @@ async function start(o: MediaWorkflowOptions, action: "plan" | "run", args: Reco
   const plan = planned.plan;
   const text = planText(plan);
   const mermaid = planMermaid(plan);
-  const meta = { estimateUsd: plan.totalUsd, generations: plan.generations, steps: plan.order.map((p) => ({ id: p.node.id, kind: p.node.kind, model: p.model?.id, count: p.count, estimateUsd: p.estimateUsd })), mermaid };
+  const meta = { estimateUsd: plan.totalUsd, generations: plan.generations, steps: plan.order.map((p) => ({ id: p.node.id, kind: p.node.kind, model: p.model?.id, count: p.count, estimateUsd: p.estimateUsd, ...(p.count > 0 ? { eachUsd: p.estimateUsd / p.count } : {}) })), mermaid };
   if (action === "plan") {
     const need = bound.missing.length ? `\nTo run it, the user must give: ${bound.missing.join(", ")}.` : "";
     const gate = plan.totalUsd > CONFIRM_OVER_USD ? `\nOver $${CONFIRM_OVER_USD}: ask the user to OK about ${usd(plan.totalUsd)} before running (then run with confirmed: true).` : "";

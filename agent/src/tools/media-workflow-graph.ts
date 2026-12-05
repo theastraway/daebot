@@ -354,7 +354,7 @@ export function planText(p: Plan): string {
     const what = n.kind === "pick"
       ? `pick ${n.mode === "first" ? "(first)" : "(you choose)"}`
       : `${KIND_WORD[n.kind]} ${x.model!.name}${x.count > 1 ? ` x${x.count}` : ""}${n.params?.duration ? ` ${n.params.duration}s` : ""}${n.params?.aspect_ratio ? ` ${n.params.aspect_ratio}` : ""}`;
-    const cost = n.kind === "pick" ? "" : x.unpriced ? " - price not listed" : ` - about ${usd(x.estimateUsd)}`;
+    const cost = n.kind === "pick" ? "" : x.unpriced ? " - price not listed" : ` - about ${usd(x.estimateUsd)}${x.count > 1 ? ` (${usd(x.estimateUsd / x.count)} each)` : ""}`;
     lines.push(`${i + 1}. ${n.id}${n.label ? ` (${n.label})` : ""}: ${what}${from.length ? ` <- ${from.join("; ")}` : ""}${cost}`);
   });
   lines.push(`Total: about ${usd(p.totalUsd)} or more (catalog "from" prices; higher resolution and longer clips cost more).${p.unpriced.length ? ` No listed price for: ${p.unpriced.join(", ")}.` : ""}`);
