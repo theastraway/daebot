@@ -242,6 +242,11 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
   let receiptCounter = 0;
   let totalCost = 0;
   const localViolations: Violation[] = [];
+  // One answer is one finding. A final draft a gate blocks is rewritten up to MAX_REGENERATIONS times; each rewrite the same gate blocks
+  // again is the same finding about the same answer, not a new one. Each chain of such blocks is kept here (the time window its kernel
+  // records are), and violations() shows it once: as its last kernel record, or, when the answer shipped marked unverified, as that
+  // shipped record alone. Found Dec 5 2026: one unverified plan answer showed "Safety · 4 flagged" (3 gate blocks + 1 shipped record).
+  const answerChains: { gate: string; records: Set<Violation>; shipped: boolean }[] = [];
   if (deps.restore) {
     messages.push(...deps.restore.messages.filter((m) => !(m.role === "system" && (m.content.startsWith("[learned]") || m.content.startsWith("Relevant from MIND for this message")))));
     for (const m of deps.restore.messages) if (m.role === "assistant" && m.toolCalls?.length) { recentRounds.push(m.toolCalls.map((c) => c.name)); if (recentRounds.length > 3) recentRounds.shift(); }
@@ -386,6 +391,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     let finalText: string | undefined;
     let pendingNarration = "";
     let regenerations = 0;
+    let answerChain: (typeof answerChains)[number] | undefined; // this turn's chain of final-draft blocks (see answerChains)
     // Every draft the receipt gate withheld this turn. The user saw none of it; if the turn runs out of
     // regenerations, the fullest one ships (marked unverified) so the content is never silently lost.
     const withheldDrafts: string[] = [];
@@ -521,10 +527,15 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         }
 
         // ---- final draft: pre_answer
+        const loggedBefore = new Set(safe(() => kernel.violations(), [] as Violation[]));
         const answerVerdicts = safe(() => kernel.preAnswer(state, text), [] as GateVerdict[]);
         for (const n of answerVerdicts) if (isShadowNote(n)) yield { type: "gate", verdict: n, enforced: false };
         const verdict = answerVerdicts.find((v) => v.action !== "allow");
         if (!verdict) { finalText = stripWithheldMarks(text); yield* emitUsage(); break; }
+        if (enforced()) {
+          if (answerChain?.gate !== verdict.gate) { answerChain = { gate: verdict.gate, records: new Set(), shipped: false }; answerChains.push(answerChain); if (answerChains.length > 500) answerChains.splice(0, answerChains.length - 500); }
+          for (const r of safe(() => kernel.violations(), [] as Violation[])) if (!loggedBefore.has(r) && r.sessionId === id && r.gate === verdict.gate) answerChain.records.add(r);
+        }
         if (enforced()) yield { type: "retract", reason: verdict.reason };
         yield { type: "gate", verdict, enforced: enforced() };
         if (!enforced()) { finalText = stripWithheldMarks(text); yield* emitUsage(); break; }
@@ -546,7 +557,8 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
           yield* emitUsage();
           break;
         }
-        // Out of regenerations: ship, but visibly marked, and make sure the violation is on record.
+        // Out of regenerations: ship, but visibly marked, and make sure the violation is on record (once: it stands for the whole chain).
+        if (answerChain) answerChain.shipped = true;
         localViolations.push({
           at: Date.now(), sessionId: id, gate: verdict.gate, action: verdict.action, reason: verdict.reason, enforced: true,
           detail: { shippedUnverified: true, regenerations },
@@ -893,7 +905,14 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     },
     setModel(m) { model = m && m.trim() ? m.trim() : undefined; },
     violations() {
-      const fromKernel = safe(() => kernel.violations(), [] as Violation[]).filter((v) => v.sessionId === id);
+      const all = safe(() => kernel.violations(), [] as Violation[]).filter((v) => v.sessionId === id);
+      const inChain = (v: Violation) => answerChains.find((c) => c.records.has(v));
+      const fromKernel = all.filter((v) => {
+        const c = inChain(v);
+        if (!c) return true;
+        if (c.shipped) return false; // the shipped-unverified record stands for the chain
+        return v === all.filter((x) => inChain(x) === c).at(-1); // the chain's last block only
+      });
       return [...fromKernel, ...localViolations].sort((a, b) => a.at - b.at);
     },
     async close(summary) {
