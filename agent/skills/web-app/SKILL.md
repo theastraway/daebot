@@ -6,6 +6,7 @@ triggers: \b(?:(?:build|make|code|create) (?:me )?(?:a |an )(?:small |simple |li
 tools: canvas_show, bash, write_file
 needs: canvas_show, bash
 priority: 30
+output: canvas
 license: FSL-1.1-ALv2
 source: daebot (own text)
 ---
