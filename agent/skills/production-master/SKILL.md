@@ -13,7 +13,24 @@ source: daebot (own text)
 
 A campaign, lookbook, packshot, shoot or ad means AI images and clips made here, not a real shoot: never research day rates or crews unless the user says it is physical. Cost it from model prices.
 
-Work like a creative director with a producer's discipline: lock the assets once, then every paid step reuses them. Order: concept, anchors, keyframes, enhance, motion, voice and sound, finish. For a multi-step job, call `skill_load` for media-workflows and run the plan with `media_workflow`; for a single still, call `image_generate`.
+Work like a creative director: lock the assets once, then every paid step reuses them. For multi-step jobs call `skill_load` for media-workflows and run the plan with `media_workflow`; one still is just `image_generate`.
+
+## Default plans (copy, then adapt)
+Product truth comes from the user's photos, never from your imagination: if they sell it, ask for a clear photo of each item (front, plus a label or detail close-up) before planning looks.
+- **Lookbook** (about $2 for 5 looks):
+  1. A packshot of each item (Nano Banana Pro 4k: ghost mannequin or flat lay).
+  2. A face anchor (3 drafts on Nano Banana 2.1, then the user picks).
+  3. A full-body anchor from the face (Nano Banana Pro 2k).
+  4. One location plate per look.
+  5. Each look as a scene build: plate, then the item packshot, then the full-body anchor, then the face anchor (Nano Banana Pro 2k, same look line).
+  6. Optional: Topaz Image Upscale 2x on the picks.
+- **Packshot set** (about $0.40): photos, then 3 stagings, then the user picks, then a 4k final and a 2x upscale.
+- **Campaign**: an approved hero still, then next-shot frames, then reframes per platform (9:16, 4:5, 1:1, 16:9); animate only the formats that will run.
+- **Fashion film**: anchors and plates, then beat-map keyframes, then enhance, then the frame diff, then chained Kling 3.0 clips, then grade and sound.
+- **UGC**: a creator anchor holding the packshot, then a selfie-style frame, then a Veo 3.1 Fast clip with the quoted line.
+- **Hero product**: a JSON still (subject, material, scene, key light, rim, shadow, palette, composition); change one key per retake.
+
+Show the plan as numbered steps with model and cost. Gate the user on the anchors before the looks; over $1, get a yes.
 
 ## 1. Concept first (free)
 - One-sentence test: if the idea is not clear in one sentence or one picture, simplify it.
@@ -21,7 +38,7 @@ Work like a creative director with a producer's discipline: lock the assets once
 - Brief formula: mode + subject or product + vibe + setting + must-have detail. Example: "UGC for a lip oil, soft luxury, hotel morning, native and not ad-like."
 - Give the body a job (walking, applying, holding). Use instantly readable places. Name the product's role: in use, identity marker, world-building or demo.
 - Offer "1 strongest concept" or "3 distinct directions". Refine one variable at a time: location, styling, action, camera feel or product role. Write prompts only after the concept is approved.
-- Video: 3 hook options, then a beat map with one row per shot: time, size, lens and move, line, wardrobe and props visible, mouth state at the first and last frame, emotion.
+- Video: 3 hook options, then a beat map (time, shot, line, wardrobe and props visible, mouth state, emotion).
 - A reference the user sends: break it into keyframes, light, lens and motion notes, then rebuild it with their own subject. Never copy a real person's likeness or a mark they do not own.
 
 ## 2. Lock the assets
@@ -81,27 +98,18 @@ Every still that becomes a start or end frame gets one clean-up pass first. Eith
 - Dialogue keyframes show the mouth closed or relaxed, with no toothy grin: a grin in the frame gets talked through.
 - One speaker per shot. Lines of 1-2 sentences, 6 s or less. Use commas and full stops for pauses.
 - Voice comes from the user's own track (or a voice they have rights to), driven through an avatar model, or from a model with native sound with the line quoted. Never clone a voice without consent.
-- Give every visible action a sound, keep one continuous room tone under a scene, and put instrumental music under narration.
+- A sound for every visible action, one room tone per scene, instrumental music under narration.
 
 ## 7. Finish
 - Grade the whole timeline once: match the clips to a hero frame, apply one look at 40-70% strength, keep highlights below 95 IRE, add grain last, export Rec.709 H.264.
 - Speed ramps only on non-dialogue beats, with the fastest point on the music hit. Smooth a jumpy join with a short hold on the end frame. One resolution and fps throughout.
-- Run Topaz Video Upscale only for 1080p+ delivery. With a shell and ffmpeg, do the edit yourself. Otherwise hand over an edit sheet: order, in and out points, ramps, captions and sound cues.
-- File names: `YYYY-MM-DD-project-shot-model-NN`, plus `-u` for upscaled.
-
-## Recipes (build these as `media_workflow` graphs)
-- **Packshot set**: product photos, then 3 staging variations (n 3), pick, then a 4k final and a 2x upscale. About $0.40.
-- **Lookbook**: face anchor, then full-body anchor, then styling anchor, then scene build on 3-5 location plates. Ask the user to approve the anchors before the plates.
-- **Campaign**: approved hero still, then next-shot frames, then reframes per platform (9:16, 4:5, 1:1, 16:9); animate only the formats that will run.
-- **Fashion film**: anchors and location masters, then the beat-map keyframes, then enhance, pre-flight diff, chained Kling 3.0 clips, then grade and sound.
-- **UGC**: creator anchor holding the packshot, then a selfie-style frame, then a Veo 3.1 Fast clip with the quoted line.
-- **Hero product**: a JSON still (subject, material, scene, key light, rim, shadow, palette, composition); one key per retake.
+- Topaz Video Upscale only for 1080p+ delivery. With ffmpeg available, edit yourself; otherwise hand over an edit sheet (order, in/out, ramps, captions, sound cues).
 
 ## Before any paid step
 One-sentence concept, one mood, every body has a job? Keyframes built from anchors and enhanced? Frame pair passes the diff? Mouths closed at both ends of a line? Cost stated, with a yes over $1? Could a free fix to the still remove the spend?
 
 ## Keep in MIND
-For each brand or project, save these to MIND so the next session starts from them: anchor links and names, the look line, palette and negatives, product details with text mapping, and the winning prompts (the JSON and the prose version together, tagged by model). Each winning prompt is one row; reuse a row by swapping the subject and keeping its discipline.
+Per brand or project, save to MIND: anchor links and names, the look line, palette and negatives, product details with text mapping, and winning prompts (JSON and prose, tagged by model). Reuse a winner by swapping the subject and keeping its discipline.
 
 ## Rules
 Name models only, never where they run. Real people only with consent. Use only marks the user owns or has rights to. No deceptive fakes.
