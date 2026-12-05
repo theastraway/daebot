@@ -93,10 +93,10 @@ test("the served canvas page starts with the prelude, before any of the page's o
 });
 
 /** Runs the prelude in a window like the canvas frame's: storage and cookies throw, as they do in an opaque origin. */
-function sandboxedWindow() {
+function sandboxedWindow(svgs: unknown[] = []) {
   const notes: string[] = [];
   const listeners: Record<string, ((e: unknown) => void)[]> = {};
-  const ctx = createContext({ notes, listeners });
+  const ctx = createContext({ notes, listeners, svgs, innerWidth: 1400, getComputedStyle: () => ({ paddingLeft: "24", paddingRight: "24" }), setTimeout: () => 0 });
   runInContext(`
     const deny = () => { throw new Error("SecurityError: The document is sandboxed and lacks the 'allow-same-origin' flag."); };
     globalThis.window = globalThis;
@@ -104,6 +104,7 @@ function sandboxedWindow() {
       body: { appendChild: (d) => notes.push(d.textContent) },
       createElement: () => ({ setAttribute() {}, style: {}, textContent: "" }),
       addEventListener: (t, f) => { (listeners["doc:" + t] ??= []).push(f); },
+      querySelectorAll: () => svgs,
     };
     Object.defineProperty(document, "cookie", { get: deny, set: deny, configurable: true });
     globalThis.addEventListener = (t, f) => { (listeners["win:" + t] ??= []).push(f); };
@@ -164,4 +165,47 @@ test("markdown sent under the default kind (html) is shown as a document, never 
   const [shown] = canvasesFrom([{ kind: "tool", tool: "canvas_show", status: "ok", receiptId: "c1", args: { title: "Linen Lookbook", content: md } }]);
   assert.equal(shown.kind, "markdown", "transcripts made before the fix are read the same way");
   assert.equal((canvasFromArgs({ title: "p", content: "<h1>x</h1>" }) as { kind: string }).kind, "html");
+});
+
+// Dec 5 2026, sandbox at 1440: an "Active Projects" map (title, subtitle, an SVG of ~15 nodes) drew at about 40% of the canvas, tiny,
+// the rest of the frame empty. The diagram was sized by its own width/height attributes; the same page overflows a phone.
+/** A fake <svg>: attributes, inline style, and the box the browser gave it. */
+function fakeSvg(attrs: Record<string, string>, box: { width: number }, opts: { styleWidth?: string; nested?: boolean; hidden?: boolean; parentWidth?: number } = {}) {
+  const a = { ...attrs };
+  return {
+    attrs: a,
+    style: { width: opts.styleWidth ?? "" } as Record<string, string>,
+    hasAttribute: (n: string) => n in a, getAttribute: (n: string) => a[n] ?? null, setAttribute: (n: string, v: string) => { a[n] = v; },
+    getBoundingClientRect: () => ({ width: box.width, height: 0 }),
+    getClientRects: () => (opts.hidden ? [] : [{}]),
+    parentElement: { closest: () => (opts.nested ? {} : null), clientWidth: opts.parentWidth ?? 0, parentElement: { clientWidth: 900, parentElement: null } },
+  };
+}
+
+test("the prelude fits diagrams to the frame: attribute-sized or fallback-sized SVGs take the width; icons and page-sized SVGs stay", () => {
+  const fixed = fakeSvg({ width: "600", height: "400", viewBox: "0 0 600 400" }, { width: 600 });
+  const noBox = fakeSvg({ width: "600", height: "400" }, { width: 600 });
+  const fallback = fakeSvg({ viewBox: "0 0 800 500" }, { width: 300 });
+  const collapsed = fakeSvg({ viewBox: "0 0 800 500" }, { width: 0 });
+  const icon = fakeSvg({ width: "16", height: "16", viewBox: "0 0 16 16" }, { width: 16 });
+  const cssSized = fakeSvg({ width: "600", height: "400", viewBox: "0 0 600 400" }, { width: 250 });
+  const inlineSized = fakeSvg({ width: "600", height: "400" }, { width: 600 }, { styleWidth: "300px" });
+  const percent = fakeSvg({ width: "100%", viewBox: "0 0 600 400" }, { width: 900 });
+  const nested = fakeSvg({ width: "600", height: "400" }, { width: 600 }, { nested: true });
+  const sprite = fakeSvg({ viewBox: "0 0 800 500" }, { width: 0 }, { hidden: true });
+  const w = sandboxedWindow([fixed, noBox, fallback, collapsed, icon, cssSized, inlineSized, percent, nested, sprite]);
+  w.boot();
+  for (const f of w.listeners["doc:DOMContentLoaded"] ?? []) f({});
+  for (const svg of [fixed, noBox, fallback]) {
+    assert.equal(svg.style.width, "100%");
+    assert.equal(svg.style.height, "auto");
+    assert.equal(svg.style.maxHeight, "calc(100vh - 32px)");
+    assert.ok("data-canvas-fit" in svg.attrs);
+  }
+  assert.equal(noBox.attrs.viewBox, "0 0 600 400", "a viewBox from its own size, so the drawing scales instead of clipping");
+  assert.equal(collapsed.style.width, "852px", "collapsed to nothing in a shrink-to-fit box: the nearest laid-out ancestor's content width");
+  for (const svg of [icon, cssSized, percent, nested, sprite]) { assert.equal(svg.style.width, "", JSON.stringify(svg.attrs)); assert.ok(!("data-canvas-fit" in svg.attrs)); }
+  assert.equal(inlineSized.style.width, "300px");
+  // Runs again for diagrams a script draws after load; a fitted one is not touched twice.
+  assert.ok((w.listeners["win:load"] ?? []).length >= 1);
 });
