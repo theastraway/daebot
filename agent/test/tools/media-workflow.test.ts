@@ -152,8 +152,8 @@ test("execution order: topological, ties in declaration order, whatever order th
   assert.deepEqual((r as any).plan.order.map((p: any) => p.node.id), ["logo", "stills", "pick", "clip", "alt"]);
 });
 
-test("templates: 8 built-ins, all valid against the shipped catalog, estimates as the skill states them", () => {
-  assert.deepEqual(TEMPLATES.map((t) => t.name), ["product-ad", "social-short", "brand-kit", "talking-avatar", "thumbnail-set", "ugc-ad", "turntable", "first-last-frame"]);
+test("templates: 10 built-ins, all valid against the shipped catalog, estimates as the skill states them", () => {
+  assert.deepEqual(TEMPLATES.map((t) => t.name), ["product-ad", "social-short", "brand-kit", "talking-avatar", "thumbnail-set", "ugc-ad", "turntable", "lookbook", "packshot-set", "first-last-frame"]);
   const skill = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "skills", "media-workflows", "SKILL.md"), "utf8");
   for (const t of TEMPLATES) {
     const p = parseWorkflow(t);

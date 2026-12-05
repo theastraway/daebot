@@ -38,14 +38,15 @@ Think like a node canvas: every deliverable is a graph. Inputs (a product photo,
 - **thumbnail-set**: 4 concepts with the headline set in (GPT Image 2.6) -> pick -> 2x upscale. Optional face photo. About $0.19.
 - **ugc-ad**: 2 selfie-style creator stills holding the product -> pick -> 8 s phone-style clip with the spoken line (Veo 3.1 Fast). About $0.38.
 - **turntable**: hero three-quarter view -> matching opposite view -> orbit between them with first and last frame (Kling 3.0). About $0.47.
+- **lookbook**: garment photo -> packshot (Nano Banana Pro) -> 3 face drafts -> pick -> full-body anchor -> 5 location plates -> 5 looks from plate + packshot + body + face (Nano Banana Pro 2k, 4:5). About $0.88.
+- **packshot-set**: product photo -> 3 studio stagings at 4k (Nano Banana Pro) -> pick -> 2x upscale. About $0.36.
 - **first-last-frame**: two stills the user has -> one clip that starts on the first and lands on the last (Kling 3.0).
 Change a template by passing a full `workflow` (copy its nodes, edit models or prompts); save it under the user's own name.
 
 ## Designing other pipelines
 - **Ad campaign set**: one approved hero still -> per-platform reframes as image steps that reference it (16:9 YouTube, 9:16 Reels, 1:1 feed, 4:5 portrait) -> animate only the formats they will run.
-- **Character series**: character sheet first (front, three-quarter, side on white), then every frame references the sheet; repeat the same wardrobe words in every prompt.
-- **Real-estate tour**: per-room stills (or the user's photos) -> one slow camera move per room (Kling 3.0 or Wan 3.0, 5 s) -> optional upscale. Never invent rooms the user did not show.
-- **Product turntable or reveal**: front and back views generated from the same reference, then first/last-frame animation between them.
+- **Character series**: character sheet first, then every frame references it; repeat the same wardrobe words.
+- **Real-estate tour**: the user's room photos -> one slow move per room (Kling 3.0 or Wan 3.0, 5 s). Never invent rooms.
 - **Explainer**: storyboard frames with text set by GPT Image 2.6, then short clips; keep spoken lines for a model with native sound (Veo 3.1 Fast) or a voice track.
 - **Music or voice-driven**: a voice track goes to an avatar model (OmniHuman 2.0 up to 5 min, Kling Avatar Pro for 1080p) or as an audio reference to Seedance 2.5 (30 s of reference audio at most, and not together with a start_photo).
 
