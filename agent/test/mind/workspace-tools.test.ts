@@ -3,8 +3,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { Readable } from "node:stream";
-import { mapData, layoutMissing, safeRepoPath, mindWork, routeMissing } from "../../src/mind/workspace.ts";
-import { createWorkspaceTools, mapsClass, docsClass, reposClass } from "../../src/mind/workspace-tools.ts";
+import { mapData, layoutMissing, safeRepoPath, mindWork, mindApps, formFields, routeMissing } from "../../src/mind/workspace.ts";
+// @ts-expect-error: a browser module (plain JS, no types); parseWsLink is pure.
+import { parseWsLink } from "../../web/mindwork.js";
+import { createWorkspaceTools, mapsClass, docsClass, reposClass, wsLink } from "../../src/mind/workspace-tools.ts";
 import { createMindWorkApi } from "../../src/gateway/mind-work.ts";
 import { hostedToolAllowed } from "../../src/hosted.ts";
 import type { MindClient } from "../../src/types.ts";
@@ -169,4 +171,119 @@ test("createRepo on a MIND without repo folders removes the plain folder it made
   const s = restStub((c) => (c.method === "POST" ? { folder: { id: "f1", name: "x" } } : { ok: true }));
   await assert.rejects(mindWork(s.rest as any).createRepo("x"), /cannot make repo folders/);
   assert.deepEqual(s.calls.map((c) => `${c.method} ${c.path}`), ["POST /folders", "DELETE /folders/f1"]);
+});
+
+// ---------------------------------------------------------------- GitHub-native repos, Sheets / Forms / LIFE, deep links
+
+test("mind_repos: create_github is outward (asks), log and branches are reads; create_github makes a private repo by default", async () => {
+  assert.equal(reposClass({ action: "create_github" }), "outward");
+  assert.equal(reposClass({ action: "log" }), "read"); assert.equal(reposClass({ action: "branches" }), "read");
+  const s = restStub((c) => {
+    if (c.path.endsWith("/create-github")) return { repo: { owner: "me", name: c.body.name, default_branch: "main", private: c.body.private, html_url: "https://github.com/me/site" } };
+    if (c.path.endsWith("/log")) return { branch: "main", commits: [{ sha: "abcdef1234", message: "first", author: "me", synced: true }] };
+    if (c.path.endsWith("/branches")) return { branch: "main", default_branch: "main", branches: [{ name: "main", sha: "abc", current: true, default: true }] };
+    return {};
+  });
+  const t = tool("mind_repos", s.rest);
+  const g = await t.run({ action: "create_github", repo_id: "r1", name: "site" }, CTX);
+  assert.ok(g.ok, g.output);
+  assert.deepEqual([s.calls[0].method, s.calls[0].path, s.calls[0].body.private, s.calls[0].body.name], ["POST", "/folders/r1/repo/create-github", true, "site"]);
+  assert.match(g.output, /first commit/);
+  assert.equal((await t.run({ action: "create_github", repo_id: "r1", name: "bad name/../x" }, CTX)).ok, false, "bad GitHub names refused");
+  const l = await t.run({ action: "log", repo_id: "r1" }, CTX);
+  assert.ok(l.ok && /abcdef1/.test(l.output), l.output);
+  const b = await t.run({ action: "branches", repo_id: "r1" }, CTX);
+  assert.ok(b.ok && /main/.test(b.output), b.output);
+  assert.equal((await tool("mind_repos", s.rest, true).run({ action: "create_github", repo_id: "r1" }, CTX)).ok, false, "bots read only");
+});
+
+test("/ws/mind/repos: create-github, log and branches reach the repo routes; push reports the first commit", async () => {
+  const s = restStub((c) => {
+    if (c.path.endsWith("/create-github")) return { repo: { owner: "me", name: "site", private: true } };
+    if (c.path.endsWith("/log")) return { branch: "main", commits: [] };
+    if (c.path.endsWith("/branches")) return { branch: "main", branches: [] };
+    if (c.path.endsWith("/push")) return { committed: true, files_pushed: 3, first_commit: true };
+    return {};
+  });
+  const api = createMindWorkApi(deps(s.rest, { name: "site", private: true }));
+  const g = await hit(api, "POST", "/ws/mind/repos/r1/create-github");
+  assert.equal(g.status, 200, JSON.stringify(g.body)); assert.equal(g.body.repo.name, "site");
+  assert.equal((await hit(createMindWorkApi(deps(s.rest, { name: "no spaces allowed" })), "POST", "/ws/mind/repos/r1/create-github")).status, 400);
+  assert.equal((await hit(api, "GET", "/ws/mind/repos/r1/log", undefined, "limit=5")).status, 200);
+  assert.equal(s.calls.find((c) => c.path.endsWith("/log"))!.query!.limit, "5");
+  assert.equal((await hit(api, "GET", "/ws/mind/repos/r1/branches")).status, 200);
+  const p = await hit(createMindWorkApi(deps(s.rest, { message: "ship" })), "POST", "/ws/mind/repos/r1/push");
+  assert.equal(p.body.firstCommit, true);
+});
+
+test("formFields: labels kept, unknown types become short_text, choice fields need options", () => {
+  const f = formFields([{ label: "Name", type: "short_text", required: true, maps_to: "name" }, { label: "Size", type: "weird" }, "Notes", { label: "" }]);
+  assert.ok(Array.isArray(f));
+  assert.deepEqual(f.map((x) => [x.label, x.type]), [["Name", "short_text"], ["Size", "short_text"], ["Notes", "short_text"]]);
+  assert.equal(f[0].maps_to, "name");
+  assert.match(String(formFields([{ label: "Pick", type: "select" }])), /needs options/);
+  assert.match(String(formFields("x")), /list/);
+});
+
+test("mindApps.createForm takes a new form back down: making a form never publishes it", async () => {
+  const s = restStub((c) => (c.method === "POST" ? { form_id: "f1", name: "Webinar", slug: "webinar", is_published: true, fields: [] } : { form_id: "f1", name: "Webinar", slug: "webinar", is_published: false, fields: [] }));
+  const f = await mindApps(s.rest as any).createForm({ name: "Webinar", fields: [{ label: "Email", type: "email" }] });
+  assert.equal(f.published, false);
+  assert.deepEqual(s.calls.map((c) => `${c.method} ${c.path}`), ["POST /forms", "PATCH /forms/f1"]);
+  assert.deepEqual(s.calls[1].body, { is_published: false });
+  assert.ok(s.calls.every((c) => c.root === "backend"));
+});
+
+test("/ws/mind/sheets: list, open with rows, add / change / delete a row", async () => {
+  const table = { id: "t1", name: "Leads", columns: [{ id: "c1", name: "Name", type: "text", position: 0 }], row_count: 1 };
+  const s = restStub((c) => {
+    if (c.path === "/sheets/tables" && c.method === "GET") return { tables: [table] };
+    if (c.path === "/sheets/tables/t1" && c.method === "GET") return table;
+    if (c.path === "/sheets/tables/t1/rows" && c.method === "GET") return { rows: [{ id: "r1", cells: { c1: "Ada" } }], total: 1 };
+    if (c.path === "/sheets/tables/t1/rows" && c.method === "POST") return { id: "r2", cells: c.body.cells };
+    if (c.path === "/sheets/tables/t1/rows/r1" && c.method === "PATCH") return { id: "r1", cells: c.body.cells };
+    if (c.method === "DELETE") return { ok: true };
+    return Object.assign(new Error("unexpected"), { status: 500 });
+  });
+  const api = createMindWorkApi(deps(s.rest));
+  assert.equal((await hit(api, "GET", "/ws/mind/sheets")).body.tables[0].name, "Leads");
+  const o = await hit(api, "GET", "/ws/mind/sheets/t1");
+  assert.equal(o.status, 200); assert.equal(o.body.rows[0].cells.c1, "Ada"); assert.equal(o.body.total, 1);
+  assert.equal((await hit(createMindWorkApi(deps(s.rest, { cells: { c1: "Grace" } })), "POST", "/ws/mind/sheets/t1/rows")).status, 200);
+  const u = await hit(createMindWorkApi(deps(s.rest, { cells: { c1: "Ada L." } })), "PATCH", "/ws/mind/sheets/t1/rows/r1");
+  assert.equal(u.status, 200);
+  assert.deepEqual(s.calls.find((c) => c.method === "PATCH")!.body, { cells: { c1: "Ada L." } });
+  assert.equal((await hit(api, "DELETE", "/ws/mind/sheets/t1/rows/r1")).status, 200);
+});
+
+test("/ws/mind/forms and /ws/mind/life: edit a form, publish only on request; list, change and complete LIFE items", async () => {
+  const s = restStub((c) => {
+    if (c.path === "/forms/f1" && c.method === "PATCH") return { form_id: "f1", name: c.body.name ?? "F", slug: "f", is_published: c.body.is_published ?? false, fields: c.body.fields ?? [] };
+    if (c.path === "/life/items" && c.method === "GET") return { items: [{ item_id: "l1", title: "Ship it", status: "ready" }, { item_id: "l2", title: "Other", status: "thought" }], total: 2 };
+    if (c.path === "/life/items/l1" && c.method === "PATCH") return { item_id: "l1", title: "Ship it", status: c.body.status, priority: c.body.priority };
+    if (c.path === "/life/items/l1/complete") return { ok: true };
+    return Object.assign(new Error("unexpected " + c.path), { status: 500 });
+  });
+  const f = await hit(createMindWorkApi(deps(s.rest, { name: "Signup", fields: [{ label: "Email", type: "email" }] })), "PATCH", "/ws/mind/forms/f1");
+  assert.equal(f.status, 200, JSON.stringify(f.body));
+  assert.equal(s.calls[0].body.is_published, undefined, "saving a form does not publish it");
+  assert.equal((await hit(createMindWorkApi(deps(s.rest, { fields: [{ label: "Pick", type: "select" }] })), "PATCH", "/ws/mind/forms/f1")).status, 400);
+  const pub = await hit(createMindWorkApi(deps(s.rest, { published: true })), "PATCH", "/ws/mind/forms/f1");
+  assert.equal(pub.body.form.published, true);
+  const l = await hit(createMindWorkApi(deps(s.rest)), "GET", "/ws/mind/life", undefined, "q=ship");
+  assert.deepEqual(l.body.items.map((i: any) => i.id), ["l1"], "a search filters even when MIND ignores q");
+  const u = await hit(createMindWorkApi(deps(s.rest, { status: "action", priority: "high" })), "PATCH", "/ws/mind/life/l1");
+  assert.equal(u.status, 200); assert.equal(u.body.item.status, "action");
+  assert.equal((await hit(createMindWorkApi(deps(s.rest)), "POST", "/ws/mind/life/l1/complete")).status, 200);
+});
+
+test("parseWsLink: Workspace deep links for docs, maps, repos (with a safe file path), sheets, forms and LIFE", () => {
+  assert.deepEqual(parseWsLink("#ws/doc/abc"), { kind: "doc", id: "abc" });
+  assert.deepEqual(parseWsLink("#ws/repo/r1/src/app.js"), { kind: "repo", id: "r1", path: "src/app.js" });
+  assert.deepEqual(parseWsLink("#ws/life"), { kind: "life", id: "" });
+  assert.deepEqual(parseWsLink("#ws/form/f_1"), { kind: "form", id: "f_1" });
+  for (const bad of ["#ws/repo/r1/../x", "#ws/repo/r1/.git/config", "#ws/map/", "#ws/sheet/t1/x", "#ws/evil/x", "#setup=b_1/r_1", "", "#ws/doc/a b"]) assert.equal(parseWsLink(bad), null, bad);
+  assert.equal(wsLink("doc", "d1", "Brief"), " To show it, link it in your reply as [Brief](#ws/doc/d1): it opens in their Workspace.");
+  assert.equal(wsLink("doc", "bad id", "x"), "");
+  assert.ok(parseWsLink(wsLink("map", "m1", "Plan [v2]").match(/\((#ws\/[^)]+)\)/)![1]));
 });

@@ -11,9 +11,17 @@
 //   GET  repos | repos/:id/tree | repos/:id/file?path= | repos/:id/diff[?path=]
 //   POST canvas/save {title, kind, content | files[], entry?, as?}   a page -> MIND document; an app -> MIND repo (as:"page": one inlined page)
 //   POST repos {name} | repos/:id/link {owner,name,branch?} | repos/:id/pull | repos/:id/push {message}    PUT repos/:id/file {path, content}
+//   POST repos/:id/create-github {name?, private?, description?}   a new EMPTY GitHub repo (private unless asked), linked; files go up on push
+//   GET  repos/:id/log?limit= | repos/:id/branches                the linked branch's history and the repo's branches
+//   Sheets: GET sheets | sheets/:id?offset=   POST sheets {name, columns?} | sheets/:id/columns {name,type,options?} | sheets/:id/rows {cells}
+//           PATCH sheets/:id/rows/:row {cells}   DELETE sheets/:id/rows/:row
+//   Forms:  GET forms | forms/:id | forms/:id/submissions   POST forms {name, description?, fields}  (made UNPUBLISHED)
+//           PATCH forms/:id {name?, description?, fields?, published?}   published:true only from the user's own Publish click
+//   LIFE:   GET life?q=&status=&done=1 | life/:id   POST life {title, ...}   PATCH life/:id {title?, status?, priority?, dueDate?, description?}
+//           POST life/:id/complete
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Runtime } from "../types.ts";
-import { appsOverview, mapData, mindWork, safeRepoPath, MAX_DOC_CHARS, type MapData } from "../mind/workspace.ts";
+import { appsOverview, formFields, mapData, mindApps, mindWork, safeRepoPath, MAX_DOC_CHARS, MAX_ROWS_PAGE, SHEET_COLUMN_TYPES, type FormField, type MapData } from "../mind/workspace.ts";
 import { canvasFiles } from "../tools/canvas.ts";
 import { inlineApp } from "./canvas.ts";
 
@@ -128,7 +136,96 @@ export function createMindWorkApi(d: MindWorkDeps) {
           if (op === "link" && method === "POST") { const b = await body(); if (!str(b.owner, 100) || !str(b.name, 100)) return bad("owner and name of the GitHub repo are needed"); await w.link(id, { owner: str(b.owner, 100), name: str(b.name, 100), branch: str(b.branch, 200) || undefined }, sig); sendJson(res, 200, { ok: true }); return true; }
           if (op === "pull" && method === "POST") { sendJson(res, 200, await w.pull(id, sig)); return true; }
           if (op === "push" && method === "POST") { const b = await body(); if (!str(b.message, 300)) return bad("a commit message is needed"); sendJson(res, 200, await w.push(id, str(b.message, 300), undefined, sig)); return true; }
+          if (op === "create-github" && method === "POST") {
+            const b = await body();
+            const name = str(b.name, 100);
+            if (name && !/^[A-Za-z0-9._-]{1,100}$/.test(name)) return bad("a GitHub repo name uses letters, numbers, dots, dashes and underscores");
+            sendJson(res, 200, { repo: await w.createGithub(id, { name: name || undefined, private: b.private !== false, description: str(b.description, 350) || undefined }, sig) }); return true;
+          }
+          if (op === "log" && method === "GET") { sendJson(res, 200, await w.log(id, Math.floor(Number(query.get("limit")) || 30), sig)); return true; }
+          if (op === "branches" && method === "GET") { sendJson(res, 200, await w.branches(id, sig)); return true; }
           return bad("unknown repo request");
+        }
+        // ---- Sheets, Forms and LIFE, edited in place from the Apps tab (the user's own MIND; nothing here is shared)
+        const A = mindApps(d.rest);
+        const cellsOf = (v: unknown): Json | undefined => (v && typeof v === "object" && !Array.isArray(v) && Object.keys(v as Json).length <= 100 ? (v as Json) : undefined);
+        if (sub[0] === "sheets") {
+          if (sub.length === 1 && method === "GET") { sendJson(res, 200, { tables: await A.listTables(sig) }); return true; }
+          if (sub.length === 1 && method === "POST") {
+            const b = await body();
+            if (!str(b.name, 120)) return bad("a table needs a name");
+            const cols = Array.isArray(b.columns) ? (b.columns as Json[]).filter((c) => c && str(c.name, 120)).map((c) => ({ name: str(c.name, 120), type: SHEET_COLUMN_TYPES.includes(c.type as never) ? String(c.type) : "text" })) : undefined;
+            sendJson(res, 200, { table: await A.createTable(str(b.name, 120), cols, sig) }); return true;
+          }
+          const id = sub[1];
+          if (!idOk(id)) return bad("unknown table");
+          if (sub.length === 2 && method === "GET") {
+            const offset = Math.max(0, Math.floor(Number(query.get("offset")) || 0));
+            const [table, rows] = await Promise.all([A.getTable(id, sig), A.rows(id, { limit: MAX_ROWS_PAGE, offset }, sig)]);
+            sendJson(res, 200, { table, rows: rows.rows, total: rows.total, offset }); return true;
+          }
+          if (sub[2] === "columns" && sub.length === 3 && method === "POST") {
+            const b = await body();
+            if (!str(b.name, 120)) return bad("a column needs a name");
+            const options = Array.isArray(b.options) ? (b.options as unknown[]).map((o) => str(o, 120)).filter(Boolean) : undefined;
+            if (b.type === "select" && !options?.length) return bad("a select column needs options");
+            sendJson(res, 200, { table: await A.addColumn(id, { name: str(b.name, 120), type: String(b.type ?? "text"), options }, sig) }); return true;
+          }
+          if (sub[2] === "rows" && sub.length === 3 && method === "POST") { const b = await body(); sendJson(res, 200, { row: await A.addRow(id, cellsOf(b.cells) ?? {}, sig) }); return true; }
+          if (sub[2] === "rows" && sub.length === 4 && idOk(sub[3])) {
+            if (method === "PATCH") { const b = await body(); const cells = cellsOf(b.cells); if (!cells) return bad("cells must be an object of column id to value"); sendJson(res, 200, { row: await A.updateRow(id, sub[3], cells, sig) }); return true; }
+            if (method === "DELETE") { await A.deleteRow(id, sub[3], sig); sendJson(res, 200, { ok: true }); return true; }
+          }
+          return bad("unknown sheets request");
+        }
+        if (sub[0] === "forms") {
+          if (sub.length === 1 && method === "GET") { sendJson(res, 200, { forms: await A.listForms(sig) }); return true; }
+          if (sub.length === 1 && method === "POST") {
+            const b = await body();
+            if (!str(b.name, 200)) return bad("a form needs a name");
+            const fields = formFields(b.fields ?? []);
+            if (typeof fields === "string") return bad(fields);
+            sendJson(res, 200, { form: await A.createForm({ name: str(b.name, 200), description: str(b.description, 2000) || undefined, fields }, sig) }); return true;
+          }
+          const id = sub[1];
+          if (!idOk(id)) return bad("unknown form");
+          if (sub.length === 2 && method === "GET") { sendJson(res, 200, { form: await A.getForm(id, sig) }); return true; }
+          if (sub.length === 2 && method === "PATCH") {
+            const b = await body();
+            const patch: { name?: string; description?: string; fields?: FormField[]; published?: boolean } = {};
+            if (typeof b.name === "string") { if (!str(b.name, 200)) return bad("a form needs a name"); patch.name = str(b.name, 200); }
+            if (typeof b.description === "string") patch.description = str(b.description, 2000);
+            if (b.fields !== undefined) { const f = formFields(b.fields); if (typeof f === "string") return bad(f); patch.fields = f; }
+            if (typeof b.published === "boolean") patch.published = b.published;
+            sendJson(res, 200, { form: await A.updateForm(id, patch, sig) }); return true;
+          }
+          if (sub[2] === "submissions" && sub.length === 3 && method === "GET") { sendJson(res, 200, { submissions: (await A.submissions(id, sig)).slice(0, 200) }); return true; }
+          return bad("unknown forms request");
+        }
+        if (sub[0] === "life") {
+          if (sub.length === 1 && method === "GET") {
+            sendJson(res, 200, await A.listLife({ q: query.get("q") ?? undefined, status: query.get("status") ?? undefined, type: query.get("type") ?? undefined, parentId: idOk(query.get("parent") ?? undefined) ? query.get("parent")! : undefined, includeDone: query.get("done") === "1", limit: 100 }, sig)); return true;
+          }
+          if (sub.length === 1 && method === "POST") {
+            const b = await body();
+            if (!str(b.title, 300)) return bad("an item needs a title");
+            sendJson(res, 200, { item: await A.createLife({ title: str(b.title, 300), description: str(b.description, 5000) || undefined, status: str(b.status, 40) || undefined, priority: str(b.priority, 20) || undefined, dueDate: str(b.dueDate, 30) || undefined, type: str(b.type, 20) || undefined, parentId: idOk(str(b.parentId, 100)) ? str(b.parentId, 100) : undefined }, sig) }); return true;
+          }
+          const id = sub[1];
+          if (!idOk(id)) return bad("unknown item");
+          if (sub.length === 2 && method === "GET") { sendJson(res, 200, { item: await A.getLife(id, sig) }); return true; }
+          if (sub.length === 2 && method === "PATCH") {
+            const b = await body();
+            const p: { title?: string; description?: string; status?: string; priority?: string; dueDate?: string | null } = {};
+            if (typeof b.title === "string") { if (!str(b.title, 300)) return bad("an item needs a title"); p.title = str(b.title, 300); }
+            if (typeof b.description === "string") p.description = str(b.description, 5000);
+            if (typeof b.status === "string") p.status = b.status;
+            if (typeof b.priority === "string") p.priority = b.priority;
+            if (b.dueDate === null || typeof b.dueDate === "string") p.dueDate = b.dueDate ? str(b.dueDate, 30) : null;
+            sendJson(res, 200, { item: await A.updateLife(id, p, sig) }); return true;
+          }
+          if (sub[2] === "complete" && sub.length === 3 && method === "POST") { await A.completeLife(id, sig); sendJson(res, 200, { ok: true }); return true; }
+          return bad("unknown LIFE request");
         }
         // ---- canvas: save what Daebot built into the user's OWN MIND (nothing is shared here; Publish then calls docs/:id/publish)
         // A page becomes a MIND document; a multi-file app becomes a MIND repo folder, or with as:"page" one self-contained page (for Publish).

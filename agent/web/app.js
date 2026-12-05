@@ -48,7 +48,7 @@ import { initSimulatorPane } from "/simulator-pane.js";
 import { initBrowserPane, browserActionLabel, browserArgsForCard } from "/browser-pane.js";
 import { initWorkspace } from "/workspace.js";
 import { initCanvas } from "/canvas.js";
-import { initMindWork } from "/mindwork.js";
+import { initMindWork, parseWsLink } from "/mindwork.js";
 import { initWorkflows } from "/workflows.js";
 import { initVoiceMenu } from "/voicemenu.js";
 import { initMainInstructions } from "/maininstr.js";
@@ -187,7 +187,7 @@ const browserPane = initBrowserPane({
 });
 
 // ---------- markdown-lite (DOM-built; escapes everything by construction) ----------
-const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\[[^\]\n]+\]\((https?:\/\/[^\s)]+)\))|(https?:\/\/[^\s<>)\]]+)|(\*[^*\n]+\*)/g;
+const INLINE = /(`[^`\n]+`)|(\*\*[^*\n]+\*\*)|(\[[^\]\n]+\]\((https?:\/\/[^\s)]+|#ws\/[^\s)]+)\))|(https?:\/\/[^\s<>)\]]+)|(\*[^*\n]+\*)/g;
 
 function inline(parent, text) {
   let last = 0;
@@ -205,7 +205,10 @@ function inline(parent, text) {
 }
 function link(label, href) {
   const a = document.createElement("a");
-  a.textContent = label; a.href = href; a.target = "_blank"; a.rel = "noopener noreferrer nofollow";
+  a.textContent = label; a.href = href;
+  // A Workspace link (#ws/doc/<id>, …) opens that doc, map, repo or app in the Workspace, in this tab; every other link opens a new one.
+  if (href.startsWith("#ws/")) { a.className = "ws-link"; return a; }
+  a.target = "_blank"; a.rel = "noopener noreferrer nofollow";
   return a;
 }
 
@@ -2106,6 +2109,18 @@ function openAccountSettings() {
 const mainInstr = initMainInstructions({ $, json, onMoreSettings: openAccountSettings });
 const workspace = initWorkspace({ $, h, onOpen: () => { void refreshViolCount(); } });
 void workspace;
+// A Workspace deep link (#ws/doc/<id>, #ws/map/<id>, #ws/repo/<id>[/<path>], #ws/sheet/<id>, #ws/form/<id>, #ws/life[/<id>]) opens that
+// thing in the Workspace, on page load and when a link in the chat is clicked; the hash is then cleared.
+{
+  const openWsLink = () => {
+    const link = parseWsLink(location.hash);
+    if (!link) return;
+    history.replaceState(null, "", location.pathname + location.search);
+    mindWork?.open(link);
+  };
+  openWsLink();
+  window.addEventListener("hashchange", openWsLink);
+}
 // One voice control: Voice chat, with Hands-free and Read answers aloud in its menu (web/voicemenu.js).
 initVoiceMenu({ $, h });
 
