@@ -6,7 +6,10 @@
 // Routes (read from MINDapp, Dec 2026):
 //   maps   /mindmaps, /mindmaps/{id}             MIND's API origin (outside /developer/v1), API key accepted (get_authed_user)
 //   docs   /developer/v1/documents[/{id}]        GET with include_content, POST create, PATCH update (new id back), POST {id}/share
-//   repos  /developer/v1/folders (kind "repo")   /folders/{id}/repo/{tree,file,diff,status,link,pull,jobs/{job},push}
+//   repos  /developer/v1/folders (kind "repo")   /folders/{id}/repo/{tree,file,diff,status,link,pull,jobs/{job},push,create-github,log,branches}
+//   sheets /sheets/tables[/{id}[/rows[/{row}]]]   MIND's API origin, API key accepted (get_authed_user)
+//   forms  /forms[/{id}[/submissions]]            MIND's API origin, API key accepted
+//   life   /developer/v1/life/items[/{id}[/complete]]
 import type { MindClient } from "../types.ts";
 
 export type Rest = NonNullable<MindClient["rest"]>;
@@ -14,9 +17,10 @@ export type Rest = NonNullable<MindClient["rest"]>;
 /** Where the user opens each thing in MIND itself. */
 export const MIND_WEB = "https://m-i-n-d.ai";
 export const mapUrl = (id: string): string => `${MIND_WEB}/#/mind-map/canvas/${encodeURIComponent(id)}`;
-// The Documents portal has no deep link to one document or folder yet: these open the portal (the id is kept for when it does).
-export const docUrl = (_id: string): string => `${MIND_WEB}/#/documents`;
-export const folderUrl = (_id: string): string => `${MIND_WEB}/#/documents`;
+// The Documents portal opens one document with ?doc=<id> and one folder with ?folder=<id> (MINDapp, Dec 2026). A MIND without the deep
+// link ignores the param and opens the portal, so these are safe either way.
+export const docUrl = (id: string): string => `${MIND_WEB}/#/documents?doc=${encodeURIComponent(id)}`;
+export const folderUrl = (id: string): string => `${MIND_WEB}/#/documents?folder=${encodeURIComponent(id)}`;
 
 // ---------------------------------------------------------------- maps
 
@@ -236,14 +240,199 @@ export function mindWork(rest: Rest) {
         await new Promise((r) => setTimeout(r, pollMs));
       }
     },
-    async push(id: string, message: string, paths?: string[], signal?: AbortSignal): Promise<{ committed: boolean; commitSha?: string; files?: number; url?: string; reason?: string }> {
+    async push(id: string, message: string, paths?: string[], signal?: AbortSignal): Promise<{ committed: boolean; commitSha?: string; files?: number; url?: string; reason?: string; firstCommit?: boolean }> {
       const j = (await rest({ method: "POST", path: `/folders/${enc(id)}/repo/push`, body: { message: str(message, 300), ...(paths?.length ? { paths } : {}) }, noRetry: true, timeoutMs: 120_000 }, signal)) as any;
-      return { committed: !!j?.committed, commitSha: j?.commit_sha, files: j?.files_pushed, url: j?.html_url, reason: j?.reason };
+      return { committed: !!j?.committed, commitSha: j?.commit_sha, files: j?.files_pushed, url: j?.html_url, reason: j?.reason, firstCommit: !!j?.first_commit };
+    },
+    /** Makes a new, EMPTY GitHub repo through the user's connected GitHub (private unless asked) and links the repo folder to it. Its files
+     *  go up as the first commit on the next push. */
+    async createGithub(id: string, a: { name?: string; private?: boolean; description?: string; org?: string } = {}, signal?: AbortSignal): Promise<{ owner: string; name: string; branch: string; private: boolean; url: string }> {
+      const body: Record<string, unknown> = { private: a.private !== false };
+      if (a.name) body.name = str(a.name, 100);
+      if (a.description) body.description = str(a.description, 350);
+      if (a.org) body.org = str(a.org, 100);
+      const j = (await rest({ method: "POST", path: `/folders/${enc(id)}/repo/create-github`, body, noRetry: true, timeoutMs: 60_000 }, signal)) as any;
+      const r = j?.repo ?? {};
+      return { owner: str(r.owner, 100), name: str(r.name, 100), branch: str(r.default_branch, 200) || "main", private: r.private !== false, url: str(r.html_url, 300) };
+    },
+    async log(id: string, limit = 30, signal?: AbortSignal): Promise<{ branch: string; commits: { sha: string; message: string; author: string; date?: string; url?: string; synced: boolean }[] }> {
+      const j = (await rest({ method: "GET", path: `/folders/${enc(id)}/repo/log`, query: { limit: String(Math.max(1, Math.min(100, limit))) }, timeoutMs: 30_000 }, signal)) as any;
+      return { branch: str(j?.branch, 200), commits: (Array.isArray(j?.commits) ? j.commits : []).map((c: any) => ({ sha: str(c.sha, 64), message: str(c.message, 2000), author: str(c.author, 100), date: c.date || undefined, url: c.url || undefined, synced: !!c.synced })) };
+    },
+    async branches(id: string, signal?: AbortSignal): Promise<{ branch: string; defaultBranch?: string; branches: { name: string; sha: string; current: boolean; default: boolean; protected: boolean }[] }> {
+      const j = (await rest({ method: "GET", path: `/folders/${enc(id)}/repo/branches`, timeoutMs: 30_000 }, signal)) as any;
+      return { branch: str(j?.branch, 200), defaultBranch: j?.default_branch || undefined, branches: (Array.isArray(j?.branches) ? j.branches : []).map((b: any) => ({ name: str(b.name, 200), sha: str(b.sha, 64), current: !!b.current, default: !!b.default, protected: !!b.protected })) };
     },
   };
   return api;
 }
 export type MindWork = ReturnType<typeof mindWork>;
+
+// ---------------------------------------------------------------- Sheets, Forms, LIFE (edited in place in the Workspace's Apps tab)
+
+export const SHEET_COLUMN_TYPES = ["text", "number", "checkbox", "select", "date", "url"] as const;
+export const FORM_FIELD_TYPES = ["short_text", "long_text", "email", "phone", "number", "select", "multi_select", "date", "checkbox"] as const;
+export const LIFE_STATUSES = ["thought", "ready", "action", "active_mind", "completed"] as const;
+export const LIFE_PRIORITIES = ["none", "low", "medium", "high", "urgent"] as const;
+export const MAX_ROWS_PAGE = 200;
+
+export interface SheetColumn { id: string; name: string; type: string; options?: string[]; position?: number }
+export interface SheetTable { id: string; name: string; columns: SheetColumn[]; rowCount: number; url: string }
+export interface SheetRow { id: string; cells: Record<string, unknown>; position?: number }
+export interface FormField { field_id?: string; label: string; type: string; required?: boolean; options?: string[]; placeholder?: string | null; maps_to?: string | null }
+export interface FormDef { id: string; name: string; slug: string; description?: string; fields: FormField[]; published: boolean; submissions: number; publicUrl: string; url: string; settings?: Record<string, unknown> }
+export interface LifeItem { id: string; title: string; description?: string; status: string; priority: string; type: string; dueDate?: string; parentId?: string; done: boolean; updatedAt?: string; tags: string[]; url: string }
+
+export const sheetsUrl = (): string => `${MIND_WEB}/#/sheets`;
+export const formsUrl = (): string => `${MIND_WEB}/#/apps`;
+export const lifeUrl = (): string => `${MIND_WEB}/#/life`;
+export const formPublicUrl = (slug: string): string => `${MIND_WEB}/#/f/${encodeURIComponent(slug)}`;
+
+const sheetTable = (t: any): SheetTable => ({
+  id: String(t?.id ?? ""), name: str(t?.name, 120) || "Untitled table",
+  columns: (Array.isArray(t?.columns) ? t.columns : []).map((c: any) => ({ id: String(c.id), name: str(c.name, 120), type: str(c.type, 20) || "text", ...(Array.isArray(c.options) && c.options.length ? { options: c.options.map((o: unknown) => str(o, 120)) } : {}), position: Number(c.position) || 0 })).sort((a: SheetColumn, b: SheetColumn) => (a.position ?? 0) - (b.position ?? 0)),
+  rowCount: Number(t?.row_count) || 0, url: sheetsUrl(),
+});
+const formDef = (f: any): FormDef => ({
+  id: String(f?.form_id ?? ""), name: str(f?.name, 200) || "Untitled form", slug: str(f?.slug, 200), description: str(f?.description, 2000) || undefined,
+  fields: (Array.isArray(f?.fields) ? f.fields : []).map((x: any) => ({ field_id: x.field_id, label: str(x.label, 300), type: str(x.type, 20) || "short_text", required: !!x.required, options: Array.isArray(x.options) ? x.options.map((o: unknown) => str(o, 200)) : [], placeholder: x.placeholder ?? null, maps_to: x.maps_to ?? null })),
+  published: f?.is_published !== false, submissions: Number(f?.submission_count) || 0, publicUrl: formPublicUrl(str(f?.slug, 200)), url: formsUrl(), settings: f?.settings && typeof f.settings === "object" ? f.settings : undefined,
+});
+const lifeItem = (i: any): LifeItem => ({
+  id: String(i?.item_id ?? ""), title: str(i?.title, 300) || "Untitled", description: str(i?.description, 5000) || undefined, status: str(i?.status, 40) || "thought", priority: str(i?.priority, 20) || "medium",
+  type: str(i?.item_type, 20) || "outcome", dueDate: i?.due_date || undefined, parentId: i?.parent_id || undefined, done: !!i?.is_completed || i?.status === "completed", updatedAt: i?.updated_at || undefined,
+  tags: Array.isArray(i?.tags) ? i.tags.map((t: unknown) => str(t, 60)) : [], url: lifeUrl(),
+});
+
+/** Normalises form fields from a model or the editor: a label each, a known type, options only where they mean something. */
+export function formFields(raw: unknown): FormField[] | string {
+  if (!Array.isArray(raw)) return "fields must be a list";
+  if (raw.length > 60) return "a form takes at most 60 fields";
+  const out: FormField[] = [];
+  for (const r of raw) {
+    const o = (r && typeof r === "object" ? r : { label: r }) as Record<string, unknown>;
+    const label = str(o.label ?? o.name ?? o.question, 300);
+    if (!label) continue;
+    const type = FORM_FIELD_TYPES.includes(o.type as never) ? String(o.type) : "short_text";
+    const options = Array.isArray(o.options) ? o.options.map((x) => str(x, 200)).filter(Boolean).slice(0, 50) : [];
+    if ((type === "select" || type === "multi_select") && !options.length) return `"${label}" is a ${type} field and needs options`;
+    out.push({ ...(typeof o.field_id === "string" && o.field_id ? { field_id: o.field_id } : {}), label, type, required: !!o.required, options: type === "select" || type === "multi_select" ? options : [], ...(str(o.placeholder, 200) ? { placeholder: str(o.placeholder, 200) } : {}), ...(typeof o.maps_to === "string" && ["name", "email", "phone", "company", "notes"].includes(o.maps_to) ? { maps_to: o.maps_to } : {}) });
+  }
+  return out;
+}
+
+/** The user's Sheets, Forms and LIFE items, through `rest` (their own MIND client). Nothing here publishes: a form is created unpublished. */
+export function mindApps(rest: Rest) {
+  const api = {
+    // ---- sheets
+    async listTables(signal?: AbortSignal): Promise<SheetTable[]> {
+      const j = (await rest({ method: "GET", path: "/sheets/tables", root: "backend" }, signal)) as any;
+      return (Array.isArray(j?.tables) ? j.tables : []).map(sheetTable);
+    },
+    async getTable(id: string, signal?: AbortSignal): Promise<SheetTable> {
+      try { return sheetTable(await rest({ method: "GET", path: `/sheets/tables/${enc(id)}`, root: "backend" }, signal)); }
+      catch (e) {
+        // A MIND without GET /sheets/tables/{id} yet: find it in the list.
+        if (!routeMissing(e)) throw e;
+        const t = (await api.listTables(signal)).find((x) => x.id === id);
+        if (!t) throw Object.assign(new Error("Table not found"), { status: 404 });
+        return t;
+      }
+    },
+    async rows(id: string, o: { limit?: number; offset?: number } = {}, signal?: AbortSignal): Promise<{ rows: SheetRow[]; total: number }> {
+      const j = (await rest({ method: "GET", path: `/sheets/tables/${enc(id)}/rows`, root: "backend", query: { limit: String(Math.max(1, Math.min(MAX_ROWS_PAGE, o.limit ?? 100))), offset: String(Math.max(0, o.offset ?? 0)) } }, signal)) as any;
+      return { rows: (Array.isArray(j?.rows) ? j.rows : []).map((r: any) => ({ id: String(r.id), cells: r.cells && typeof r.cells === "object" ? r.cells : {}, position: Number(r.position) || 0 })), total: Number(j?.total) || 0 };
+    },
+    async createTable(name: string, columns?: { name: string; type?: string; options?: string[] }[], signal?: AbortSignal): Promise<SheetTable> {
+      const body: Record<string, unknown> = { name: str(name, 120) || "Untitled table" };
+      if (columns?.length) body.columns = columns.slice(0, 50).map((c) => ({ name: str(c.name, 120), type: SHEET_COLUMN_TYPES.includes(c.type as never) ? c.type : "text", ...(c.options?.length ? { options: c.options.slice(0, 50).map((o) => str(o, 120)) } : {}) }));
+      return sheetTable(await rest({ method: "POST", path: "/sheets/tables", root: "backend", body, noRetry: true }, signal));
+    },
+    async addColumn(id: string, c: { name: string; type?: string; options?: string[] }, signal?: AbortSignal): Promise<SheetTable> {
+      return sheetTable(await rest({ method: "POST", path: `/sheets/tables/${enc(id)}/columns`, root: "backend", body: { name: str(c.name, 120), type: SHEET_COLUMN_TYPES.includes(c.type as never) ? c.type : "text", ...(c.options?.length ? { options: c.options.slice(0, 50) } : {}) }, noRetry: true }, signal));
+    },
+    async addRow(id: string, cells: Record<string, unknown>, signal?: AbortSignal): Promise<SheetRow> {
+      const r = (await rest({ method: "POST", path: `/sheets/tables/${enc(id)}/rows`, root: "backend", body: { cells }, noRetry: true }, signal)) as any;
+      return { id: String(r?.id), cells: r?.cells ?? {}, position: Number(r?.position) || 0 };
+    },
+    async updateRow(id: string, rowId: string, cells: Record<string, unknown>, signal?: AbortSignal): Promise<SheetRow> {
+      const r = (await rest({ method: "PATCH", path: `/sheets/tables/${enc(id)}/rows/${enc(rowId)}`, root: "backend", body: { cells } }, signal)) as any;
+      return { id: String(r?.id ?? rowId), cells: r?.cells ?? {}, position: Number(r?.position) || 0 };
+    },
+    async deleteRow(id: string, rowId: string, signal?: AbortSignal): Promise<void> {
+      await rest({ method: "DELETE", path: `/sheets/tables/${enc(id)}/rows/${enc(rowId)}`, root: "backend", noRetry: true }, signal);
+    },
+
+    // ---- forms
+    async listForms(signal?: AbortSignal): Promise<FormDef[]> {
+      const j = (await rest({ method: "GET", path: "/forms", root: "backend" }, signal)) as any;
+      return (Array.isArray(j) ? j : []).map(formDef);
+    },
+    async getForm(id: string, signal?: AbortSignal): Promise<FormDef> {
+      return formDef(await rest({ method: "GET", path: `/forms/${enc(id)}`, root: "backend" }, signal));
+    },
+    /** A new form, UNPUBLISHED: nobody can fill it until the user publishes it (the Workspace's Publish, or MIND). */
+    async createForm(a: { name: string; description?: string; fields: FormField[] }, signal?: AbortSignal): Promise<FormDef> {
+      const made = formDef(await rest({ method: "POST", path: "/forms", root: "backend", body: { name: str(a.name, 200) || "Untitled form", ...(a.description ? { description: str(a.description, 2000) } : {}), fields: a.fields }, noRetry: true }, signal));
+      // MIND publishes a new form by default: take it back down so making a form never opens it to the public by itself.
+      if (made.published) return formDef(await rest({ method: "PATCH", path: `/forms/${enc(made.id)}`, root: "backend", body: { is_published: false } }, signal));
+      return made;
+    },
+    async updateForm(id: string, patch: { name?: string; description?: string; fields?: FormField[]; published?: boolean }, signal?: AbortSignal): Promise<FormDef> {
+      const body: Record<string, unknown> = {};
+      if (patch.name !== undefined) body.name = str(patch.name, 200) || "Untitled form";
+      if (patch.description !== undefined) body.description = str(patch.description, 2000);
+      if (patch.fields !== undefined) body.fields = patch.fields;
+      if (patch.published !== undefined) body.is_published = !!patch.published;
+      return formDef(await rest({ method: "PATCH", path: `/forms/${enc(id)}`, root: "backend", body }, signal));
+    },
+    async submissions(id: string, signal?: AbortSignal): Promise<{ id: string; createdAt?: string; data: Record<string, unknown> }[]> {
+      const j = (await rest({ method: "GET", path: `/forms/${enc(id)}/submissions`, root: "backend" }, signal)) as any;
+      return (Array.isArray(j) ? j : []).map((x: any) => ({ id: String(x.submission_id ?? x.id ?? ""), createdAt: x.created_at || undefined, data: x.data && typeof x.data === "object" ? x.data : {} }));
+    },
+
+    // ---- LIFE
+    async listLife(o: { q?: string; status?: string; type?: string; parentId?: string; includeDone?: boolean; limit?: number } = {}, signal?: AbortSignal): Promise<{ items: LifeItem[]; total: number }> {
+      const query: Record<string, string> = { limit: String(Math.max(1, Math.min(200, o.limit ?? 50))), include_completed: String(!!o.includeDone) };
+      if (o.q) query.q = str(o.q, 100);
+      if (o.status && LIFE_STATUSES.includes(o.status as never)) query.status = o.status;
+      if (o.type === "project" || o.type === "outcome") query.item_type = o.type;
+      if (o.parentId) query.parent_id = o.parentId;
+      const j = (await rest({ method: "GET", path: "/life/items", query }, signal)) as any;
+      let items: LifeItem[] = (Array.isArray(j?.items) ? j.items : []).map(lifeItem);
+      // A MIND without ?q= returns everything: filter here so a search still means a search.
+      if (o.q) { const n = o.q.toLowerCase(); items = items.filter((i) => i.title.toLowerCase().includes(n)); }
+      return { items, total: o.q ? items.length : Number(j?.total) || items.length };
+    },
+    async getLife(id: string, signal?: AbortSignal): Promise<LifeItem> {
+      return lifeItem(await rest({ method: "GET", path: `/life/items/${enc(id)}` }, signal));
+    },
+    async createLife(a: { title: string; description?: string; status?: string; priority?: string; dueDate?: string; type?: string; parentId?: string }, signal?: AbortSignal): Promise<LifeItem> {
+      const body: Record<string, unknown> = { title: str(a.title, 300) };
+      if (a.description) body.description = str(a.description, 5000);
+      if (a.status && LIFE_STATUSES.includes(a.status as never) && a.status !== "completed") body.status = a.status;
+      if (a.priority && LIFE_PRIORITIES.includes(a.priority as never)) body.priority = a.priority;
+      if (a.dueDate && /^\d{4}-\d{2}-\d{2}/.test(a.dueDate)) body.due_date = a.dueDate.slice(0, 10);
+      if (a.type === "project" || a.type === "outcome") body.item_type = a.type;
+      if (a.parentId) body.parent_id = a.parentId;
+      return lifeItem(await rest({ method: "POST", path: "/life/items", body, noRetry: true }, signal));
+    },
+    async updateLife(id: string, p: { title?: string; description?: string; status?: string; priority?: string; dueDate?: string | null }, signal?: AbortSignal): Promise<LifeItem> {
+      const body: Record<string, unknown> = {};
+      if (p.title !== undefined) body.title = str(p.title, 300);
+      if (p.description !== undefined) body.description = str(p.description, 5000);
+      if (p.status && LIFE_STATUSES.includes(p.status as never)) body.status = p.status;
+      if (p.priority && LIFE_PRIORITIES.includes(p.priority as never)) body.priority = p.priority;
+      if (p.dueDate !== undefined) body.due_date = p.dueDate && /^\d{4}-\d{2}-\d{2}/.test(p.dueDate) ? p.dueDate.slice(0, 10) : null;
+      return lifeItem(await rest({ method: "PATCH", path: `/life/items/${enc(id)}`, body }, signal));
+    },
+    async completeLife(id: string, signal?: AbortSignal): Promise<void> {
+      await rest({ method: "POST", path: `/life/items/${enc(id)}/complete`, body: {}, noRetry: true }, signal);
+    },
+  };
+  return api;
+}
+export type MindApps = ReturnType<typeof mindApps>;
 
 /** The other MIND apps the Workspace's Apps tab lists, with where each opens. */
 export const MIND_APPS = [
