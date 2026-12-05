@@ -93,10 +93,10 @@ test("the served canvas page starts with the prelude, before any of the page's o
 });
 
 /** Runs the prelude in a window like the canvas frame's: storage and cookies throw, as they do in an opaque origin. */
-function sandboxedWindow(svgs: unknown[] = []) {
+function sandboxedWindow(svgs: unknown[] = [], paths: unknown[] = []) {
   const notes: string[] = [];
   const listeners: Record<string, ((e: unknown) => void)[]> = {};
-  const ctx = createContext({ notes, listeners, svgs, innerWidth: 1400, getComputedStyle: () => ({ paddingLeft: "24", paddingRight: "24" }), setTimeout: () => 0 });
+  const ctx = createContext({ notes, listeners, svgs, paths, innerWidth: 1400, getComputedStyle: (el: { computedFill?: string }) => ({ paddingLeft: "24", paddingRight: "24", fill: el?.computedFill ?? "rgb(0, 0, 0)" }), setTimeout: () => 0 });
   runInContext(`
     const deny = () => { throw new Error("SecurityError: The document is sandboxed and lacks the 'allow-same-origin' flag."); };
     globalThis.window = globalThis;
@@ -104,7 +104,7 @@ function sandboxedWindow(svgs: unknown[] = []) {
       body: { appendChild: (d) => notes.push(d.textContent) },
       createElement: () => ({ setAttribute() {}, style: {}, textContent: "" }),
       addEventListener: (t, f) => { (listeners["doc:" + t] ??= []).push(f); },
-      querySelectorAll: () => svgs,
+      querySelectorAll: (sel) => (sel === "svg" ? svgs : paths),
     };
     Object.defineProperty(document, "cookie", { get: deny, set: deny, configurable: true });
     globalThis.addEventListener = (t, f) => { (listeners["win:" + t] ??= []).push(f); };
@@ -208,4 +208,32 @@ test("the prelude fits diagrams to the frame: attribute-sized or fallback-sized 
   assert.equal(inlineSized.style.width, "300px");
   // Runs again for diagrams a script draws after load; a fitted one is not touched twice.
   assert.ok((w.listeners["win:load"] ?? []).length >= 1);
+});
+
+// The same sandbox page: elbow connectors (<path d="M.. L.. L.." stroke=.. marker-end=..> with no fill) drew as black wedges, SVG's
+// default fill, over the diagram at 390 and 1440.
+function fakeLine(tag: string, attrs: Record<string, string>, opts: { styleFill?: string; computedFill?: string } = {}) {
+  const a = { ...attrs };
+  return { tagName: tag.toUpperCase(), attrs: a, style: { fill: opts.styleFill ?? "" }, computedFill: opts.computedFill, hasAttribute: (n: string) => n in a, getAttribute: (n: string) => a[n] ?? null, setAttribute: (n: string, v: string) => { a[n] = v; } };
+}
+test("the prelude draws connector lines as lines: an arrowed path or stroked polyline left at the default black fill gets fill none", () => {
+  const elbow = fakeLine("path", { d: "M685,106 L685,140 L150,140", stroke: "#b8864e", "marker-end": "url(#arrow)", "stroke-dasharray": "3,2" });
+  const poly = fakeLine("polyline", { points: "0,0 10,10 20,0", stroke: "#333" });
+  const dashed = fakeLine("path", { d: "M235,256 L235,280 L375,280", stroke: "#6a9fc4", "stroke-dasharray": "4,2" }); // no marker, still a line
+  const closed = fakeLine("path", { d: "M0,0 L10,0 L5,8 Z", stroke: "#000" }); // a stroked closed shape keeps its fill
+  const arrowHead = fakeLine("path", { d: "M0,0 L10,5 L0,10 Z", fill: "#b8864e" });
+  const shape = fakeLine("path", { d: "M0,0 L10,5 L0,10 Z" }); // a plain shape: black is its intended (default) look
+  const styled = fakeLine("path", { d: "M0,0 L5,5 L9,0", "marker-end": "url(#a)" }, { styleFill: "red" });
+  const cssFilled = fakeLine("path", { d: "M0,0 L5,5 L9,0", "marker-end": "url(#a)" }, { computedFill: "rgb(14, 165, 233)" });
+  const w = sandboxedWindow([], [elbow, poly, dashed, closed, arrowHead, shape, styled, cssFilled]);
+  w.boot();
+  for (const f of w.listeners["doc:DOMContentLoaded"] ?? []) f({});
+  assert.equal(elbow.attrs.fill, "none");
+  assert.equal(poly.attrs.fill, "none");
+  assert.equal(dashed.attrs.fill, "none");
+  assert.equal(closed.attrs.fill, undefined);
+  assert.equal(arrowHead.attrs.fill, "#b8864e");
+  assert.equal(shape.attrs.fill, undefined);
+  assert.equal(styled.attrs.fill, undefined);
+  assert.equal(cssFilled.attrs.fill, undefined, "a fill the page's CSS set is kept");
 });
