@@ -10,6 +10,10 @@ import { createAppsTool } from "../../src/mind/apps-tools.ts";
 import { composeSystemPrompt, createRuntime } from "../../src/runtime.ts";
 import { FakeProvider, baseCfg, collect } from "../core/helpers.ts";
 import { fakeFetch, json } from "./helpers.ts";
+import { holdEventLoop } from "../support/hold-event-loop.ts";
+
+// The code under test arms unref()'d timers; without this, tests that wait on them are cancelled (see the helper).
+holdEventLoop();
 
 const USER_KEY = "mind_USERKEY0123456789abcdef";
 const SERVER_KEY = "mind_SERVERKEY0123456789abcdef";

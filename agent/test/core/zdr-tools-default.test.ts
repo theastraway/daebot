@@ -45,12 +45,14 @@ test("built-in chat models all have ZDR endpoints with tools (default, cheap, fa
 test("tier, speech and vision models all have ZDR endpoints with tools (reflex, frontier, speech, vision and its fallback)", () => {
   const c = loadConfig({ MINDCLAW_CONFIG: "/nonexistent.json" });
   const ok = zdrToolModels(ROWS);
+  const vision = c.vision;
+  assert.ok(vision, "config has a vision block");
   const picks: Record<string, string> = {
     reflex: DEFAULT_POLICY.reflex.model,
     frontier: DEFAULT_POLICY.frontier.model,
     speech: c.speechModel ?? c.models.cheap,
-    vision: c.vision.model,
-    "vision fallback": c.vision.fallback[0],
+    vision: vision.model,
+    "vision fallback": vision.fallback[0],
     "view_photo default": DEFAULT_VISION.model,
     "view_photo default fallback": DEFAULT_VISION.fallback[0],
   };
@@ -59,8 +61,8 @@ test("tier, speech and vision models all have ZDR endpoints with tools (reflex, 
     assert.ok(ok.has(m), `${role} model ${m} needs a ZDR+tools endpoint`);
     assert.ok(!NO_ZDR.includes(m), `${role} must not use ${m} (no ZDR endpoint)`);
   }
-  assert.notEqual(c.vision.fallback[0], c.vision.model, "the vision fallback is a different model");
-  assert.equal(c.vision.model, DEFAULT_VISION.model, "config and view_photo agree on the vision model");
+  assert.notEqual(vision.fallback[0], vision.model, "the vision fallback is a different model");
+  assert.equal(vision.model, DEFAULT_VISION.model, "config and view_photo agree on the vision model");
 });
 
 test("models with no ZDR endpoint fail the check (the old reflex, frontier and speech/vision picks)", async () => {
