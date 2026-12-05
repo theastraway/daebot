@@ -57,6 +57,8 @@ Pick by job, cheapest model that meets the bar; the per-model skills (media-nano
 
 ## Quality gates
 - Spend on motion only after the still is approved: variations (n 2-4) of the still -> pick -> animate the pick. The still costs cents, the clip costs dollars.
+- Enhance before animate: a still that becomes a start or end frame gets one clean-up pass first (Nano Banana Pro edit or Topaz Image Upscale 2x). A soft start frame gives a soft clip.
+- Before any start/end-frame clip, diff the two frames (identity, wardrobe, props, printed text, light, lens, background); fix the still if they disagree in a way the motion cannot explain.
 - One gate per costly branch is enough; do not pause on cheap steps.
 - After a run, look at what came back before offering the next paid step. If a still is off (wrong product label, extra fingers, garbled text), fix the prompt or reference and rerun that step, not the whole graph.
 - A failed step stops the run; the finished steps are kept. Tell the user what failed in plain words, then resume (it retries that step and costs again) only after they agree. Never loop paid retries.
@@ -66,7 +68,8 @@ Pick by job, cheapest model that meets the bar; the per-model skills (media-nano
 - A character sheet beats a single photo for multi-shot work. Repeat the same identity words in each prompt.
 - Same seed (where the model takes one) to repeat a look; neighbouring seeds for controlled variations.
 - Same aspect ratio, light and grade words across shots; a shot list in the prompts, one camera move per shot.
-- First and last frames for a move that must land exactly (turntables, before/after, transitions).
+- First and last frames for a move that must land exactly (turntables, before/after, transitions). Chain shots: the last frame of an approved clip is the next clip's start.
+- Multi-reference steps say each image's job in order (1 location, 2 outfit, 3 face). For campaigns, lookbooks, packshot sets, characters and fashion films, load production-master (`skill_load`): anchors, location masters, the look line and the prompt templates live there.
 
 ## Aspect and resolution plan
 - 9:16: Reels, TikTok, Shorts, Stories. 16:9: YouTube, web, slides, thumbnails. 1:1: feeds, avatars. 4:5: Instagram portrait. 21:9: banners.

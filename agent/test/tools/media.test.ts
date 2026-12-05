@@ -275,6 +275,21 @@ test("one skill per catalog model, named media-<id>, each loading cleanly and na
   for (const m of FALLBACK_MODELS) assert.ok(studio.body.includes(m.name), `media-studio mentions ${m.name}`);
 });
 
+test("production-master: loads, white-labelled, fits one turn next to media-studio, names real routing models", () => {
+  const loaded = loadSkills({}, true);
+  const pm = loaded.skills.find((x) => x.name === "production-master")!;
+  const studio = loaded.skills.find((x) => x.name === "media-studio")!;
+  assert.ok(pm, "production-master loads");
+  assert.ok(!VENDOR.test(pm.body + pm.description), "no provider names");
+  assert.ok(pm.triggers!.test("make a lookbook for my brand") && pm.triggers!.test("product packshots") && pm.triggers!.test("keep a consistent character"));
+  for (const id of ["nano-banana-pro", "nano-banana-2.1", "kling-3.0", "kling-4.0", "topaz-image-upscale", "veo-3.1-fast", "omnihuman-2.0"]) {
+    const m = FALLBACK_MODELS.find((x) => x.id === id);
+    assert.ok(m && pm.body.includes(m.name), `routes to ${id}`);
+  }
+  const p = skillsPrompt([studio, pm], { active: new Set(["media-studio", "production-master"]), budget: SKILLS_TURN_BUDGET });
+  assert.deepEqual(p.on.map((x) => x.name).sort(), ["media-studio", "production-master"]);
+});
+
 test("every model skill is a full playbook and fits one turn next to media-studio", () => {
   const loaded = loadSkills({}, true);
   const studio = loaded.skills.find((x) => x.name === "media-studio")!;

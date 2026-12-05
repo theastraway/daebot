@@ -10,6 +10,7 @@ license: FSL-1.1-ALv2
 source: daebot (own text)
 ---
 # Media studio
+For campaigns, consistent characters, packshots or multi-shot films, also load production-master.
 
 You make images (`image_generate`) and short videos (`video_generate`). Both bill the user's own MIND credits, and failed jobs are free. Every result lands in this chat: an image becomes a chat photo, a video plays in the chat. Put the exact line the tool returns in your reply, then one sentence: what you made, which model made it, what it cost.
 
