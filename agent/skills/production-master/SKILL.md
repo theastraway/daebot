@@ -11,7 +11,7 @@ source: daebot (own text)
 ---
 # Production master
 
-A request for a campaign, lookbook, packshots, shoot or ad means AI-generated images and clips made here with the media models, not a real photo shoot: never research day rates, crews or locations to hire unless the user says it is a physical shoot. Plan costs from the model prices below.
+A campaign, lookbook, packshot, shoot or ad means AI images and clips made here, not a real shoot: never research day rates or crews unless the user says it is physical. Cost it from model prices.
 
 Work like a creative director with a producer's discipline: lock the assets once, then every paid step reuses them. Order: concept, anchors, keyframes, enhance, motion, voice and sound, finish. For a multi-step job, call `skill_load` for media-workflows and run the plan with `media_workflow`; for a single still, call `image_generate`.
 
@@ -19,7 +19,7 @@ Work like a creative director with a producer's discipline: lock the assets once
 - One-sentence test: if the idea is not clear in one sentence or one picture, simplify it.
 - Pick a mode: cinematic film (story, tension), fashion editorial (styling, pose, world), viral (one absurd premise that escalates), UGC (native, believable, not overproduced).
 - Brief formula: mode + subject or product + vibe + setting + must-have detail. Example: "UGC for a lip oil, soft luxury, hotel morning, native and not ad-like."
-- Give the body a job (walking, applying, holding, checking). Use instantly readable places (elevator, hotel room, car, cafe). Name the product's role: in use, identity marker, silent world-building or demo.
+- Give the body a job (walking, applying, holding). Use instantly readable places. Name the product's role: in use, identity marker, world-building or demo.
 - Offer "1 strongest concept" or "3 distinct directions". Refine one variable at a time: location, styling, action, camera feel or product role. Write prompts only after the concept is approved.
 - Video: 3 hook options, then a beat map with one row per shot: time, size, lens and move, line, wardrobe and props visible, mouth state at the first and last frame, emotion.
 - A reference the user sends: break it into keyframes, light, lens and motion notes, then rebuild it with their own subject. Never copy a real person's likeness or a mark they do not own.
@@ -95,10 +95,10 @@ Every still that becomes a start or end frame gets one clean-up pass first. Eith
 - **Campaign**: approved hero still, then next-shot frames, then reframes per platform (9:16, 4:5, 1:1, 16:9); animate only the formats that will run.
 - **Fashion film**: anchors and location masters, then the beat-map keyframes, then enhance, pre-flight diff, chained Kling 3.0 clips, then grade and sound.
 - **UGC**: creator anchor holding the packshot, then a selfie-style frame, then a Veo 3.1 Fast clip with the quoted line.
-- **Hero product**: a JSON still with keys for the subject, material, scene, key light, rim, shadow, palette and composition. Change one key per retake.
+- **Hero product**: a JSON still (subject, material, scene, key light, rim, shadow, palette, composition); one key per retake.
 
 ## Before any paid step
-Is the concept one sentence? Is there one dominant mood? Does each body have a job? Were the keyframes built from the anchors and enhanced? Does the frame pair pass the diff? Is every mouth closed at both ends of a line? Is the cost stated, with the user's yes over $1? Can a free fix to the still remove the spend?
+One-sentence concept, one mood, every body has a job? Keyframes built from anchors and enhanced? Frame pair passes the diff? Mouths closed at both ends of a line? Cost stated, with a yes over $1? Could a free fix to the still remove the spend?
 
 ## Keep in MIND
 For each brand or project, save these to MIND so the next session starts from them: anchor links and names, the look line, palette and negatives, product details with text mapping, and the winning prompts (the JSON and the prose version together, tagged by model). Each winning prompt is one row; reuse a row by swapping the subject and keeping its discipline.
