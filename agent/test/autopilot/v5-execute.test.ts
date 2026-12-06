@@ -9,9 +9,9 @@ import { join } from "node:path";
 import { runCycle } from "../../src/autopilot/cycle.ts";
 import type { CycleDeps, RoutineAccess, TurnOut } from "../../src/autopilot/cycle.ts";
 import { AutopilotStore } from "../../src/autopilot/store.ts";
-import { parseApprovals, parseResult } from "../../src/autopilot/core.ts";
+import { RULES, REPLY_FORMAT, internalDone, parseApprovals, parseResult } from "../../src/autopilot/core.ts";
 import type { BotLite } from "../../src/autopilot/core.ts";
-import { EXEC_KINDS, HANDBACK_RETRIES, execSection, execStats, executionLane, isFailedRecord, outcomeOf, outwardWords, parseExecute } from "../../src/autopilot/execute.ts";
+import { EXEC_KINDS, HANDBACK_RETRIES, ROUTINE_CHANGES_PER_CYCLE, enabledOf, execSection, execStats, executionLane, isFailedRecord, outcomeOf, outwardWords, parseExecute } from "../../src/autopilot/execute.ts";
 import type { ExecRecord, ExecStep } from "../../src/autopilot/execute.ts";
 
 const OWN = { ownRepos: ["theastraway/hook-and-half"], company: "HookAndHalf" };
@@ -379,7 +379,7 @@ test("cycle: the next cycle checks each outcome and writes it back; an owner-app
 });
 
 test("cycle: EXEC kinds are exactly the internal set", () => {
-  assert.deepEqual([...EXEC_KINDS].sort(), ["doc", "draft", "pr", "routine", "todo"]);
+  assert.deepEqual([...EXEC_KINDS].sort(), ["doc", "draft", "pr", "routine", "routine_change", "todo"]);
 });
 
 test("cycle: a failed hand-back is not counted as executed, the next cycle retries it once, then never again", async () => {
@@ -462,4 +462,99 @@ test("isFailedRecord: flagged or legacy failed hand-backs; HANDBACK_RETRIES is 1
   assert.equal(isFailedRecord({ ...base, kind: "prepared", result: "CEO prepared it: ok" }), false);
   assert.equal(isFailedRecord({ ...base, kind: "doc", result: "the hand-back turn failed" }), false);
   assert.equal(HANDBACK_RETRIES, 1);
+});
+
+
+// ------------------------------------------------------------------------------------------------ v7: routine_change
+// Dec 5 2026 scorecard: teams wrote the same "routine change spec, owner applies" deliverable cycle after cycle and never moved. v7 lets
+// the lane APPLY an internal change to an existing routine (new internal prompt, schedule, pause), reversible, at most 2 per cycle.
+test("v7 lane: routine_change parses and is executed when internal; outward or empty changes go to the owner", () => {
+  const [st] = parseExecute("EXECUTE\nkind: routine_change\ntitle: Narrow the Instagram drafts routine\nroutine: r_abc123\nschedule: 0 9 * * 1\nenabled: off\nbody: Read the board and write a summary document.");
+  assert.equal(st.routine, "r_abc123");
+  assert.equal(st.enabled, "off");
+  assert.equal(st.schedule, "0 9 * * 1");
+  assert.equal(executionLane(st, OWN).lane, "execute");
+  assert.equal(executionLane(step("Routine Change", "Pause the noisy routine", { routine: "Daily digest", enabled: "off", body: "" }), OWN).lane, "execute");
+  assert.equal(executionLane(step("routine-change", "Change it", { routine: "Daily digest", body: "Post the tip to LinkedIn every day." }), OWN).lane, "approval");
+  assert.equal(executionLane(step("routine_change", "Change it", { body: "Internal only." }), OWN).lane, "approval", "no routine named");
+  assert.equal(executionLane(step("routine_change", "Change it", { routine: "x", body: "" }), OWN).lane, "approval", "nothing to change");
+  assert.equal(executionLane(step("routine_change", "Turn it on", { routine: "x", enabled: "on", body: "" }), OWN).lane, "approval", "turning on needs the full prompt");
+  assert.equal(executionLane(step("routine_change", "Retime", { routine: "x", schedule: "* * * * *", body: "" }), OWN).lane, "approval", "more than hourly");
+  assert.equal(executionLane(step("routine_change", "Retime", { routine: "x", enabled: "maybe", body: "" }), OWN).lane, "approval");
+  assert.equal(enabledOf("Paused"), false);
+  assert.equal(enabledOf("resume"), true);
+  assert.equal(enabledOf(""), undefined);
+});
+
+test("v7 prompts: routine items are applied through routine_change, not written up as an owner spec", () => {
+  assert.match(internalDone("Narrow the Post drafts routine to internal output"), /APPLIED this cycle through a routine_change EXECUTE block/);
+  assert.match(internalDone("Update the bot instructions in daebot.md"), /owner step/);
+  assert.doesNotMatch(RULES, /cannot be created, changed, paused or removed/);
+  assert.match(RULES, /routine_change/);
+  assert.match(REPLY_FORMAT, /routine: <routine_change only/);
+});
+
+test("v7 outcome: a paused routine settles as paused; a changed one as ran once it runs", () => {
+  const base: ExecRecord = { kind: "routine_change", title: "x", ref: "r_1", at: new Date(T0).toISOString(), cycle: "c", lane: "auto", outward: false, result: "" };
+  assert.equal(outcomeOf({ ...base, paused: true }, { board: [], routine: { runs: 0, enabled: false }, now: T0 + 3600_000 }).status, "paused");
+  assert.equal(outcomeOf(base, { board: [], routine: { runs: 0, enabled: true }, now: T0 + 3600_000 }).final, false);
+  assert.equal(outcomeOf(base, { board: [], routine: { runs: 2, enabled: true }, now: T0 + 3600_000 }).status, "ran");
+  assert.equal(outcomeOf(base, { board: [], routine: null, now: T0 + 3600_000 }).status, "gone");
+});
+
+test("v7 cycle: routine_change blocks are applied to existing routines (capped, locked ones untouched) and recorded with what they were", async () => {
+  const r = rig();
+  type Rt = { bot: string; name: string; prompt: string; expression: string; enabled: boolean; locked?: boolean; runs: number };
+  const existing = new Map<string, Rt>([
+    ["r_post", { bot: BOTS[1].id, name: "Post drafts", prompt: "Draft and post the daily social post.", expression: "0 * * * *", enabled: true, runs: 0 }],
+    ["r_dig", { bot: BOTS[1].id, name: "Daily digest", prompt: "Write the digest.", expression: "0 8 * * *", enabled: true, runs: 0 }],
+    ["r_wk", { bot: BOTS[0].id, name: "Weekly review", prompt: "Review the week.", expression: "0 9 * * 1", enabled: true, runs: 0 }],
+    ["r_ceo", { bot: BOTS[0].id, name: "Company autopilot", prompt: "cycle", expression: "0 8,12,16 * * *", enabled: true, locked: true, runs: 0 }],
+  ]);
+  const view = (id: string, x: Rt) => ({ id, botId: x.bot, name: x.name, prompt: x.prompt, expression: x.expression, enabled: x.enabled, timed: true, locked: !!x.locked });
+  const ra = r.deps.routines!;
+  ra.find = (ref, botIds) => { for (const [id, x] of existing) if (botIds.includes(x.bot) && (id === ref || x.name.toLowerCase() === ref.toLowerCase())) return view(id, x); return null; };
+  ra.list = (botIds) => [...existing].filter(([, x]) => botIds.includes(x.bot)).map(([id, x]) => view(id, x));
+  ra.update = (id, p) => { const x = existing.get(id)!; if (p.prompt !== undefined) x.prompt = p.prompt; if (p.expression !== undefined) x.expression = p.expression; if (p.enabled !== undefined) x.enabled = p.enabled; };
+  const statusV5 = ra.status;
+  ra.status = (id, since) => { const x = existing.get(id); return x ? { runs: x.runs, enabled: x.enabled } : statusV5(id, since); };
+  const CHANGE = [
+    "# Routine fixes", "What changes and why. ".repeat(30),
+    "```autopilot", "RESULT: done", "SUMMARY: Three routine fixes",
+    "EXECUTE", "kind: routine_change", "title: Pause the company autopilot", "routine: r_ceo", "enabled: off",
+    "EXECUTE", "kind: routine_change", "title: Pause Post drafts", "routine: Post drafts", "enabled: off",
+    "EXECUTE", "kind: routine_change", "title: Make the digest weekly", "routine: daily digest", "schedule: 0 8 * * 1", "body: Read the board and write the weekly digest document in the company MIND.",
+    "EXECUTE", "kind: routine_change", "title: Retime the weekly review", "routine: r_wk", "schedule: 0 10 * * 1",
+    "```",
+  ].join("\n");
+  const PLAN2 = JSON.stringify([{ title: "Fix the noisy social routines", description: "Post drafts posts hourly", done: "The routines fixed", role: "cmo", value: 5, effort: 2, priority: "high" }]);
+  const base = r.deps.turn.bind(r.deps);
+  let sawList = "";
+  r.deps.turn = async (b, thread, text, ...rest) => {
+    if (thread === "Autopilot: planning") return { ok: true, finalText: "```json\n" + PLAN2 + "\n```", threadId: "p" };
+    if (/Fix the noisy social routines/.test(text) && !thread.startsWith("Autopilot: planning")) { sawList = text; return { ok: true, finalText: CHANGE, threadId: "w" }; }
+    return base(b, thread, text, ...rest);
+  };
+  const rep = await runCycle(r.deps, "cycle", new AbortController().signal);
+  assert.match(sawList, /r_post \| CMO \| Post drafts \| 0 \* \* \* \* \| on/, "the routine item's prompt lists the company's routines");
+  assert.match(sawList, /r_ceo .*\[locked\]/);
+  assert.equal(existing.get("r_ceo")!.enabled, true, "the autopilot's own routine is never changed");
+  assert.equal(existing.get("r_post")!.enabled, false);
+  assert.equal(existing.get("r_dig")!.expression, "0 8 * * 1");
+  assert.match(existing.get("r_dig")!.prompt, /weekly digest[\s\S]*never send, post, publish/);
+  assert.equal(existing.get("r_wk")!.expression, "0 9 * * 1", `capped at ${ROUTINE_CHANGES_PER_CYCLE} per cycle`);
+  const item = [...r.m.todos.values()].find((t) => t.title === "Fix the noisy social routines")!;
+  const ex: ExecRecord[] = item.spec.autopilot.executed;
+  const ch = ex.filter((x) => x.kind === "routine_change");
+  assert.equal(ch.length, 2);
+  const post = ch.find((x) => x.ref === "r_post")!;
+  assert.equal(post.paused, true);
+  assert.deepEqual(post.before, { name: "Post drafts", expression: "0 * * * *", enabled: true, prompt: "Draft and post the daily social post." });
+  assert.match(post.result, /paused/);
+  assert.ok(rep.executed!.filter((x) => x.kind === "routine_change").length === 2);
+  // next cycle: the outcome check sees the paused routine stay paused
+  r.setClock(T0 + 4 * 60 * 60_000);
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  const ex2: ExecRecord[] = item.spec.autopilot.executed;
+  assert.equal(ex2.find((x) => x.ref === "r_post")!.outcome?.status, "paused");
 });
