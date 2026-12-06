@@ -469,16 +469,22 @@ export function cycleKey(mode: AutopilotMode, t: number, tz: string): string {
 // ------------------------------------------------------------------------------------------------ prompts
 export interface PromptCompany { name: string; goals: string; goalsProposed: boolean }
 
-/** The definition of done for internal work (v3.5): a routine or bot change is delivered as the exact change, since bot turns cannot apply it. */
+/**
+ * The definition of done for internal work. v7: a change to an existing routine (new prompt, schedule, pause) is APPLIED by the execution
+ * lane from a routine_change EXECUTE block in the same cycle; only a bot's own instructions (daebot.md, its prompt) stay an owner step.
+ */
 export function internalDone(action: string): string {
-  return /\b(routines?|bot instructions|bot prompt|daebot\.md)\b/i.test(action)
-    ? "The exact routine or bot change written out in full (bot, routine name and id, new prompt, schedule, what it replaces), ready to apply. Applying it is one owner step: bots cannot change routines on an autopilot turn."
-    : "Done by the team itself; no owner approval needed (internal work).";
+  if (/\b(bot instructions|bot prompt|daebot\.md)\b/i.test(action)) return "The exact bot change written out in full (bot, the instruction text, what it replaces), ready to apply. Applying it is one owner step: bots cannot change their own instructions on an autopilot turn.";
+  if (/\broutines?\b/i.test(action)) return "The routine change APPLIED this cycle through a routine_change EXECUTE block (routine id or exact name, the new full internal prompt and/or schedule, or enabled: off to pause it), with what it replaces written in the deliverable. Not a spec for the owner.";
+  return "Done by the team itself; no owner approval needed (internal work).";
 }
 
 /** An item's definition of done; internal items filed before v3.5 with the generic text get the routine-change one when they are about a routine. */
 export function doneFor(i: { title: string; auto: { done?: string } }): string | undefined {
-  return i.auto.done && /^Done by the team itself/.test(i.auto.done) ? internalDone(i.title) : i.auto.done;
+  if (!i.auto.done) return undefined;
+  // v3.5 (generic text) and pre-v7 (owner-applied routine spec) definitions get today's text
+  if (/^Done by the team itself/.test(i.auto.done) || /^The exact routine or bot change written out in full/.test(i.auto.done)) return internalDone(i.title);
+  return i.auto.done;
 }
 
 export const RULES = [
@@ -491,7 +497,7 @@ export const RULES = [
   "- If part of the definition of done cannot be produced as text in this turn (images or visuals, accounts, sign-ups, payments, a real person's answer), deliver the whole text part that stands in for it (the brief, the generation prompts, the spec, the checklist) and name the rest as an owner step. Never claim it was done.",
   "- Fact-check legal and tax numbers: every figure with legal, tax or regulatory meaning (state taxes, filing and annual-report fees, penalties, deadlines, statutory limits) must be checked in this turn against a primary source, the government agency's or the statute's own page (for example a .gov site), with that URL written right next to the figure. If you cannot reach a primary source, write UNVERIFIED next to the figure. Never quote such a figure from memory or from a blog.",
   "- Write the deliverable COMPLETE: every section the definition of done asks for, in full; a deliverable cut off midway fails the grader. When it would run long, keep each section tight instead of stopping. Code inside it (SVG, CSS, JSON) goes in its own fence that names its language (```svg, ```css), never a bare ``` fence. Counts and names that describe your own document (\"five variants\", file names) must match what the document actually contains.",
-  "- Routines and bots cannot be created, changed, paused or removed on an autopilot turn (the platform refuses it: only the owner's own turn can). For an item about a routine or a bot, the deliverable is the exact change written out: the bot, the routine name and id, the new prompt in full (in a ```text fence), the schedule, and what it replaces. That is the whole job; applying it is one owner step, named at the end. Do not try the change and do not report it as blocked.",
+  "- Do not call routine or bot tools on this turn (the platform refuses them here). Routine work is applied by the autopilot from your EXECUTE blocks in this same cycle: kind routine adds a new internal routine; kind routine_change changes an EXISTING routine on the company's bots (routine: its id or exact name; body: its new full prompt; schedule: a new cron; enabled: off to pause it). So for an item about a routine, write what you change and why in the deliverable, then emit the routine_change block: it is applied now, not left to the owner, and never reported as blocked. Only a bot's own instructions (daebot.md) stay an owner step.",
   "- Stay on this item. Use at most about 6 tool calls; do not re-check the site, deploys or health unless this item is about them. Finish within 5 minutes.",
 ].join("\n");
 
@@ -506,18 +512,20 @@ export const REPLY_FORMAT = [
   "why: <one line>",
   "draft: <the full text to send or post>",
   "EXECUTE",
-  "kind: doc | todo | routine | pr",
+  "kind: doc | todo | routine | routine_change | pr",
   "title: <what it is>",
-  "schedule: <routine only: 5-field cron, e.g. 0 9 * * 1>",
+  "schedule: <routine or routine_change: 5-field cron, e.g. 0 9 * * 1>",
+  "routine: <routine_change only: the existing routine's id (r_...) or exact name>",
+  "enabled: <routine_change only, optional: off to pause it, on to turn it back on>",
   "repo: <pr only: owner/name>",
   "path: <pr only: the file path>",
-  "body: <the full content, last: the document text, the to-do details, the routine prompt, the file>",
+  "body: <the full content, last: the document text, the to-do details, the routine prompt (for routine_change: the new full prompt, or leave it empty to change only the schedule or pause), the file>",
   "```",
   "Leave out the APPROVAL NEEDED part when no outward step is needed; repeat it once per outward step.",
-  "EXECUTE blocks are the internal follow-through the autopilot carries out for you this cycle, with no owner approval: kind doc (a knowledge update filed in the company MIND), todo (a next step on the company board), routine (an internal recurring job on your bot, at most hourly; its prompt must never send, post or spend), pr (a draft pull request to one of the company's own repos; never merged by the autopilot). Add one per concrete next step your deliverable calls for (at most 5), the body last and without code fences. Anything that would send, post, publish, spend, sign, contact a person, change a public site, DNS or production is NEVER an EXECUTE block: it goes in an APPROVAL NEEDED block.",
+  "EXECUTE blocks are the internal follow-through the autopilot carries out for you this cycle, with no owner approval: kind doc (a knowledge update filed in the company MIND), todo (a next step on the company board), routine (a NEW internal recurring job on your bot, at most hourly; its prompt must never send, post or spend), routine_change (a change to an EXISTING routine on the company's bots: its new internal prompt, a new schedule, or enabled: off to pause one that is noisy or does outward work; at most 2 per cycle, reversible), pr (a draft pull request to one of the company's own repos; never merged by the autopilot). Add one per concrete next step your deliverable calls for (at most 5), the body last and without code fences. Anything that would send, post, publish, spend, sign, contact a person, change a public site, DNS or production is NEVER an EXECUTE block: it goes in an APPROVAL NEEDED block.",
 ].join("\n");
 
-export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; previous?: string }): string {
+export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; previous?: string; routines?: string }): string {
   const goals = c.goals ? `\n\nCompany goals${c.goalsProposed ? " (PROPOSED, not yet confirmed by the owner)" : ""}:\n${safeText(c.goals, 2500)}` : "";
   return [
     `[Company autopilot, cycle ${o.cycle}] You were handed this item from the ${c.name} board by the CEO. Nobody is watching this thread: do the work now, in this turn.`,
@@ -526,6 +534,7 @@ export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; p
     doneFor(i) ? `Definition of done: ${safeText(doneFor(i)!, 600)}` : "",
     o.previous ? `Last attempt ended: ${safeText(o.previous, 400)}. Continue from there; do not start over.` : "",
     goals,
+    o.routines ? `\nThe company's routines now (id | bot | name | schedule | on/off; [locked] ones are the autopilot's own and cannot be changed):\n${safeText(o.routines, 2500)}` : "",
     "",
     RULES,
     "- Your reply carries the deliverable in full (the document, the plan, the draft), not a description of it, inside ONE ```markdown fenced block (give every code block inside it a language, e.g. ```text for a prompt): it is a draft for the owner's review, and the autopilot files it in the company MIND and on the board. Do not save it yourself (no mind_remember). Outside the fences write at most two plain sentences.",

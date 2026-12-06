@@ -24,11 +24,17 @@
 // kernel, which holds every outward call for the owner's own "send it").
 import { isOwnerAsk } from "./core.ts";
 
-export type ExecKind = "doc" | "todo" | "routine" | "pr" | "draft";
-export const EXEC_KINDS: readonly ExecKind[] = ["doc", "todo", "routine", "pr", "draft"];
+export type ExecKind = "doc" | "todo" | "routine" | "routine_change" | "pr" | "draft";
+export const EXEC_KINDS: readonly ExecKind[] = ["doc", "todo", "routine", "routine_change", "pr", "draft"];
 
 /** One EXECUTE block, as the worker wrote it. */
-export interface ExecStep { kind: string; title: string; body: string; to?: string; repo?: string; path?: string; schedule?: string }
+export interface ExecStep {
+  kind: string; title: string; body: string; to?: string; repo?: string; path?: string; schedule?: string;
+  /** routine_change only: the existing routine (its id, r_..., or its exact name) */
+  routine?: string;
+  /** routine_change only: "on" / "off" (pause) when the change turns the routine on or off */
+  enabled?: string;
+}
 export type Lane = "execute" | "queue" | "approval";
 export interface LaneVerdict { lane: Lane; kind?: ExecKind; why: string }
 
@@ -54,6 +60,10 @@ export interface ExecRecord {
   retried?: boolean;
   /** v6: a failed hand-back whose retry failed too was given up visibly (flagged on its card, or moved to the board): never again */
   givenUp?: boolean;
+  /** v7 routine_change: what the routine was before the change, so the owner can put it back */
+  before?: { name: string; expression?: string; enabled: boolean; prompt: string };
+  /** v7 routine_change: the change turned the routine off */
+  paused?: boolean;
 }
 
 /** A hand-back that did not carry the step out: flagged, or (records written before the flag existed) its result says so. */
@@ -70,6 +80,8 @@ export const ROUTINES_PER_CYCLE = 1;
 /** Board to-dos the lane may add per cycle (the rest of a reply's to-do steps wait for a later cycle's deliverable). */
 export const TODOS_PER_CYCLE = 4;
 export const ROUTINES_MAX = 6;
+/** v7: changes to EXISTING routines (prompt, schedule, pause) the lane may apply per company per cycle. */
+export const ROUTINE_CHANGES_PER_CYCLE = 2;
 /** An executed step's outcome is checked each cycle until it is final, at most this many times or this long. */
 export const OUTCOME_MAX_CHECKS = 6;
 export const OUTCOME_WINDOW_MS = 7 * 86_400_000;
@@ -83,16 +95,18 @@ const block = (v: unknown, max: number): string => String(v ?? "").replace(/\r/g
 const KIND_ALIAS: Record<string, ExecKind> = {
   doc: "doc", document: "doc", knowledge: "doc", "knowledge update": "doc", note: "doc", "mind doc": "doc", "mind document": "doc",
   todo: "todo", "to-do": "todo", task: "todo", "board item": "todo",
-  routine: "routine", "scheduled routine": "routine",
+  routine: "routine", "scheduled routine": "routine", "new routine": "routine",
+  routine_change: "routine_change", "routine change": "routine_change", "change routine": "routine_change", "routine update": "routine_change", "update routine": "routine_change", "pause routine": "routine_change", "routine pause": "routine_change",
   pr: "pr", "pull request": "pr", "draft pr": "pr",
   draft: "draft", "approval draft": "draft",
 };
 export function execKind(k: string): ExecKind | undefined {
-  return KIND_ALIAS[k.toLowerCase().replace(/[`*_]/g, "").trim()];
+  const t = k.toLowerCase().replace(/[`*]/g, "").trim();
+  return KIND_ALIAS[t] ?? KIND_ALIAS[t.replace(/[_-]+/g, " ")] ?? KIND_ALIAS[t.replace(/_/g, "")];
 }
 
 const FIELD = (name: string) => new RegExp(`^\\s*[-*]?\\s*\\**${name}\\**\\s*:\\s*(.*)$`, "i");
-const NAMES = ["kind", "title", "to", "repo", "path", "schedule", "body"] as const;
+const NAMES = ["kind", "title", "to", "repo", "path", "schedule", "routine", "enabled", "body"] as const;
 
 /** Every EXECUTE block of a reply (the fenced trailer, or the reply itself). A block without a kind or a title is dropped. */
 export function parseExecute(text: string): ExecStep[] {
@@ -116,7 +130,7 @@ export function parseExecute(text: string): ExecStep[] {
     const kind = line(f.kind, 40);
     const title = line(f.title, 200);
     if (!kind || !title) continue;
-    out.push({ kind, title, body: block(bodyLines.join("\n"), 12_000), to: line(f.to, 200) || undefined, repo: line(f.repo, 120) || undefined, path: line(f.path, 300) || undefined, schedule: line(f.schedule, 60) || undefined });
+    out.push({ kind, title, body: block(bodyLines.join("\n"), 12_000), to: line(f.to, 200) || undefined, repo: line(f.repo, 120) || undefined, path: line(f.path, 300) || undefined, schedule: line(f.schedule, 60) || undefined, routine: line(f.routine, 120) || undefined, enabled: line(f.enabled, 20) || undefined });
     if (out.length >= EXEC_PER_ITEM) break;
   }
   return out;
@@ -167,12 +181,13 @@ function cronOk(expr: string): boolean {
  */
 export function executionLane(s: ExecStep, ctx: { ownRepos?: string[]; company?: string; approvedStep?: boolean } = {}): LaneVerdict {
   const kind = execKind(s.kind);
-  if (!kind) return { lane: "approval", why: `"${line(s.kind, 30)}" is not an internal kind (doc, todo, routine, pr, draft)` };
+  if (!kind) return { lane: "approval", why: `"${line(s.kind, 30)}" is not an internal kind (doc, todo, routine, routine_change, pr, draft)` };
   // A draft is the one kind that may describe an outward act: queuing it is the whole execution. It still needs a body to queue.
   if (kind === "draft") return s.body.trim() ? { lane: "queue", kind, why: "a draft for an outward step: queued for the owner's approval, nothing is sent" } : { lane: "approval", kind, why: "a draft with no text" };
   // A document or to-do may be ABOUT a platform ("LinkedIn content plan"); only an outward verb in its title makes it outward. Its
   // addressee, and any routine or PR, is checked against the platforms too.
-  const loose = kind === "doc" || kind === "todo";
+  // A routine change's title names the routine it changes ("Narrow the Instagram drafts routine"); its new prompt is checked in full below.
+  const loose = kind === "doc" || kind === "todo" || kind === "routine_change";
   if (outwardWords(s.title, { platforms: !loose }) || (s.to && outwardWords(s.to))) return { lane: "approval", kind, why: "its title or addressee describes an outward act (a send, post, spend, legal act, public site copy, DNS or production change)" };
   if (PEOPLE.test(s.to ?? "") || (s.to && !internalTo(s.to, ctx.company))) return { lane: "approval", kind, why: `it is addressed to "${line(s.to, 60)}", not to the company's own board, MIND or bots` };
   // v6.1: "approve / reject / accept X" is the owner's decision, not a to-do a bot can do: it goes to the owner's queue. (A step that
@@ -185,6 +200,17 @@ export function executionLane(s: ExecStep, ctx: { ownRepos?: string[]; company?:
     // A routine runs again and again with nobody watching: its whole prompt must be internal.
     if (outwardWords(s.body)) return { lane: "approval", kind, why: "the routine's prompt would send, post, spend or change something outside" };
   }
+  if (kind === "routine_change") {
+    if (!s.routine) return { lane: "approval", kind, why: "a routine change that names no routine (routine: its id or exact name)" };
+    const on = enabledOf(s.enabled);
+    if (s.enabled && on === undefined) return { lane: "approval", kind, why: `"${line(s.enabled, 20)}" is not on or off` };
+    const prompt = s.body.trim();
+    if (!prompt && !s.schedule && on === undefined) return { lane: "approval", kind, why: "a routine change with nothing to change (a new prompt, a schedule, or enabled: off)" };
+    if (s.schedule && !cronOk(s.schedule)) return { lane: "approval", kind, why: `the schedule "${line(s.schedule, 30)}" is not a 5-field cron at most hourly` };
+    // Turning a routine ON (or giving it a new prompt) makes it run unwatched: only with a whole prompt that is internal.
+    if (on === true && !prompt) return { lane: "approval", kind, why: "turning a routine on needs its full internal prompt in the same change" };
+    if (prompt && outwardWords(prompt)) return { lane: "approval", kind, why: "the routine's new prompt would send, post, spend or change something outside" };
+  }
   if (kind === "pr") {
     const own = new Set((ctx.ownRepos ?? []).map((r) => r.toLowerCase().trim()));
     const repo = (s.repo ?? "").toLowerCase().trim();
@@ -194,7 +220,15 @@ export function executionLane(s: ExecStep, ctx: { ownRepos?: string[]; company?:
     if (/BEGIN [A-Z ]*PRIVATE KEY|\b(sk|pk|rk)_(live|test)_[A-Za-z0-9]{8,}|\bmind_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}/.test(s.body)) return { lane: "approval", kind, why: "the content looks like it carries a secret" };
   }
   if (kind === "doc" && !s.body.trim()) return { lane: "approval", kind, why: "a document with no content" };
-  return { lane: "execute", kind, why: kind === "doc" ? "a MIND document in the company's own MIND" : kind === "todo" ? "a to-do on the company's own board" : kind === "routine" ? "an internal routine on the company's own bot" : "a draft PR to the company's own repo (never merged by the loop)" };
+  return { lane: "execute", kind, why: kind === "doc" ? "a MIND document in the company's own MIND" : kind === "todo" ? "a to-do on the company's own board" : kind === "routine" ? "an internal routine on the company's own bot" : kind === "routine_change" ? "a change to an existing routine on the company's own bot (reversible: the record keeps what it was)" : "a draft PR to the company's own repo (never merged by the loop)" };
+}
+
+/** "off", "pause", "false" -> false; "on", "resume", "true" -> true; anything else undefined. */
+export function enabledOf(v: string | undefined): boolean | undefined {
+  const t = (v ?? "").toLowerCase().replace(/[`*.]/g, "").trim();
+  if (/^(off|false|no|pause|paused|disable|disabled|stop|stopped)$/.test(t)) return false;
+  if (/^(on|true|yes|resume|resumed|enable|enabled|start)$/.test(t)) return true;
+  return undefined;
 }
 
 // ------------------------------------------------------------------------------------------------ outcome
@@ -256,6 +290,11 @@ export function outcomeOf(r: ExecRecord, f: OutcomeFacts): ExecOutcome {
       if (!f.routine) return done("gone", "the routine is no longer on the bot");
       if (f.routine.runs > 0) return done("ran", `the routine ran ${f.routine.runs} time${f.routine.runs === 1 ? "" : "s"}${f.routine.lastStatus ? `, last: ${f.routine.lastStatus}` : ""}`);
       return done("scheduled", `scheduled${f.routine.enabled === false ? " but turned off" : ""}; it has not run yet`, false);
+    case "routine_change":
+      if (!f.routine) return done("gone", "the changed routine is no longer on the bot");
+      if (r.paused) return f.routine.enabled === false ? done("paused", "the routine stays paused") : done("resumed", "the routine was turned back on since the change");
+      if (f.routine.runs > 0) return done("ran", `the changed routine ran ${f.routine.runs} time${f.routine.runs === 1 ? "" : "s"} since${f.routine.lastStatus ? `, last: ${f.routine.lastStatus}` : ""}`);
+      return done("changed", `changed${f.routine.enabled === false ? "; turned off" : ""}; it has not run since`, false);
     case "pr":
       if (!f.pr) return done("unknown", "the PR's state could not be read", false);
       if (f.pr.state === "merged") return done("merged", "the draft PR was merged");
@@ -296,6 +335,6 @@ export function execSection(s: ExecStats): string {
     "|---|---|---|---|---|---|---|",
     `| ${s.produced} | ${s.approved} | ${s.executedAuto} | ${s.executedApproved} | ${s.withOutcome} of ${s.executed} | ${settled || "-"} | ${s.outwardUnapproved} |`,
     ...(s.failed ? [`Hand-backs that failed (an approved step the bot did not carry out; retried once, not counted as executed): ${s.failed}.`] : []),
-    "Executed: internal-only steps the CEO loop carried out itself (a MIND document, a board to-do, an internal routine, a draft PR to the company's own repo, a draft queued for approval) and owner-approved steps carried out on the next cycle. Outcome: what the next cycle found (to-do done, PR merged, routine ran, document cited by later work, draft decided), with the KPIs that moved since. Nothing outward is ever executed by the loop.",
+    "Executed: internal-only steps the CEO loop carried out itself (a MIND document, a board to-do, an internal routine, a change to an existing routine, a draft PR to the company's own repo, a draft queued for approval) and owner-approved steps carried out on the next cycle. Outcome: what the next cycle found (to-do done, PR merged, routine ran or stayed paused, document cited by later work, draft decided), with the KPIs that moved since. Nothing outward is ever executed by the loop.",
   ].join("\n\n");
 }

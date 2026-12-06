@@ -29,7 +29,7 @@ import { compareGoals, ghRead, githubServer, kpiBrief, measure, missingOf, prior
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
 import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
 import type { Snap } from "./scorecard.ts";
-import { EXEC_PER_CYCLE, HANDBACK_RETRIES, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, ROUTINES_MAX, ROUTINES_PER_CYCLE, TODOS_PER_CYCLE, execSection, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute } from "./execute.ts";
+import { EXEC_PER_CYCLE, HANDBACK_RETRIES, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute } from "./execute.ts";
 import type { ExecRecord, ExecStep, OutcomeFacts } from "./execute.ts";
 
 export interface TurnOut { ok: boolean; finalText: string; threadId: string; error?: string }
@@ -102,7 +102,14 @@ export interface RoutineAccess {
   count(botId: string): number;
   /** runs since a time; null when the routine is gone */
   status(routineId: string, since: number): { runs: number; lastStatus?: string; enabled?: boolean } | null;
+  /** v7: an existing routine on one of these bots, by id or exact name (case-insensitive); null when none. `locked`: the autopilot's own or a built-in routine, never changed by the lane. */
+  find?(ref: string, botIds: string[]): LaneRoutine | null;
+  /** v7: apply a change to an existing routine (the lane checked it); throws when the routine store refuses it. */
+  update?(routineId: string, patch: { prompt?: string; expression?: string; enabled?: boolean }): void;
+  /** v7: every routine on these bots, for a routine item's work prompt */
+  list?(botIds: string[]): LaneRoutine[];
 }
+export interface LaneRoutine { id: string; botId: string; name: string; prompt: string; expression?: string; enabled: boolean; timed: boolean; locked: boolean }
 export const LANE_ROUTINE_PREFIX = "Autopilot routine: ";
 
 /** The whole measure step (all reads side by side) gets this long; a slow source is a note in the snapshot, never a stuck cycle. */
@@ -174,6 +181,8 @@ export class Cycle {
   /** v5: steps executed this cycle (EXEC_PER_CYCLE) and routines added (ROUTINES_PER_CYCLE). */
   private execCount = 0;
   private routinesAdded = 0;
+  /** v7: existing routines changed this cycle (ROUTINE_CHANGES_PER_CYCLE), by id so one routine is changed once. */
+  private routinesChanged = new Set<string>();
   private todosAdded = 0;
   /** The first credit refusal (HTTP 402) any MIND call hit this cycle: the cycle then ends "blocked", not "done" or "error". */
   private creditHit = "";
@@ -947,7 +956,7 @@ export class Cycle {
     const r = this.report;
     if (i.status === "open" || o.rework) await this.d.mind("todos", { action: "start", todo_id: i.id }, signal).catch(() => undefined);
     await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} ${o.rework ? `Rework (board item ${o.rework.id}, the KPI grade priority): sent back to` : "Delegated to"} ${bot.name} (${bot.slug}) in cycle ${r.key}${o.rework ? " with the held draft and every grader finding" : ""}.` }, signal).catch(() => undefined);
-    const text = workPrompt(this.company, i, { cycle: r.key, previous: o.rework ? undefined : i.auto.last }) + (i.auto.outward ? "\n\nThis item ends in an outward step: prepare everything (the full draft, the recipient) and put that step in an APPROVAL NEEDED block. Do not perform it." : "") + (o.extra ? `\n\n${o.extra}` : "");
+    const text = workPrompt(this.company, i, { cycle: r.key, previous: o.rework ? undefined : i.auto.last, routines: /\broutines?\b/i.test(`${i.title} ${i.description ?? ""}`) ? this.routineList() : undefined }) + (i.auto.outward ? "\n\nThis item ends in an outward step: prepare everything (the full draft, the recipient) and put that step in an APPROVAL NEEDED block. Do not perform it." : "") + (o.extra ? `\n\n${o.extra}` : "");
     let out = await this.finishCut(bot.id, threadFor(i.title), text, await this.timedTurn(bot.id, threadFor(i.title), text, signal), signal);
     // A turn that failed because the company MIND is out of credits is not the item's fault: no attempt is counted for it.
     const noCredit = !out.ok && await this.outOfCredits(signal);
@@ -1171,6 +1180,18 @@ export class Cycle {
     return out;
   }
 
+  /** v7: the company's routines as lines for a routine item's work prompt (undefined when the deployment has no routine access). */
+  private routineList(): string | undefined {
+    const R = this.d.routines;
+    if (!R?.list) return undefined;
+    const bots = this.d.bots();
+    const name = new Map(bots.map((b) => [b.id, b.name]));
+    try {
+      const rows = R.list(bots.map((b) => b.id)).slice(0, 40).map((r) => `- ${r.id} | ${name.get(r.botId) ?? r.botId} | ${r.name} | ${r.expression ?? "trigger"} | ${r.enabled ? "on" : "off"}${r.locked ? " [locked]" : ""}`);
+      return rows.length ? rows.join("\n") : undefined;
+    } catch { return undefined; }
+  }
+
   /** Carries out one step the lane cleared. Undefined when nothing was made (a duplicate, a cap, no access). */
   private async execOne(src: { id: string; title: string }, bot: BotLite, st: ExecStep, kind: ExecRecord["kind"], lane: "auto" | "approved", signal: AbortSignal): Promise<ExecRecord | undefined> {
     const title = cleanTitle(st.title);
@@ -1201,6 +1222,28 @@ export class Cycle {
         const id = R.add(bot.id, { name: `${LANE_ROUTINE_PREFIX}${title}`.slice(0, 80), prompt, expression: st.schedule! });
         this.routinesAdded++;
         return { ...base, ref: id, result: `routine ${id} on ${bot.name}, schedule ${st.schedule}` };
+      }
+      case "routine_change": {
+        const R = this.d.routines;
+        if (!R?.find || !R.update || !st.routine || this.routinesChanged.size >= ROUTINE_CHANGES_PER_CYCLE) return undefined;
+        const r = R.find(st.routine, this.d.bots().map((b) => b.id));
+        if (!r || r.locked || this.routinesChanged.has(r.id)) return undefined;
+        const on = enabledOf(st.enabled);
+        const patch: { prompt?: string; expression?: string; enabled?: boolean } = {};
+        if (st.body.trim()) patch.prompt = [
+          `[Internal routine; prompt changed by the ${this.d.company} company autopilot from ${from}, cycle ${this.report.key}.]`,
+          st.body.slice(0, 3000),
+          "Internal work only: never send, post, publish, email, message, buy, pay, sign or deploy. Anything outward goes in an APPROVAL NEEDED block for the owner.",
+        ].join("\n\n");
+        if (st.schedule && r.timed) patch.expression = st.schedule;
+        if (on !== undefined) patch.enabled = on;
+        if (!Object.keys(patch).length) return undefined;
+        const before = { name: r.name, expression: r.expression, enabled: r.enabled, prompt: r.prompt.slice(0, 2000) };
+        R.update(r.id, patch);
+        this.routinesChanged.add(r.id);
+        const bot2 = this.d.bots().find((b) => b.id === r.botId);
+        const what = [patch.prompt ? "new prompt" : "", patch.expression ? `schedule ${r.expression ?? "?"} -> ${patch.expression}` : "", patch.enabled === false ? "paused" : patch.enabled === true ? "turned on" : ""].filter(Boolean).join(", ");
+        return { ...base, ref: r.id, before, paused: patch.enabled === false || undefined, result: `changed routine "${r.name}" (${r.id}) on ${bot2?.name ?? "the bot"}: ${what}; the record keeps what it was` };
       }
       case "pr": {
         const url = await this.openPr(st, src, bot, signal);
@@ -1405,7 +1448,7 @@ export class Cycle {
         if (n >= OUTCOME_PER_CYCLE || signal.aborted || r.outcome?.final || isFailedRecord(r) || r.cycle === this.report.key || now - Date.parse(r.at) > OUTCOME_WINDOW_MS + 86_400_000) { next.push(r); continue; }
         const f: OutcomeFacts = { board: fb, now, kpi };
         if (r.kind === "doc" && r.ref) f.docExists = (await this.docText(r.ref, signal)) ? true : undefined;
-        if (r.kind === "routine" && r.ref) f.routine = this.d.routines ? this.d.routines.status(r.ref, Date.parse(r.at)) : undefined;
+        if ((r.kind === "routine" || r.kind === "routine_change") && r.ref) f.routine = this.d.routines ? this.d.routines.status(r.ref, Date.parse(r.at)) : undefined;
         if (r.kind === "pr" && r.ref) f.pr = await this.prState(r.ref, signal).catch(() => null);
         const o = outcomeOf(r, f);
         n++;
