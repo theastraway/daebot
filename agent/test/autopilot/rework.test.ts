@@ -89,13 +89,14 @@ test("the deliverable keeps its own code blocks: an inner ```svg fence no longer
   assert.equal(fencedDraft("```markdown\n# A\ntext\n```autopilot\nRESULT: done\n```"), "# A\ntext");
 });
 
-test("v3.5: a routine item's definition of done is the exact change (bot turns cannot apply it); other internal work is unchanged", () => {
-  assert.match(internalDone("Narrow the \"Keyword report\" routine prompt so one run fits 10 minutes"), /exact routine or bot change written out/);
+test("v3.5 -> v7: a routine item's definition of done is the change APPLIED through routine_change; other internal work is unchanged", () => {
+  assert.match(internalDone("Narrow the \"Keyword report\" routine prompt so one run fits 10 minutes"), /APPLIED this cycle through a routine_change EXECUTE block/);
   assert.match(internalDone("Tag and consolidate loose MIND items"), /^Done by the team itself/);
-  // a card filed before v3.5 with the generic text gets the routine wording; a specific definition is kept as written
-  assert.match(doneFor({ title: "Reset support triage routine until inbox is connected", auto: { done: "Done by the team itself; no owner approval needed (internal work)." } })!, /Applying it is one owner step/);
+  // a card filed before v3.5 (generic text) or before v7 (owner-applied spec) gets today's routine wording; a specific definition is kept
+  assert.match(doneFor({ title: "Reset support triage routine until inbox is connected", auto: { done: "Done by the team itself; no owner approval needed (internal work)." } })!, /routine_change/);
+  assert.match(doneFor({ title: "Reset support triage routine", auto: { done: "The exact routine or bot change written out in full (bot, routine name and id, new prompt, schedule, what it replaces), ready to apply. Applying it is one owner step: bots cannot change routines on an autopilot turn." } })!, /routine_change/);
   assert.equal(doneFor({ title: "Split routine X", auto: { done: "Two routines, each under 10 minutes." } }), "Two routines, each under 10 minutes.");
-  assert.match(RULES, /Routines and bots cannot be created, changed, paused or removed on an autopilot turn/);
+  assert.match(RULES, /kind routine_change changes an EXISTING routine/);
 });
 
 test("v3.5: an unlabeled inner block (a replacement prompt in bare ``` fences) stays inside the draft; the last bare fence closes it", () => {

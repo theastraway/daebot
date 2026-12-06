@@ -18,7 +18,7 @@ import { digestEntries } from "../autopilot/decisions.ts";
 import type { DigestEntry } from "../autopilot/decisions.ts";
 import type { AutopilotMode, BotLite, CycleReport } from "../autopilot/core.ts";
 import { LANE_ROUTINE_PREFIX, queueApprovalTodo, runCycle } from "../autopilot/cycle.ts";
-import type { RoutineAccess } from "../autopilot/cycle.ts";
+import type { LaneRoutine, RoutineAccess } from "../autopilot/cycle.ts";
 import { AutopilotStore } from "../autopilot/store.ts";
 import { cleanSources } from "../autopilot/kpi.ts";
 import { OwnerGroups, cleanGroup } from "../autopilot/owner.ts";
@@ -84,6 +84,7 @@ export function createAutopilot(d: AutopilotDeps) {
    * v5: the execution lane's routine access for an owner: add an internal routine on one of the company's bots (timed, the cycle's time
    * zone, its own thread), count the ones the lane added on that bot, read a routine's runs (only the owner's own routines).
    */
+  const laneView = (botId: string, r: Routine): LaneRoutine => ({ id: r.id, botId, name: r.name, prompt: r.prompt ?? "", expression: r.timing?.expression, enabled: r.enabled === true, timed: r.kind === "timed", locked: !!r.autopilot || !!r.builtin });
   const laneRoutines = (owner: string): RoutineAccess => ({
     add: (botId, r) => d.hub.book(owner, botId).add({ name: r.name, kind: "timed", expression: r.expression, tz, enabled: true, thread: "Autopilot: routines", prompt: r.prompt }).id,
     count: (botId) => d.hub.book(owner, botId).list().filter((x) => x.name.startsWith(LANE_ROUTINE_PREFIX)).length,
@@ -91,6 +92,22 @@ export function createAutopilot(d: AutopilotDeps) {
       const f = d.hub.find(id);
       if (!f || f.book.owner !== owner) return null;
       return { runs: (f.routine.runs ?? []).filter((x) => x.at >= since).length, lastStatus: f.routine.lastStatus, enabled: f.routine.enabled };
+    },
+    // v7: change an EXISTING routine on one of the company's own bots. The autopilot's own routines and built-ins are locked.
+    list: (botIds) => botIds.flatMap((botId) => d.hub.book(owner, botId).list().map((r) => laneView(botId, r))),
+    find: (ref, botIds) => {
+      const want = ref.trim().replace(/^["'`]|["'`]$/g, "");
+      for (const botId of botIds) {
+        const r = d.hub.book(owner, botId).list().find((x) => x.id === want || x.name.toLowerCase() === want.toLowerCase());
+        if (r) return laneView(botId, r);
+      }
+      return null;
+    },
+    update: (id, patch) => {
+      const f = d.hub.find(id);
+      if (!f || f.book.owner !== owner) throw new Error("not this company's routine");
+      if (f.routine.autopilot || f.routine.builtin) throw new Error("the autopilot's own and built-in routines are not changed by the lane");
+      f.book.update(id, patch, tz);
     },
   });
 
@@ -396,7 +413,7 @@ export function createAutopilot(d: AutopilotDeps) {
     return out;
   }
 
-  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted, ensureScorecards, routineApprovals, boardProjects, digest };
+  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted, ensureScorecards, routineApprovals, boardProjects, digest, laneRoutines };
 }
 
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
