@@ -413,7 +413,7 @@ export function createAutopilot(d: AutopilotDeps) {
     return out;
   }
 
-  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted, ensureScorecards, routineApprovals, boardProjects, digest };
+  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted, ensureScorecards, routineApprovals, boardProjects, digest, laneRoutines };
 }
 
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);

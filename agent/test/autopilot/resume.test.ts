@@ -80,3 +80,25 @@ test("a turned-off autopilot is not resumed; nothing interrupted means nothing r
   assert.equal(off.runs.length, 0);
   assert.deepEqual(off.ap.resumeInterrupted(), [], "closed, not retried forever");
 });
+
+
+test("v7 gateway: the lane's routine access finds, lists and changes a company's own routine on the real routine store; the autopilot's own is locked", () => {
+  const { hub, ap, book, routine } = rig();
+  const other = hub.book("u_other", "b_000000000009").add({ name: "Post drafts", kind: "timed", expression: "0 * * * *", tz: "America/New_York", prompt: "other company", enabled: true });
+  const mine = book.add({ name: "Post drafts", kind: "timed", expression: "0 * * * *", tz: "America/New_York", prompt: "Draft the post.", enabled: true });
+  const R = ap.laneRoutines("u_co");
+  const bots = ["b_000000000001"];
+  assert.deepEqual(R.list!(bots).map((r) => [r.name, r.locked]).sort(), [["Company autopilot", true], ["Heartbeat", true], ["Post drafts", false]]);
+  const f = R.find!("post drafts", bots)!;
+  assert.equal(f.id, mine.id);
+  assert.equal(R.find!(other.id, bots), null, "another company's routine is never found");
+  assert.equal(R.find!(routine.id, bots)!.locked, true);
+  R.update!(mine.id, { enabled: false, expression: "0 9 * * 1", prompt: "Write the weekly draft document." });
+  const after = book.get(mine.id)!;
+  assert.equal(after.enabled, false);
+  assert.equal(after.timing!.expression, "0 9 * * 1");
+  assert.equal(after.prompt, "Write the weekly draft document.");
+  assert.throws(() => R.update!(routine.id, { enabled: false }), /not changed by the lane/);
+  assert.throws(() => R.update!(other.id, { enabled: false }), /not this company's routine/);
+  assert.equal(hub.book("u_other", "b_000000000009").get(other.id)!.enabled, true);
+});
