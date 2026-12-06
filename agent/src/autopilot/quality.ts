@@ -87,7 +87,26 @@ export function anchorRegrade(second: Grade, first: Grade, before: string, after
   return { grade: { ...second, unverified: keep, reasons: reasons.slice(0, 12) }, setAside };
 }
 
-export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[]; previous?: { grade: Grade; changed: string } }): string {
+/** An EXECUTE step of the deliverable, as the grader sees it: not applied yet (the lane runs it only after a passing grade). */
+export interface PendingStep { kind: string; title: string; routine?: string; schedule?: string; enabled?: string }
+
+/**
+ * v7.1 (Dec 6 2026): the grader reads a deliverable BEFORE the execution lane applies its EXECUTE steps, so a routine_change the
+ * deliverable says is "applied this cycle" is still the old routine when the grader looks. Hook & Half's first v7 on-demand cycle held all
+ * three routine items as "factual error: nothing was changed" and the lane never ran. The grader now knows which steps are pending and
+ * checks that they are right (the routine exists, the id matches, the schedule is valid) instead of whether they already happened.
+ */
+export function pendingSection(steps: PendingStep[]): string {
+  if (!steps.length) return "";
+  const rows = steps.slice(0, 8).map((s) => `- ${s.kind}: ${s.title}${s.routine ? ` (routine ${s.routine})` : ""}${s.schedule ? ` schedule ${s.schedule}` : ""}${s.enabled ? ` enabled ${s.enabled}` : ""}`);
+  return [
+    "PENDING EXECUTE STEPS. The deliverable ends in these EXECUTE steps. The autopilot's execution lane applies them right AFTER this grade, and only if the deliverable passes. They have NOT been applied yet:",
+    ...rows,
+    "So the live state (a routine's prompt, schedule or on/off, a document, a to-do) still shows the OLD values while you grade. A statement that one of these changes is applied, made or done this cycle is NOT a factual error because the live state is still old. Check instead that each step is right: the routine it names exists on this company's bots with that id or name, the 'before' values the deliverable quotes match the live routine, and the new schedule or prompt does what the definition of done asks.",
+  ].join("\n");
+}
+
+export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[]; previous?: { grade: Grade; changed: string }; pending?: PendingStep[] }): string {
   const body = o.body.length > BODY_MAX ? `${o.body.slice(0, BODY_MAX)}\n\n[GRADER NOTE: the quality gate cut this copy at ${BODY_MAX} characters to fit your turn; the author's deliverable continues. Do not count this cut as "cut off" or incomplete; grade what you can read.]` : o.body;
   return [
     `[Company autopilot, quality gate] You are the independent grader for ${o.company}. Nobody is watching this thread. Grade the deliverable below before it may ship. You did not write it; do not rewrite it.`,
@@ -95,6 +114,7 @@ export function gradePrompt(o: { company: string; title: string; done?: string; 
     o.done ? `Definition of done: ${o.done}` : "",
     o.flags?.length ? `Lines already flagged (a legal or tax figure without a primary source):\n${o.flags.map((f) => `- ${f}`).join("\n")}` : "",
     RUBRIC,
+    o.pending?.length ? pendingSection(o.pending) : "",
     o.previous ? regradeSection(o.previous.grade, o.previous.changed) : "",
     "Check at most the 6 most important claims; use at most 6 tool calls; finish within 4 minutes. Keep your notes short. As soon as you have checked them, write the grade block: a reply without it counts as no grade.",
     "Reply with ONLY one fenced block in exactly this shape:",
