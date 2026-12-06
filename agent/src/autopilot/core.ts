@@ -475,7 +475,7 @@ export interface PromptCompany { name: string; goals: string; goalsProposed: boo
  */
 export function internalDone(action: string): string {
   if (/\b(bot instructions|bot prompt|daebot\.md)\b/i.test(action)) return "The exact bot change written out in full (bot, the instruction text, what it replaces), ready to apply. Applying it is one owner step: bots cannot change their own instructions on an autopilot turn.";
-  if (/\broutines?\b/i.test(action)) return "The routine change APPLIED this cycle through a routine_change EXECUTE block (routine id or exact name, the new full internal prompt and/or schedule, or enabled: off to pause it), with what it replaces written in the deliverable. Not a spec for the owner.";
+  if (/\broutines?\b/i.test(action)) return "The routine change APPLIED this cycle through a routine_change EXECUTE block (routine id or exact name, the new full internal prompt and/or schedule, or enabled: off to pause it), with what it replaces written in the deliverable. The autopilot applies the block right after the deliverable passes the quality gate, so write it as \"applied by the EXECUTE block below\", and quote the routine's current values as they are now. Not a spec for the owner.";
   return "Done by the team itself; no owner approval needed (internal work).";
 }
 

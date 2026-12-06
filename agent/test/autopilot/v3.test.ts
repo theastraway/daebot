@@ -10,7 +10,7 @@ import type { CycleDeps, TurnOut } from "../../src/autopilot/cycle.ts";
 import { AutopilotStore } from "../../src/autopilot/store.ts";
 import type { BotLite } from "../../src/autopilot/core.ts";
 import { classifyApproval, setupTopic, RULES } from "../../src/autopilot/core.ts";
-import { parseGrade, passes, gradeNote } from "../../src/autopilot/quality.ts";
+import { parseGrade, passes, gradeNote, gradePrompt } from "../../src/autopilot/quality.ts";
 import { triage, namedDate, partialApproval, digestDoc, parsePicks } from "../../src/autopilot/decisions.ts";
 
 const BOTS: BotLite[] = [
@@ -169,6 +169,22 @@ test("quality gate: still failing after the one revision means blocked with the 
   const card = [...f.todos.values()].find((t) => t.title === "Draft the entity plan")!;
   assert.equal(card.status, "blocked");
   assert.equal(card.spec.autopilot.grade.passed, false);
+});
+
+// v7.1 (Dec 6 2026): Hook & Half's first v7 on-demand cycle held all three routine items: the grader read "applied this cycle" while the
+// routine was still old, because the lane applies EXECUTE steps only after a passing grade. The grader now sees the pending steps.
+test("v7.1: the grader is told which EXECUTE steps are pending, so 'applied this cycle' is not a factual error before the lane runs", async () => {
+  assert.doesNotMatch(gradePrompt({ company: "Co", title: "t", body: "b" }), /PENDING EXECUTE/);
+  const f = fake(); const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "ap-v71-")), "u_co"); seedGoals(f, store);
+  await f.mind("todos", { action: "create", project_id: "board", title: "Make the build check weekly", spec: { autopilot: { kind: "work", role: "cfo", done: "The routine change applied", value: 5, effort: 1 } } });
+  const REPLY = "```markdown\n# Build check weekly\n" + "Why it changes. ".repeat(40) + "\n```\n```autopilot\nRESULT: done\nSUMMARY: retimed\nEXECUTE\nkind: routine_change\ntitle: Make the build check weekly\nroutine: r_7799fe5c66c4\nschedule: 30 1 * * 1\n```";
+  const { deps, turns } = rig(store, f, (_b, thread) => thread.startsWith("Autopilot: grade")
+    ? { ok: true, threadId: "g", finalText: '```grade\n{"score": 9, "errors": [], "unverified": [], "reasons": []}\n```' }
+    : { ok: true, threadId: "w", finalText: REPLY });
+  await runCycle(deps, "cycle", new AbortController().signal);
+  const g = turns.find((t) => t.thread.startsWith("Autopilot: grade"))!;
+  assert.match(g.text, /PENDING EXECUTE STEPS[\s\S]*routine_change: Make the build check weekly \(routine r_7799fe5c66c4\) schedule 30 1 \* \* 1/);
+  assert.match(g.text, /NOT a factual error/);
 });
 
 // ------------------------------------------------------------------------------------------------ decisions in a cycle
