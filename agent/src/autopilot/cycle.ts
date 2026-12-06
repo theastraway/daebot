@@ -23,7 +23,7 @@ import { CREDIT_MARK } from "./store.ts";
 import type { OwnerGroups } from "./owner.ts";
 import { THEME_LABEL, digestDoc, digestEntries, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, triage } from "./decisions.ts";
 import type { PacketChild, Theme, Triage } from "./decisions.ts";
-import { anchorRegrade, changedLines, gradeNote, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt } from "./quality.ts";
+import { anchorRegrade, changedLines, gradeNote, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt, type PendingStep } from "./quality.ts";
 import type { Grade } from "./quality.ts";
 import { compareGoals, ghRead, githubServer, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc, toolText } from "./kpi.ts";
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
@@ -166,6 +166,9 @@ function idOf(j: unknown): string | undefined {
   const v = r && (r.todo_id ?? r.task_id ?? r.item_id ?? r.project_id ?? r.id ?? r.document_id ?? r.doc_id ?? r.entry_id ?? (r.todo as Record<string, unknown> | undefined)?.todo_id);
   return v ? String(v) : undefined;
 }
+
+/** v7.1: the deliverable's EXECUTE steps, for the grader (they are applied only after a passing grade). */
+const pendingOf = (text: string): PendingStep[] => parseExecute(text).map((x) => ({ kind: x.kind, title: x.title, routine: x.routine, schedule: x.schedule, enabled: x.enabled }));
 
 export class Cycle {
   private d: CycleDeps;
@@ -973,7 +976,7 @@ export class Cycle {
     let ungraded = false;    // v6.1: held only because the grader gave no verdict
     if (this.d.gate && res.status !== "blocked" && res.body.length >= 300) {
       const gw: { error?: string; setAside?: number } = {};
-      grade = await this.grade(i, res.body, flags, signal, 1, gw);
+      grade = await this.grade(i, res.body, flags, signal, 1, gw, undefined, pendingOf(out.finalText));
       if (grade && !passes(grade)) {
         const first = { grade, before: res.body };
         await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Quality gate, attempt 1: ${gradeNote(grade)}\nSent back to ${bot.name} once with these reasons.`.slice(0, 4000) }, signal).catch(() => undefined);
@@ -986,7 +989,7 @@ export class Cycle {
           out = again;
           res = { ...r2, approvals: r2.approvals.length ? r2.approvals : res.approvals, kernelStopped: r2.kernelStopped || res.kernelStopped };
           flags = factCheckFlags(res.body);
-          grade = await this.grade(i, res.body, flags, signal, 2, gw, first);
+          grade = await this.grade(i, res.body, flags, signal, 2, gw, first, pendingOf(again.finalText));
           if (gw.setAside) row.regradeSetAside = gw.setAside;
         }
         if (!grade || !passes(grade)) held = grade ? `below the quality bar after one revision: ${grade.score}/10${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ""}${grade.unverified.length ? `, ${grade.unverified.length} unverified claim(s)` : ""}` : `the revision could not be graded (${gw.error || "no reason"})`;
@@ -1124,11 +1127,11 @@ export class Cycle {
   }
 
   /** One grader turn (the CEO bot, its own thread per item). A reply without a verdict is retried once. */
-  private async grade(i: BoardItem, body: string, flags: string[], signal: AbortSignal, attempt = 1, why: { error?: string; setAside?: number } = {}, prev?: { grade: Grade; before: string }): Promise<Grade | undefined> {
+  private async grade(i: BoardItem, body: string, flags: string[], signal: AbortSignal, attempt = 1, why: { error?: string; setAside?: number } = {}, prev?: { grade: Grade; before: string }, pending: PendingStep[] = []): Promise<Grade | undefined> {
     const ceo = findCeo(this.d.bots());
     if (!ceo) return undefined;
     // v6: the re-grade is anchored to the first grade (quality.ts regradeSection / anchorRegrade); the bar itself is unchanged.
-    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: doneFor(i), body, flags, ...(prev ? { previous: { grade: prev.grade, changed: changedLines(prev.before, body) } } : {}) });
+    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: doneFor(i), body, flags, pending, ...(prev ? { previous: { grade: prev.grade, changed: changedLines(prev.before, body) } } : {}) });
     const anchor = (g: Grade | undefined): Grade | undefined => {
       if (!g || !prev) return g;
       const a = anchorRegrade(g, prev.grade, prev.before, body);
