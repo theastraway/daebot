@@ -1,20 +1,20 @@
 {
-  "name": "@astramindapp/mindclaw-agent",
+  "name": "@astramindapp/daebot-agent",
   "version": "0.3.90",
-  "description": "MINDClaw agent: our own agent runtime with MIND built in and the MIND protocols enforced as code.",
+  "description": "Daebot agent: our own agent runtime with MIND built in and the MIND protocols enforced as code.",
   "license": "FSL-1.1-ALv2",
   "type": "module",
   "engines": {
     "node": ">=22.18"
   },
   "bin": {
-    "mindclaw-next": "./src/cli.ts"
+    "daebot-next": "./src/cli.ts"
   },
   "scripts": {
     "start": "node src/cli.ts",
     "test": "node --test --test-concurrency=2 'test/**/*.test.ts'",
     "typecheck": "tsc --noEmit",
-    "build:bin": "bun build --compile src/cli.ts --outfile dist/mindclaw",
+    "build:bin": "bun build --compile src/cli.ts --outfile dist/daebot",
     "postinstall": "node scripts/browser-install.mjs"
   },
   "devDependencies": {

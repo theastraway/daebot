@@ -9,7 +9,7 @@ import { daebotHome } from "./home.mjs";
 export const DEFAULT_CONFIG = Object.freeze({ shortcut: "CommandOrControl+Shift+Space", kernelMode: "enforced", idleTrimSeconds: 300, keepWorking: true, watchScreen: false });
 export const KERNEL_MODE_NAMES = Object.freeze(["enforced", "shadow", "off"]);
 
-/** Daebot's home folder (~/.daebot). DAEBOT_HOME or the older MINDCLAW_DESKTOP_HOME override it; see home.mjs. */
+/** Daebot's home folder (~/.daebot). DAEBOT_HOME (or the pre-rename DESKTOP_HOME variable) overrides it; see home.mjs. */
 export function desktopHome(env = process.env) {
   return daebotHome(env);
 }

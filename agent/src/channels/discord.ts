@@ -134,7 +134,7 @@ export class DiscordAdapter implements ChannelAdapter {
   }
 
   private identify(ws: WebSocket): void {
-    this.send(ws, { op: 2, d: { token: this.cfg.token, intents: DISCORD_INTENTS, properties: { os: process.platform, browser: "mindclaw", device: "mindclaw" } } });
+    this.send(ws, { op: 2, d: { token: this.cfg.token, intents: DISCORD_INTENTS, properties: { os: process.platform, browser: "daebot", device: "daebot" } } });
   }
 
   private onDispatch(fr: Frame): void {

@@ -36,14 +36,14 @@ test("checkZdrTools: qwen3.8-flash (Featherless, no tools) fails; the deepseek d
 });
 
 test("built-in chat models all have ZDR endpoints with tools (default, cheap, fallback, light tier, ZDR fallback)", () => {
-  const c = loadConfig({ MINDCLAW_CONFIG: "/nonexistent.json" });
+  const c = loadConfig({ DAEBOT_CONFIG: "/nonexistent.json" });
   const ok = zdrToolModels(ROWS);
   for (const m of [c.models.default, c.models.cheap, ...c.models.fallback, DEFAULT_POLICY.light.model, DEFAULT_ZDR_FALLBACK]) assert.ok(ok.has(m), `${m} needs a ZDR+tools endpoint`);
   assert.notEqual(c.models.fallback[0], c.models.default, "the fallback is a different model");
 });
 
 test("tier, speech and vision models all have ZDR endpoints with tools (reflex, frontier, speech, vision and its fallback)", () => {
-  const c = loadConfig({ MINDCLAW_CONFIG: "/nonexistent.json" });
+  const c = loadConfig({ DAEBOT_CONFIG: "/nonexistent.json" });
   const ok = zdrToolModels(ROWS);
   const vision = c.vision;
   assert.ok(vision, "config has a vision block");

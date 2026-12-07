@@ -1,5 +1,5 @@
 // Daebot's browser pane: one WebContentsView per tab, only the active one attached to the window.
-// The page partition is persist:daebot-browser. It never uses the app's "mindclaw" partition and it never
+// The page partition is persist:daebot-browser. It never uses the app's in-memory "daebot" partition and it never
 // reads the user's Chrome profile. Sign-ins stay in this partition across restarts. Cookies never leave Electron.
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";

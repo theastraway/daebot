@@ -63,9 +63,9 @@ test("window bounds: clamps size, drops off-screen position, keeps visible posit
 });
 
 test("kernel mode maps to the env vars the agent reads (src/config.ts)", () => {
-  assert.deepEqual(envForKernelMode("enforced"), { MINDCLAW_KERNEL: "1", MINDCLAW_SHADOW: "0" });
-  assert.deepEqual(envForKernelMode("shadow"), { MINDCLAW_KERNEL: "1", MINDCLAW_SHADOW: "1" });
-  assert.deepEqual(envForKernelMode("off"), { MINDCLAW_KERNEL: "0", MINDCLAW_SHADOW: "0" });
+  assert.deepEqual(envForKernelMode("enforced"), { DAEBOT_KERNEL: "1", DAEBOT_SHADOW: "0" });
+  assert.deepEqual(envForKernelMode("shadow"), { DAEBOT_KERNEL: "1", DAEBOT_SHADOW: "1" });
+  assert.deepEqual(envForKernelMode("off"), { DAEBOT_KERNEL: "0", DAEBOT_SHADOW: "0" });
   assert.throws(() => envForKernelMode("yolo"));
   assert.ok(isKernelMode("shadow") && !isKernelMode("toString") && !isKernelMode(undefined));
 });

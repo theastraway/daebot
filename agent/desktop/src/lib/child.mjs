@@ -2,7 +2,14 @@
 // with a fake child. Only the child THIS object spawned is ever signalled (no pkill, no process-table scans).
 import { EventEmitter } from "node:events";
 
-export const READY_MARKER = "mindclaw";
+export const READY_MARKER = "daebot";
+/** The gateway binary's ready line: {"daebotGateway":{"url":...,"token":...}}. */
+export const GATEWAY_READY_KEY = "daebotGateway";
+/** The same line from a gateway built before the rename. The desktop ships its own gateway, so this is belt and braces. */
+export const LEGACY_GATEWAY_READY_KEY = "mindclawGateway";
+/** The product name older gateway banners printed. */
+const LEGACY_BANNER_NAME = "MINDClaw";
+const BANNER_RE = new RegExp(`^(?:Daebot|${LEGACY_BANNER_NAME}) gateway on (https?:\\/\\/\\S+)`);
 
 /** Parse one stdout line. Returns {url, token?} for a ready line, {error} for an error line, or null. */
 export function parseReadyLine(line) {
@@ -10,16 +17,16 @@ export function parseReadyLine(line) {
   if (s.startsWith("{")) {
     try {
       const j = JSON.parse(s);
-      // `daebot serve` (the compiled binary) prints {"mindclawGateway":{"url":...,"token":...}}.
-      const g = j && j.mindclawGateway;
+      // `daebot serve` (the compiled binary) prints {"daebotGateway":{"url":...,"token":...}} (older builds: LEGACY_GATEWAY_READY_KEY).
+      const g = j && (j[GATEWAY_READY_KEY] ?? j[LEGACY_GATEWAY_READY_KEY]);
       if (g && typeof g.url === "string") return { url: g.url, token: typeof g.token === "string" ? g.token : undefined };
       if (j && j[READY_MARKER] === "ready" && typeof j.url === "string") return { url: j.url, token: typeof j.token === "string" ? j.token : undefined };
       if (j && j[READY_MARKER] === "error") return { error: String(j.message ?? "gateway failed to start").slice(0, 300) };
     } catch { /* not ours */ }
     return null;
   }
-  // Fallback for the stock `daebot serve` banner: "Daebot gateway on http://127.0.0.1:7777 (token in ...)" (older builds said "MINDClaw gateway on").
-  const m = /^(?:Daebot|MINDClaw) gateway on (https?:\/\/\S+)/.exec(s);
+  // Fallback for the stock `daebot serve` banner: "Daebot gateway on http://127.0.0.1:7777 (token in ...)" (older builds used LEGACY_BANNER_NAME).
+  const m = BANNER_RE.exec(s);
   return m ? { url: m[1] } : null;
 }
 

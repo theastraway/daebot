@@ -7,7 +7,7 @@ const argv = (...flags) => ["electron", ".", ...flags];
 
 test("shots flags are absent, incomplete, or a pane name", () => {
   assert.equal(parseDevicesShots(["electron", "."]), null);
-  assert.equal(parseDevicesShots(argv("--mindclaw-smoke")), null);
+  assert.equal(parseDevicesShots(argv("--daebot-smoke")), null);
   const badPane = parseDevicesShots(argv("--daebot-devices-pane=terminal"));
   assert.match(badPane.error, /--daebot-devices-shots/);
   const badDir = parseDevicesShots(argv("--daebot-devices-shots=/tmp/shots"));
@@ -36,17 +36,17 @@ test("the flags do nothing unless this is the smoke process", () => {
 test("the spawn plan tells only the fake gateway which pane to seed", () => {
   const base = { agentRoot: "/a", entry: "/e.mjs", kernelMode: "off", nodePath: "/usr/bin/node", electronPath: "/E", baseEnv: {} };
   const plain = buildSpawnPlan(base);
-  assert.equal(plain.env.MINDCLAW_DESKTOP_FAKE, undefined);
+  assert.equal(plain.env.DAEBOT_DESKTOP_FAKE, undefined);
   assert.equal(plain.env.DAEBOT_DEVICES_SHOTS_PANE, undefined);
   const smoke = buildSpawnPlan({ ...base, fake: true });
-  assert.equal(smoke.env.MINDCLAW_DESKTOP_FAKE, "1");
+  assert.equal(smoke.env.DAEBOT_DESKTOP_FAKE, "1");
   assert.equal(smoke.env.DAEBOT_DEVICES_SHOTS_PANE, undefined);
   const shots = buildSpawnPlan({ ...base, fake: true, devicesShotsPane: "terminal" });
-  assert.equal(shots.env.MINDCLAW_DESKTOP_FAKE, "1");
+  assert.equal(shots.env.DAEBOT_DESKTOP_FAKE, "1");
   assert.equal(shots.env.DAEBOT_DEVICES_SHOTS_PANE, "terminal");
   const ignored = buildSpawnPlan({ ...base, devicesShotsPane: "terminal" });
   assert.equal(ignored.env.DAEBOT_DEVICES_SHOTS_PANE, undefined);
-  assert.equal(ignored.env.MINDCLAW_DESKTOP_FAKE, undefined);
+  assert.equal(ignored.env.DAEBOT_DESKTOP_FAKE, undefined);
   const sim = buildSpawnPlan({ ...base, fake: true, devicesShotsPane: "ios-sim" });
   assert.equal(sim.env.DAEBOT_DEVICES_SHOTS_PANE, "ios-sim");
   assert.equal(sim.env.DAEBOT_SIMULATOR_FAKE, "1");
@@ -55,7 +55,7 @@ test("the spawn plan tells only the fake gateway which pane to seed", () => {
   assert.equal(mac.env.DAEBOT_DEVICES_SHOTS_PANE, "ios-sim");
   assert.equal(mac.env.DAEBOT_SIMULATOR_FAKE, undefined);
   assert.equal(mac.env.DAEBOT_DEV_SHOTS, undefined);
-  assert.equal(mac.env.MINDCLAW_DESKTOP_FAKE, "1");
+  assert.equal(mac.env.DAEBOT_DESKTOP_FAKE, "1");
   const pty = buildSpawnPlan({ ...base, fake: true, devicesShotsPane: "pty", ptyPort: 43123 });
   assert.equal(pty.env.DAEBOT_PTY_PORT, "43123");
   assert.equal(pty.env.DAEBOT_DEVICES_SHOTS_PANE, "pty");

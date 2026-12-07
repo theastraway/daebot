@@ -23,11 +23,11 @@ test("default: a turn is not stopped at 25 rounds; 40 tool rounds then a final a
   assert.equal((ev.at(-1) as any).finalText, "all 40 done");
 });
 
-test("config: unset = no limit; MINDCLAW_MAX_TOOL_ROUNDS still caps; DAEBOT_CHECKIN_MS overrides the 5 minute default", () => {
+test("config: unset = no limit; DAEBOT_MAX_TOOL_ROUNDS still caps; DAEBOT_CHECKIN_MS overrides the 5 minute default", () => {
   const dir = "/nonexistent-daebot-home";
   assert.equal(loadConfig({ DAEBOT_HOME: dir } as any).maxToolRoundsPerTurn, undefined);
-  assert.equal(loadConfig({ DAEBOT_HOME: dir, MINDCLAW_MAX_TOOL_ROUNDS: "7" } as any).maxToolRoundsPerTurn, 7);
-  assert.equal(loadConfig({ DAEBOT_HOME: dir, MINDCLAW_MAX_TOOL_ROUNDS: "" } as any).maxToolRoundsPerTurn, undefined);
+  assert.equal(loadConfig({ DAEBOT_HOME: dir, DAEBOT_MAX_TOOL_ROUNDS: "7" } as any).maxToolRoundsPerTurn, 7);
+  assert.equal(loadConfig({ DAEBOT_HOME: dir, DAEBOT_MAX_TOOL_ROUNDS: "" } as any).maxToolRoundsPerTurn, undefined);
   assert.equal(loadConfig({ DAEBOT_HOME: dir } as any).checkInMs, 300_000);
   assert.equal(loadConfig({ DAEBOT_HOME: dir, DAEBOT_CHECKIN_MS: "20000" } as any).checkInMs, 20_000);
 });

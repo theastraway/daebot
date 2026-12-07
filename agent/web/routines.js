@@ -294,7 +294,7 @@ export function initRoutines(ctx) {
     if (r.ready) stopWatch();
   }
   function btn(label, fn, primary) { const b = h("button", primary ? "btn-primary rt-btn" : "btn-quiet rt-btn", label); b.type = "button"; b.addEventListener("click", fn); return b; }
-  const deskBridge = () => (typeof window !== "undefined" ? window.mindclawDesktop : undefined);
+  const deskBridge = () => (typeof window !== "undefined" ? window.daebotDesktop : undefined);
   function renderSetup(r) {
     const live = st.editing ? st.routines.find((x) => x.id === st.editing) : null;
     const routine = r.routine || live;

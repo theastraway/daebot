@@ -28,7 +28,7 @@ test("saveKey: private file (0600) in a private dir, atomic, round-trips, no tem
   clearKey(p);
   assert.equal(existsSync(p), false);
   assert.equal(readKey(p), undefined);
-  assert.equal(keyPath({ MINDCLAW_DESKTOP_HOME: "/h" }), "/h/mind-key");
+  assert.equal(keyPath({ DAEBOT_HOME: "/h" }), "/h/mind-key");
 });
 
 test("resolveSignIn: saved key, env key, config key, openrouter dev setup, else needs-key", () => {

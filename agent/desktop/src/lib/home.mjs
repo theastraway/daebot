@@ -4,8 +4,10 @@
 import { lstatSync, renameSync, statSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { legacyEnvName } from "./env-names.mjs";
 
 export const HOME_DIR = ".daebot";
+/** The pre-rename home folder name. Kept only to find and move an old install. */
 export const LEGACY_HOME_DIR = ".mindclaw";
 
 const realIo = {
@@ -28,11 +30,11 @@ function isDirectory(p) {
   try { return statSync(p).isDirectory(); } catch { return false; }
 }
 
-/** The explicit override, if one is set (DAEBOT_HOME wins over the old MINDCLAW_DESKTOP_HOME). */
+/** The explicit override, if one is set (DAEBOT_HOME wins over the pre-rename DESKTOP_HOME override). */
 export function homeOverride(env = process.env) {
   const a = (env.DAEBOT_HOME ?? "").trim();
   if (a) return a;
-  const b = (env.MINDCLAW_DESKTOP_HOME ?? "").trim();
+  const b = (env[legacyEnvName("DESKTOP_HOME")] ?? "").trim();
   return b || undefined;
 }
 
@@ -54,7 +56,7 @@ export function daebotHome(env = process.env) {
 /**
  * One-time move of a pre-rename install; idempotent, never destructive. Returns { home, action, linked?, error? } where action is
  * override | current | fresh | migrated | legacy-link | kept-legacy (see agent/src/home.ts). When the rename fails it logs one line and
- * pins env.DAEBOT_HOME to ~/.mindclaw so the gateway child (which inherits the environment) uses the same folder for this run.
+ * pins env.DAEBOT_HOME to the legacy folder so the gateway child (which inherits the environment) uses the same folder for this run.
  */
 export function migrateHome(env = process.env, log = (l) => process.stderr.write(`${l}\n`), io = realIo) {
   const o = homeOverride(env);

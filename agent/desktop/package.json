@@ -13,7 +13,7 @@
   "scripts": {
     "dev": "electron .",
     "test": "node --test --test-concurrency=2 test/*.test.mjs",
-    "smoke": "electron . --mindclaw-smoke",
+    "smoke": "electron . --daebot-smoke",
     "icons": "node scripts/make-brand-icons.mjs",
     "stage:bin": "node scripts/stage-bin.mjs host",
     "pack": "node scripts/stage-bin.mjs host && electron-builder --config electron-builder.config.mjs --dir",

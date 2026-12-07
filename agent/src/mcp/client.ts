@@ -30,8 +30,8 @@ export function parseMcpServers(raw: string | undefined): { servers: McpServerCo
   const problems: string[] = [];
   if (!raw || !raw.trim()) return { servers: [], problems };
   let arr: unknown;
-  try { arr = JSON.parse(raw); } catch { return { servers: [], problems: ["MINDCLAW_MCP_SERVERS is not valid JSON"] }; }
-  if (!Array.isArray(arr)) return { servers: [], problems: ["MINDCLAW_MCP_SERVERS must be a JSON array"] };
+  try { arr = JSON.parse(raw); } catch { return { servers: [], problems: ["DAEBOT_MCP_SERVERS is not valid JSON"] }; }
+  if (!Array.isArray(arr)) return { servers: [], problems: ["DAEBOT_MCP_SERVERS must be a JSON array"] };
   const servers: McpServerConfig[] = [];
   const seen = new Set<string>();
   arr.forEach((e, i) => {

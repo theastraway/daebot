@@ -41,9 +41,9 @@ test("runtime: learning queries MIND for admin sessions when enabled, never for 
     return seen.filter((x) => x.endsWith("/query")).length;
   };
   const bootQueries = await run({});
-  const enabled = await run({ MINDCLAW_LEARNING: "1" });
+  const enabled = await run({ DAEBOT_LEARNING: "1" });
   assert.ok(enabled > bootQueries, `admin + enabled queries for lessons (${enabled} vs ${bootQueries})`);
-  assert.equal(await run({ MINDCLAW_LEARNING: "1" }, "public"), bootQueries, "public tier: no learning traffic");
-  assert.equal(await run({ MINDCLAW_LEARNING: "1" }, "staff"), bootQueries, "staff tier: no learning traffic");
-  assert.equal(await run({ MINDCLAW_LEARNING: "0" }), bootQueries, "off: no learning traffic");
+  assert.equal(await run({ DAEBOT_LEARNING: "1" }, "public"), bootQueries, "public tier: no learning traffic");
+  assert.equal(await run({ DAEBOT_LEARNING: "1" }, "staff"), bootQueries, "staff tier: no learning traffic");
+  assert.equal(await run({ DAEBOT_LEARNING: "0" }), bootQueries, "off: no learning traffic");
 });

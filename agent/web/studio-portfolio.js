@@ -1,10 +1,10 @@
 // Daebot Studio: the Portfolio room (desktop app only). Every MIND account saved on this computer, side by side: bots, working, needs you,
-// done today. The desktop's main process asks each account with its own key (window.mindclawDesktop.accounts.portfolio); the active
+// done today. The desktop's main process asks each account with its own key (window.daebotDesktop.accounts.portfolio); the active
 // account's row uses this Studio's own live view. "Open" shows an account in a window of its own: it NEVER switches the active account.
 
 /** The desktop bridge when the Portfolio can work here, else null (the browser, or an older desktop app). */
 export const portfolioBridge = (w = typeof window === "undefined" ? undefined : window) => {
-  const a = w && w.mindclawDesktop && w.mindclawDesktop.accounts;
+  const a = w && w.daebotDesktop && w.daebotDesktop.accounts;
   return a && typeof a.portfolio === "function" && typeof a.open === "function" ? a : null;
 };
 

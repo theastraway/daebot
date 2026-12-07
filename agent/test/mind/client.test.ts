@@ -8,7 +8,7 @@ const fast = { retryDelayMs: 0 };
 test("context: POST /context with sections, key header, joins sections", async () => {
   const { fetch, seen } = fakeFetch(() => json(200, { sections: [
     { section: "soul", status: "ok", items: [{ text: "Anthony Conti, owner" }] },
-    { section: "priorities", status: "ok", items: [{ text: "ship MINDClaw" }, { text: "second" }] },
+    { section: "priorities", status: "ok", items: [{ text: "ship Daebot" }, { text: "second" }] },
   ] }));
   const c = createMindClient(cfg(), fetch, fast);
   const out = await c.context(["soul", "priorities"], "boot");
@@ -18,7 +18,7 @@ test("context: POST /context with sections, key header, joins sections", async (
   assert.equal(seen[0].headers["content-type"], "application/json");
   assert.deepEqual(seen[0].body, { sections: ["soul", "priorities"], for_task: "boot" });
   assert.match(out, /## SOUL\nAnthony Conti, owner/);
-  assert.match(out, /## PRIORITIES\nship MINDClaw\nsecond/);
+  assert.match(out, /## PRIORITIES\nship Daebot\nsecond/);
 });
 
 test("context: default sections are all five; all-empty is an error", async () => {
@@ -42,7 +42,7 @@ test("remember: entry -> /entries, document -> /documents, default source", asyn
   assert.equal(await c.remember({ type: "document", title: "t", content: "c" }), "saved document abc");
   assert.equal(seen[0].url, "https://m-i-n-d.ai/developer/v1/entries");
   assert.equal(seen[1].url, "https://m-i-n-d.ai/developer/v1/documents");
-  assert.deepEqual(seen[0].body, { title: "t", content: "c", tags: ["a", "origin:tool"], source: "mindclaw" });
+  assert.deepEqual(seen[0].body, { title: "t", content: "c", tags: ["a", "origin:tool"], source: "daebot" });
   assert.deepEqual(seen[1].body.tags, ["origin:tool"]);
 });
 

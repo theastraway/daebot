@@ -8,20 +8,20 @@ It never imports the agent loop, provider or kernel: it starts the gateway as a 
 - **Gateway child** (`src/lib/launcher.mjs` is the ONE function to swap). Packaged apps run the bun-compiled `daebot` binary from
   `resources/bin/daebot-<os>-<arch>` (`daebot serve --port 0 --host 127.0.0.1`; it embeds the web UI, so no node and no source tree
   are needed). Development (no bundled binary) runs `src/child-entry.mjs` with the system `node`
-  (`MINDCLAW_NODE`, then `PATH`, then `/opt/homebrew/bin`, `/usr/local/bin`), falling back to Electron's bundled Node
+  (`DAEBOT_NODE`, then `PATH`, then `/opt/homebrew/bin`, `/usr/local/bin`), falling back to Electron's bundled Node
   (`ELECTRON_RUN_AS_NODE`, Node 24 with type stripping). The entry imports `agent/src/gateway/index.ts` and starts on a random
-  loopback port. Both paths print one JSON line with the real port and the token (`{"mindclaw":"ready",...}` from the entry file,
-  `{"mindclawGateway":{...}}` from the binary). The token only travels over that pipe and
+  loopback port. Both paths print one JSON line with the real port and the token (`{"daebot":"ready",...}` from the entry file,
+  `{"daebotGateway":{...}}` from the binary). The token only travels over that pipe and
   is never logged. Both persist sessions to `~/.daebot/data`, bill the user's MIND account (`DAEBOT_BILLING=mind`) and keep the
   local bash/fs tools with the kernel enforced.
 - Main waits for `/health`, then loads `http://127.0.0.1:<port>/?token=...` (token in the query once; the web UI scrubs it).
 - Window: `contextIsolation`, no `nodeIntegration`, `sandbox`, in-memory session partition, all permission requests denied,
   navigation limited to the exact gateway origin; http(s)/mailto links open in the default browser; everything else is dropped.
 - Menu bar item: Show/Hide, New Session, Kernel mode (Enforced / Shadow / Off), Sign out of MIND, Quit. Kernel mode restarts the child with
-  `MINDCLAW_KERNEL` / `MINDCLAW_SHADOW` and is remembered in `desktop.json`.
+  `DAEBOT_KERNEL` / `DAEBOT_SHADOW` and is remembered in `desktop.json`.
 - Confirm notifications: main opens its own WebSocket to `/ws`, resumes each live session by id (which only subscribes) and
   raises a native notification for `confirm` events while the window is hidden or unfocused. No web/ changes needed.
-- Optional hook: `window.mindclawDesktop.notify({ title, body })` (validated, rate limited, honored only from the gateway origin).
+- Optional hook: `window.daebotDesktop.notify({ title, body })` (validated, rate limited, honored only from the gateway origin).
 - Quit stops only the child it spawned (SIGTERM, SIGKILL after 3s). The child also exits if its stdin closes.
 - Keep working in the background (tray checkbox, `keepWorking`, default on): closing the window only hides it (the "close" handler calls
   `preventDefault` + `hide`; only Quit, sign-out or an update install stops the app), and hiding or trimming the idle renderer never aborts a
@@ -64,7 +64,7 @@ boot animation while it checks this computer, then four steps: **Sign in with MI
 server on this computer serves, from Ollama `:11434`, LM Studio `:1234` or llama.cpp `:8080`, shown as "(this computer)", plus the account's
 MIND models from `GET /profile/models`), **Where chats live** (MIND Cloud, or this computer: `DAEBOT_DEFAULT_HOME=computer`, new chats are
 stamped as the person's choice) and **Terminal** (one click installs `daebot`). Choices are saved as `setup` in `~/.daebot/desktop.json` and
-handed to the gateway child as `MINDCLAW_MODEL` / `DAEBOT_DEFAULT_HOME`. Existing signed-in installs never see it on upgrade; everyone can
+handed to the gateway child as `DAEBOT_MODEL` / `DAEBOT_DEFAULT_HOME`. Existing signed-in installs never see it on upgrade; everyone can
 reopen it from **Settings > Setup and terminal**. The main window shows the same boot screen while the gateway starts.
 
 The terminal command (`src/lib/terminal-cmd.mjs`) is a small launcher in `/usr/local/bin` (only when writable and already on PATH) or

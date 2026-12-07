@@ -178,7 +178,7 @@ test("a throwing session yields an error notice and a fresh session next time", 
 
 test("loadChannelsConfig reads env and createChannels returns only configured adapters", () => {
   const env = { TELEGRAM_BOT_TOKEN: "tg-token-123", TELEGRAM_ADMIN_IDS: "1,2", TELEGRAM_ALLOWED_CHAT_IDS: "10 20",
-    SENDBLUE_API_KEY: "k", SENDBLUE_API_SECRET: "s", SENDBLUE_FROM_NUMBER: "+15550001111", MINDCLAW_CHANNELS_FILE: "/nonexistent.json" };
+    SENDBLUE_API_KEY: "k", SENDBLUE_API_SECRET: "s", SENDBLUE_FROM_NUMBER: "+15550001111", DAEBOT_CHANNELS_FILE: "/nonexistent.json" };
   const cfg = loadChannelsConfig(env as NodeJS.ProcessEnv);
   assert.deepEqual(cfg.telegram?.tiers, { "1": "admin", "2": "admin" });
   assert.deepEqual(cfg.telegram?.allowedChatIds, ["10", "20"]);

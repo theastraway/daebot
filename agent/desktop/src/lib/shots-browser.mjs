@@ -1,5 +1,5 @@
 // Dev-only Xvfb shots for the browser pane. main.mjs imports this only to call runBrowserShots, and only when
-// --mindclaw-smoke is combined with --daebot-devices-shots=. Nothing here runs for a normal launch.
+// --daebot-smoke is combined with --daebot-devices-shots=. Nothing here runs for a normal launch.
 // scripts/shots-browser.mjs starts the page server and the two Electron processes (capture, then persist).
 import { createServer } from "node:http";
 import { mkdirSync, writeFileSync } from "node:fs";

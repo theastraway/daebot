@@ -11,6 +11,7 @@ import type { EditorState } from "./input.ts";
 import { composeLive, formatCost, formatViolations, shortId, TranscriptRenderer, TurnFolder } from "./render.ts";
 import type { Row } from "./render.ts";
 import { CLEAR_ALL, LiveScreen, PASTE_OFF, PASTE_ON, SHOW_CURSOR } from "./screen.ts";
+import { envOf } from "../env-names.ts";
 
 export interface InStream {
   isTTY?: boolean;
@@ -86,7 +87,7 @@ export class TuiApp {
     this.client = deps.client;
     this.interactive = deps.interactive ?? (!!deps.stdin.isTTY && !!deps.stdout.isTTY && this.env.TERM !== "dumb");
     this.color = this.interactive && colorEnabled(this.env, true);
-    this.ascii = !this.interactive || this.env.MINDCLAW_ASCII === "1";
+    this.ascii = !this.interactive || envOf(this.env, "ASCII") === "1";
     this.folder = new TurnFolder(this.now);
     this.renderer = new TranscriptRenderer({ width: this.cols() - 1, color: this.color, ascii: this.ascii });
     this.historyPath = deps.historyPath === undefined ? null : deps.historyPath;
@@ -149,7 +150,7 @@ export class TuiApp {
       this.info = await this.client.info();
       this.sessionId = await this.client.open({ title: "Terminal session" });
     } catch (e) {
-      this.d.stdout.write(`mindclaw: ${(e as Error).message}\n`);
+      this.d.stdout.write(`daebot: ${(e as Error).message}\n`);
       return this.finish(1);
     }
     const kernel = this.info.kernel ?? "on";
@@ -387,7 +388,7 @@ export class TuiApp {
           this.info = { ...this.info, ...(await this.client.info()) };
           const vs = await this.client.violations(this.sessionId);
           const shadow = vs.filter((v) => !v.enforced).length;
-          this.pushRow({ kind: "info", text: `kernel: ${this.info.kernel ?? "on"}  (on = gates block, shadow = gates log only, off = no gates)\nthis session: ${vs.length - shadow} enforced, ${shadow} shadow-logged violation(s)\nMode is set at start by MINDCLAW_SHADOW=1 / MINDCLAW_KERNEL=0; /violations lists them.` });
+          this.pushRow({ kind: "info", text: `kernel: ${this.info.kernel ?? "on"}  (on = gates block, shadow = gates log only, off = no gates)\nthis session: ${vs.length - shadow} enforced, ${shadow} shadow-logged violation(s)\nMode is set at start by DAEBOT_SHADOW=1 / DAEBOT_KERNEL=0; /violations lists them.` });
           break;
         }
         case "violations": this.pushRow({ kind: "info", text: formatViolations(await this.client.violations(this.sessionId)) }); break;

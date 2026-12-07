@@ -34,7 +34,7 @@ export interface Learning extends LearnHooks {
 export interface LearningDeps {
   client: MindClient;
   provider: Provider;
-  cfg: Config;                       // models.cheap is the reflection model (MINDCLAW_CHEAP_MODEL)
+  cfg: Config;                       // models.cheap is the reflection model (DAEBOT_CHEAP_MODEL)
   learn: LearnConfig;
   tier: "public" | "staff" | "admin";
   /** A per-tenant runtime: a hosted user learning into their own MIND. Lets a staff identity write lessons. */

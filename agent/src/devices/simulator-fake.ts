@@ -8,6 +8,7 @@ import type { ToolResult } from "../types.ts";
 import { fail, ok } from "../tools/util.ts";
 import type { SimDevice } from "./simulator-mac.ts";
 import type { SimulatorService, SimulatorStatus } from "./simulator-service.ts";
+import { envOf } from "../env-names.ts";
 
 /** 8x8 JPEG used when the harness did not pass a picture. Not a screenshot of anything. */
 const TINY_JPEG = Buffer.from(
@@ -22,7 +23,7 @@ export function simulatorFakeEnabled(env: NodeJS.ProcessEnv = process.env, hoste
   return !hosted
     && env.DAEBOT_SIMULATOR_FAKE === "1"
     && env.DAEBOT_DEV_SHOTS === "1"
-    && env.MINDCLAW_DESKTOP_FAKE === "1";
+    && envOf(env, "DESKTOP_FAKE") === "1";
 }
 
 function jpegFrom(env: NodeJS.ProcessEnv): Buffer {

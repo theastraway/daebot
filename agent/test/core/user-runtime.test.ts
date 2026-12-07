@@ -24,7 +24,7 @@ async function world(o: { userCap?: string; globalCap?: number; uncapped?: strin
   const globalCap = new DailyCostCap(o.globalCap ?? 50);
   const ownerRuntime = createRuntime(cfg, { provider, hosted: { dailyUsdCap: 50, sharedCap: globalCap } });
   const hosted = { token: rnd(), allowedHosts: ["daebot.live"] };
-  const env = { DATA_DIR: mkdtempSync(join(tmpdir(), "daebot-rt-")), DAEBOT_SECRET_KEY: rnd() + rnd(), DAEBOT_ADMINS: "boss", MIND_OAUTH_BASE_URL: fake.url, ...(o.userCap ? { MINDCLAW_USER_DAILY_USD_CAP: o.userCap } : {}), ...(o.uncapped ? { DAEBOT_UNCAPPED_USERS: o.uncapped } : {}) };
+  const env = { DATA_DIR: mkdtempSync(join(tmpdir(), "daebot-rt-")), DAEBOT_SECRET_KEY: rnd() + rnd(), DAEBOT_ADMINS: "boss", MIND_OAUTH_BASE_URL: fake.url, ...(o.userCap ? { DAEBOT_USER_DAILY_USD_CAP: o.userCap } : {}), ...(o.uncapped ? { DAEBOT_UNCAPPED_USERS: o.uncapped } : {}) };
   const auth = createAuthContext({ env, cfg, hosted, ownerRuntime, globalCap, provider });
   const principal = (name: string) => {
     auth.store.upsert(name, { kind: "key", mindKey: keys[name as keyof typeof keys] });
@@ -114,7 +114,7 @@ test("DAEBOT_UNCAPPED_USERS: the named accounts (the owner's own companies) skip
   } finally { await w.close(); }
 });
 
-test("default per-user cap is $1 and MINDCLAW_USER_DAILY_USD_CAP overrides it", async () => {
+test("default per-user cap is $1 and DAEBOT_USER_DAILY_USD_CAP overrides it", async () => {
   const { parseUserCap } = await import("../../src/auth/index.ts");
   assert.equal(parseUserCap(undefined), 1);
   assert.equal(parseUserCap(""), 1);

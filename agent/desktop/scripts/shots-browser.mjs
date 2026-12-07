@@ -18,7 +18,7 @@ function run(phase, pageUrl) {
   return new Promise((resolve) => {
     const args = [
       ".",
-      "--mindclaw-smoke",
+      "--daebot-smoke",
       "--no-sandbox",
       `--daebot-devices-shots=${shotsDir}`,
       "--daebot-devices-pane=browser",

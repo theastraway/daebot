@@ -33,7 +33,7 @@ test("screen switch markup: hidden until the desktop shell shows it, the pill ha
   assert.match(pill, /<button[^>]*aria-label="Stop watching my screen"/);
   const js = read("screen.js").replace(/^\s*\/\/.*$/gm, "");
   assert.doesNotMatch(js, /innerHTML|insertAdjacentHTML|eval\(|new Function|document\.write|fetch\(/);
-  assert.match(js, /window\.mindclawDesktop && window\.mindclawDesktop\.screen/);
+  assert.match(js, /window\.daebotDesktop && window\.daebotDesktop\.screen/);
   assert.match(read("app.js"), /initScreen\(/);
 });
 

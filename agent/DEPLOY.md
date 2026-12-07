@@ -7,26 +7,28 @@ It differs from local use on purpose:
 - **Login required.** One access code (`GATEWAY_TOKEN`). `POST /login` sets an HttpOnly, Secure, SameSite=Strict session cookie (7 days). Bearer headers and `?token=` are not accepted. 5 failed logins per IP per 10 minutes returns 429.
 - **Host allowlist.** `Host` and `X-Forwarded-Host` must both be in `ALLOWED_HOSTS`. Origin must be `https://<allowed host>`. `/health` is the only route exempt (it returns `{ok:true}` and nothing else).
 - **Kernel enforced** (never shadow), identity `admin` (Anthony only, behind the login), surface `web`.
-- **Daily spend cap.** `MINDCLAW_DAILY_USD_CAP` (default 5, UTC day, in memory, resets on restart). Over the cap, new turns get a one-line notice.
+- **Daily spend cap.** `DAEBOT_DAILY_USD_CAP` (default 5, UTC day, in memory, resets on restart). Over the cap, new turns get a one-line notice.
 
 ## Environment variables
 
+Every `DAEBOT_*` setting below was called `MINDCLAW_*` before the rename. The old name is still read as a fallback (the `DAEBOT_` name wins when both are set; see `src/env-names.ts`), so set the new names and remove the old ones when convenient.
+
 | Key | Secret | Value |
 |---|---|---|
-| `MINDCLAW_HOSTED` | no | `1` |
+| `DAEBOT_HOSTED` | no | `1` |
 | `GATEWAY_TOKEN` | yes | the login access code, 24+ characters. The service refuses to start without it. |
 | `ALLOWED_HOSTS` | no | `daebot.live,www.daebot.live` (the `<service>.onrender.com` name is added automatically from `RENDER_EXTERNAL_HOSTNAME`) |
 | `MIND_API_KEY` | yes | MIND key for the agent's tenant |
 | `MIND_SESSION_API_KEY` | yes | key with `chat:write` for Agent Session sync (falls back to `MIND_API_KEY`) |
 | `OPENROUTER_API_KEY` | yes | OpenRouter key |
-| `MINDCLAW_MODEL` | no | main model, read from the environment only. Built-in default `deepseek/deepseek-v4-flash`; fallback `deepseek/deepseek-v4.1-flash`. It must have an OpenRouter Zero Data Retention endpoint that supports tools (MIND is ZDR-only and the chat loop always sends tools); hosted startup logs a WARNING when it does not. `/health` reports the active model as `model` (provider `openrouter`). The service logs a warning if this is unset. |
-| `MINDCLAW_CHEAP_MODEL` | no | cheap model for light work |
+| `DAEBOT_MODEL` | no | main model, read from the environment only. Built-in default `deepseek/deepseek-v4-flash`; fallback `deepseek/deepseek-v4.1-flash`. It must have an OpenRouter Zero Data Retention endpoint that supports tools (MIND is ZDR-only and the chat loop always sends tools); hosted startup logs a WARNING when it does not. `/health` reports the active model as `model` (provider `openrouter`). The service logs a warning if this is unset. |
+| `DAEBOT_CHEAP_MODEL` | no | cheap model for light work |
 | `DATA_DIR` | no | where chats are saved as JSON (`<DATA_DIR>/sessions/<id>.json`). `/data` on Render (the 1 GB persistent disk in `render.yaml`). Default locally: `~/.daebot/data`. |
-| `MINDCLAW_CONTEXT_WINDOW` | no | model context window in tokens for compaction (default 128000). At 60% (`MINDCLAW_COMPACT_AT=0.6`) older turns are summarized by the cheap model; the last 8 turns and all receipt lines stay verbatim. |
-| `MINDCLAW_MCP_SERVERS` | no | JSON array of remote MCP servers: `[{"name":"acme","url":"https://...","headers":{"Authorization":"Bearer ..."},"classes":{"search":"read"}}]`. Streamable HTTP. Tools appear as `<name>__<tool>`. `classes` maps a tool (or `"*"`) to `read\|write\|outward\|irreversible\|public`; anything not listed is `outward`, so the danger gate asks before it runs. |
-| `MINDCLAW_KERNEL` | no | `1` |
-| `MINDCLAW_DAILY_USD_CAP` | no | `5` |
-| `MINDCLAW_CLIENT_NAMES` | no | optional comma list of client entity names for the owner gate |
+| `DAEBOT_CONTEXT_WINDOW` | no | model context window in tokens for compaction (default 128000). At 60% (`DAEBOT_COMPACT_AT=0.6`) older turns are summarized by the cheap model; the last 8 turns and all receipt lines stay verbatim. |
+| `DAEBOT_MCP_SERVERS` | no | JSON array of remote MCP servers: `[{"name":"acme","url":"https://...","headers":{"Authorization":"Bearer ..."},"classes":{"search":"read"}}]`. Streamable HTTP. Tools appear as `<name>__<tool>`. `classes` maps a tool (or `"*"`) to `read\|write\|outward\|irreversible\|public`; anything not listed is `outward`, so the danger gate asks before it runs. |
+| `DAEBOT_KERNEL` | no | `1` |
+| `DAEBOT_DAILY_USD_CAP` | no | `5` |
+| `DAEBOT_CLIENT_NAMES` | no | optional comma list of client entity names for the owner gate |
 | `NODE_VERSION` | no | `24` |
 | `PORT` | auto | set by Render; the service binds `0.0.0.0:$PORT` |
 
@@ -36,9 +38,9 @@ Generate the access code locally and keep it in a password manager: `openssl ran
 
 1. Merge this branch to `main` (the Blueprint reads `render.yaml` from the repo root).
 2. Render dashboard: **New > Blueprint**, pick the repo, apply. It creates the `daebot` web service (starter plan, `rootDir: agent`, auto deploy off).
-3. In the service **Environment** tab fill every `sync: false` key above (`MIND_API_KEY`, `MIND_SESSION_API_KEY`, `OPENROUTER_API_KEY`, `GATEWAY_TOKEN`, `MINDCLAW_MODEL`, `MINDCLAW_CHEAP_MODEL`). Save; Render redeploys.
+3. In the service **Environment** tab fill every `sync: false` key above (`MIND_API_KEY`, `MIND_SESSION_API_KEY`, `OPENROUTER_API_KEY`, `GATEWAY_TOKEN`, `DAEBOT_MODEL`, `DAEBOT_CHEAP_MODEL`). Save; Render redeploys.
 4. **Settings > Custom Domains**: add `daebot.live` and `www.daebot.live`. At the DNS provider create the records Render shows (CNAME for `www`, ALIAS/ANAME or the shown A record for the apex). Wait for the certificate to show Verified.
-5. Verify: `https://daebot.live/health` returns `{"ok":true,"name":"mindclaw-gateway","hosted":true}`. Open `https://daebot.live/`: you get the sign-in screen. A wrong code is rejected, the right code loads the app. Ask it something that needs MIND (for example "what are my priorities") and confirm a MIND receipt comes back. Ask it to run `printenv`: it must say it has no shell.
+5. Verify: `https://daebot.live/health` returns `{"ok":true,"name":"daebot-gateway","hosted":true}`. Open `https://daebot.live/`: you get the sign-in screen. A wrong code is rejected, the right code loads the app. Ask it something that needs MIND (for example "what are my priorities") and confirm a MIND receipt comes back. Ask it to run `printenv`: it must say it has no shell.
 6. Check the Render logs once: the start line says `hosted gateway listening` and must not contain the access code.
 
 ## Rollback
@@ -46,7 +48,7 @@ Generate the access code locally and keep it in a password manager: `openssl ran
 - **Bad deploy:** Render dashboard > service > **Events/Deploys** > pick the last good deploy > **Rollback**. (Auto deploy is off, so nothing ships without a manual deploy.)
 - **Emergency stop:** Settings > **Suspend Service**. The domain then serves nothing.
 - **Leaked or lost access code:** change `GATEWAY_TOKEN` in Environment and redeploy. Every existing session cookie is signed with the old value and stops working immediately.
-- **Spend running away:** lower `MINDCLAW_DAILY_USD_CAP` and redeploy, or rotate `OPENROUTER_API_KEY` (a provider-side limit is the stronger lever).
+- **Spend running away:** lower `DAEBOT_DAILY_USD_CAP` and redeploy, or rotate `OPENROUTER_API_KEY` (a provider-side limit is the stronger lever).
 - **Remove entirely:** delete the service, remove the two custom domains and their DNS records.
 
 ## Notes and limits
@@ -61,7 +63,7 @@ Generate the access code locally and keep it in a password manager: `openssl ran
 
 ```
 cd agent
-MINDCLAW_HOSTED=1 GATEWAY_TOKEN=$(openssl rand -hex 18) ALLOWED_HOSTS=localhost PORT=7790 \
+DAEBOT_HOSTED=1 GATEWAY_TOKEN=$(openssl rand -hex 18) ALLOWED_HOSTS=localhost PORT=7790 \
   OPENROUTER_API_KEY=x node src/cli.ts serve --hosted
 ```
 
@@ -74,7 +76,7 @@ Anyone can sign in with their own MIND account and Daebot then reads and writes 
 - `DAEBOT_ADMINS` (MIND usernames, comma list) get the unrestricted tier; everyone else is "staff" (no outward, irreversible or public tools). Optional `DAEBOT_ALLOWED_USERS` restricts who may sign in.
 - `DAEBOT_CODERS` (optional JSON) gives a staff user a coder grant: `{"username":{"repos":["owner/prefix-*"]}}`. That user's connected GitHub tools may then create branches, push files, open, update and merge pull requests and comment, but only on repositories matching their own patterns (owner literal, `*` allowed in the repo part, never a bare `*`). Every other outward tool stays blocked and the user's explicit go is still asked before each write. Unset, empty or invalid grants nothing. Needs a restart to change.
 - `PORTAL_DAEBOT_TOKEN` (optional secret, the same value as on the theastraway backend, srv-d82iqpgg4nts73b1uc3g) turns on the `astra_board` tool: the owner's and admins' main Daebot can list Astra AI clients, read their projects and to-dos, and create, update, note and close to-dos on the Astra AI projects board. Every created to-do must be assumption-proof (task, repo, path, service, steps, done_when, chief_aim, deliverable, owner, working_location); the portal refuses one missing a field. Staff and public identities, bots and peer-driven turns never get the tool. `ASTRA_PORTAL_URL` (default `https://api.theastraway.com`; `https://theastraway.com` is the website, so it is mapped to the API host). Needs a restart to change.
-- `MINDCLAW_USER_DAILY_USD_CAP` (default 1) caps each non-admin user per UTC day, on top of `MINDCLAW_DAILY_USD_CAP`. Admins and the owner login are exempt from both caps and their spend does not count toward the global one, so strangers cannot lock them out.
+- `DAEBOT_USER_DAILY_USD_CAP` (default 1) caps each non-admin user per UTC day, on top of `DAEBOT_DAILY_USD_CAP`. Admins and the owner login are exempt from both caps and their spend does not count toward the global one, so strangers cannot lock them out.
 - **Photos** (drag and drop, paste or the attach button in the chat; `view_photo` reads them): nothing to turn on. They are stored on the data disk (`DATA_DIR/photos`, 150 MB per user, removed with the chat) and read by a vision model through the same provider as the chat, so on `DAEBOT_BILLING=mind` the cost is on the user's own MIND plan and on a self-host it uses `OPENROUTER_API_KEY`. Optional overrides: `DAEBOT_VISION_MODEL` (default `anthropic/claude-haiku-5.5`), `DAEBOT_VISION_FALLBACK` (comma list, default `openai/gpt-6-luna`), `DAEBOT_VISION_FREE_MODEL` (MIND free tier only, default `google/gemma-4-31b-it:free`).
 - **MIND billing** (`DAEBOT_BILLING=mind`, default `openrouter`): every user's LLM calls go to `POST $MIND_BASE_URL/developer/v1/llm/chat/completions` with THEIR OWN MIND key (the owner login uses the server `MIND_API_KEY`), so their MIND plan and credits are the cap: both USD caps above are skipped and `OPENROUTER_API_KEY` is not needed. Explorer (tier `free`) runs on `DAEBOT_FREE_MODEL` (default `nvidia/nemotron-3-super-120b-a12b:free`); a refusal (`model_not_in_plan`, `model_not_available`, `insufficient_credits`) shows the user an upgrade link instead of trying other models. The sidebar shows a usage meter ("Plan usage · 62% left", from `credits_balance` / `credits_limit`; "Usage billed as you go" when there is no limit) and never says "credits"; `/auth/me` carries the numbers. Turn it on only after MIND's proxy is live (a 404 from it is reported as a misconfiguration); turn it off by setting `DAEBOT_BILLING=openrouter`.
 - OAuth: Daebot registers itself with MIND as a public PKCE client (RFC 7591, redirect `https://daebot.live/auth/mind/callback`), so no admin action is needed. To pin a client instead, set `MIND_OAUTH_CLIENT_ID` (and optionally `MIND_OAUTH_CLIENT_SECRET`).
@@ -109,7 +111,7 @@ hands-free conversation button. The gateway exposes `POST /voice/stt` (raw audio
 A separate Render web service built from this same repo serves "Daebot for Astra AI" on theastraway.com. With `PUBLIC_WIDGET_MODE` unset (daebot.live) none of this runs: no route, prompt, tool or auth path changes.
 
 - **Service:** Node web service, root directory `agent`, build `npm install --omit=dev --no-audit --no-fund`, start `node src/cli.ts serve`, health check `/health`, `NODE_VERSION=24`. No disk (sessions live in memory only; nothing is written).
-- **Do not** set `MINDCLAW_HOSTED`, `GATEWAY_TOKEN` or `DAEBOT_SECRET_KEY` on it: it has no login and no users.
+- **Do not** set `DAEBOT_HOSTED`, `GATEWAY_TOKEN` or `DAEBOT_SECRET_KEY` on it: it has no login and no users.
 - **Embed:** `<script src="https://<widget-host>/widget.js" async></script>` on theastraway.com.
 - **Routes:** `GET /health`, `GET /widget.js`, `GET /widget[?o=<origin>]` (iframe chat page), `GET /api/widget/brand?o=<origin>` (public look of that site's brand), `GET /brand/daebot-avatar.png`, `POST /api/widget/turn` (SSE). Everything else is 404.
 
@@ -118,7 +120,7 @@ A separate Render web service built from this same repo serves "Daebot for Astra
 | `PUBLIC_WIDGET_MODE` | no | `true` turns widget mode on |
 | `WIDGET_MIND_API_KEY` | yes | MIND key of the ONE tenant every visitor turn reads (read-only `mind_query` only). Required. |
 | `OPENROUTER_API_KEY` | yes | LLM key (same variable the agent already reads). Required. |
-| `WIDGET_MODEL` | no | model id; default is `MINDCLAW_MODEL`, else the built-in default |
+| `WIDGET_MODEL` | no | model id; default is `DAEBOT_MODEL`, else the built-in default |
 | `WIDGET_PERSONA_NAME` | no | default `Daebot` |
 | `WIDGET_ALLOWED_ORIGINS` | no | CORS and iframe-embedding allowlist, default `https://theastraway.com,https://www.theastraway.com` |
 | `WIDGET_BRANDS` | no | JSON object keyed by embedding origin, one service for several sites. Each value: `org` (required), optional `name`, `blurb`, `subjects` (array), `greeting`, `placeholder`, `footer`, `color` (`#rrggbb`, dark; white text sits on it), `fallbackUrl`, `fallbackAsk`, `extraRules` (array). A branded origin is added to the allowlist automatically; its chat page can only be framed by its own site. Unset = Astra AI for everyone, unchanged. |

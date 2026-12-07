@@ -134,10 +134,11 @@ import { screenFeed } from "./screen/feed.ts";
 import type { AgentEvent, AgentSession, Config, HandoffCard, HistoryEvent, LessonView, Message, MessageMeta, MindClient, ModelTier, Provider, Runtime, SessionSync, Tool, ToolResult, TurnProof } from "./types.ts";
 import { createClaudeCodeTool } from "./engineer/claude-code.ts";
 import { SECRET_TOOLS } from "./tools/secret-tools.ts";
+import { envOf } from "./env-names.ts";
 
 const noSync: SessionSync = { async open() {}, async append() {}, async pendingReplies() { return []; }, async close() {} };
 
-/** Same sanitising as MINDCLAW_LEARN_USER, so a MIND username is a safe doc-name part. */
+/** Same sanitising as DAEBOT_LEARN_USER, so a MIND username is a safe doc-name part. */
 /** Drops the unanswered last turn (the user message and everything after it) so a retry does not repeat it in the model's context. */
 function dropOpenTurn(messages: Message[]): Message[] {
   for (let i = messages.length - 1; i >= 0; i--) if (messages[i].role === "user") return messages.slice(0, i);
@@ -500,13 +501,13 @@ export interface HostedRuntimeOptions {
   exempt?: boolean;
   /** Per-user cap checked in addition to the shared one. */
   userCap?: DailyCostCap;
-  /** MIND username this runtime acts for. Learning files the user model under it (default: MINDCLAW_LEARN_USER). */
+  /** MIND username this runtime acts for. Learning files the user model under it (default: DAEBOT_LEARN_USER). */
   username?: string;
   /** DAEBOT_CODERS: the GitHub repos this (staff) user may write to through their connected GitHub tools. Absent = none. */
   coder?: CoderGrant;
   /** System-prompt identity line (per-user runtimes are not Anthony's agent). */
   persona?: string;
-  /** MIND Agent Session source key for this runtime's sessions (default mindclaw-<surface>-<id>). */
+  /** MIND Agent Session source key for this runtime's sessions (default daebot-<surface>-<id>). */
   sourceKey?: (surface: string, sessionId: string) => string;
   /** Per-user MIND client options (live key + refresh on 401). */
   mindClient?: MindClientOpts;
@@ -540,7 +541,7 @@ export interface RuntimeOverrides {
   owner?: string;
   /** This runtime's home environment (default: MIND Cloud when hosted, else this machine or server, found from the install's device id and hostname). */
   envTag?: EnvTag;
-  /** Remote MCP servers (default: parsed from MINDCLAW_MCP_SERVERS). */
+  /** Remote MCP servers (default: parsed from DAEBOT_MCP_SERVERS). */
   mcpServers?: McpServerConfig[];
   mcpFetch?: typeof fetch;
   /** The process's workflow hub (tests inject one; default: DATA_DIR/workflows). */
@@ -813,7 +814,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   // A session's full tool set: shared builtins + MIND tools addressed by home + bot_talk. Hosted: shell and file tools do not exist at all.
   const botsOn = (): boolean => !!botStore && (overrides.botsEnabled ? overrides.botsEnabled() : botsEnabled(overrides.env ?? process.env));
   // The user's connected apps (MIND integrations + connected MCP servers), read with THIS runtime's own MIND key, cached for a few minutes.
-  // `servers` is live: the MCP service is in memory. Off when the host wired no MIND base URL, or MINDCLAW_CONNECTED_APPS=0.
+  // `servers` is live: the MCP service is in memory. Off when the host wired no MIND base URL, or DAEBOT_CONNECTED_APPS=0.
   const appsKey = (): string | undefined => billingKey() || undefined;
   const mcpSvc = overrides.mcpConnect;
   const serverLites = (): ServerLite[] => (mcpSvc?.enabled()
@@ -833,7 +834,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     const st = await connectedApps.refresh(false);
     return st.kind === "ok" || st.kind === "stale" ? st.snap.providers.map((p) => ({ provider: p.provider, name: p.name, configured: p.configured, connected: p.connected, needsReconnect: p.needsReconnect })) : null;
   };
-  const appsOn = (): boolean => (overrides.env ?? process.env).MINDCLAW_CONNECTED_APPS?.trim() !== "0";
+  const appsOn = (): boolean => envOf(overrides.env ?? process.env, "CONNECTED_APPS")?.trim() !== "0";
   // The model's task board for a chat lives on the live entry and is saved with the session (persist), so it survives restarts.
   // Every task is mirrored into THIS runtime's own MIND (the signed-in user's key, or the server key for the owner login): never anyone else's.
   const boardMind = createBoardMind(client, { clientNames: cfg.clientNames });
@@ -1041,7 +1042,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   // and every one of them is class "outward" unless the config says otherwise, so the danger gate asks first.
   let mcpServers = overrides.mcpServers;
   if (!mcpServers) {
-    const parsed = parseMcpServers(process.env.MINDCLAW_MCP_SERVERS);
+    const parsed = parseMcpServers(envOf(process.env, "MCP_SERVERS"));
     for (const p of parsed.problems) process.stderr.write(`mcp: ${p}\n`);
     mcpServers = parsed.servers;
   }
@@ -1116,7 +1117,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       const title = stored?.title || opts.title || `Daebot ${opts.surface} session`;
       const cwd = process.cwd();
       // The same key on every device: with the session id as external id, MIND's idempotent open gives ONE Agent Session per Daebot session.
-      const sourceKey = botRec ? `daebot-bot-${botRec.slug}` : sessionLog ? "daebot" : hosted?.sourceKey ? hosted.sourceKey(opts.surface, id) : `mindclaw-${opts.surface}-${id}`;
+      const sourceKey = botRec ? `daebot-bot-${botRec.slug}` : sessionLog ? "daebot" : hosted?.sourceKey ? hosted.sourceKey(opts.surface, id) : `daebot-${opts.surface}-${id}`;
       // MIND Chat sync uses the MAIN key (sessionClient); the bot's name is only the source label.
       // Human <-> bot threads sync to MAIN (the user's own chat history, source daebot-bot-<slug>). Bot-to-bot DM threads (peer set) do NOT:
       // what bots say to each other never lands in MAIN, which every other agent of the user can read.
@@ -1177,8 +1178,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       // since that is the only model the key serves. A per-bot model and a per-session pick sit above both (resolveTurnModel).
       const userDefault = () => {
         const acct = mindBilled ? credits?.peek(billingKey()) : undefined;
-        // A local runtime started with MINDCLAW_MODEL keeps that model; the hosted gateway's MINDCLAW_MODEL is only the server default.
-        const envPinned = !hosted && !!(overrides.env ?? process.env).MINDCLAW_MODEL?.trim();
+        // A local runtime started with DAEBOT_MODEL keeps that model; the hosted gateway's DAEBOT_MODEL is only the server default.
+        const envPinned = !hosted && !!envOf(overrides.env ?? process.env, "MODEL")?.trim();
         return pickDefaultModel(settings?.get().defaultModel, accountDefaultModel({ keySource: acct?.keySource, accountModel: acct?.accountModel, envPinned }));
       };
       let curModel: string | undefined = explicitModel;

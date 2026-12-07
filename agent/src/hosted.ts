@@ -6,6 +6,8 @@
 // can be unit tested without a network.
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { Tool } from "./types.ts";
+import { envOf } from "./env-names.ts";
+import { SESSION_HMAC_PREFIX_V1, SESSION_HMAC_PREFIX_V2 } from "./legacy-names.ts";
 
 export const MIN_TOKEN_LEN = 24;
 export const DEFAULT_DAILY_USD_CAP = 5;
@@ -26,7 +28,7 @@ export interface HostedOptions {
 }
 
 export function isHostedEnv(env: NodeJS.ProcessEnv = process.env, argv: string[] = []): boolean {
-  return argv.includes("--hosted") || /^(1|true|yes|on)$/i.test((env.MINDCLAW_HOSTED ?? "").trim());
+  return argv.includes("--hosted") || /^(1|true|yes|on)$/i.test((envOf(env, "HOSTED") ?? "").trim());
 }
 
 export function parseAllowedHosts(list: string | undefined, extra: (string | undefined)[] = []): string[] {
@@ -56,7 +58,7 @@ export function hostedPort(env: NodeJS.ProcessEnv = process.env): number | undef
 
 // ---------- tools ----------
 // The ONLY tools a hosted session may offer or run (never bash, process or terminal, and never the local browser or simulator tools: no shell and no desktop pane run on the hosted server): web_fetch, gods_eye (EarthMind live world intel, public read-only API), web_search (ranked web results, billed to the user's own MIND credits), image_generate (an image saved as a chat photo, billed the same way), video_generate (a clip made on MIND with the user's own key and credits, played back through the session's own route), media_workflow (multi-step pipelines that run only through image_generate and video_generate, plus the owner's saved workflows file), workflow (the user's own automation workflows: DATA_DIR/workflows/<owner>.json, MIND calls with the user's own key, SSRF-guarded https; outward steps run only after the user's own approval click), decide (read-only decision advice), canvas_show (a page the model wrote, shown to the user only, in a sandboxed frame with no network: nothing runs on this host), advisor (one frontier-model call for a stuck point, billed like the chat), view_photo (reads the photos the user attached to this chat), apple_calendar (runs on the USER's device through the relay, never on this host), bot_talk, bot_manage (creates and configures the user's own bots), mcp_connect, task_board and task_decision (the user's task board and the OOC/EMR decision skill: they write only this chat and the user's own MIND), the mind_* family (incl. mind_tenants and the connected-app tools mind_apps, mind_mail, mind_calendar and mind_contacts: they call MIND with the signed-in user's own key and never touch this host), and tools of remote MCP servers
-// the operator listed in MINDCLAW_MCP_SERVERS (named `<server>__<tool>`; no host tool name contains "__").
+// the operator listed in DAEBOT_MCP_SERVERS (named `<server>__<tool>`; no host tool name contains "__").
 // loop (agents/loop.ts, Craft mode) runs here in mode "write" only: draft helpers and a grader with this same list, no shell, no worktree.
 // mode "build" is refused by hostedCallAllowed (the kernel's hosted gate) and by the loop tool itself (createLoopTool hosted:true).
 // delegate (agents/delegate.ts) runs here too: its helpers get only the tools of the session that spawns them, which on hosted are already this list, and their spend lands in the turn's usage (so the daily caps count it).
@@ -160,7 +162,7 @@ export class LoginLimiter {
 //   signed-in MIND user:          "<userId>:<expiryMs>.<hmac>"        (user id only)
 // Rotating GATEWAY_TOKEN signs everyone out.
 function mac(token: string, expiry: string, uid?: string): string {
-  return createHmac("sha256", token).update(uid ? `mindclaw-session-v2:${uid}:${expiry}` : `mindclaw-session:${expiry}`).digest("base64url");
+  return createHmac("sha256", token).update(uid ? `${SESSION_HMAC_PREFIX_V2}${uid}:${expiry}` : `${SESSION_HMAC_PREFIX_V1}${expiry}`).digest("base64url");
 }
 
 /** `actor` (only with a uid): this session is a MIND tenant the actor owns and switched into; the actor is signed into the cookie so it cannot be forged. */

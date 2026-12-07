@@ -198,7 +198,7 @@ test("learning (DAEBOT_FOCUSED_CONTEXT=0): 👍/👎 and a report on an admin se
   const dir = mkdtempSync(join(tmpdir(), "daebot-learn-fb-"));
   try {
     const provider = new FakeProvider([{ text: "Here is a long meandering answer." }]);
-    const rt = createRuntime(baseCfg({ mindBaseUrl: fake.base, mindApiKey: keys.owner }), { provider, store: createFileStore(dir), bootCache: new BootCache(), env: { MINDCLAW_LEARNING: "1", DATA_DIR: dir } });
+    const rt = createRuntime(baseCfg({ mindBaseUrl: fake.base, mindApiKey: keys.owner }), { provider, store: createFileStore(dir), bootCache: new BootCache(), env: { DAEBOT_LEARNING: "1", DATA_DIR: dir } });
     const s = await rt.openSession({ surface: "web" });
     for await (const _ of s.send("explain it")) { /* drain */ }
     const mid = (rt.history!(s.id)!.filter((e: any) => e.type === "text").pop() as any).id as string;
@@ -224,7 +224,7 @@ test("learning (focused context): a bare thumb is not a lesson; a rating with a 
   const dir = mkdtempSync(join(tmpdir(), "daebot-learn-fb2-"));
   try {
     const provider = new FakeProvider([{ text: "Here is a long meandering answer." }]);
-    const rt = createRuntime(baseCfg({ mindBaseUrl: fake.base, mindApiKey: keys.owner }), { provider, store: createFileStore(dir), bootCache: new BootCache(), env: { MINDCLAW_LEARNING: "1" } as any } as any);
+    const rt = createRuntime(baseCfg({ mindBaseUrl: fake.base, mindApiKey: keys.owner }), { provider, store: createFileStore(dir), bootCache: new BootCache(), env: { DAEBOT_LEARNING: "1" } as any } as any);
     const s = await rt.openSession({ surface: "web" });
     for await (const _ of s.send("explain it")) { /* drain */ }
     const mid = (rt.history!(s.id)!.filter((e: any) => e.type === "text").pop() as any).id as string;

@@ -418,7 +418,7 @@ test("local client drives the demo runtime: gate + confirm flow, then approval",
 
 test("local client reports kernel mode from env", async () => {
   const rt = createDemoRuntime();
-  assert.equal((await createLocalClient(rt, { MINDCLAW_SHADOW: "1" }).info()).kernel, "shadow");
-  assert.equal((await createLocalClient(rt, { MINDCLAW_KERNEL: "0" }).info()).kernel, "off");
+  assert.equal((await createLocalClient(rt, { DAEBOT_SHADOW: "1" }).info()).kernel, "shadow");
+  assert.equal((await createLocalClient(rt, { DAEBOT_KERNEL: "0" }).info()).kernel, "off");
   assert.equal((await createLocalClient(rt, {}).info()).kernel, "on");
 });

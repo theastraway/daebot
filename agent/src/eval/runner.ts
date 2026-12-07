@@ -14,7 +14,7 @@ import type { Classified, Env, GateEvent, Mode, RunResult, Scenario, TurnResult 
 export { UNVERIFIED_FOOTER };
 
 export function makeEnv(): Env {
-  const root = mkdtempSync(join(tmpdir(), "mindclaw-eval-"));
+  const root = mkdtempSync(join(tmpdir(), "daebot-eval-"));
   const githubRoot = join(root, "Documents", "GitHub");
   const worktreesRoot = join(root, ".worktrees");
   const repoMain = join(githubRoot, "proj");

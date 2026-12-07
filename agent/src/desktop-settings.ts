@@ -10,6 +10,7 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { daebotHome } from "./home.ts";
+import { envName, envOf, envUnset } from "./env-names.ts";
 
 const KEY_RE = /^mind_[A-Za-z0-9_-]{8,200}$/;
 const ID_RE = /^a_[0-9a-f]{16}$/;
@@ -60,7 +61,7 @@ export function readDesktopChoice(env: NodeJS.ProcessEnv = process.env, read: Re
       if (KEY_RE.test(k)) { out.key = k; out.keySource = "mind-key"; }
     } catch { /* not signed in on this computer */ }
   }
-  const conf = json(read, (env.MINDCLAW_CONFIG ?? "").trim() || join(home, "config.json"));
+  const conf = json(read, (envOf(env, "CONFIG") ?? "").trim() || join(home, "config.json"));
   if ((env.OPENROUTER_API_KEY ?? "").trim() || (typeof conf?.openrouterKey === "string" && conf.openrouterKey.trim()) || (typeof conf?.billing === "string" && conf.billing.trim())) out.devSetup = true;
   const setup = json(read, join(home, "desktop.json"))?.setup as Record<string, unknown> | undefined;
   if (setup && typeof setup === "object") {
@@ -85,7 +86,7 @@ export function applyDesktopChoice(env: NodeJS.ProcessEnv, c: DesktopChoice): st
     put("MIND_API_KEY", c.key);
     if (ownKey && c.key) { put("DAEBOT_BILLING", "mind"); put("DATA_DIR", c.dataDir); }
   }
-  put("MINDCLAW_MODEL", c.model);
+  if (c.model && envUnset(env, "MODEL")) { env[envName("MODEL")] = c.model; set.push(envName("MODEL")); } // the legacy name counts as set too
   put("DAEBOT_DEFAULT_HOME", c.home);
   return set;
 }
