@@ -4,7 +4,21 @@
 // (POST /accounts/switch, MIND checks the grant again), and that token creates a plain tenant API key (POST /developer/keys) which is
 // what a Daebot account for the tenant runs on. Nothing here trusts the browser: callers pass a username, MIND decides.
 
-export interface OwnedTenant { username: string; label: string; self: boolean }
+/** documents / lastAt / avatar come from `GET /accounts?stats=1` when that MIND reports them; older MINDs leave them out (never guessed). */
+export interface OwnedTenant { username: string; label: string; self: boolean; documents?: number; lastAt?: number; avatar?: string }
+
+/** Optional per-account stats: a non-negative document count, the newest document time (ms), an https avatar. Anything else is dropped. */
+export function tenantStats(a: any): Pick<OwnedTenant, "documents" | "lastAt" | "avatar"> {
+  const out: Pick<OwnedTenant, "documents" | "lastAt" | "avatar"> = {};
+  const st = a && typeof a.stats === "object" && a.stats ? a.stats : {};
+  const n = Number(st.documents);
+  if ((typeof st.documents === "number" || (typeof st.documents === "string" && st.documents.trim() !== "")) && Number.isFinite(n) && n >= 0) out.documents = Math.floor(n);
+  const raw = st.last_document_at;
+  const t = typeof raw === "number" ? (raw < 1e12 ? raw * 1000 : raw) : typeof raw === "string" && raw ? Date.parse(raw) : NaN;
+  if (Number.isFinite(t) && t > 0) out.lastAt = t;
+  if (typeof a?.avatar_url === "string" && /^https:\/\/[^\s"'<>]{1,500}$/.test(a.avatar_url)) out.avatar = a.avatar_url;
+  return out;
+}
 
 export class TenantError extends Error {
   status: number;
@@ -41,7 +55,7 @@ export class TenantDirectory {
     const ck = actorKey.slice(-24);
     const hit = this.cache.get(ck);
     if (!fresh && hit && this.now() - hit.at < this.ttl) return hit.list;
-    const r = await this.call(`${this.base}/accounts`, { headers: { "X-API-Key": actorKey, Accept: "application/json" } });
+    const r = await this.call(`${this.base}/accounts?stats=1`, { headers: { "X-API-Key": actorKey, Accept: "application/json" } });
     if (r.status === 401 || r.status === 403) throw new TenantError("MIND did not accept that sign-in.", 401);
     if (r.status === 404) return []; // multi-MIND accounts are not enabled on this MIND
     if (!r.ok) throw new TenantError("MIND could not list your MINDs right now.", 502);
@@ -53,7 +67,7 @@ export class TenantDirectory {
       const k = a.username.toLowerCase();
       if (seen.has(k)) continue;
       seen.add(k);
-      list.push({ username: a.username, label: typeof a.label === "string" && a.label.trim() ? a.label.trim().slice(0, 80) : a.username, self: a.is_self === true });
+      list.push({ username: a.username, label: typeof a.label === "string" && a.label.trim() ? a.label.trim().slice(0, 80) : a.username, self: a.is_self === true, ...tenantStats(a) });
       if (list.length >= MAX_TENANTS) break;
     }
     this.cache.set(ck, { at: this.now(), list });

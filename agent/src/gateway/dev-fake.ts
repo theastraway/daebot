@@ -11,7 +11,7 @@ import { createBotsFake } from "./dev-fake-bots.ts";
 import { fakeMindWork } from "./dev-fake-mindwork.ts";
 import { WorkflowHub } from "../workflows/store.ts";
 import { WorkflowService, CAPS } from "../workflows/service.ts";
-import { studioFixture, teamFixture, seedPeople, seedGoals, exchangeFixture, fakeMindRest, activityFixture, spendCapsFixture, auditFixture, seedOutside, layoutBots } from "./dev-fake-studio.ts";
+import { mymindFixture, studioFixture, teamFixture, seedPeople, seedGoals, exchangeFixture, fakeMindRest, activityFixture, spendCapsFixture, auditFixture, seedOutside, layoutBots } from "./dev-fake-studio.ts";
 import type { FixtureReview, StudioExtras } from "./dev-fake-studio.ts";
 import { StudioStore } from "../studio/store.ts";
 import { shapeBrain } from "../studio/brain.ts";
@@ -283,6 +283,12 @@ if (import.meta.url === `file://${process.argv[1]}`) {
     if ((req.url ?? "").startsWith("/studio/live") && req.method === "GET") {
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ helpers: [], loops: [], running: 0, activity: activityFixture() }));
+      return;
+    }
+    // Dev only: My MIND as daebot.live answers it for someone who owns a dozen MINDs (this local gateway has no tenant directory).
+    if (/^\/studio\/mymind(\?|$)/.test(req.url ?? "") && req.method === "GET") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify(mymindFixture()));
       return;
     }
     if (/^\/spend-caps(\?|$)/.test(req.url ?? "") && req.method === "GET") {

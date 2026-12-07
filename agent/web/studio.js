@@ -21,6 +21,7 @@ import { markFor } from "./apps-icons.js";
 import { initProjects } from "./projects.js";
 import { roomGoals, goalForm, sendBackForm, deliverablesShelf, sendBackText, mergeLinked, closeBtn } from "./studio-goals.js";
 import { liveLayer, bubbleText, islandSpendRow, botSpend, sheetBits, finishedSince, playChime, unlockAudio } from "./studio-activity.js";
+import { createMyMindRoom } from "./studio-mymind.js";
 import { createBrainExplorer, brainHubs, layoutGraph, hashStr } from "./studio-brain.js";
 import { createSheet, handoffPicker, botSheet, personSheet, needCard, addPersonForm, phoneOffice, avatarFor, mergePeople, mentionAt, mentionMatches, parseMentions, paletteItems, timeline, partOfDay, briefFor, STATUS_WORD, reactions, joinForm, QUICK_REPLIES, dropBrief, presenceText, byPresence } from "./studio-plus.js";
 
@@ -30,12 +31,12 @@ export const VIEW_W = 1000, VIEW_H = 640;
 export const STATUS = { idle: "Idle", working: "Working", blocked: "Needs you" };
 export const FILTERS = [["all", "All"], ["waiting", "Waiting"], ["in_progress", "In progress"], ["not_started", "Backlog"], ["ready_to_test", "Done"]];
 export const LIGHT = { not_started: "red", in_progress: "yellow", ready_to_test: "green", stopped: "red", cancelled: "grey" };
-export const ROOMS = [["overview", "Overview"], ["projects", "Projects"], ["goals", "Goals"], ["people", "People"], ["org", "Org chart"], ["audit", "Audit"], ["today", "Today"], ["live", "Live"], ["office", "Manager office"], ["meeting", "Meeting room"], ["lounge", "Lounge"], ["workspaces", "Workspaces"], ["team", "Token team"], ["pipelines", "Pipelines"], ["portfolio", "Portfolio"]];
+export const ROOMS = [["overview", "Overview"], ["projects", "Projects"], ["goals", "Goals"], ["people", "People"], ["org", "Org chart"], ["audit", "Audit"], ["today", "Today"], ["live", "Live"], ["office", "Manager office"], ["meeting", "Meeting room"], ["lounge", "Lounge"], ["workspaces", "Workspaces"], ["team", "Token team"], ["pipelines", "Pipelines"], ["portfolio", "Portfolio"], ["mymind", "My MIND"]];
 /** Stage marks for an island: done ✓, running ◐, failed ✗, todo ○. */
 /** The Live room (helpers and loops, agents/hub.ts) refreshes this often while something runs or the room is open. */
 export const LIVE_MS = 2000;
 /** Rooms every office has, whatever its saved layout lists. */
-export const ALWAYS_ROOMS = ["overview", "projects", "goals", "people", "org", "audit", "today", "live", "portfolio"];
+export const ALWAYS_ROOMS = ["overview", "projects", "goals", "people", "org", "audit", "today", "live", "portfolio", "mymind"];
 /** Rooms that need the desktop app (the Portfolio reads the accounts saved on this computer). */
 export const roomHere = (key) => key !== "portfolio" || !!portfolioBridge();
 /** The phone tab bar (five fit at 390px); every other room is under More. */
@@ -43,7 +44,7 @@ export const TAB_ROOMS = ["overview", "projects", "people", "today", "live"];
 /** Studio 7: changes arrive over the live feed (GET /studio/events); this slow poll only covers a dropped feed or a change made elsewhere (a MIND board edit). */
 export const FALLBACK_MS = 30000;
 /** One line under each room in the phone's More sheet. */
-export const MORE_ROOM_HINT = { goals: "Company goals, the projects serving them and how far each has come", org: "Who reports to whom, and what each bot is doing", audit: "Every outward action a bot took or tried, and who allowed it", office: "Dae's desk, its last turn and its tasks", meeting: "What the bots said to each other; join in", lounge: "Bots with nothing to do right now", workspaces: "Every department and its bots", team: "Which models did the work and what it cost", pipelines: "Staged pipelines and the skills they use", portfolio: "Every account on this computer, side by side" };
+export const MORE_ROOM_HINT = { goals: "Company goals, the projects serving them and how far each has come", org: "Who reports to whom, and what each bot is doing", audit: "Every outward action a bot took or tried, and who allowed it", office: "Dae's desk, its last turn and its tasks", meeting: "What the bots said to each other; join in", lounge: "Bots with nothing to do right now", workspaces: "Every department and its bots", team: "Which models did the work and what it cost", pipelines: "Staged pipelines and the skills they use", portfolio: "Every account on this computer, side by side", mymind: "Your MIND and every MIND you own, as one live graph" };
 /** Presence (online, away, last seen) is re-read this often even when no presence frame arrives. */
 export const PRESENCE_MS = 60000;
 /** Under this width the Studio is the phone office (cards, not the isometric floor). */
@@ -669,6 +670,9 @@ export function initStudio({ json, h, ago, app, els }) {
   const brainX = createBrainExplorer({ h, json, faceSvg, safeColor, host: els.section });
   const mindList = () => ((st.view && st.view.bots) || []).filter((b) => b.id !== "main" && !b.external).map((b) => ({ id: b.id, name: b.name, color: b.color, face: b.face }));
   function openMind(id, focus) { sheet.close(); brainX.open(id || "main", mindList(), focus); }
+  // The My MIND room (studio-mymind.js): its own canvas and state, kept between paints like the Projects room.
+  let mymind = null;
+  const myMind = () => mymind || (mymind = createMyMindRoom({ h, json, ago, section: els.section, openBrain: () => openMind("main") }));
   // The slab's hubs come from the real graph: read once on open, then every five minutes; the floor repaints when they change.
   async function loadBrainHubs(force) {
     if (!force && st.brainAt && Date.now() - st.brainAt < 300_000) return;
@@ -1577,6 +1581,15 @@ export function initStudio({ json, h, ago, app, els }) {
     const v = st.view;
     els.section.classList.toggle("pj-room", st.room === "projects");
     if (projects) projects.show(st.room === "projects" && st.open);
+    els.section.classList.toggle("mm-room", st.room === "mymind");
+    if (st.room !== "mymind" && mymind) mymind.show(false);
+    if (st.room === "mymind") {
+      floor.hidden = true; hud.hidden = true; zoomBox.hidden = true; teamStrip.hidden = true; roomBox.hidden = false; stage.classList.add("room"); stage.classList.remove("floor-phone");
+      const m = myMind();
+      if (roomBox.childNodes.length !== 1 || roomBox.firstChild !== m.el) roomBox.replaceChildren(m.el);
+      m.show(st.open);
+      return;
+    }
     if (st.room === "projects") {
       // The Projects room keeps its own DOM and state between refreshes (typing and the open card must survive the floor's poll),
       // and it does not need the floor's /studio read to work.
@@ -2095,6 +2108,7 @@ export function initStudio({ json, h, ago, app, els }) {
     if (st.open) requestAnimationFrame(() => { keepRoomInView(false); edgeRooms(); }); // laid out now: bring the current room's tab into view
     clearInterval(st.timer); st.timer = 0; clearInterval(st.clockTimer); st.clockTimer = 0; clearInterval(st.liveTimer); st.liveTimer = 0;
     if (!st.open && projects) projects.show(false);
+    if (!st.open && mymind) mymind.show(false);
     if (!st.open) { sheet.close(); closeFeed(); }
     if (st.open) { void load(); void loadPeople(true); openFeed(); st.timer = setInterval(tick, FALLBACK_MS); st.clockTimer = setInterval(tickClock, 1000); st.liveTimer = setInterval(liveTick, LIVE_MS); requestAnimationFrame(fit); }
   }
