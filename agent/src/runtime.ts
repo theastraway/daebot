@@ -582,7 +582,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   // One tier + credits cache per runtime: the provider feeds it from MIND's response headers, and view_photo reads it to know the plan.
   const credits = overrides.credits ?? (mindBilled ? new MindCredits({ mindBaseUrl: cfg.mindBaseUrl, fetchImpl: overrides.fetchImpl }) : undefined);
   const billingKey = (): string => hosted?.mindClient?.getKey?.() ?? cfg.mindApiKey;
-  const baseProvider = overrides.provider ?? createProvider(cfg, overrides.fetchImpl, { getKey: hosted?.mindClient?.getKey, credits });
+  const baseProvider = overrides.provider ?? createProvider(cfg, overrides.fetchImpl, { getKey: hosted?.mindClient?.getKey, onUnauthorized: hosted?.mindClient?.onUnauthorized, credits });
   // The local tier (provider/local.ts): a desktop or self-host runtime looks once for an Ollama on this machine; the hosted gateway never does.
   // Detection is async and off the boot path: until it answers (or when nothing is there) the router routes as if no local model existed.
   let localModel: string | undefined;
