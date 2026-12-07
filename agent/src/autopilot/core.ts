@@ -720,7 +720,7 @@ export function documentFrom(reply: string): string {
 // ------------------------------------------------------------------------------------------------ reports
 export interface CycleItemReport { todoId: string; title: string; bot: string; status: WorkResult["status"] | "error"; summary: string; docId?: string; approvals: number; /** figures with legal or tax meaning that had no primary source next to them */ factCheck?: number;
   /** quality gate: the final grade, the factual errors and unverified claims it found, whether the draft was sent back, held (never shipped) */
-  grade?: number; gradeErrors?: number; gradeUnverified?: number; revised?: boolean; held?: string;
+  grade?: number; gradeErrors?: number; gradeUnverified?: number; revised?: boolean; corrected?: boolean; held?: string;
   /** v6: unverified claims in unchanged text the anchored re-grade did not count */
   regradeSetAside?: number;
   /** a rework item: the title of the deliverable it reworked (the grade is that deliverable's, not a separate one) */
