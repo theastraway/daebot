@@ -346,3 +346,55 @@ test("v3.4 classifier: reconnects, connector requests and monitoring are setup; 
   assert.equal(triage({ action: "Tag and consolidate loose MIND items", to: "main Daebot session" }, { today }).kind, "internal");
   assert.equal(triage({ action: "Set workspace_id to ws_personal_Co on both MIND projects", to: "Jordan (owner) or the main Daebot session" }, { today }).kind, "internal");
 });
+
+// v7.2 (Dec 7 2026): the Dec 6 cycles held drafts on one to three small factual errors the grader had already corrected (a post count,
+// a weekday), with nothing unverified. Those get one narrow correction pass and a third grade; anything else after the revision is held.
+test("v7.2: a revision held only on corrected factual errors gets one correction pass and ships when the third grade passes", async () => {
+  const f = fake(); const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "ap-v72-")), "u_co"); seedGoals(f, store);
+  await f.mind("todos", { action: "create", project_id: "board", title: "Draft the price sheet", spec: { autopilot: { kind: "work", role: "cfo", done: "A price sheet", value: 5, effort: 1 } } });
+  let grades = 0;
+  const { deps, turns } = rig(store, f, (_b, thread, text) => {
+    if (thread.startsWith("Autopilot: grade")) {
+      grades++;
+      if (grades === 1) return { ok: true, threadId: "g", finalText: '```grade\n{"score": 6, "errors": [{"claim": "Render Postgres $7", "correct": "$6"}], "unverified": [], "reasons": ["wrong price"]}\n```' };
+      if (grades === 2) return { ok: true, threadId: "g", finalText: '```grade\n{"score": 6, "errors": [{"claim": "Total posts: 98", "correct": "96 (28+28+24+16)"}], "unverified": [], "reasons": ["count"]}\n```' };
+      return { ok: true, threadId: "g", finalText: '```grade\n{"score": 9, "errors": [], "unverified": [], "reasons": []}\n```' };
+    }
+    if (/correction pass/.test(text)) return { ok: true, threadId: "w", finalText: DELIV("corrected") };
+    if (/did not pass the grader/.test(text)) return { ok: true, threadId: "w", finalText: DELIV("fixed") };
+    return { ok: true, threadId: "w", finalText: DELIV("first") };
+  });
+  const rep = await runCycle(deps, "cycle", new AbortController().signal);
+  const row = rep.items[0];
+  assert.equal(grades, 3);
+  assert.equal(row.status, "done");
+  assert.equal(row.corrected, true);
+  assert.equal(row.grade, 9);
+  assert.match(f.docs.get(row.docId!)!.content, /Line corrected/);
+  assert.match(f.docs.get(row.docId!)!.content, /Quality gate: 9\/10 after one revision and a correction pass, 0 factual errors/);
+  const cp = turns.find((t) => /correction pass/.test(t.text))!;
+  assert.match(cp.text, /"Total posts: 98" -> 96 \(28\+28\+24\+16\)/);
+  assert.match(cp.text, /<<<DRAFT[\s\S]*Line fixed/, "it corrects the revision, not the first draft");
+  const g3 = turns.filter((t) => t.thread.startsWith("Autopilot: grade"))[2];
+  assert.match(g3.text, /RE-GRADE[\s\S]*Total posts: 98/, "the third grade is anchored to the second");
+});
+
+test("v7.2: an unverified claim, an error without a correction, or more than 3 errors after the revision is still held, no correction pass", async () => {
+  for (const second of [
+    '{"score": 6, "errors": [{"claim": "Total posts: 98", "correct": "96"}], "unverified": [{"claim": "NY fee $50"}], "reasons": []}',
+    '{"score": 6, "errors": [{"claim": "Total posts: 98"}], "unverified": [], "reasons": []}',
+    '{"score": 6, "errors": [{"claim": "a", "correct": "b"}, {"claim": "c", "correct": "d"}, {"claim": "e", "correct": "f"}, {"claim": "g", "correct": "h"}], "unverified": [], "reasons": []}',
+  ]) {
+    const f = fake(); const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "ap-v72-")), "u_co"); seedGoals(f, store);
+    await f.mind("todos", { action: "create", project_id: "board", title: "Draft the price sheet", spec: { autopilot: { kind: "work", role: "cfo", done: "A price sheet", value: 5, effort: 1 } } });
+    let grades = 0;
+    const { deps, turns } = rig(store, f, (_b, thread) => thread.startsWith("Autopilot: grade")
+      ? { ok: true, threadId: "g", finalText: "```grade\n" + (++grades === 1 ? '{"score": 6, "errors": [{"claim": "x", "correct": "y"}], "unverified": [], "reasons": []}' : second) + "\n```" }
+      : { ok: true, threadId: "w", finalText: DELIV("x") });
+    const rep = await runCycle(deps, "cycle", new AbortController().signal);
+    assert.equal(rep.items[0].status, "blocked");
+    assert.equal(grades, 2);
+    assert.ok(!turns.some((t) => /correction pass/.test(t.text)));
+    assert.match(rep.items[0].held ?? "", /^below the quality bar after one revision: 6\/10/);
+  }
+});

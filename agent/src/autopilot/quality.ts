@@ -173,6 +173,27 @@ export function gradeNote(g: Grade): string {
   return lines.join("\n");
 }
 
+/**
+ * v7.2 (Dec 7 2026): the correction pass. In the Dec 6 cycles most held drafts failed the re-grade on one to three small factual errors
+ * the grader had already corrected itself (Hook & Half "98 posts" when 96 were listed, KobeAI "Dec 6 (Sat)" for a Sunday, a missing
+ * altool -f flag at AstraHQ), with no unverified claim left. The bar is unchanged: such a draft gets ONE narrow correction turn that
+ * applies exactly the grader's corrections, then a third anchored grade. Anything else after the revision is still held.
+ */
+export const FIX_MAX_ERRORS = 3;
+export const correctable = (g: Grade): boolean =>
+  !passes(g) && g.unverified.length === 0 && g.errors.length > 0 && g.errors.length <= FIX_MAX_ERRORS && g.errors.every((e) => (e.correct ?? "").trim().length > 0);
+
+/** The correction pass prompt: apply the named corrections, change nothing else, return the whole deliverable. */
+export function correctionPrompt(g: Grade, o: { task?: string; draft: string }): string {
+  return [
+    o.task ? `${o.task}\n\n---` : "",
+    "[Company autopilot, quality gate, correction pass] Your revised deliverable is correct except for the factual error(s) below; the grader already found the right value for each. Apply EXACTLY these corrections, and fix anything that follows from them (a total, a count, a weekday). Change nothing else. Send the WHOLE corrected deliverable again (not a list of changes).",
+    `Your revised draft (between the markers):\n<<<DRAFT\n${o.draft.slice(0, BODY_MAX).replace(/```/g, "'''")}\nDRAFT>>>`,
+    `Corrections to apply:\n${g.errors.map((e) => `- "${e.claim}" -> ${e.correct}${e.source ? ` (${e.source})` : ""}`).join("\n")}`,
+    "Do not add new numbers, dates, prices or names. Same reply format as before: the deliverable inside ONE ```markdown fenced block, then the ```autopilot block with RESULT and SUMMARY.",
+  ].filter(Boolean).join("\n\n");
+}
+
 /** The one send-back to the author: fix exactly what the grader found, return the whole corrected deliverable. */
 export function revisePrompt(g: Grade, o: { task?: string; draft?: string } = {}): string {
   return [
