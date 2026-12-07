@@ -1,10 +1,10 @@
 // Autopilot v7.3 (Dec 7 2026), on top of v7.2. The three holds the Dec 6 cycles still had:
-//   1. "the grader gave no verdict (the grader answered without a grade block)" (YSF 16:00 ET): a reply with a verdict in prose and no
+//   1. "the grader gave no verdict (the grader answered without a grade block)" (a client 16:00 ET): a reply with a verdict in prose and no
 //      block. Now one format-reminder turn restates it as the block; still none: status grader_error (not blocked, no attempt counted),
 //      graded again next cycle; only MAX_GRADER_ERRORS in a row become a hold.
 //   2. "the revision could not be graded (ran past the 5-minute turn limit ...)" (AstraHQ 12:00 ET): the tool-less retry when grading a
 //      REVISION now gets 12 minutes; first grades, work turns and continuations keep their limits.
-//   3. "bot_manage append_instructions refused in non-user turn" (YSF 16:00 ET, ysf-dae): an instructions EXECUTE block appends to a
+//   3. "bot_manage append_instructions refused in non-user turn" (a client 16:00 ET): an instructions EXECUTE block appends to a
 //      company bot's own DAEBOT.md from the execution lane, with the routine_change guardrails (2 per cycle, before-state kept, the CEO
 //      and autopilot / Heartbeat bots locked, outward text goes to the owner).
 import { test } from "node:test";
