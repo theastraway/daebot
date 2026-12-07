@@ -191,12 +191,34 @@ export interface MindProviderOptions {
   credits: MindCredits;
   fetchImpl?: typeof fetch;
   backoffMs?: number;
+  /** Rotates the user's OAuth key after MIND answered 401 (tenancy.ts refresher); true when a new key is in place. */
+  onUnauthorized?: () => Promise<boolean>;
+}
+
+/**
+ * A model call MIND refused with 401 (the key was rotated or revoked, e.g. by a sign-in on another device) gets the
+ * key refreshed and is sent once more with the new key, instead of the raw "Invalid or revoked API key" reaching the user.
+ * When another call already rotated the key, the retry uses that key without a second refresh.
+ */
+export function withKeyRefresh(f: typeof fetch, getKey: () => string, onUnauthorized?: () => Promise<boolean>): typeof fetch {
+  if (!onUnauthorized) return f;
+  return (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const res = await f(input, init);
+    if (res.status !== 401) return res;
+    const hdrs = { ...((init?.headers ?? {}) as Record<string, string>) };
+    const sent = hdrs["X-API-Key"];
+    if (getKey() === sent && !(await onUnauthorized().catch(() => false))) return res;
+    const key = getKey();
+    if (!key || key === sent) return res;
+    hdrs["X-API-Key"] = key;
+    return f(input, { ...init, headers: hdrs });
+  }) as typeof fetch;
 }
 
 export function createMindProvider(cfg: Config, o: MindProviderOptions): Provider {
   const freeModel = cfg.freeModel || DEFAULT_FREE_MODEL;
   const url = mindLlmUrl(cfg);
-  const f = edgeFallbackFetch(o.fetchImpl ?? ((...x) => fetch(...x)));
+  const f = withKeyRefresh(edgeFallbackFetch(o.fetchImpl ?? ((...x) => fetch(...x))), o.getKey, o.onUnauthorized);
 
   const shared = {
     url, name: "mind", backoffMs: o.backoffMs,
