@@ -388,6 +388,18 @@ export async function main(argv: string[]): Promise<number> {
     return runHeadless(prompt, cfg);
   }
   if (cmd === "chat") {
+    // A standalone install that knows a newer build exists updates itself first and relaunches it, so the screens are always current.
+    if (!hostedEnv && interactive) {
+      try {
+        const u = await import("./setup/update.ts");
+        const next = await u.autoUpdateAtLaunch({ current: version(), log: (s) => process.stderr.write(dim(`${s}\n`)) });
+        if (next) {
+          const { spawnSync } = await import("node:child_process");
+          const r = spawnSync(next, argv.slice(2), { stdio: "inherit", env: { ...process.env, DAEBOT_JUST_UPDATED: "1" } });
+          return r.status ?? 0;
+        }
+      } catch { /* never blocks chat */ }
+    }
     // The startup banner on every interactive launch: a short LED boot of the M face, the wordmark, and who/what/where in one line.
     if (!hostedEnv && interactive && !firstRun && !flags.has("--plain")) {
       try {
