@@ -3246,6 +3246,82 @@ a.ws-link { cursor: pointer; }
 .bd-start { display: flex; flex-wrap: wrap; gap: 8px; padding: 4px 6px 16px; }
 .bd-start-btn { min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); font: 500 13.5px var(--sans); cursor: pointer; }
 .bd-start-btn:hover { background: var(--surface-2); }
+/* ---------- Daebot Studio: the My MIND room (web/studio-mymind.js). Your MIND as the core, wired to every MIND you own. Canvas drawn;
+   the chrome here uses the office tokens (--o-*) so the dark and the light office both work. */
+.studio.mm-room .oc-col { display: none; }
+.studio.mm-room .oc-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+.studio.mm-room .oc-stage.room { overflow: hidden; }
+.studio.mm-room .oc-roombox { position: absolute; inset: 0; padding: 0; }
+.mm-wrap { position: absolute; inset: 0; color: var(--o-ink); }
+.mm-stage { position: absolute; inset: 0; overflow: hidden; touch-action: none; background: radial-gradient(ellipse 70% 60% at 50% 46%, var(--o-glow), transparent 70%); }
+.mm-stage.dragging, .mm-stage.dragging .mm-canvas { cursor: grabbing; }
+.mm-canvas { position: absolute; left: 0; top: 0; display: block; cursor: grab; }
+.mm-hud { position: absolute; left: 18px; right: 18px; top: 10px; display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; flex-wrap: wrap; pointer-events: none; }
+.mm-title { padding: 10px 14px; border-radius: 13px; background: var(--o-panel); box-shadow: 0 0 0 1px var(--o-line-2), 0 14px 30px -18px var(--o-shadow); backdrop-filter: blur(6px); }
+.mm-h { margin: 0; font: 800 20px/1.1 var(--display); letter-spacing: -.01em; color: var(--o-ink); }
+.mm-h::before { content: ""; display: inline-block; width: 9px; height: 9px; margin: 0 8px 2px 0; border-radius: 50%; background: var(--o-led); box-shadow: 0 0 10px var(--o-led); vertical-align: middle; }
+.mm-sub { margin: 4px 0 0; font: 500 12px/1.4 var(--sans); color: var(--o-ink-2); max-width: 46ch; }
+.mm-kpis { display: flex; gap: 8px; }
+.mm-kpis .oc-kpi { backdrop-filter: blur(6px); }
+.mm-kpis .oc-kpi.live b { color: var(--o-led); }
+.studio[data-office="light"] .mm-kpis .oc-kpi.live b { color: var(--o-warn-ink); }
+.mm-zoom { right: 16px; bottom: 16px; }
+.mm-note { position: absolute; left: 50%; bottom: 16px; transform: translateX(-50%); margin: 0; max-width: min(560px, 80%); padding: 8px 12px; border-radius: 10px; background: var(--o-panel); box-shadow: 0 0 0 1px var(--o-line-2); font: 500 12px/1.4 var(--sans); color: var(--o-ink-2); }
+.mm-note[hidden], .mm-empty[hidden], .mm-tip[hidden], .mm-sheet[hidden] { display: none; }
+.mm-empty { position: absolute; left: 18px; bottom: 18px; max-width: 340px; padding: 14px 16px; border-radius: 14px; background: var(--o-panel); box-shadow: 0 0 0 1px var(--o-line-2), 0 18px 40px -24px var(--o-shadow); font: 500 13px/1.5 var(--sans); color: var(--o-ink-2); }
+.mm-empty strong { display: block; margin-bottom: 4px; font: 700 14px var(--sans); color: var(--o-ink); }
+.mm-empty p { margin: 0 0 8px; }
+.mm-link { color: var(--o-led); font-weight: 700; text-decoration: none; }
+.studio[data-office="light"] .mm-link { color: var(--o-warn-ink); }
+.mm-link:hover { text-decoration: underline; }
+.mm-tip { position: absolute; z-index: 3; padding: 5px 9px; border-radius: 8px; background: var(--o-panel); box-shadow: 0 0 0 1px var(--o-line-2); font: 600 11px var(--sans); color: var(--o-ink); pointer-events: none; white-space: nowrap; }
+.mm-sheet { position: absolute; z-index: 4; right: 16px; top: 92px; width: min(320px, calc(100% - 32px)); box-sizing: border-box; display: flex; flex-direction: column; gap: 12px; padding: 14px; border-radius: 16px; background: var(--o-panel); box-shadow: 0 0 0 1px var(--o-line-2), 0 24px 50px -20px var(--o-shadow); backdrop-filter: blur(8px); }
+.mm-sheet-head { display: flex; align-items: center; gap: 10px; }
+.mm-sheet-sw { flex: none; width: 34px; height: 34px; border-radius: 10px; box-shadow: 0 0 0 1px var(--o-line-2), 0 6px 16px -6px var(--o-shadow); }
+.mm-sheet-id { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.mm-sheet-id strong { font: 700 15px/1.2 var(--sans); color: var(--o-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-sheet-id span { font: 600 11px var(--mono); color: var(--o-ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-x { flex: none; width: 30px; height: 30px; border: 0; border-radius: 50%; background: transparent; color: var(--o-ink-2); font: 400 20px/1 var(--sans); cursor: pointer; }
+.mm-x:hover { background: var(--o-line); }
+.mm-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+.mm-tags:empty { display: none; }
+.mm-tag { padding: 3px 8px; border-radius: 999px; font: 700 10px var(--mono); letter-spacing: .06em; color: var(--o-ink-2); box-shadow: 0 0 0 1px var(--o-line-2); }
+.mm-tag.on { color: var(--o-led); box-shadow: 0 0 0 1px var(--o-led); }
+.mm-tag.fresh { color: var(--o-done-ink); box-shadow: 0 0 0 1px currentColor; }
+.studio[data-office="light"] .mm-tag.on { color: var(--o-warn-ink); }
+.mm-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin: 0; }
+.mm-stat { padding: 8px 10px; border-radius: 10px; background: var(--o-panel-2); box-shadow: 0 0 0 1px var(--o-line); }
+.mm-stat dt { font: 700 9px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--o-ink-3); }
+.mm-stat dd { margin: 3px 0 0; font: 800 16px/1.1 var(--display); color: var(--o-ink); }
+.mm-act { display: flex; gap: 8px; flex-wrap: wrap; }
+.mm-act .sp-btn { flex: 1 1 auto; text-decoration: none; }
+.mm-sheet-hint { margin: 0; font: 500 12px/1.45 var(--sans); color: var(--o-ink-3); }
+.mm-x:focus-visible, .mm-list-btn:focus-visible, .mm-act .sp-btn:focus-visible, .mm-link:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* the keyboard list: out of sight until it holds focus, then a panel on the left */
+.mm-list { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.mm-list:focus-within { z-index: 5; left: 16px; top: 92px; bottom: 16px; width: min(300px, calc(100% - 32px)); height: auto; overflow-y: auto; clip-path: none; white-space: normal; padding: 10px; border-radius: 14px; background: var(--o-panel); box-shadow: 0 0 0 1px var(--o-line-2), 0 24px 50px -20px var(--o-shadow); }
+.mm-list-h { margin: 2px 4px 8px; font: 700 10px var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--o-ink-3); }
+.mm-list-ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+.mm-list-btn { width: 100%; display: grid; grid-template-columns: auto minmax(0, 1fr); grid-template-rows: auto auto; column-gap: 8px; align-items: center; padding: 7px 8px; border: 0; border-radius: 9px; background: none; text-align: left; color: var(--o-ink); cursor: pointer; }
+.mm-list-btn:hover, .mm-list-btn:focus { background: var(--o-line); }
+.mm-sw { grid-row: 1 / 3; width: 10px; height: 10px; border-radius: 3px; }
+.mm-list-l { font: 600 13px var(--sans); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mm-list-m { font: 600 10.5px var(--mono); color: var(--o-ink-3); }
+@media (max-width: 760px) {
+  .studio.mm-room .oc-body { display: flex; flex-direction: column; overflow: hidden; }
+  .studio.mm-room .oc-stage, .studio.mm-room .oc-stage.room { flex: 1 1 auto; min-height: 62vh; overflow: hidden; }
+  .studio.mm-room .oc-roombox { position: absolute; inset: 0; }
+  .mm-hud { left: 10px; right: 10px; top: 8px; gap: 8px; }
+  .mm-title { flex: 1 1 100%; padding: 8px 12px; }
+  .mm-h { font-size: 17px; }
+  .mm-kpis { flex: 1 1 100%; }
+  .mm-kpis .oc-kpi { flex: 1; padding: 6px 10px; min-width: 0; }
+  .mm-kpis .oc-kpi b { font-size: 16px; }
+  .mm-sheet { left: 8px; right: 8px; top: auto; bottom: 8px; width: auto; border-radius: 18px; }
+  .mm-empty { left: 10px; right: 10px; bottom: 10px; max-width: none; }
+  .mm-zoom { right: 10px; bottom: 10px; }
+}
+
 /* ---- Studio: the Audit room (studio-audit.js) ---- */
 .au-room { width: 100%; max-width: 1100px; margin: 0 auto; }
 .au-bot { max-width: 240px; }
