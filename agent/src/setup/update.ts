@@ -16,6 +16,8 @@ type Fetch = typeof fetch;
 
 export const MANIFEST_URL = "https://download.m-i-n-d.ai/download/daebot/cli/latest.json";
 const DAY = 24 * 60 * 60_000;
+/** How old the cached "latest version" may get before the launch check refreshes it in the background. */
+const CHECK_EVERY = 6 * 60 * 60_000;
 const VERSION_RE = /^\d+\.\d+\.\d+$/;
 const SHA_RE = /^[0-9a-f]{64}$/;
 
@@ -166,9 +168,31 @@ export function launchUpdateNotice(o: { current: string; env?: Env; fetchImpl?: 
   if (kind !== "standalone") return undefined;
   const now = o.now ?? Date.now();
   const cached = readCheckCache(env);
-  if (!cached || now - cached.checkedAt > DAY) {
+  if (!cached || now - cached.checkedAt > CHECK_EVERY) {
     fetchManifest({ env, fetchImpl: o.fetchImpl, timeoutMs: 5000 }).then((m) => writeCheckCache({ checkedAt: Date.now(), latest: m.version }, env), () => writeCheckCache({ checkedAt: Date.now(), latest: cached?.latest ?? o.current }, env));
   }
   if (cached && compareVersions(cached.latest, o.current) > 0) return `Daebot ${cached.latest} is available (you have ${o.current}). Run: daebot update`;
   return undefined;
+}
+
+/**
+ * Auto-update at launch: a standalone `daebot` that already knows (from the cached check) that a newer build exists installs it before chat
+ * starts, so nobody is left on an old build with old screens. Returns the path to relaunch, or undefined to carry on with this build.
+ * Never throws. Off with DAEBOT_NO_AUTO_UPDATE=1 (or DAEBOT_NO_UPDATE_CHECK=1), for the app's bundled copy, and in the relaunched child.
+ */
+export async function autoUpdateAtLaunch(o: { current: string; env?: Env; fetchImpl?: Fetch; kind?: ReturnType<typeof installKind>; execPath?: string; platform?: string; arch?: string; log?: (s: string) => void }): Promise<string | undefined> {
+  const env = o.env ?? process.env;
+  if (/^(1|true)$/i.test(env.DAEBOT_NO_AUTO_UPDATE ?? "") || /^(1|true)$/i.test(env.DAEBOT_NO_UPDATE_CHECK ?? "") || env.DAEBOT_JUST_UPDATED === "1") return undefined;
+  const kind = o.kind ?? installKind({ execPath: o.execPath });
+  if (kind !== "standalone") return undefined;
+  const cached = readCheckCache(env);
+  if (!cached || compareVersions(cached.latest, o.current) <= 0) return undefined;
+  try {
+    o.log?.(`Updating Daebot ${o.current} -> ${cached.latest}...`);
+    const r = await selfUpdate({ current: o.current, env, fetchImpl: o.fetchImpl, execPath: o.execPath, kind, platform: o.platform, arch: o.arch });
+    return r.status === "updated" ? r.path : undefined;
+  } catch (e) {
+    o.log?.(`Could not update now (${(e as Error).message}). Starting ${o.current}; run daebot update later.`);
+    return undefined;
+  }
 }

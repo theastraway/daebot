@@ -4,13 +4,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHash, randomBytes } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { startGateway } from "../../src/gateway/index.ts";
 import { fakeRuntime, http } from "../gateway/helpers.ts";
-import { compareVersions, launchUpdateNotice, parseManifest, platformKey, readInstallRecord, selfUpdate, writeInstallRecord } from "../../src/setup/update.ts";
+import { autoUpdateAtLaunch, compareVersions, launchUpdateNotice, parseManifest, platformKey, readInstallRecord, selfUpdate, writeInstallRecord } from "../../src/setup/update.ts";
 import { activeAccount, addAccount, dataDirFor, idForKey, readSetup, saveSetup } from "../../src/setup/store.ts";
 import { applyDesktopChoice, readDesktopChoice } from "../../src/desktop-settings.ts";
 import { parsePastedCallback, startSignIn } from "../../src/setup/oauth.ts";
@@ -99,6 +99,35 @@ test("daebot update: downloads, checks the sha256, swaps the binary in place and
   const bad = fakeServer({ "darwin-arm64": Buffer.from("EVIL") }, "0.3.87", (m) => { m.files["darwin-arm64"].sha256 = "0".repeat(64); });
   await assert.rejects(selfUpdate({ current: "0.3.85", env, fetchImpl: bad, execPath: bin, kind: "standalone", platform: "darwin", arch: "arm64" }), /checksum/);
   assert.equal(readFileSync(bin, "utf8"), "OLD");
+});
+
+test("launch auto-update: a cached newer version installs before chat and returns the path to relaunch", async () => {
+  const home = tmp();
+  const env: Record<string, string> = { HOME: home, DAEBOT_HOME: join(home, ".daebot"), DAEBOT_CLI_MANIFEST: "https://dl.test/latest.json" };
+  const bin = join(home, ".local", "bin", "daebot");
+  mkdirSync(join(home, ".local", "bin"), { recursive: true });
+  mkdirSync(env.DAEBOT_HOME, { recursive: true });
+  writeFileSync(bin, "OLD");
+  writeInstallRecord({ path: bin, version: "0.3.86", installedAt: 1, from: "install.sh" }, env);
+  const fetchImpl = fakeServer({ "darwin-arm64": Buffer.from("NEW-BUILD") }, "0.3.89");
+  const base = { env, fetchImpl, execPath: bin, kind: "standalone" as const, platform: "darwin", arch: "arm64" };
+  // nothing cached yet: no network wait, start as is
+  assert.equal(await autoUpdateAtLaunch({ current: "0.3.86", ...base }), undefined);
+  writeFileSync(join(env.DAEBOT_HOME, "update-check.json"), JSON.stringify({ checkedAt: Date.now(), latest: "0.3.89" }));
+  // opted out, app copy, or the relaunched child: untouched
+  assert.equal(await autoUpdateAtLaunch({ current: "0.3.86", ...base, env: { ...env, DAEBOT_NO_AUTO_UPDATE: "1" } }), undefined);
+  assert.equal(await autoUpdateAtLaunch({ current: "0.3.86", ...base, env: { ...env, DAEBOT_JUST_UPDATED: "1" } }), undefined);
+  assert.equal(await autoUpdateAtLaunch({ current: "0.3.86", ...base, kind: "app" }), undefined);
+  assert.equal(readFileSync(bin, "utf8"), "OLD");
+  const lines: string[] = [];
+  assert.equal(realpathSync(String(await autoUpdateAtLaunch({ current: "0.3.86", ...base, log: (l) => lines.push(l) }))), realpathSync(bin));
+  assert.equal(readFileSync(bin, "utf8"), "NEW-BUILD");
+  assert.match(lines[0], /0\.3\.86 -> 0\.3\.89/);
+  // already current: nothing to do
+  assert.equal(await autoUpdateAtLaunch({ current: "0.3.89", ...base }), undefined);
+  // a failed download never blocks chat
+  const down = (async () => new Response("", { status: 503 })) as unknown as typeof fetch;
+  assert.equal(await autoUpdateAtLaunch({ current: "0.3.86", ...base, fetchImpl: down }), undefined);
 });
 
 test("the launch update check is quiet: a cached newer version gives one line, never a network wait", () => {
