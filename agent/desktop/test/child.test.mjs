@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { ChildGateway, parseReadyLine, waitForHealth } from "../src/lib/child.mjs";
+import { ChildGateway, LEGACY_GATEWAY_READY_KEY, parseReadyLine, waitForHealth } from "../src/lib/child.mjs";
 import { binaryName, buildSpawnPlan, findBundledBinary, findNode } from "../src/lib/launcher.mjs";
 
 class FakeChild extends EventEmitter {
@@ -20,14 +20,14 @@ const mkGw = (opts = {}) => {
   });
   return { gw, kids, spawns };
 };
-const READY = JSON.stringify({ mindclaw: "ready", url: "http://127.0.0.1:50000", token: "t0k" });
+const READY = JSON.stringify({ daebot: "ready", url: "http://127.0.0.1:50000", token: "t0k" });
 
 test("parseReadyLine: JSON ready/error, stock banner, and noise", () => {
   assert.deepEqual(parseReadyLine(READY), { url: "http://127.0.0.1:50000", token: "t0k" });
-  assert.deepEqual(parseReadyLine('{"mindclaw":"error","message":"no key"}'), { error: "no key" });
+  assert.deepEqual(parseReadyLine('{"daebot":"error","message":"no key"}'), { error: "no key" });
   assert.deepEqual(parseReadyLine("Daebot gateway on http://127.0.0.1:7777 (token in ~/.daebot/gateway-token)"), { url: "http://127.0.0.1:7777" });
   assert.deepEqual(parseReadyLine("MINDClaw gateway on http://127.0.0.1:7777 (token in ~/.mindclaw/gateway-token)"), { url: "http://127.0.0.1:7777" }, "an older build's banner still parses");
-  for (const n of ["", "hello", "{bad json", '{"other":1}', '{"mindclaw":"ready"}']) assert.equal(parseReadyLine(n), null);
+  for (const n of ["", "hello", "{bad json", '{"other":1}', '{"daebot":"ready"}']) assert.equal(parseReadyLine(n), null);
 });
 
 test("start resolves with url+token from the ready line (split across chunks) and spawns with piped stdio", async () => {
@@ -45,14 +45,14 @@ test("start resolves with url+token from the ready line (split across chunks) an
 test("banner without token falls back to readToken", async () => {
   const { gw, kids } = mkGw({ readToken: async (u) => (u.includes("7777") ? "filetoken" : undefined) });
   const p = gw.start();
-  kids[0].say("MINDClaw gateway on http://127.0.0.1:7777 (token in ...)");
+  kids[0].say("Daebot gateway on http://127.0.0.1:7777 (token in ...)");
   assert.deepEqual(await p, { url: "http://127.0.0.1:7777", token: "filetoken" });
 });
 
 test("start rejects on error line, early exit, spawn error, and timeout; and cleans up", async () => {
   let m = mkGw();
   let p = m.gw.start();
-  m.kids[0].say('{"mindclaw":"error","message":"OPENROUTER_API_KEY is not set"}');
+  m.kids[0].say('{"daebot":"error","message":"OPENROUTER_API_KEY is not set"}');
   await assert.rejects(p, /OPENROUTER_API_KEY/);
   assert.equal(m.gw.running, false);
   assert.ok(m.kids[0].signals.includes("SIGTERM"));
@@ -105,7 +105,7 @@ test("unexpected exit emits crashed; a requested stop does not", async () => {
 
 test("restart rebuilds the plan (new kernel mode env) and spawns a fresh child", async () => {
   let mode = "enforced";
-  const { gw, kids, spawns } = mkGw({ plan: () => ({ command: "node", args: ["e"], env: { MINDCLAW_SHADOW: mode === "shadow" ? "1" : "0" } }) });
+  const { gw, kids, spawns } = mkGw({ plan: () => ({ command: "node", args: ["e"], env: { DAEBOT_SHADOW: mode === "shadow" ? "1" : "0" } }) });
   let p = gw.start(); kids[0].say(READY); await p;
   mode = "shadow";
   p = gw.restart();
@@ -114,7 +114,7 @@ test("restart rebuilds the plan (new kernel mode env) and spawns a fresh child",
   const info = await p;
   assert.equal(info.url, "http://127.0.0.1:50001");
   assert.deepEqual(kids[0].signals, ["SIGTERM"]);
-  assert.deepEqual(spawns.map((s) => s.o.env.MINDCLAW_SHADOW), ["0", "1"]);
+  assert.deepEqual(spawns.map((s) => s.o.env.DAEBOT_SHADOW), ["0", "1"]);
 });
 
 test("waitForHealth retries until ok and then fails on timeout with a reason", async () => {
@@ -131,32 +131,35 @@ test("buildSpawnPlan: kernel env, agent root, optional fake/token, Electron-as-n
   assert.equal(p.command, "/opt/homebrew/bin/node");
   assert.deepEqual(p.args, ["/d/child-entry.mjs"]);
   assert.equal(p.cwd, "/a");
-  assert.equal(p.env.MINDCLAW_SHADOW, "1");
-  assert.equal(p.env.MINDCLAW_KERNEL, "1");
-  assert.equal(p.env.MINDCLAW_AGENT_ROOT, "/a");
+  assert.equal(p.env.DAEBOT_SHADOW, "1");
+  assert.equal(p.env.DAEBOT_KERNEL, "1");
+  assert.equal(p.env.DAEBOT_AGENT_ROOT, "/a");
   assert.equal(p.env.KEEP, "1");
-  assert.ok(!("DROP" in p.env) && !("ELECTRON_RUN_AS_NODE" in p.env) && !("MINDCLAW_DESKTOP_FAKE" in p.env));
-  const q = buildSpawnPlan({ agentRoot: "/a", entry: "/e.mjs", kernelMode: "off", nodePath: null, electronPath: "/Applications/MINDClaw.app/Contents/MacOS/MINDClaw", baseEnv: {}, fake: true, tokenPath: "/t/tok" });
-  assert.equal(q.command, "/Applications/MINDClaw.app/Contents/MacOS/MINDClaw");
+  assert.ok(!("DROP" in p.env) && !("ELECTRON_RUN_AS_NODE" in p.env) && !("DAEBOT_DESKTOP_FAKE" in p.env));
+  const q = buildSpawnPlan({ agentRoot: "/a", entry: "/e.mjs", kernelMode: "off", nodePath: null, electronPath: "/Applications/Daebot.app/Contents/MacOS/Daebot", baseEnv: {}, fake: true, tokenPath: "/t/tok" });
+  assert.equal(q.command, "/Applications/Daebot.app/Contents/MacOS/Daebot");
   assert.equal(q.env.ELECTRON_RUN_AS_NODE, "1");
-  assert.equal(q.env.MINDCLAW_KERNEL, "0");
-  assert.equal(q.env.MINDCLAW_DESKTOP_FAKE, "1");
-  assert.equal(q.env.MINDCLAW_DESKTOP_TOKEN_PATH, "/t/tok");
+  assert.equal(q.env.DAEBOT_KERNEL, "0");
+  assert.equal(q.env.DAEBOT_DESKTOP_FAKE, "1");
+  assert.equal(q.env.DAEBOT_DESKTOP_TOKEN_PATH, "/t/tok");
 });
 
-test("findNode order: MINDCLAW_NODE, PATH, well-known dirs, else null", () => {
+test("findNode order: DAEBOT_NODE, PATH, well-known dirs, else null", () => {
   const has = (set) => (p) => set.includes(p);
-  assert.equal(findNode({ env: { MINDCLAW_NODE: "/custom/node", PATH: "/bin" }, exists: has(["/custom/node", "/bin/node"]) }), "/custom/node");
+  assert.equal(findNode({ env: { DAEBOT_NODE: "/custom/node", PATH: "/bin" }, exists: has(["/custom/node", "/bin/node"]) }), "/custom/node");
   assert.equal(findNode({ env: { PATH: "/x:/bin" }, exists: has(["/bin/node"]) }), "/bin/node");
   assert.equal(findNode({ env: { PATH: "" }, exists: has(["/opt/homebrew/bin/node"]) }), "/opt/homebrew/bin/node");
-  assert.equal(findNode({ env: { MINDCLAW_NODE: "/gone" }, exists: () => false }), null);
+  assert.equal(findNode({ env: { DAEBOT_NODE: "/gone" }, exists: () => false }), null);
 });
 
-test("parseReadyLine understands the compiled binary's {mindclawGateway:{url,token}} line", () => {
-  const line = JSON.stringify({ mindclawGateway: { url: "http://127.0.0.1:50123", token: "t".repeat(64) } });
+test("parseReadyLine understands the compiled binary's {daebotGateway:{url,token}} line, and the pre-rename key", () => {
+  const line = JSON.stringify({ daebotGateway: { url: "http://127.0.0.1:50123", token: "t".repeat(64) } });
   assert.deepEqual(parseReadyLine(line), { url: "http://127.0.0.1:50123", token: "t".repeat(64) });
-  assert.deepEqual(parseReadyLine(JSON.stringify({ mindclawGateway: { url: "http://127.0.0.1:1" } })), { url: "http://127.0.0.1:1", token: undefined });
-  assert.equal(parseReadyLine(JSON.stringify({ mindclawGateway: {} })), null);
+  assert.deepEqual(parseReadyLine(JSON.stringify({ daebotGateway: { url: "http://127.0.0.1:1" } })), { url: "http://127.0.0.1:1", token: undefined });
+  assert.equal(parseReadyLine(JSON.stringify({ daebotGateway: {} })), null);
+  // A gateway built before the rename prints the old key: still understood.
+  assert.equal(LEGACY_GATEWAY_READY_KEY, "mindclawGateway");
+  assert.deepEqual(parseReadyLine(JSON.stringify({ [LEGACY_GATEWAY_READY_KEY]: { url: "http://127.0.0.1:2", token: "x" } })), { url: "http://127.0.0.1:2", token: "x" });
 });
 
 test("buildSpawnPlan: a bundled binary wins, serves on port 0, carries the MIND key in env only", () => {
@@ -166,8 +169,8 @@ test("buildSpawnPlan: a bundled binary wins, serves on port 0, carries the MIND 
   assert.equal(p.cwd, "/Users/u");
   assert.equal(p.env.DAEBOT_BILLING, "mind");
   assert.equal(p.env.MIND_API_KEY, "mind_TESTKEY_1234567890");
-  assert.equal(p.env.MINDCLAW_PARENT_PIPE, "1");
-  assert.equal(p.env.MINDCLAW_KERNEL, "1");
+  assert.equal(p.env.DAEBOT_PARENT_PIPE, "1");
+  assert.equal(p.env.DAEBOT_KERNEL, "1");
   assert.ok(!("ELECTRON_RUN_AS_NODE" in p.env));
   assert.ok(!p.args.join(" ").includes("mind_"), "the key never goes in argv");
   // the fake runtime (smoke) never uses the binary; no key -> no billing override

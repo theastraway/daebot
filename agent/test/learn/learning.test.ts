@@ -13,12 +13,12 @@ import type { LearnHooks } from "../../src/learn/types.ts";
 const brevity = CLASSES[0];
 const turns = [{ user: brevity.session1, script: scriptFor(brevity) }, { user: brevity.correction, script: alwaysGood(brevity) }];
 
-test("config: MINDCLAW_LEARNING=1 enables, default on only when hosted, 0 disables even when hosted", () => {
+test("config: DAEBOT_LEARNING=1 enables, default on only when hosted, 0 disables even when hosted", () => {
   assert.equal(resolveLearnConfig({}).enabled, false);
   assert.equal(resolveLearnConfig({}, { hosted: true }).enabled, true);
-  assert.equal(resolveLearnConfig({ MINDCLAW_LEARNING: "1" }).enabled, true);
-  assert.equal(resolveLearnConfig({ MINDCLAW_LEARNING: "0" }, { hosted: true }).enabled, false);
-  assert.equal(resolveLearnConfig({ MINDCLAW_LEARN_USER: "Ann Smith!" }).user, "annsmith");
+  assert.equal(resolveLearnConfig({ DAEBOT_LEARNING: "1" }).enabled, true);
+  assert.equal(resolveLearnConfig({ DAEBOT_LEARNING: "0" }, { hosted: true }).enabled, false);
+  assert.equal(resolveLearnConfig({ DAEBOT_LEARN_USER: "Ann Smith!" }).user, "annsmith");
 });
 
 test("reflection parse: tolerates prose and fences, drops malformed output, caps lists", () => {
@@ -38,7 +38,7 @@ test("reflection runs on the cheap model, off the reply path: done arrives befor
   const origStream = slow.stream.bind(slow);
   let model = "";
   slow.stream = async function* (req: any) { model = req.model; await gate; yield* origStream(req); } as any;
-  const learning = createLearning({ client: mind, provider: slow, cfg: baseCfg(), learn: resolveLearnConfig({ MINDCLAW_LEARNING: "1" }), tier: "admin" });
+  const learning = createLearning({ client: mind, provider: slow, cfg: baseCfg(), learn: resolveLearnConfig({ DAEBOT_LEARNING: "1" }), tier: "admin" });
   const provider = new FakeProvider([{ text: "Short." }]);
   const s = createAgentSession({ id: "s", surface: "headless", provider, kernel: createKernel({ shadow: false, enabled: true }), tools: [], sync: { async open() {}, async append() {}, async pendingReplies() { return []; }, async close() {} }, cfg: baseCfg(), cwd: "/", systemPrompt: "sys", bootContext: "ctx", learn: learning });
   await collect(s.send("hello"));
@@ -54,7 +54,7 @@ test("loop: exactly one learned note is in the transcript, replaced on each turn
   const mind = new FakeMind();
   await runSession({ mind, reflector: reflectorFor(CLASSES), turns });
   const provider = new FakeProvider([{ text: "Two items open." }]);
-  const learning = createLearning({ client: mind, provider: new Reflector([]), cfg: baseCfg(), learn: resolveLearnConfig({ MINDCLAW_LEARNING: "1" }), tier: "admin" });
+  const learning = createLearning({ client: mind, provider: new Reflector([]), cfg: baseCfg(), learn: resolveLearnConfig({ DAEBOT_LEARNING: "1" }), tier: "admin" });
   const s = createAgentSession({ id: "s", surface: "headless", provider, kernel: createKernel({ shadow: false, enabled: true }), tools: [], sync: { async open() {}, async append() {}, async pendingReplies() { return []; }, async close() {} }, cfg: baseCfg(), cwd: "/", systemPrompt: "sys", bootContext: "ctx", learn: learning });
   await collect(s.send(brevity.tasks[0].user));
   await collect(s.send(brevity.tasks[1].user));
@@ -85,7 +85,7 @@ test("loop: a learning layer that throws or hangs cannot break or stall a turn",
 test("beforeTurn is time-bounded: a hung MIND query yields no note instead of a stalled turn", async () => {
   const mind = new FakeMind();
   mind.query = () => new Promise<string>(() => {});
-  const cfg = { ...resolveLearnConfig({ MINDCLAW_LEARNING: "1" }), beforeTurnTimeoutMs: 50 };
+  const cfg = { ...resolveLearnConfig({ DAEBOT_LEARNING: "1" }), beforeTurnTimeoutMs: 50 };
   const learning = createLearning({ client: mind, provider: new Reflector([]), cfg: baseCfg(), learn: cfg, tier: "admin" });
   const t0 = Date.now();
   assert.equal(await learning.beforeTurn("What is the status of the deploy progress?"), undefined);
@@ -95,7 +95,7 @@ test("beforeTurn is time-bounded: a hung MIND query yields no note instead of a 
 test("outcomes: a correction right after an injected lesson counts against it, a clean follow-up counts for it", async () => {
   const mind = new FakeMind();
   await runSession({ mind, reflector: reflectorFor(CLASSES), turns });
-  const learning = createLearning({ client: mind, provider: new Reflector([]), cfg: baseCfg(), learn: resolveLearnConfig({ MINDCLAW_LEARNING: "1" }), tier: "admin" });
+  const learning = createLearning({ client: mind, provider: new Reflector([]), cfg: baseCfg(), learn: resolveLearnConfig({ DAEBOT_LEARNING: "1" }), tier: "admin" });
   const q = "Give me a quick status update on the migration progress.";
   assert.match((await learning.beforeTurn(q)) ?? "", /L-/);
   await learning.beforeTurn("Thanks, now draft the next step");
@@ -108,7 +108,7 @@ test("outcomes: a correction right after an injected lesson counts against it, a
 
 test("reflection budget: at most N reflections per session", async () => {
   const mind = new FakeMind();
-  const cfg = { ...resolveLearnConfig({ MINDCLAW_LEARNING: "1" }), maxReflectionsPerSession: 1 };
+  const cfg = { ...resolveLearnConfig({ DAEBOT_LEARNING: "1" }), maxReflectionsPerSession: 1 };
   const refl = reflectorFor(CLASSES);
   const learning = createLearning({ client: mind, provider: refl, cfg: baseCfg(), learn: cfg, tier: "admin" });
   const summary = (msg: string) => ({ sessionId: "s", userMessage: msg, finalText: "ok", userHistory: [], calls: [], violations: [], failed: false });
@@ -122,7 +122,7 @@ test("reflection budget: at most N reflections per session", async () => {
 
 test("a win lesson needs a successful multi-step turn; a failure lesson needs a negative signal", async () => {
   const mind = new FakeMind();
-  const cfg = resolveLearnConfig({ MINDCLAW_LEARNING: "1" });
+  const cfg = resolveLearnConfig({ DAEBOT_LEARNING: "1" });
   const win = { lesson: { kind: "win", trigger: "finding a setting", behavior: "Grep first", rule: "Grep for the setting before opening files.", evidence: "worked" } };
   const learning = createLearning({ client: mind, provider: new Reflector([{ match: "User said", json: win }]), cfg: baseCfg(), learn: cfg, tier: "admin" });
   learning.afterTurn({ sessionId: "s", userMessage: "No, wrong.", finalText: "ok", userHistory: [], calls: [], violations: [], failed: false });

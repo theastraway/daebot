@@ -22,7 +22,7 @@ export function buildConfirmNotification(event) {
   };
 }
 
-/** Validate window.mindclawDesktop.notify({title, body}) before it reaches the OS. Returns {title, body} or null. */
+/** Validate window.daebotDesktop.notify({title, body}) before it reaches the OS. Returns {title, body} or null. */
 export function validateNotifyPayload(p) {
   if (!p || typeof p !== "object" || Array.isArray(p)) return null;
   if (typeof p.title !== "string" || typeof p.body !== "string") return null;

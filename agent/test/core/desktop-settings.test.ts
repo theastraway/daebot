@@ -52,14 +52,14 @@ test("setup model and home are read; junk is ignored", () => {
 test("apply fills only unset variables; a key from the app turns on MIND billing", () => {
   const env: NodeJS.ProcessEnv = {};
   const set = applyDesktopChoice(env, { key: B, keySource: "accounts", dataDir: "/x/data", model: "ollama/llama3.1", home: "computer" });
-  assert.deepEqual(set.sort(), ["DAEBOT_BILLING", "DAEBOT_DEFAULT_HOME", "DATA_DIR", "MINDCLAW_MODEL", "MIND_API_KEY"]);
+  assert.deepEqual(set.sort(), ["DAEBOT_BILLING", "DAEBOT_DEFAULT_HOME", "DAEBOT_MODEL", "DATA_DIR", "MIND_API_KEY"]);
   assert.equal(env.DAEBOT_BILLING, "mind");
-  const own: NodeJS.ProcessEnv = { MIND_API_KEY: A, MINDCLAW_MODEL: "deepseek/deepseek-v4-flash" };
+  const own: NodeJS.ProcessEnv = { MIND_API_KEY: A, DAEBOT_MODEL: "deepseek/deepseek-v4-flash" };
   const set2 = applyDesktopChoice(own, { key: B, dataDir: "/x/data", model: "ollama/llama3.1" });
   assert.deepEqual(set2, []);
   assert.equal(own.MIND_API_KEY, A);
   assert.equal(own.DATA_DIR, undefined, "another account's key never gets the desktop account's data");
-  assert.equal(own.MINDCLAW_MODEL, "deepseek/deepseek-v4-flash");
+  assert.equal(own.DAEBOT_MODEL, "deepseek/deepseek-v4-flash");
 });
 
 test("a developer setup (OpenRouter key or billing in config.json) keeps its billing and data folder", () => {
@@ -69,7 +69,7 @@ test("a developer setup (OpenRouter key or billing in config.json) keeps its bil
   const c = readDesktopChoice({ DAEBOT_HOME: h });
   assert.equal(c.devSetup, true);
   const env: NodeJS.ProcessEnv = {};
-  assert.deepEqual(applyDesktopChoice(env, { ...c, model: "ollama/llama3.1" }), ["MINDCLAW_MODEL"]);
+  assert.deepEqual(applyDesktopChoice(env, { ...c, model: "ollama/llama3.1" }), ["DAEBOT_MODEL"]);
   assert.equal(readDesktopChoice({ DAEBOT_HOME: h, OPENROUTER_API_KEY: "x" }).devSetup, true);
   const h2 = home();
   assert.equal(readDesktopChoice({ DAEBOT_HOME: h2 }).devSetup, undefined);
@@ -85,7 +85,7 @@ test("new plain sessions: MIND Cloud by default, this computer when the person c
 });
 
 test("status names account, model and where chats live, and never prints the key", () => {
-  const env: NodeJS.ProcessEnv = { MINDCLAW_CONFIG: "/nonexistent/config.json" };
+  const env: NodeJS.ProcessEnv = { DAEBOT_CONFIG: "/nonexistent/config.json" };
   const fromDesktop = applyDesktopChoice(env, { key: B, accountName: "second", model: "ollama/ornith-1.5:122b", home: "computer" });
   const cfg = loadConfig(env);
   const out = statusText({ version: "9.9.9", cfg, env, fromDesktop, accountName: "second", keySource: "accounts" });

@@ -2,11 +2,12 @@
 import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { daebotHome } from "../home.ts";
+import { envOf } from "../env-names.ts";
 
 export const MAX_HISTORY = 1000;
 
 export function defaultHistoryPath(env: Record<string, string | undefined> = process.env): string {
-  return env.MINDCLAW_HISTORY || join(daebotHome(env), "history");
+  return envOf(env, "HISTORY") || join(daebotHome(env), "history");
 }
 
 export function loadHistory(path: string): string[] {

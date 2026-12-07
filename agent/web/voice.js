@@ -210,7 +210,7 @@ export function initVoice(o) {
   // Where the switch actually is: the desktop and phone apps have no "browser settings".
   function micBlockedHelp() {
     const ua = navigator.userAgent || "";
-    const app = !!(globalThis.mindclawDesktop || globalThis.Capacitor || globalThis.DaebotAndroid || globalThis.DaebotApp);
+    const app = !!(globalThis.daebotDesktop || globalThis.Capacitor || globalThis.DaebotAndroid || globalThis.DaebotApp);
     if (!app) return "Microphone access is blocked. Allow it for this site in your browser settings, then try again.";
     if (/Android/i.test(ua)) return "Microphone is off for Daebot. Turn it on in Settings > Apps > Daebot > Permissions > Microphone, then try again.";
     if (/iPhone|iPad|iPod/i.test(ua) || (/Macintosh/.test(ua) && navigator.maxTouchPoints > 1)) return "Microphone is off for Daebot. Turn it on in Settings > Daebot > Microphone, then try again.";

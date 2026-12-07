@@ -188,7 +188,7 @@ export function createMindClient(cfg: Config, fetchImpl?: typeof fetch, opts: Mi
       const type = a.type ?? "entry";
       // Exactly one origin:* tag. Explicit origin wins; a single valid tag already on the list is kept; otherwise origin:tool.
       const tags = ensureOriginTags(a.tags, a.origin);
-      const args: Record<string, unknown> = { type, title: a.title, content: a.content, tags, source: a.source ?? "mindclaw" };
+      const args: Record<string, unknown> = { type, title: a.title, content: a.content, tags, source: a.source ?? "daebot" };
       // Passed through on POST /entries only. Documents are not superseded by the API.
       if (type === "entry" && a.supersedes && a.supersedes.length) args.supersedes = a.supersedes;
       const route = routeFor("remember", args);

@@ -34,8 +34,8 @@ test("portfolio: the active account uses the live view, totals skip accounts tha
   assert.deepEqual([rows[0].bots, rows[0].working, rows[0].needsYou, rows[0].doneToday, rows[0].live], [2, 1, 2, 5, true]);
   assert.deepEqual(totals, { accounts: 3, bots: 6, working: 2, needsYou: 3, doneToday: 7 });
   assert.equal(portfolioBridge({}), null);
-  assert.equal(portfolioBridge({ mindclawDesktop: { accounts: { list() {}, switch() {} } } }), null, "an older desktop app without portfolio/open gets no room");
-  assert.ok(portfolioBridge({ mindclawDesktop: { accounts: { portfolio() {}, open() {} } } }));
+  assert.equal(portfolioBridge({ daebotDesktop: { accounts: { list() {}, switch() {} } } }), null, "an older desktop app without portfolio/open gets no room");
+  assert.ok(portfolioBridge({ daebotDesktop: { accounts: { portfolio() {}, open() {} } } }));
   assert.ok(ROOMS.some((r: string[]) => r[0] === "portfolio") && ALWAYS_ROOMS.includes("portfolio"));
   // The room never switches the active account: it has no switch call at all.
   const src = readFileSync(new URL("../../web/studio-portfolio.js", import.meta.url), "utf8");

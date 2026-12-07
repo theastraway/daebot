@@ -1,6 +1,7 @@
 // One interface for both transports so the renderer and app are shared.
 import type { AgentEvent, AgentSession, Runtime, Violation } from "../types.ts";
 import { agentEventsFromStream } from "./sse.ts";
+import { envOf } from "../env-names.ts";
 
 export interface SessionInfo { id: string; surface: string; title: string; updatedAt: number }
 export interface RuntimeInfo { model?: string; kernel?: "on" | "shadow" | "off" }
@@ -104,8 +105,8 @@ export function createLocalClient(runtime: Runtime, env: Record<string, string |
     label: "local",
     connected: () => true,
     async info() {
-      const kernel = env.MINDCLAW_KERNEL === "0" ? "off" : env.MINDCLAW_SHADOW === "1" ? "shadow" : "on";
-      return { model: env.MINDCLAW_MODEL || undefined, kernel };
+      const kernel = envOf(env, "KERNEL") === "0" ? "off" : envOf(env, "SHADOW") === "1" ? "shadow" : "on";
+      return { model: envOf(env, "MODEL") || undefined, kernel };
     },
     async open({ title, resumeId }) {
       const s = await runtime.openSession({ surface: "tui", title, resumeId });

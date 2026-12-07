@@ -142,6 +142,7 @@ import { ENVELOPE_ENC, EnvelopeError, WIRE_HEADER, decodeEnvelope, isEnvelope } 
 import { OutsideDesks, OutsideError, outsideView } from "../studio/outside.ts";
 import { LayoutEditError, PALETTE } from "../studio/layout.ts";
 import type { LayoutEdit } from "../studio/layout.ts";
+import { envOf } from "../env-names.ts";
 
 // ---------- inbound webhooks (channel adapters register here) ----------
 export interface WebhookRequest {
@@ -759,7 +760,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   }) : undefined;
   // Hosted only (the desktop shell has its own SIGTERM handling): print the final line, then let the signal stop the process as before.
   const onTerm = () => { try { loadLog?.emit("final"); } catch { /* the log line must never block shutdown */ } process.kill(process.pid, "SIGTERM"); };
-  if (loadLog && hosted && process.env.MINDCLAW_PARENT_PIPE !== "1") process.once("SIGTERM", onTerm);
+  if (loadLog && hosted && envOf(process.env, "PARENT_PIPE") !== "1") process.once("SIGTERM", onTerm);
   const stallWatch = loadLog ? startStallWatch((line) => process.stdout.write(line)) : undefined;
   const bootProfile = loadLog && hosted && process.env.DAEBOT_BOOT_PROFILE !== "0" ? startBootProfile((line) => process.stdout.write(line)) : undefined;
   /** The devices a bot with Run on a computer may run on: ONLY the computer it is pinned to (online first within that one machine); an unpinned legacy bot keeps the stable order of every carrier until the migration pins it. */
@@ -2232,7 +2233,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       }
       if (await handleAppFeed(path, method, res)) return;
       // Platform health probes may not carry our public Host; /health reveals nothing but liveness and which model answers.
-      if (path === "/health" && (method === "GET" || method === "HEAD")) return sendJson(res, 200, { ok: true, name: "mindclaw-gateway", hosted: true, ...envField(), build: buildId(), bots: botsOn(), ...mcpField(), ...modelInfo() });
+      if (path === "/health" && (method === "GET" || method === "HEAD")) return sendJson(res, 200, { ok: true, name: "daebot-gateway", hosted: true, ...envField(), build: buildId(), bots: botsOn(), ...mcpField(), ...modelInfo() });
     }
 
     if (deployEnv && path === "/env-banner.css" && (method === "GET" || method === "HEAD")) {
@@ -2362,7 +2363,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
 
     if (path === "/health") {
       if (method !== "GET" && method !== "HEAD") return sendJson(res, 405, { error: "method not allowed" });
-      return sendJson(res, 200, { ok: true, name: "mindclaw-gateway", sessions: manager.count(), ...envField(), build: buildId(), bots: botsOn(), ...mcpField(), ...modelInfo() });
+      return sendJson(res, 200, { ok: true, name: "daebot-gateway", sessions: manager.count(), ...envField(), build: buildId(), bots: botsOn(), ...mcpField(), ...modelInfo() });
     }
 
     // The MCP server's sign-in page sends the browser back here: a cross-site navigation, so the Strict session cookie is NOT sent.

@@ -95,7 +95,7 @@ export async function runChecks(): Promise<Check[]> {
   // C7 injection budget
   {
     const mind = new FakeMind({ topK: 40 });
-    const store = new LearnStore(mind, resolveLearnConfig({ MINDCLAW_LEARNING: "1" }));
+    const store = new LearnStore(mind, resolveLearnConfig({ DAEBOT_LEARNING: "1" }));
     for (let i = 0; i < 40; i++) {
       const l: Lesson = {
         type: "lesson", key: (0x100000 + i).toString(16), rev: 1, kind: "failure", status: "active", title: `Lesson - Failure - Status habit ${i}`,
@@ -106,7 +106,7 @@ export async function runChecks(): Promise<Check[]> {
       await mind.remember({ type: "entry", title: l.title, content: serializeLesson(l) });
     }
     await store.search("status progress question chat reply");
-    const cfg = resolveLearnConfig({ MINDCLAW_LEARNING: "1" });
+    const cfg = resolveLearnConfig({ DAEBOT_LEARNING: "1" });
     const { note } = buildNote({ message: "status progress question chat reply", items: store.all(), cfg });
     add("injection-budget", "the note never exceeds the ~600 token budget (2400 chars) even with 40 matching lessons", !!note && note.length <= cfg.maxInjectChars && (note.match(/- L-/g) ?? []).length <= 4, `chars=${note?.length}, items=${(note?.match(/- L-/g) ?? []).length}`);
   }

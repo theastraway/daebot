@@ -1,10 +1,11 @@
 // Dev-only seed for the desktop screenshot harness. Runs only inside the smoke fake gateway
-// (MINDCLAW_DESKTOP_FAKE=1 and DAEBOT_DEVICES_SHOTS_PANE). It is not a route and not a tool:
+// (DAEBOT_DESKTOP_FAKE=1 and DAEBOT_DEVICES_SHOTS_PANE). It is not a route and not a tool:
 // a normal gateway never imports it. Later panes add a branch in seedDevicesShot.
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { terminalRegistry, type TerminalRegistry } from "../tools/terminal.ts";
+import { envOf } from "../env-names.ts";
 
 /** Must match desktop/src/lib/devices-shots.mjs IOS_SIM_SHOT. The shot probe looks for these strings. */
 export const IOS_SIM_SHOT = {
@@ -61,7 +62,7 @@ export interface ShotDeps {
  * so the real Linux gateway reports that Xcode is required.
  */
 export async function seedDevicesShot(gw: ShotHost, pane: string, deps: ShotDeps = {}): Promise<void> {
-  if (process.env.MINDCLAW_DESKTOP_FAKE !== "1") {
+  if (envOf(process.env, "DESKTOP_FAKE") !== "1") {
     throw new Error("devices shots run only inside the smoke fake gateway");
   }
   if (pane === "terminal") {

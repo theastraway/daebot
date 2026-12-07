@@ -33,12 +33,12 @@ test("setup block: valid fields survive, junk is dropped, other desktop.json key
 test("the gateway child gets the setup model and home; an explicit environment still wins", () => {
   const base = { agentRoot: "/a", entry: "/a/e.mjs", kernelMode: "enforced", nodePath: "/n", electronPath: "/e", binaryPath: "/b" };
   const p = buildSpawnPlan({ ...base, baseEnv: {}, model: "ollama/llama3.1", defaultHome: "computer" });
-  assert.equal(p.env.MINDCLAW_MODEL, "ollama/llama3.1");
+  assert.equal(p.env.DAEBOT_MODEL, "ollama/llama3.1");
   assert.equal(p.env.DAEBOT_DEFAULT_HOME, "computer");
-  const q = buildSpawnPlan({ ...base, baseEnv: { MINDCLAW_MODEL: "x/y" }, model: "ollama/llama3.1" });
-  assert.equal(q.env.MINDCLAW_MODEL, "x/y");
+  const q = buildSpawnPlan({ ...base, baseEnv: { DAEBOT_MODEL: "x/y" }, model: "ollama/llama3.1" });
+  assert.equal(q.env.DAEBOT_MODEL, "x/y");
   const r = buildSpawnPlan({ ...base, baseEnv: {} });
-  assert.equal(r.env.MINDCLAW_MODEL, undefined);
+  assert.equal(r.env.DAEBOT_MODEL, undefined);
   assert.equal(r.env.DAEBOT_DEFAULT_HOME, undefined);
 });
 

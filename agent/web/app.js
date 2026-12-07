@@ -1,4 +1,4 @@
-// MINDClaw web client. A thin client of the gateway: HTTP + SSE. Never touches the provider/tools/kernel.
+// Daebot web client. A thin client of the gateway: HTTP + SSE. Never touches the provider/tools/kernel.
 // All dynamic text goes through textContent / createTextNode. No innerHTML anywhere.
 
 import { initVoice } from "/voice.js";
@@ -1758,7 +1758,7 @@ function applyTheme(t) {
   if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
   const dark = effectiveDark();
   els.themeIc.firstElementChild.setAttribute("href", dark ? "#i-sun" : "#i-moon");
-  try { window.mindclawDesktop?.titleBar?.setTheme(dark); } catch { /* not the desktop app */ } // Windows/Linux window buttons follow the page
+  try { window.daebotDesktop?.titleBar?.setTheme(dark); } catch { /* not the desktop app */ } // Windows/Linux window buttons follow the page
 }
 const effectiveDark = () => {
   const t = document.documentElement.dataset.theme;
@@ -1803,7 +1803,7 @@ async function ping() {
 function refreshPlan() { usage?.refresh(); }
 
 // Desktop app: the shell exposes signOut(); the gateway answers /account with the MIND account the app signed in as.
-function desktopBridge() { return typeof window.mindclawDesktop?.signOut === "function" ? window.mindclawDesktop : null; }
+function desktopBridge() { return typeof window.daebotDesktop?.signOut === "function" ? window.daebotDesktop : null; }
 async function showDesktopWho() {
   try {
     const r = await api("/account");
@@ -1945,7 +1945,7 @@ tellCall = (sessionId, ev) => { if (sessionId && sessionId === voiceChat.chatId(
 const hotkeys = initHotkeys({
   voice, h, icon, notify,
   getUser: () => state.who || "",
-  desktop: () => (typeof window.mindclawDesktop?.shortcuts?.get === "function" ? window.mindclawDesktop : null),
+  desktop: () => (typeof window.daebotDesktop?.shortcuts?.get === "function" ? window.daebotDesktop : null),
   hintEl: $("hotkey-hint"), buttons: { dictate: $("btn-mic"), voice: $("btn-voice") }, openButton: $("am-keys"),
 });
 $("am-keys").addEventListener("click", closeSidebar);

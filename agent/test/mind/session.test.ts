@@ -24,13 +24,13 @@ const open = (a: Rec) => a.args.action === "open";
 
 test("open sends source_key + title, idempotent on repeat", async () => {
   const { client, calls } = fakeClient(() => ({ session_id: "S1" }));
-  const s = createSessionSync(client, "mindclaw-agent-test");
-  await s.open({ title: "Test session", sourceKey: "mindclaw-agent-test" });
-  await s.open({ title: "Test session", sourceKey: "mindclaw-agent-test" });
+  const s = createSessionSync(client, "daebot-agent-test");
+  await s.open({ title: "Test session", sourceKey: "daebot-agent-test" });
+  await s.open({ title: "Test session", sourceKey: "daebot-agent-test" });
   assert.equal(calls.length, 1);
   assert.equal(calls[0].tool, "agent_sessions");
-  assert.equal(calls[0].args.source_key, "mindclaw-agent-test");
-  assert.equal(calls[0].args.external_session_id, "mindclaw-agent-test");
+  assert.equal(calls[0].args.source_key, "daebot-agent-test");
+  assert.equal(calls[0].args.external_session_id, "daebot-agent-test");
   assert.equal(calls[0].args.title, "Test session");
 });
 
@@ -147,8 +147,8 @@ test("close flushes the queue then posts summary with status ended; failures swa
 
 test("open: externalId overrides external_session_id while source_key stays", async () => {
   const { client, calls } = fakeClient(() => ({ session_id: "S1" }));
-  const s = createSessionSync(client, "mindclaw-web-abc");
-  await s.open({ title: "T", sourceKey: "mindclaw-web-abc", externalId: "uuid-123" });
-  assert.equal(calls[0].args.source_key, "mindclaw-web-abc");
+  const s = createSessionSync(client, "daebot-web-abc");
+  await s.open({ title: "T", sourceKey: "daebot-web-abc", externalId: "uuid-123" });
+  assert.equal(calls[0].args.source_key, "daebot-web-abc");
   assert.equal(calls[0].args.external_session_id, "uuid-123");
 });

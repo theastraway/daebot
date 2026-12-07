@@ -3,6 +3,10 @@
 // reply is POSTed to that https URL as {conversationId, text, parts}. Original code.
 import type { ChannelAdapter } from "../types.ts";
 import { ConversationHub, describeError, headerValue, readWebhookBody, resolveRegisterWebhook, secretsEqual } from "./common.ts";
+import { LEGACY_WEBHOOK_SECRET_HEADER } from "../legacy-names.ts";
+
+/** The header carrying the webhook secret. */
+export const WEBHOOK_SECRET_HEADER = "x-daebot-secret";
 import type { ChannelDeps, ChannelGateway, WebhookChannelConfig, WebhookRequestLike, WebhookResponseLike } from "./common.ts";
 
 export class WebhookAdapter implements ChannelAdapter {
@@ -44,7 +48,11 @@ export class WebhookAdapter implements ChannelAdapter {
 
   async handleWebhook(req: WebhookRequestLike): Promise<WebhookResponseLike> {
     if (req.method.toUpperCase() !== "POST") return { status: 405, body: { error: "method not allowed" } };
-    if (!secretsEqual(headerValue(req.headers, this.cfg.secretHeader ?? "x-mindclaw-secret"), this.cfg.secret)) {
+    // A configured header is the only one read. Otherwise x-daebot-secret, or the pre-rename header from senders set up before the rename.
+    const sent = this.cfg.secretHeader
+      ? headerValue(req.headers, this.cfg.secretHeader)
+      : headerValue(req.headers, WEBHOOK_SECRET_HEADER) || headerValue(req.headers, LEGACY_WEBHOOK_SECRET_HEADER);
+    if (!secretsEqual(sent, this.cfg.secret)) {
       return { status: 401, body: { error: "unauthorized" } };
     }
     const { json } = readWebhookBody(req);

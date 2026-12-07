@@ -7,7 +7,7 @@ import { latestByKey, parseRecords, serializeLesson, serializeSkill, serializeUs
 import { LearnStore } from "../../src/learn/store.ts";
 import type { Lesson, Skill } from "../../src/learn/types.ts";
 
-const cfg = resolveLearnConfig({ MINDCLAW_LEARNING: "1" });
+const cfg = resolveLearnConfig({ DAEBOT_LEARNING: "1" });
 const fixedNow = () => new Date("2026-10-15T12:00:00Z");
 
 const cand = {

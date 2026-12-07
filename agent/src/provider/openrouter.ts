@@ -6,7 +6,7 @@ import { abortError, readSse } from "./sse.ts";
 import { acceptsImages, carriesImages, stripImages } from "./vision.ts";
 
 export const OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions";
-export const REFERER = "https://www.m-i-n-d.ai/mindclaw";
+export const REFERER = "https://daebot.live";
 export const TITLE = "Daebot";
 
 export interface ProviderOptions {

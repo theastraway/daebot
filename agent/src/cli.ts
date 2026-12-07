@@ -17,6 +17,7 @@ import type { HostedOptions } from "./hosted.ts";
 import type { AgentEvent, AgentSession, Config, Runtime } from "./types.ts";
 import { engineerAllowed } from "./engineer/portal-engineer.ts";
 import { applyDesktopChoice, maskKey, readDesktopChoice } from "./desktop-settings.ts";
+import { envName, envOf } from "./env-names.ts";
 
 function version(): string {
   const baked = embeddedVersion(); // a compiled binary has no package.json next to it
@@ -46,9 +47,9 @@ export function render(ev: AgentEvent, o: { streamText: boolean }): void {
   }
 }
 
-// Hosted deployment settings from the environment (MINDCLAW_HOSTED=1 or --hosted). Undefined for local use.
+// Hosted deployment settings from the environment (DAEBOT_HOSTED=1 or --hosted). Undefined for local use.
 function hostedRuntime(argv: string[] = []): { dailyUsdCap: number } | undefined {
-  return isHostedEnv(process.env, argv) ? { dailyUsdCap: parseDailyCap(process.env.MINDCLAW_DAILY_USD_CAP) } : undefined;
+  return isHostedEnv(process.env, argv) ? { dailyUsdCap: parseDailyCap(envOf(process.env, "DAILY_USD_CAP")) } : undefined;
 }
 
 async function makeRuntime(cfg: ReturnType<typeof loadConfig>, argv: string[] = []): Promise<Runtime> {
@@ -206,9 +207,9 @@ async function serve(cfg: ReturnType<typeof loadConfig>, argv: string[], embed?:
   }
   const port = argValue(argv, "--port") ? Number(argValue(argv, "--port")) : hosted ? hostedPort(process.env) : undefined;
   const host = argValue(argv, "--host");
-  if (hosted && !process.env.MINDCLAW_MODEL) process.stderr.write(`hosted: MINDCLAW_MODEL is not set, using the built-in default (${cfg.models.default}). Set MINDCLAW_MODEL to choose the deployed model.\n`);
+  if (hosted && !envOf(process.env, "MODEL")) process.stderr.write(`hosted: DAEBOT_MODEL is not set, using the built-in default (${cfg.models.default}). Set DAEBOT_MODEL to choose the deployed model.\n`);
   if (hosted) void checkZdrTools(cfg.models.default).then((ok) => {
-    if (ok === false) process.stderr.write(`WARNING: default model ${cfg.models.default} has no Zero Data Retention endpoint that supports tools (https://openrouter.ai/api/v1/endpoints/zdr). Every chat turn will fail on it and fall back to ${cfg.models.fallback[0] ?? "nothing"}. Set MINDCLAW_MODEL to a ZDR+tools model.\n`);
+    if (ok === false) process.stderr.write(`WARNING: default model ${cfg.models.default} has no Zero Data Retention endpoint that supports tools (https://openrouter.ai/api/v1/endpoints/zdr). Every chat turn will fail on it and fall back to ${cfg.models.fallback[0] ?? "nothing"}. Set DAEBOT_MODEL to a ZDR+tools model.\n`);
   });
   let gw: { url: string; token: string; close?: () => Promise<void> };
   const syncOn = !hosted && (process.env.DAEBOT_SYNC ?? "").trim().toLowerCase() !== "off" && (embed ? embed.sync : true);
@@ -228,11 +229,11 @@ async function serve(cfg: ReturnType<typeof loadConfig>, argv: string[], embed?:
     const awake = startKeepAwake({ hosted: hostedMode });
     if (awake) process.stdout.write(`Keeping this computer awake while Daebot works (${awake.tool}).\n`);
     // Machine-readable line for the desktop shell and scripts.
-    process.stdout.write(`${JSON.stringify({ mindclawGateway: { url: gw.url, token: gw.token } })}\n`);
+    process.stdout.write(`${JSON.stringify({ daebotGateway: { url: gw.url, token: gw.token } })}\n`);
   }
-  // Desktop shell: it spawns this process with a stdin pipe and sets MINDCLAW_PARENT_PIPE=1. If the shell dies without
+  // Desktop shell: it spawns this process with a stdin pipe and sets DAEBOT_PARENT_PIPE=1. If the shell dies without
   // signalling us, the pipe closes and we exit instead of lingering as an orphan; SIGTERM/SIGINT close the gateway first.
-  if (process.env.MINDCLAW_PARENT_PIPE === "1") {
+  if (envOf(process.env, "PARENT_PIPE") === "1") {
     const stop = () => { (gw.close?.() ?? Promise.resolve()).catch(() => {}).finally(() => process.exit(0)); setTimeout(() => process.exit(0), 2500).unref(); };
     process.once("SIGTERM", stop);
     process.once("SIGINT", stop);
@@ -257,7 +258,7 @@ export function statusText(o: { version: string; cfg: Config; env: NodeJS.Proces
   const { cfg, env } = o;
   const by = (name: string) => (o.fromTerminal?.includes(name) ? "from daebot setup" : o.fromDesktop.includes(name) ? "from the desktop app" : env[name] ? "from the environment" : "");
   const model = cfg.models.default;
-  const modelFrom = o.modelFlag ? "from --model" : by("MINDCLAW_MODEL") || "Daebot's default";
+  const modelFrom = o.modelFlag ? "from --model" : by(envName("MODEL")) || (envOf(env, "MODEL") ? "from the environment" : "") || "Daebot's default";
   const local = model.startsWith("ollama/");
   const home = (env.DAEBOT_DEFAULT_HOME ?? "").trim().toLowerCase() === "computer" ? "This computer (new chats stay on this computer)" : "MIND Cloud (new chats sync to every device)";
   const acct = cfg.mindApiKey ? `${o.accountName || "MIND account"} (${maskKey(cfg.mindApiKey)}, ${by("MIND_API_KEY") || (o.keySource === "mind-key" ? "from the desktop sign-in" : "from ~/.daebot/config.json")})` : "not signed in. Run daebot setup (or sign in in the Daebot app), or set MIND_API_KEY.";
@@ -322,13 +323,13 @@ export async function main(argv: string[]): Promise<number> {
   const VALUE_FLAGS = ["--port", "--host", "--model"];
   const rest = argv.filter((a, i) => !a.startsWith("--") && !(i > 0 && VALUE_FLAGS.includes(argv[i - 1])));
   if (flags.has("--version") || flags.has("-v")) { process.stdout.write(`${version()}\n`); return 0; }
-  if (flags.has("--shadow")) process.env.MINDCLAW_SHADOW = "1";
+  if (flags.has("--shadow")) process.env[envName("SHADOW")] = "1";
   const hostedEnv = isHostedEnv(process.env, argv);
-  if (!hostedEnv) migrateHome(); // a pre-rename ~/.mindclaw becomes ~/.daebot once, before anything reads config.json (hosted sets its paths explicitly and has nothing to move)
+  if (!hostedEnv) migrateHome(); // a pre-rename home folder becomes ~/.daebot once, before anything reads config.json (hosted sets its paths explicitly and has nothing to move)
   // --model <id> overrides everything for this run; then the environment; then what the desktop app's setup chose.
   const modelFlag = argValue(argv, "--model")?.trim();
   if (flags.has("--model") && !modelFlag) { process.stderr.write("usage: daebot --model <model id> [run \"<prompt>\"]\n"); return 1; }
-  if (modelFlag) process.env.MINDCLAW_MODEL = modelFlag;
+  if (modelFlag) process.env[envName("MODEL")] = modelFlag;
   // The terminal's own setup (terminal.json: model, where chats live) comes next, then the desktop app's choices (active account, model,
   // where chats live) fill what is still unset. Hosted never reads either.
   const termState = hostedEnv ? {} : (await import("./setup/terminal-state.ts")).readTerminalState();

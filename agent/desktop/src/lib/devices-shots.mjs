@@ -1,7 +1,7 @@
 // Dev-only screenshot harness for device panes. The flags do nothing unless the desktop was also
-// started with --mindclaw-smoke (devicesShotsFromArgv enforces that). Later slices add a pane name
+// started with --daebot-smoke (devicesShotsFromArgv enforces that). Later slices add a pane name
 // here (shotFilesFor) and a seed branch in src/gateway/devices-shots.ts. This module does not touch
-// a real user's window: main.mjs only calls it when --mindclaw-smoke is also set.
+// a real user's window: main.mjs only calls it when --daebot-smoke is also set.
 //
 //   --daebot-devices-shots=<dir>   where PNGs are written
 //   --daebot-devices-pane=<name>   which pane to open (terminal, ios-sim, pty)
@@ -118,7 +118,7 @@ export function shotProbeFor(pane, file) {
 /**
  * What main.mjs should do with the process arguments.
  * @param {string[]} argv
- * @param {boolean} smoke  true only when --mindclaw-smoke is set. Anything else returns null (real users).
+ * @param {boolean} smoke  true only when --daebot-smoke is set. Anything else returns null (real users).
  * @returns {null | { error: string } | { dir: string, pane: string, readyTimeoutMs: number }}
  */
 export function devicesShotsFromArgv(argv, smoke) {

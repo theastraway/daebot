@@ -66,7 +66,7 @@ test("page preferences use the browser partition and refuse a preload", () => {
   const prefs = pageWebPreferences();
   assert.equal(prefs.partition, "persist:daebot-browser");
   assert.equal(BROWSER_PARTITION, "persist:daebot-browser");
-  assert.notEqual(prefs.partition, "mindclaw");
+  assert.notEqual(prefs.partition, "daebot");
   assert.equal("preload" in prefs, false);
   assert.equal(prefs.sandbox, true);
   assert.equal(prefs.contextIsolation, true);

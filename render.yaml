@@ -38,18 +38,18 @@ services:
       - key: DAEBOT_SECRET_KEY    # AES-256-GCM key for stored user credentials, 32+ random characters. Enables Sign in with MIND.
         sync: false
       # ---- models: set a cheap one (do not leave the built-in default on a public bot)
-      - key: MINDCLAW_MODEL
+      - key: DAEBOT_MODEL
         sync: false
-      - key: MINDCLAW_CHEAP_MODEL
+      - key: DAEBOT_CHEAP_MODEL
         sync: false
       # ---- plain values (admins, caps and hosts are set in the Render dashboard: sync: false)
       - key: NODE_VERSION
         value: "24"
-      - key: MINDCLAW_HOSTED
+      - key: DAEBOT_HOSTED
         value: "1"
-      - key: MINDCLAW_KERNEL
+      - key: DAEBOT_KERNEL
         value: "1"
-      - key: MINDCLAW_DAILY_USD_CAP
+      - key: DAEBOT_DAILY_USD_CAP
         sync: false
       - key: ALLOWED_HOSTS        # RENDER_EXTERNAL_HOSTNAME (<service>.onrender.com) is added automatically
         sync: false
@@ -61,7 +61,7 @@ services:
         sync: false
       - key: ASTRA_PORTAL_URL     # optional; default https://api.theastraway.com
         sync: false
-      - key: MINDCLAW_USER_DAILY_USD_CAP   # per signed-in user per UTC day (admins exempt); the global cap above still applies
+      - key: DAEBOT_USER_DAILY_USD_CAP   # per signed-in user per UTC day (admins exempt); the global cap above still applies
         sync: false
       - key: DAEBOT_UNCAPPED_USERS   # MIND usernames (comma list) exempt from both USD caps but kept on the staff tier: the owner's own companies
         sync: false

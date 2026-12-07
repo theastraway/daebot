@@ -1,4 +1,5 @@
 import type { MindClient, SessionSync } from "../types.ts";
+import { MIND_RUNTIME_KEY } from "../legacy-names.ts";
 
 const MAX_QUEUE = 50;
 const MAX_MESSAGE_CHARS = 20_000;
@@ -60,7 +61,7 @@ export function createSessionSync(client: MindClient, sourceKey: string, o: { ap
     if (mindSessionId) return true;
     try {
       const data = parse(await client.call("agent_sessions", {
-        action: "open", source_key: sourceKey, external_session_id: externalId, runtime: "mindclaw", title,
+        action: "open", source_key: sourceKey, external_session_id: externalId, runtime: MIND_RUNTIME_KEY, title,
       }));
       if (data?.session_id) mindSessionId = String(data.session_id);
       harvest(data);

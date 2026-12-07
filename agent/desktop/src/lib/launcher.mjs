@@ -6,12 +6,14 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, join } from "node:path";
 import { envForKernelMode } from "./kernel.mjs";
+import { envOf } from "./env-names.mjs";
 
 const NODE_CANDIDATES = ["/opt/homebrew/bin/node", "/usr/local/bin/node", "/usr/bin/node"];
 
 /** Locate a system `node` >= 22.18 is the caller's concern; here we only find an executable. */
 export function findNode({ env = process.env, exists = existsSync, platform = process.platform } = {}) {
-  if (env.MINDCLAW_NODE && exists(env.MINDCLAW_NODE)) return env.MINDCLAW_NODE;
+  const pinned = envOf(env, "NODE");
+  if (pinned && exists(pinned)) return pinned;
   const exe = platform === "win32" ? "node.exe" : "node";
   for (const dir of (env.PATH || "").split(delimiter).filter(Boolean)) {
     const p = join(dir, exe);
@@ -45,7 +47,7 @@ export function findBundledBinary({ resourcesPath, platform = process.platform, 
  * @param {Record<string,string|undefined>} o.baseEnv
  * @param {string} [o.mindKey] MIND API key for DAEBOT_BILLING=mind; goes into the child's env only
  * @param {string} [o.dataDir] DATA_DIR for this account's sessions/bots/permissions (absent = the default directory)
- * @param {string} [o.model] default model chosen in setup (MINDCLAW_MODEL)
+ * @param {string} [o.model] default model chosen in setup (DAEBOT_MODEL)
  * @param {"cloud"|"computer"} [o.defaultHome] where new chats live, chosen in setup (DAEBOT_DEFAULT_HOME)
  * @param {boolean} [o.fake] use the scripted fake runtime (smoke test only; node path)
  * @param {string} [o.devicesShotsPane] smoke-only: which device pane the fake gateway should seed (ignored unless fake)
@@ -55,15 +57,15 @@ export function findBundledBinary({ resourcesPath, platform = process.platform, 
  */
 export function buildSpawnPlan(o) {
   // DAEBOT_DESKTOP_PID: this (Electron main) process owns the Daebot window; the computer tool minimizes it before it looks or clicks.
-  const env = { ...o.baseEnv, ...envForKernelMode(o.kernelMode), MINDCLAW_AGENT_ROOT: o.agentRoot, MINDCLAW_PARENT_PIPE: "1", DAEBOT_DESKTOP_PID: String(o.desktopPid ?? process.pid) };
+  const env = { ...o.baseEnv, ...envForKernelMode(o.kernelMode), DAEBOT_AGENT_ROOT: o.agentRoot, DAEBOT_PARENT_PIPE: "1", DAEBOT_DESKTOP_PID: String(o.desktopPid ?? process.pid) };
   if (o.mindKey) { env.DAEBOT_BILLING = "mind"; env.MIND_API_KEY = o.mindKey; }
   if (o.dataDir) env.DATA_DIR = o.dataDir;
   // First-run setup's choices (desktop.json setup): the default model and where new chats live. An explicit value in the environment still wins.
-  if (o.model && !env.MINDCLAW_MODEL) env.MINDCLAW_MODEL = o.model;
+  if (o.model && !envOf(env, "MODEL")) env.DAEBOT_MODEL = o.model;
   if (o.defaultHome && !env.DAEBOT_DEFAULT_HOME) env.DAEBOT_DEFAULT_HOME = o.defaultHome;
   // Match daebot.live: Bots (Sessions | Bots toggle, bot_talk) is on in the app. An explicit value in the environment still wins.
   if (env.DAEBOT_BOTS_ENABLED === undefined) env.DAEBOT_BOTS_ENABLED = "1";
-  if (o.fake) env.MINDCLAW_DESKTOP_FAKE = "1";
+  if (o.fake) env.DAEBOT_DESKTOP_FAKE = "1";
   // The shots seed stays off unless this is the fake smoke gateway.
   if (o.devicesShotsPane && o.fake) {
     env.DAEBOT_DEVICES_SHOTS_PANE = String(o.devicesShotsPane);
@@ -79,7 +81,7 @@ export function buildSpawnPlan(o) {
     }
   }
   if (o.fake && o.ptyPort) env.DAEBOT_PTY_PORT = String(o.ptyPort);
-  if (o.tokenPath) env.MINDCLAW_DESKTOP_TOKEN_PATH = o.tokenPath;
+  if (o.tokenPath) env.DAEBOT_DESKTOP_TOKEN_PATH = o.tokenPath;
   let plan;
   if (o.binaryPath && !o.fake) {
     // The compiled binary serves its own embedded web UI; `--port 0` picks a free loopback port and the ready line carries it.

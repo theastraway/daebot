@@ -426,7 +426,7 @@ export function createWidgetHandler(deps: WidgetDeps): (req: IncomingMessage, re
     const head = method === "HEAD";
 
     if ((method === "GET" || head) && path === "/health") {
-      return sendJson(res, 200, { ok: true, name: "mindclaw-gateway", widget: true, model, provider: "openrouter" });
+      return sendJson(res, 200, { ok: true, name: "daebot-gateway", widget: true, model, provider: "openrouter" });
     }
     if ((method === "GET" || head) && path === "/widget.js") {
       res.writeHead(200, { "content-type": "text/javascript; charset=utf-8", "cache-control": "public, max-age=300", ...BASE_HEADERS, "x-robots-tag": "noindex" });

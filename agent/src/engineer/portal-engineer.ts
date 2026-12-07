@@ -18,6 +18,7 @@ import { portalOrigin } from "../astra/board-tool.ts";
 import { safeData } from "../routines/runner.ts";
 import type { ClaudeJobs } from "./claude-code.ts";
 import { validModelId } from "../settings.ts";
+import { LEGACY_ENV_PREFIX } from "../env-names.ts";
 
 export const POLL_MS = 30_000;
 /** The portal answered "you are not an engineer" (401/403/404): look again much less often. */
@@ -270,7 +271,7 @@ export function findClaude(env: Record<string, string | undefined> = process.env
 export function childEnv(base: NodeJS.ProcessEnv, api: string, taskToken: string): NodeJS.ProcessEnv {
   const home = base.HOME || homedir();
   const env: NodeJS.ProcessEnv = { ...base };
-  for (const k of Object.keys(env)) if (/^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|MIND_API_KEY|MINDCLAW_.*KEY.*|DAEBOT_.*(KEY|TOKEN|SECRET).*|OPENROUTER_API_KEY|PORTAL_DAEBOT_TOKEN)$/.test(k)) delete env[k];
+  for (const k of Object.keys(env)) if (/^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|MIND_API_KEY|DAEBOT_.*(KEY|TOKEN|SECRET).*|OPENROUTER_API_KEY|PORTAL_DAEBOT_TOKEN)$/.test(k) || (k.startsWith(LEGACY_ENV_PREFIX) && /(KEY|TOKEN|SECRET)/.test(k))) delete env[k];
   const extra = [join(home, ".local", "bin"), "/opt/homebrew/bin", join(home, "homebrew", "bin"), "/usr/local/bin", "/usr/bin", "/bin"];
   const have = String(env.PATH ?? "").split(delimiter).filter(Boolean);
   env.PATH = [...have, ...extra.filter((p) => !have.includes(p))].join(delimiter);

@@ -1,4 +1,4 @@
-// Apple Calendar for the Mac app. The web UI calls window.mindclawDesktop.calendar.call(op, args); the preload forwards it over IPC
+// Apple Calendar for the Mac app. The web UI calls window.daebotDesktop.calendar.call(op, args); the preload forwards it over IPC
 // ("desktop:calendar"), main answers ONLY our own window, and this module runs the bundled `daebot-calendar` helper (EventKit) once per
 // call: one JSON request on its stdin, one JSON reply on its stdout. The helper runs inside the app bundle, so macOS shows the Calendar
 // permission prompt as Daebot's own and the person never leaves the app. Nothing here touches the network or the gateway.

@@ -107,7 +107,7 @@ test("self card on MIND Cloud: says MIND Cloud, not the user's computer, and no 
   assert.doesNotMatch(card, /Data folder/);
 });
 
-test("model precedence: an explicit MINDCLAW_MODEL on a local runtime beats the MIND account's model; platform keys never inherit it", () => {
+test("model precedence: an explicit DAEBOT_MODEL on a local runtime beats the MIND account's model; platform keys never inherit it", () => {
   assert.equal(accountDefaultModel({ keySource: "byo", accountModel: "minimax/minimax-m3", envPinned: true }), undefined);
   assert.equal(accountDefaultModel({ keySource: "platform", accountModel: "minimax/minimax-m3" }), undefined);
   assert.equal(accountDefaultModel({ keySource: "byo", accountModel: "minimax/minimax-m3" }), "minimax/minimax-m3");

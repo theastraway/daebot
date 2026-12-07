@@ -1,22 +1,23 @@
 // Sandboxed preload (must be CommonJS). Exposes the smallest possible surface to the web UI:
-//   window.mindclawDesktop.notify({ title, body })   optional hook the web UI MAY call; main validates, rate-limits
+//   window.daebotDesktop.notify({ title, body })   optional hook the web UI MAY call; main validates, rate-limits
 //                                                      and only honors it from the gateway origin.
-//   window.mindclawDesktop.signOut({ all })           signs out the ACTIVE account (another remembered one takes over); all:true signs out of every account
-//   window.mindclawDesktop.accounts.list() / switch(id) / add()   remembered accounts: ids and names only, never a key; switch restarts the gateway
-//   window.mindclawDesktop.accounts.portfolio() / open(id)   the Studio Portfolio: each account's counts (asked with its own key in main) and
+//   window.daebotDesktop.signOut({ all })           signs out the ACTIVE account (another remembered one takes over); all:true signs out of every account
+//   window.daebotDesktop.accounts.list() / switch(id) / add()   remembered accounts: ids and names only, never a key; switch restarts the gateway
+//   window.daebotDesktop.accounts.portfolio() / open(id)   the Studio Portfolio: each account's counts (asked with its own key in main) and
 //                                                      that account in a separate window. Neither changes the active account.
 //                                                      as that account, add opens the sign-in window (all main-process, gateway origin only)
-//   window.mindclawDesktop.shortcuts.get() / set(accelerator)   the global Summon shortcut (main validates, registers, saves to desktop.json)
-//   window.mindclawDesktop.updates.get() / check() / install() / onChange(cb)   the in-window update control (main only
+//   window.daebotDesktop.shortcuts.get() / set(accelerator)   the global Summon shortcut (main validates, registers, saves to desktop.json)
+//   window.daebotDesktop.updates.get() / check() / install() / onChange(cb)   the in-window update control (main only
 //                                                      answers the gateway origin; install() restarts into the new version)
-//   window.mindclawDesktop.screen.get() / set(on) / openSettings() / onChange(cb)   the "Let Daebot watch my screen" switch (off by default). get/set return
+//   window.daebotDesktop.screen.get() / set(on) / openSettings() / onChange(cb)   the "Let Daebot watch my screen" switch (off by default). get/set return
 //                                                      { watching, permission, error, platform, canOpenSettings }; openSettings() opens the macOS Screen Recording pane (the USER grants
 //                                                      the permission there); onChange(cb) fires on every change, including a stop from the tray.
-//   window.mindclawDesktop.calendar.call(op, args)    Mac only: Apple Calendar through the bundled EventKit helper -> { ok, result | error }.
+//   window.daebotDesktop.calendar.call(op, args)    Mac only: Apple Calendar through the bundled EventKit helper -> { ok, result | error }.
 //                                                      Absent on Windows and Linux, so the web UI sees no Calendar bridge there.
-//   window.mindclawDesktop.folder.choose()            the OS folder picker (routines: the folder to watch) -> { path } or null
-//   window.mindclawDesktop.titleBar.setTheme(dark)    sets the Windows/Linux window-button colors (no-op on the Mac)
-//   window.mindclawDesktop.platform / version         read-only strings
+//   window.daebotDesktop.folder.choose()            the OS folder picker (routines: the folder to watch) -> { path } or null
+//   window.daebotDesktop.titleBar.setTheme(dark)    sets the Windows/Linux window-button colors (no-op on the Mac)
+//   window.daebotDesktop.platform / version         read-only strings
+// Web code also runs in OLDER desktop shells that exposed this under its pre-rename name: web/shell.js aliases that to window.daebotDesktop.
 // The desktop shell also watches confirm events itself, so the web UI does not need to call notify() at all.
 const { contextBridge, ipcRenderer } = require("electron");
 
@@ -56,7 +57,7 @@ const { contextBridge, ipcRenderer } = require("electron");
 const str = (v, max) => (typeof v === "string" ? v.slice(0, max) : "");
 const CALENDAR_OPS = ["status", "request", "calendars", "events", "create", "update", "delete"];
 
-contextBridge.exposeInMainWorld("mindclawDesktop", Object.freeze({
+contextBridge.exposeInMainWorld("daebotDesktop", Object.freeze({
   platform: process.platform,
   version: "0.2.0",
   signOut(opts) { ipcRenderer.send("desktop:signout", { all: !!(opts && typeof opts === "object" && opts.all === true) }); },

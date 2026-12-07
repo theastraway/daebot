@@ -8,13 +8,13 @@ import type { TermBackend, TermHandle, TermSpawnSpec } from "../../src/tools/ter
 import { seedDevicesShot, PTY_SHOT, TERMINAL_SHOT, IOS_SIM_SHOT } from "../../src/gateway/devices-shots.ts";
 
 function restoreFake(prev: string | undefined): void {
-  if (prev === undefined) delete process.env.MINDCLAW_DESKTOP_FAKE;
-  else process.env.MINDCLAW_DESKTOP_FAKE = prev;
+  if (prev === undefined) delete process.env.DAEBOT_DESKTOP_FAKE;
+  else process.env.DAEBOT_DESKTOP_FAKE = prev;
 }
 
 test("devices shots refuse to run outside the smoke fake gateway", async () => {
-  const prev = process.env.MINDCLAW_DESKTOP_FAKE;
-  delete process.env.MINDCLAW_DESKTOP_FAKE;
+  const prev = process.env.DAEBOT_DESKTOP_FAKE;
+  delete process.env.DAEBOT_DESKTOP_FAKE;
   let opened = 0;
   try {
     await assert.rejects(
@@ -26,8 +26,8 @@ test("devices shots refuse to run outside the smoke fake gateway", async () => {
 });
 
 test("the ios-sim seed opens a chat and does not start a shell", async () => {
-  const prev = process.env.MINDCLAW_DESKTOP_FAKE;
-  process.env.MINDCLAW_DESKTOP_FAKE = "1";
+  const prev = process.env.DAEBOT_DESKTOP_FAKE;
+  process.env.DAEBOT_DESKTOP_FAKE = "1";
   const opened: string[] = [];
   let sent = 0;
   try {
@@ -43,8 +43,8 @@ test("the ios-sim seed opens a chat and does not start a shell", async () => {
 });
 
 test("an unknown pane is rejected and the browser seed does not open a chat", async () => {
-  const prev = process.env.MINDCLAW_DESKTOP_FAKE;
-  process.env.MINDCLAW_DESKTOP_FAKE = "1";
+  const prev = process.env.DAEBOT_DESKTOP_FAKE;
+  process.env.DAEBOT_DESKTOP_FAKE = "1";
   let opened = 0;
   const host = { async open() { opened++; return { id: "s", async *send() {} }; } };
   try {
@@ -56,8 +56,8 @@ test("an unknown pane is rejected and the browser seed does not open a chat", as
 });
 
 test("the terminal seed types into bash stdin and never uses a shell -c wrapper", async () => {
-  const prev = process.env.MINDCLAW_DESKTOP_FAKE;
-  process.env.MINDCLAW_DESKTOP_FAKE = "1";
+  const prev = process.env.DAEBOT_DESKTOP_FAKE;
+  process.env.DAEBOT_DESKTOP_FAKE = "1";
   const spawns: { file: string; args: string[]; stdin: string[] }[] = [];
   const spawn = (file: string, args: string[]) => {
     const stdin: string[] = [];
@@ -115,8 +115,8 @@ function hasBash(): boolean {
 }
 
 test("a real bash seed prints stripped colour text, then an exited shell and an empty one", { skip: !hasBash() }, async () => {
-  const prev = process.env.MINDCLAW_DESKTOP_FAKE;
-  process.env.MINDCLAW_DESKTOP_FAKE = "1";
+  const prev = process.env.DAEBOT_DESKTOP_FAKE;
+  process.env.DAEBOT_DESKTOP_FAKE = "1";
   const reg = new TerminalRegistry({ reapEveryMs: false });
   const id = "s-real";
   try {
@@ -150,8 +150,8 @@ test("a real bash seed prints stripped colour text, then an exited shell and an 
 });
 
 test("the pty seed refuses a pipe registry and, with a pty backend, opens three interactive shells", async () => {
-  const prev = process.env.MINDCLAW_DESKTOP_FAKE;
-  process.env.MINDCLAW_DESKTOP_FAKE = "1";
+  const prev = process.env.DAEBOT_DESKTOP_FAKE;
+  process.env.DAEBOT_DESKTOP_FAKE = "1";
   const opened: string[] = [];
   const host = { async open(_surface: string, title?: string) { opened.push(title ?? ""); return { id: "s-pty", async *send() { yield { type: "done" }; } }; } };
   const pipe = new TerminalRegistry({ reapEveryMs: false, platform: "linux", env: () => ({ PATH: "/bin" }) });

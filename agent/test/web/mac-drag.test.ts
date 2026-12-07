@@ -7,11 +7,11 @@ const web = new URL("../../web/", import.meta.url);
 const css = readFileSync(new URL("style.css", web), "utf8");
 const shell = readFileSync(new URL("shell.js", web), "utf8");
 
-function runShell(platform: string | null): string[] {
+function runShell(platform: string | null, global = "daebotDesktop"): string[] {
   const classes = new Set<string>();
   const root = { classList: { add: (c: string) => classes.add(c) }, style: { setProperty() {} } };
   const win: Record<string, unknown> = { addEventListener() {}, innerWidth: 1200 };
-  if (platform) win.mindclawDesktop = { platform, titleBar: true };
+  if (platform) win[global] = { platform, titleBar: true };
   const doc = { documentElement: root, querySelector: () => null, addEventListener() {} };
   const nav = { userAgent: "Mozilla/5.0 (Macintosh) Electron", platform: "MacIntel", maxTouchPoints: 0 };
   vm.runInNewContext(shell, { window: win, document: doc, navigator: nav });
@@ -21,6 +21,12 @@ function runShell(platform: string | null): string[] {
 test("Mac desktop app gets html.mac-inset so the window can be dragged", () => {
   assert.ok(runShell("darwin").includes("mac-inset"));
   assert.ok(!runShell("darwin").includes("win-overlay"));
+});
+
+test("an older desktop app that exposes the bridge under its pre-rename name still gets the classes (shell.js aliases it)", () => {
+  assert.ok(runShell("darwin", "mindclawDesktop").includes("mac-inset"));
+  assert.ok(runShell("win32", "mindclawDesktop").includes("win-overlay"));
+  assert.ok(runShell("win32").includes("win-overlay"));
 });
 
 test("Windows, Linux and browser tabs never get mac-inset", () => {

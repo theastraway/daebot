@@ -137,7 +137,7 @@ export function initBrowserPane(opts) {
   if (stored) pane.style.width = `${stored}px`;
 
   function stopStream() { if (streamCtl) { streamCtl.abort(); streamCtl = null; } }
-  function desktop() { return typeof window !== "undefined" ? window.mindclawDesktop : undefined; }
+  function desktop() { return typeof window !== "undefined" ? window.daebotDesktop : undefined; }
   let sentRect = undefined; // the last hole reported to the desktop: only a change is sent again
   function reportViewport() {
     const api = desktop();

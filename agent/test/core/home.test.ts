@@ -181,9 +181,9 @@ test("the modules that keep files in the home folder all resolve through it (~/.
   assert.equal(dataDir(env), join(home, ".daebot", "data"));
   assert.equal(dataDir({ ...env, DATA_DIR: "/data" }), "/data", "hosted: DATA_DIR still wins");
   assert.equal(configFilePath(env), join(home, ".daebot", "config.json"));
-  assert.equal(configFilePath({ ...env, MINDCLAW_CONFIG: "/etc/c.json" }), "/etc/c.json");
+  assert.equal(configFilePath({ ...env, DAEBOT_CONFIG: "/etc/c.json" }), "/etc/c.json");
   assert.equal(defaultHistoryPath(env), join(home, ".daebot", "history"));
-  assert.equal(defaultHistoryPath({ ...env, MINDCLAW_HISTORY: "/h" }), "/h");
+  assert.equal(defaultHistoryPath({ ...env, DAEBOT_HISTORY: "/h" }), "/h");
   assert.equal(dataDir({ ...env, DAEBOT_HOME: "/srv/d" }), join("/srv/d", "data"));
   // channels.json: read from the home folder, overlaid with env
   mkdirSync(join(home, ".daebot"));

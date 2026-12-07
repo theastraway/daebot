@@ -10,6 +10,7 @@ import type { MindClient } from "../types.ts";
 import type { Principal } from "../auth/users.ts";
 import { userIdFor } from "../auth/users.ts";
 import { capSet, THING_CACHE_CAP, USER_CACHE_CAP } from "./bounded.ts";
+import { MIND_RUNTIME_KEY } from "../legacy-names.ts";
 
 export type ShareRole = "viewer" | "editor";
 
@@ -112,8 +113,8 @@ export class SharedThreads {
         const sh = s?.shared;
         const source = str(s?.source_key, 120);
         const ext = str(s?.external_session_id, 200);
-        // MIND files a session under "<runtime>@<device>" (source_key reads "mindclaw@unknown"), so Daebot's own sessions are told by runtime, with the source key as the older spelling.
-        const isDaebot = str(s?.runtime, 40) === "mindclaw" || str(s?.agent_key, 40) === "mindclaw" || DAEBOT_SOURCE.test(source);
+        // MIND files a session under "<runtime>@<device>" (source_key reads "<MIND_RUNTIME_KEY>@unknown"), so Daebot's own sessions are told by runtime, with the source key as the older spelling.
+        const isDaebot = str(s?.runtime, 40) === MIND_RUNTIME_KEY || str(s?.agent_key, 40) === MIND_RUNTIME_KEY || DAEBOT_SOURCE.test(source);
         if (!sh?.shared_with_me || !isDaebot || !ext || !s.session_id) continue;
         const owner = str(sh.owner ?? s.user_id, 120);
         if (!owner || owner.toLowerCase() === me.username.toLowerCase()) continue;
@@ -145,7 +146,7 @@ export class SharedThreads {
     const have = this.mids.get(key);
     if (have) return have;
     try {
-      const data = parse(await this.client(owner).call("agent_sessions", { action: "open", source_key: t.sourceKey, external_session_id: t.sessionId, runtime: "mindclaw", title: (t.title || "Daebot thread").slice(0, 200) }));
+      const data = parse(await this.client(owner).call("agent_sessions", { action: "open", source_key: t.sourceKey, external_session_id: t.sessionId, runtime: MIND_RUNTIME_KEY, title: (t.title || "Daebot thread").slice(0, 200) }));
       if (!data.session_id) throw new ShareError(502, "MIND did not return the thread.");
       capSet(this.mids, key, String(data.session_id), THING_CACHE_CAP);
       return String(data.session_id);

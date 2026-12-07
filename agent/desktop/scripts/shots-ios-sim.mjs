@@ -1,5 +1,5 @@
 // Xvfb capture for the iOS Simulator pane. Uses the shared smoke harness
-// (--daebot-devices-shots and --daebot-devices-pane=ios-sim, which do nothing without --mindclaw-smoke).
+// (--daebot-devices-shots and --daebot-devices-pane=ios-sim, which do nothing without --daebot-smoke).
 // Linux cannot boot a simulator. One launch paints the fixture phone. The other shows the real
 // "needs a Mac" state. Not part of the app.
 import { spawn } from "node:child_process";
@@ -41,7 +41,7 @@ function launch(mode) {
     }
     const child = spawn(
       "xvfb-run",
-      ["-a", "-s", "-screen 0 1440x900x24", "npx", "electron", ".", "--mindclaw-smoke", "--no-sandbox", `--daebot-devices-shots=${out}`, "--daebot-devices-pane=ios-sim"],
+      ["-a", "-s", "-screen 0 1440x900x24", "npx", "electron", ".", "--daebot-smoke", "--no-sandbox", `--daebot-devices-shots=${out}`, "--daebot-devices-pane=ios-sim"],
       { cwd: desktop, env, stdio: "inherit" },
     );
     child.on("exit", (code) => (code === 0 ? resolve() : reject(new Error(`${mode} shots exited ${code}`))));

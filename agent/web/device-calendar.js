@@ -2,7 +2,7 @@
 // event into the turn's stream, this file hands it to native code in the app (EventKit), and the answer is POSTed back to the turn.
 //
 //   iPhone app:  window.webkit.messageHandlers.daebotCalendar.postMessage({ op, args })  -> Promise<{ ok: true, result } | { ok: false, error }>
-//   Mac app:     window.mindclawDesktop.calendar.call(op, args)                           -> the same { ok, result | error } shape
+//   Mac app:     window.daebotDesktop.calendar.call(op, args)                           -> the same { ok, result | error } shape
 //
 // Ops: status, request, calendars, events, create, update, delete. Everything else is refused here and never reaches native code.
 // This file builds no DOM at all.
@@ -22,7 +22,7 @@ function transport(win) {
   try {
     const ios = win && win.webkit && win.webkit.messageHandlers && win.webkit.messageHandlers.daebotCalendar;
     if (ios && typeof ios.postMessage === "function") return (op, args) => ios.postMessage({ op, args });
-    const mac = win && win.mindclawDesktop && win.mindclawDesktop.calendar;
+    const mac = win && win.daebotDesktop && win.daebotDesktop.calendar;
     if (mac && typeof mac.call === "function") return (op, args) => mac.call(op, args);
   } catch { /* a locked-down webview: no bridge */ }
   return null;

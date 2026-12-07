@@ -14,6 +14,7 @@ import type { StoredSession, SessionStore } from "../persist.ts";
 import type { HistoryEvent, MindClient } from "../types.ts";
 import { pushReplies, redact } from "./session.ts";
 import { isChatScopeError } from "./scope-upgrade.ts";
+import { MIND_RUNTIME_KEY } from "../legacy-names.ts";
 
 export const MAX_MESSAGE_CHARS = 20_000;
 const BATCH = 20;
@@ -258,7 +259,7 @@ export class SessionLogger {
     if (!e.mid) {
       if (o.dryRun) return { ...base, status: "appended", want: want.length, missing: want.length };
       const data = await this.call({
-        action: "open", source_key: key, external_session_id: id, runtime: "mindclaw", title,
+        action: "open", source_key: key, external_session_id: id, runtime: MIND_RUNTIME_KEY, title,
         ...(this.d.tagsOf?.(rec)?.length ? { tags: this.d.tagsOf(rec) } : {}),
       });
       if (!data?.session_id) throw new Error("MIND did not return a session id");
@@ -375,9 +376,9 @@ export class SessionLogger {
     const fresh = !entry.mid;
     if (!entry.mid) {
       const data = await this.call({
-        // runtime "mindclaw" and no device hint, on purpose: MIND files a session under <runtime>@<device>, so a per-device hint would give each
+        // runtime MIND_RUNTIME_KEY and no device hint, on purpose: MIND files a session under <runtime>@<device>, so a per-device hint would give each
         // device its own MIND session for the same chat. This is also the source the earlier per-turn logging used, so existing sessions resume.
-        action: "open", source_key: key, external_session_id: id, runtime: "mindclaw", title,
+        action: "open", source_key: key, external_session_id: id, runtime: MIND_RUNTIME_KEY, title,
         ...(this.d.tagsOf?.(rec)?.length ? { tags: this.d.tagsOf(rec) } : {}),
       });
       if (!data?.session_id) throw new Error("MIND did not return a session id");
