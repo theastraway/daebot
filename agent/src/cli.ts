@@ -364,6 +364,18 @@ export async function main(argv: string[]): Promise<number> {
   // Terminal onboarding: `daebot setup` always; plain `daebot` the first time it opens chat in a terminal (even when the desktop app already
   // signed this computer in), and whenever the computer has no sign-in at all.
   const interactive = !!process.stdin.isTTY && !!process.stdout.isTTY;
+  // A standalone install that knows a newer build exists updates itself before onboarding or chat and relaunches it, so every screen is current.
+  if (!hostedEnv && interactive && (cmd === "chat" || cmd === "setup")) {
+    try {
+      const u = await import("./setup/update.ts");
+      const next = await u.autoUpdateAtLaunch({ current: version(), log: (s) => process.stderr.write(dim(`${s}\n`)) });
+      if (next) {
+        const { spawnSync } = await import("node:child_process");
+        const r = spawnSync(next, argv.slice(2), { stdio: "inherit", env: { ...process.env, DAEBOT_JUST_UPDATED: "1" } });
+        return r.status ?? 0;
+      }
+    } catch { /* never blocks chat */ }
+  }
   const { needsOnboarding } = await import("./setup/terminal-state.ts");
   const firstRun = needsOnboarding({ cmd, interactive, hosted: hostedEnv, signedIn: !!cfg.mindApiKey, devSetup: !!cfg.openrouterKey && !cfg.mindApiKey, onboarded: !!(termState as { onboarded?: boolean }).onboarded });
   if (cmd === "setup" || firstRun) {
