@@ -18,7 +18,7 @@ import { digestEntries } from "../autopilot/decisions.ts";
 import type { DigestEntry } from "../autopilot/decisions.ts";
 import type { AutopilotMode, BotLite, CycleReport } from "../autopilot/core.ts";
 import { LANE_ROUTINE_PREFIX, queueApprovalTodo, runCycle } from "../autopilot/cycle.ts";
-import type { LaneRoutine, RoutineAccess } from "../autopilot/cycle.ts";
+import type { InstructionsAccess, LaneRoutine, RoutineAccess } from "../autopilot/cycle.ts";
 import { AutopilotStore } from "../autopilot/store.ts";
 import { cleanSources } from "../autopilot/kpi.ts";
 import { OwnerGroups, cleanGroup } from "../autopilot/owner.ts";
@@ -48,6 +48,8 @@ export interface AutopilotDeps {
   /** MIND REST with the owner's own key (the measure step reads GitHub through the company's MIND GitHub connection). */
   mindRest?(owner: string, method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal): Promise<unknown>;
   bots(owner: string): BotLite[] | undefined;
+  /** v7.3: the owner's own bots' instructions (DAEBOT.md) for the execution lane's "instructions" kind. Absent: not executed. */
+  instructions?(owner: string): InstructionsAccess | undefined;
   username(owner: string): string;
   readJson(req: IncomingMessage): Promise<Record<string, unknown>>;
   sendJson(res: ServerResponse, status: number, body: unknown): void;
@@ -123,6 +125,7 @@ export function createAutopilot(d: AutopilotDeps) {
       mindRest: d.mindRest ? (method, path, body, sig) => d.mindRest!(owner, method, path, body, sig) : undefined,
       group: groupOf(owner),
       routines: laneRoutines(owner),
+      instructions: d.instructions?.(owner),
       // The credit gate: GET /credits with the owner's key (free). No balance in the answer: unknown, and the cycle runs.
       credits: d.mindRest ? async (sig) => {
         const j = await d.mindRest!(owner, "GET", "/credits", undefined, sig) as Record<string, unknown> | undefined;

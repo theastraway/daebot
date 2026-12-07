@@ -178,6 +178,11 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
   const autopilot = createAutopilot({
     hub: d.hub, runner: () => runner, runTurn, mindCall: d.mindCall, mindRest: d.mindRest,
     bots: (owner) => manager.runtimeOf(owner).bots?.snapshot().map((b) => ({ id: b.id, slug: b.slug, name: b.name, purpose: b.purpose })),
+    // v7.3: the lane's instructions kind appends to the owner's OWN bots only (this owner's bot store; the cycle locks the CEO and Heartbeat).
+    instructions: (owner) => {
+      const bots = manager.runtimeOf(owner).bots;
+      return bots ? { get: (id) => bots.instructions(id), set: (id, text) => bots.setInstructions(id, text) } : undefined;
+    },
     username: (owner) => d.principalOf(owner)?.username ?? owner,
     readJson: d.readJson, sendJson: d.sendJson,
   });
