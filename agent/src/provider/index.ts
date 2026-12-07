@@ -8,6 +8,8 @@ export interface MindBillingWiring {
   getKey?: () => string;
   /** Tier + credits cache shared with the gateway. Default: a private one. */
   credits?: MindCredits;
+  /** Rotates the OAuth key after a 401 so the model call can be retried with the new one. */
+  onUnauthorized?: () => Promise<boolean>;
 }
 
 /** DAEBOT_BILLING=mind -> every call goes through MIND with that runtime's own MIND key; otherwise OpenRouter with our key (unchanged). */
@@ -18,6 +20,7 @@ export function createProvider(cfg: Config, fetchImpl?: typeof fetch, mind?: Min
       getKey: mind?.getKey ?? (() => cfg.mindApiKey),
       credits: mind?.credits ?? new MindCredits({ mindBaseUrl: cfg.mindBaseUrl, fetchImpl }),
       fetchImpl,
+      onUnauthorized: mind?.onUnauthorized,
     });
   }
   return createOpenRouterProvider(cfg, fetchImpl ?? fetch);
