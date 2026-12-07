@@ -12,7 +12,11 @@
   --line: #e8dcc7;
   --line-strong: #d6c7ab;
   --accent: #dc3030;
-  --env-remote: #3b6fb6;
+  /* MIND/Daebot brand blue: second accent next to red (icon edge stripe, Dec 7 2026) */
+  --brand-blue: #397da4;
+  --brand-blue-ink: #2e6687;
+  --brand-blue-soft: #e1ecf3;
+  --env-remote: var(--brand-blue);
   --accent-soft: #fbe3dd;
   --led: #ffd25a;
   --led-deep: #e8a900;
@@ -22,9 +26,9 @@
   --ok: #3f7a52;
   --warn: #9a6a14;
   --warn-soft: #f6ecd6;
-  --focus: #1d1c1a;
+  --focus: var(--brand-blue);
   /* Mind-map node colours (Workspace Maps tab). Pastel fills with fixed dark ink, the same in both themes. */
-  --map-blue: #e3edfb; --map-blue-line: #6f9be0; --map-teal: #dff3f1; --map-teal-line: #4aa79c; --map-green: #e3f2e6; --map-green-line: #5d9c6c;
+  --map-blue: #e3edfb; --map-blue-line: var(--brand-blue); --map-teal: #dff3f1; --map-teal-line: #4aa79c; --map-green: #e3f2e6; --map-green-line: #5d9c6c;
   --map-amber: #fbf0d6; --map-amber-line: #d6a23a; --map-purple: #ece6fb; --map-purple-line: #8c74d8; --map-ink: #141211;
   --shadow: 0 1px 2px rgba(20,18,17,.05), 0 10px 28px -14px rgba(20,18,17,.22);
   --sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
@@ -33,9 +37,9 @@
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 @media (prefers-color-scheme: dark) {
-  :root:not([data-theme="light"]) { color-scheme: dark; --bg:#0c0b0a; --bg-side:#100f0e; --surface:#171513; --surface-2:#211e1b; --ink:#f6ead8; --ink-2:#bdb2a0; --ink-3:#8a806f; --line:#272320; --line-strong:#38322c; --accent:#ff5a52; --accent-soft:#2e1816; --led-ink:#ffd25a; --focus:#f6ead8; --ok:#79b78c; --env-remote:#6aa0e0; --warn:#d9a441; --warn-soft:#352c18; --focus:#ece8df; --shadow:0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.6); }
+  :root:not([data-theme="light"]) { color-scheme: dark; --bg:#0c0b0a; --bg-side:#100f0e; --surface:#171513; --surface-2:#211e1b; --ink:#f6ead8; --ink-2:#bdb2a0; --ink-3:#8a806f; --line:#272320; --line-strong:#38322c; --accent:#ff5a52; --accent-soft:#2e1816; --led-ink:#ffd25a; --ok:#79b78c; --brand-blue:#6faacb; --brand-blue-ink:#8fc0dc; --brand-blue-soft:#14232d; --env-remote:var(--brand-blue); --warn:#d9a441; --warn-soft:#352c18; --focus:var(--brand-blue); --shadow:0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.6); }
 }
-:root[data-theme="dark"] { color-scheme: dark; --bg:#0c0b0a; --bg-side:#100f0e; --surface:#171513; --surface-2:#211e1b; --ink:#f6ead8; --ink-2:#bdb2a0; --ink-3:#8a806f; --line:#272320; --line-strong:#38322c; --accent:#ff5a52; --accent-soft:#2e1816; --led-ink:#ffd25a; --focus:#f6ead8; --ok:#79b78c; --env-remote:#6aa0e0; --warn:#d9a441; --warn-soft:#352c18; --focus:#ece8df; --shadow:0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.6); }
+:root[data-theme="dark"] { color-scheme: dark; --bg:#0c0b0a; --bg-side:#100f0e; --surface:#171513; --surface-2:#211e1b; --ink:#f6ead8; --ink-2:#bdb2a0; --ink-3:#8a806f; --line:#272320; --line-strong:#38322c; --accent:#ff5a52; --accent-soft:#2e1816; --led-ink:#ffd25a; --ok:#79b78c; --brand-blue:#6faacb; --brand-blue-ink:#8fc0dc; --brand-blue-soft:#14232d; --env-remote:var(--brand-blue); --warn:#d9a441; --warn-soft:#352c18; --focus:var(--brand-blue); --shadow:0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.6); }
 
 * { box-sizing: border-box; }
 html, body { height: 100%; }
@@ -43,6 +47,7 @@ body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 var(-
 .sprite { position: absolute; width: 0; height: 0; }
 [hidden] { display: none !important; }
 button { font: inherit; color: inherit; cursor: pointer; }
+::selection { background: color-mix(in srgb, var(--brand-blue) 28%, transparent); }
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 6px; }
 .ic { width: 18px; height: 18px; flex: none; }
 code, pre, kbd { font-family: var(--mono); }
@@ -120,7 +125,7 @@ code, pre, kbd { font-family: var(--mono); }
 .msg-asst ul, .msg-asst ol { margin: 0 0 .9em; padding-left: 1.3em; }
 .msg-asst li { margin: .2em 0; }
 .msg-asst a { color: var(--ink); text-decoration-color: var(--ink-3); text-underline-offset: 3px; }
-.msg-asst a:hover { text-decoration-color: var(--accent); }
+.msg-asst a:hover { color: var(--brand-blue-ink); text-decoration-color: var(--brand-blue); }
 .msg-asst code { font-size: .84em; background: var(--surface-2); padding: .12em .38em; border-radius: 5px; }
 .msg-asst.streaming::after { content: ""; display: inline-block; width: 7px; height: 1.05em; margin-left: 3px; vertical-align: -.15em; background: var(--ink-3); border-radius: 2px; animation: blink 1s steps(2) infinite; }
 @keyframes blink { 50% { opacity: 0; } }
