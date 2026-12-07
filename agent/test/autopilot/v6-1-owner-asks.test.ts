@@ -157,13 +157,16 @@ test("cycle: a revision the grader could not grade stays in progress (graded aga
   });
   await r.f.mind("todos", { action: "create", project_id: "board", title: "P4 App Store + Play listings: screenshots, description, privacy labels, review notes", spec: { autopilot: { kind: "work", role: "cfo", done: "Listings", value: 5, effort: 1 } } });
   const rep = await runCycle(r.deps, "cycle", new AbortController().signal);
-  assert.match(rep.items[0].held ?? "", /the revision could not be graded \(the grader answered without a grade block\)/);
+  assert.match(rep.items[0].held ?? "", /the revision could not be graded \(the grader answered without a grade block, even after a format reminder\)/);
+  // v7.3: a grader failure is its own status, not counted as blocked and not counted as an attempt
+  assert.equal(rep.items[0].status, "grader_error");
   const t = [...r.f.todos.values()][0];
   assert.equal(t.status, "in_progress", "not blocked");
-  assert.equal(t.spec.autopilot.attempts, 1);
-  assert.match(t.notes, /the grader's failure, not the work's/);
-  // on its last attempt it is blocked as before (bounded)
-  t.spec.autopilot.attempts = 2;
+  assert.equal(t.spec.autopilot.attempts ?? 0, 0);
+  assert.equal(t.spec.autopilot.graderErrors, 1);
+  assert.match(t.notes, /Not a content hold: it is graded again next cycle/);
+  // after MAX_GRADER_ERRORS grader failures in a row it is blocked as before (bounded)
+  t.spec.autopilot.graderErrors = 2;
   grades = 0;
   r.setClock(NOW + 4 * 3_600_000);
   await runCycle(r.deps, "cycle", new AbortController().signal);

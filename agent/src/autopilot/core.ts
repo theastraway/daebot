@@ -55,7 +55,8 @@ export interface AutoSpec {
   // rework (v3.1)
   reworks?: number;         // how many times a "rework the lowest-graded deliverable" item reworked this deliverable
   reworkOf?: string;        // on a rework item: the to-do id of the deliverable it reworked
-  reworkBlocked?: string;   // this deliverable cannot pass without the owner (the reason): never picked for rework again
+  reworkBlocked?: string;
+  graderErrors?: number;    // v7.3: grader failures in a row on this item (no verdict after the format reminder); reset by any verdict   // this deliverable cannot pass without the owner (the reason): never picked for rework again
   draftDoc?: string;        // MIND document id of the last draft (deliverable or held draft), so a rework can read it
   // execution lane (v5, execute.ts)
   executed?: ExecRecord[];
@@ -471,10 +472,11 @@ export interface PromptCompany { name: string; goals: string; goalsProposed: boo
 
 /**
  * The definition of done for internal work. v7: a change to an existing routine (new prompt, schedule, pause) is APPLIED by the execution
- * lane from a routine_change EXECUTE block in the same cycle; only a bot's own instructions (daebot.md, its prompt) stay an owner step.
+ * lane from a routine_change EXECUTE block in the same cycle. v7.3: an addition to a company bot's own instructions (daebot.md) is applied
+ * the same way from an instructions EXECUTE block (the CEO and any autopilot or Heartbeat bot are locked).
  */
 export function internalDone(action: string): string {
-  if (/\b(bot instructions|bot prompt|daebot\.md)\b/i.test(action)) return "The exact bot change written out in full (bot, the instruction text, what it replaces), ready to apply. Applying it is one owner step: bots cannot change their own instructions on an autopilot turn.";
+  if (/\b(bot instructions|bot prompt|daebot\.md)\b/i.test(action)) return "The instruction text APPLIED this cycle through an instructions EXECUTE block (bot: the bot's slug; body: only the text to append, internal, at most 2000 characters), with why in the deliverable. The autopilot appends it right after the deliverable passes the quality gate and keeps what the instructions were. The CEO's and any autopilot or Heartbeat bot's instructions are locked: for those, write the exact change for the owner.";
   if (/\broutines?\b/i.test(action)) return "The routine change APPLIED this cycle through a routine_change EXECUTE block (routine id or exact name, the new full internal prompt and/or schedule, or enabled: off to pause it), with what it replaces written in the deliverable. The autopilot applies the block right after the deliverable passes the quality gate, so write it as \"applied by the EXECUTE block below\", and quote the routine's current values as they are now. Not a spec for the owner.";
   return "Done by the team itself; no owner approval needed (internal work).";
 }
@@ -482,8 +484,8 @@ export function internalDone(action: string): string {
 /** An item's definition of done; internal items filed before v3.5 with the generic text get the routine-change one when they are about a routine. */
 export function doneFor(i: { title: string; auto: { done?: string } }): string | undefined {
   if (!i.auto.done) return undefined;
-  // v3.5 (generic text) and pre-v7 (owner-applied routine spec) definitions get today's text
-  if (/^Done by the team itself/.test(i.auto.done) || /^The exact routine or bot change written out in full/.test(i.auto.done)) return internalDone(i.title);
+  // v3.5 (generic text), pre-v7 (owner-applied routine spec) and pre-v7.3 (owner-applied bot instructions) definitions get today's text
+  if (/^Done by the team itself/.test(i.auto.done) || /^The exact (?:routine or )?bot change written out in full/.test(i.auto.done)) return internalDone(i.title);
   return i.auto.done;
 }
 
@@ -497,7 +499,7 @@ export const RULES = [
   "- If part of the definition of done cannot be produced as text in this turn (images or visuals, accounts, sign-ups, payments, a real person's answer), deliver the whole text part that stands in for it (the brief, the generation prompts, the spec, the checklist) and name the rest as an owner step. Never claim it was done.",
   "- Fact-check legal and tax numbers: every figure with legal, tax or regulatory meaning (state taxes, filing and annual-report fees, penalties, deadlines, statutory limits) must be checked in this turn against a primary source, the government agency's or the statute's own page (for example a .gov site), with that URL written right next to the figure. If you cannot reach a primary source, write UNVERIFIED next to the figure. Never quote such a figure from memory or from a blog.",
   "- Write the deliverable COMPLETE: every section the definition of done asks for, in full; a deliverable cut off midway fails the grader. When it would run long, keep each section tight instead of stopping. Code inside it (SVG, CSS, JSON) goes in its own fence that names its language (```svg, ```css), never a bare ``` fence. Counts and names that describe your own document (\"five variants\", file names) must match what the document actually contains.",
-  "- Do not call routine or bot tools on this turn (the platform refuses them here). Routine work is applied by the autopilot from your EXECUTE blocks in this same cycle: kind routine adds a new internal routine; kind routine_change changes an EXISTING routine on the company's bots (routine: its id or exact name; body: its new full prompt; schedule: a new cron; enabled: off to pause it). So for an item about a routine, write what you change and why in the deliverable, then emit the routine_change block: it is applied now, not left to the owner, and never reported as blocked. Only a bot's own instructions (daebot.md) stay an owner step.",
+  "- Do not call routine or bot tools on this turn (the platform refuses them here). Routine work is applied by the autopilot from your EXECUTE blocks in this same cycle: kind routine adds a new internal routine; kind routine_change changes an EXISTING routine on the company's bots (routine: its id or exact name; body: its new full prompt; schedule: a new cron; enabled: off to pause it). So for an item about a routine, write what you change and why in the deliverable, then emit the routine_change block: it is applied now, not left to the owner, and never reported as blocked. The same for an addition to a company bot's own instructions (daebot.md): do not call bot_manage append_instructions (refused on this turn); emit kind instructions (bot: its slug; body: only the text to append, internal). The CEO's and any autopilot or Heartbeat bot's instructions are locked and stay an owner step.",
   "- Stay on this item. Use at most about 6 tool calls; do not re-check the site, deploys or health unless this item is about them. Finish within 5 minutes.",
 ].join("\n");
 
@@ -512,17 +514,18 @@ export const REPLY_FORMAT = [
   "why: <one line>",
   "draft: <the full text to send or post>",
   "EXECUTE",
-  "kind: doc | todo | routine | routine_change | pr",
+  "kind: doc | todo | routine | routine_change | instructions | pr",
   "title: <what it is>",
   "schedule: <routine or routine_change: 5-field cron, e.g. 0 9 * * 1>",
   "routine: <routine_change only: the existing routine's id (r_...) or exact name>",
   "enabled: <routine_change only, optional: off to pause it, on to turn it back on>",
+  "bot: <instructions only: the company bot's slug whose instructions (daebot.md) get the text>",
   "repo: <pr only: owner/name>",
   "path: <pr only: the file path>",
-  "body: <the full content, last: the document text, the to-do details, the routine prompt (for routine_change: the new full prompt, or leave it empty to change only the schedule or pause), the file>",
+  "body: <the full content, last: the document text, the to-do details, the routine prompt (for routine_change: the new full prompt, or leave it empty to change only the schedule or pause), for instructions only the text to append, the file>",
   "```",
   "Leave out the APPROVAL NEEDED part when no outward step is needed; repeat it once per outward step.",
-  "EXECUTE blocks are the internal follow-through the autopilot carries out for you this cycle, with no owner approval: kind doc (a knowledge update filed in the company MIND), todo (a next step on the company board), routine (a NEW internal recurring job on your bot, at most hourly; its prompt must never send, post or spend), routine_change (a change to an EXISTING routine on the company's bots: its new internal prompt, a new schedule, or enabled: off to pause one that is noisy or does outward work; at most 2 per cycle, reversible), pr (a draft pull request to one of the company's own repos; never merged by the autopilot). Add one per concrete next step your deliverable calls for (at most 5), the body last and without code fences. Anything that would send, post, publish, spend, sign, contact a person, change a public site, DNS or production is NEVER an EXECUTE block: it goes in an APPROVAL NEEDED block.",
+  "EXECUTE blocks are the internal follow-through the autopilot carries out for you this cycle, with no owner approval: kind doc (a knowledge update filed in the company MIND), todo (a next step on the company board), routine (a NEW internal recurring job on your bot, at most hourly; its prompt must never send, post or spend), routine_change (a change to an EXISTING routine on the company's bots: its new internal prompt, a new schedule, or enabled: off to pause one that is noisy or does outward work; at most 2 per cycle, reversible), instructions (text appended to a company bot's own instructions, daebot.md: internal guidance only, at most 2000 characters and 2 per cycle, never the CEO's or an autopilot or Heartbeat bot's; reversible), pr (a draft pull request to one of the company's own repos; never merged by the autopilot). Add one per concrete next step your deliverable calls for (at most 5), the body last and without code fences. Anything that would send, post, publish, spend, sign, contact a person, change a public site, DNS or production is NEVER an EXECUTE block: it goes in an APPROVAL NEEDED block.",
 ].join("\n");
 
 export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; previous?: string; routines?: string }): string {
@@ -718,7 +721,7 @@ export function documentFrom(reply: string): string {
 }
 
 // ------------------------------------------------------------------------------------------------ reports
-export interface CycleItemReport { todoId: string; title: string; bot: string; status: WorkResult["status"] | "error"; summary: string; docId?: string; approvals: number; /** figures with legal or tax meaning that had no primary source next to them */ factCheck?: number;
+export interface CycleItemReport { todoId: string; title: string; bot: string; status: WorkResult["status"] | "error" | "grader_error"; summary: string; docId?: string; approvals: number; /** figures with legal or tax meaning that had no primary source next to them */ factCheck?: number;
   /** quality gate: the final grade, the factual errors and unverified claims it found, whether the draft was sent back, held (never shipped) */
   grade?: number; gradeErrors?: number; gradeUnverified?: number; revised?: boolean; corrected?: boolean; held?: string;
   /** v6: unverified claims in unchanged text the anchored re-grade did not count */
@@ -833,7 +836,7 @@ export function summarize(r: CycleReport): string {
   if (typeof r.kpiCount === "number") parts.push(`KPI snapshot: ${r.kpiCount} KPI${r.kpiCount === 1 ? "" : "s"} read${r.kpiDocError ? ", snapshot doc NOT saved" : ""}${r.kpiItem ? ", 1 KPI priority item planned" : ""}`);
   if (r.created.length) parts.push(`added ${r.created.length} item${r.created.length === 1 ? "" : "s"} to the board`);
   const done = r.items.filter((i) => i.status === "done").length;
-  if (r.items.length) parts.push(`delegated ${r.items.length} (${done} done, ${r.items.filter((i) => i.status === "partial").length} partial, ${r.items.filter((i) => i.status === "blocked" || i.status === "error").length} blocked)`);
+  if (r.items.length) parts.push(`delegated ${r.items.length} (${done} done, ${r.items.filter((i) => i.status === "partial").length} partial, ${r.items.filter((i) => i.status === "blocked" || i.status === "error").length} blocked${r.items.some((i) => i.status === "grader_error") ? `, ${r.items.filter((i) => i.status === "grader_error").length} grader error${r.items.filter((i) => i.status === "grader_error").length === 1 ? "" : "s"} (graded again next cycle)` : ""})`);
   if (r.queuedForApproval.length) parts.push(`${r.queuedForApproval.length} waiting on owner approval`);
   if (r.executed?.length) parts.push(`executed ${r.executed.length} (${r.executed.filter((x) => x.lane === "auto").length} internal, ${r.executed.filter((x) => x.lane === "approved").length} owner-approved)`);
   if (r.handbackRetried) parts.push(`retried ${r.handbackRetried} failed hand-back${r.handbackRetried === 1 ? "" : "s"}`);
