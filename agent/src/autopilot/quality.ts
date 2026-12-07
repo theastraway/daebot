@@ -92,7 +92,7 @@ export interface PendingStep { kind: string; title: string; routine?: string; sc
 
 /**
  * v7.1 (Dec 6 2026): the grader reads a deliverable BEFORE the execution lane applies its EXECUTE steps, so a routine_change the
- * deliverable says is "applied this cycle" is still the old routine when the grader looks. Hook & Half's first v7 on-demand cycle held all
+ * deliverable says is "applied this cycle" is still the old routine when the grader looks. A client's first v7 on-demand cycle held all
  * three routine items as "factual error: nothing was changed" and the lane never ran. The grader now knows which steps are pending and
  * checks that they are right (the routine exists, the id matches, the schedule is valid) instead of whether they already happened.
  */
@@ -140,7 +140,7 @@ export function quickGradePrompt(prompt: string): string {
 }
 
 /**
- * v7.3: the grader's turn finished but its reply had no parseable grade block (Dec 6 16:00 ET, YSF "Supply the 8 open facts": a
+ * v7.3: the grader's turn finished but its reply had no parseable grade block (Dec 6 16:00 ET, a client "Supply the 8 open facts": a
  * verdict in prose, no block, so the item was held). One short turn with a format reminder: the whole prompt again (every turn starts
  * fresh), its own previous reply, and the exact shape to restate it in. No tools, no new checking.
  */
@@ -185,7 +185,7 @@ export function gradeNote(g: Grade): string {
 
 /**
  * v7.2 (Dec 7 2026): the correction pass. In the Dec 6 cycles most held drafts failed the re-grade on one to three small factual errors
- * the grader had already corrected itself (Hook & Half "98 posts" when 96 were listed, KobeAI "Dec 6 (Sat)" for a Sunday, a missing
+ * the grader had already corrected itself (one client "98 posts" when 96 were listed, KobeAI "Dec 6 (Sat)" for a Sunday, a missing
  * altool -f flag at AstraHQ), with no unverified claim left. The bar is unchanged: such a draft gets ONE narrow correction turn that
  * applies exactly the grader's corrections, then a third anchored grade. Anything else after the revision is still held.
  */

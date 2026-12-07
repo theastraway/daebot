@@ -1096,7 +1096,7 @@ export class Cycle {
       if (i.auto.outward) await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: "Prepared; waiting on the owner's approval (see the Approval needed to-do)." }, signal).catch(() => undefined);
       else await this.d.mind("todos", { action: "complete", todo_id: i.id, notes: res.summary }, signal).catch(() => undefined);
     } else if (graderErr) {
-      // v7.3: the grader failed (Dec 6 16:00 ET, YSF: "the grader answered without a grade block"): not counted as blocked or as an attempt.
+      // v7.3: the grader failed (Dec 6 16:00 ET, a client: "the grader answered without a grade block"): not counted as blocked or as an attempt.
       await this.d.mind("todos", { action: "update", todo_id: i.id, status: "in_progress", notes: `Not shipped yet: the grader failed (${held}). Not a content hold: it is graded again next cycle (grader error ${(i.auto.graderErrors ?? 0) + 1} of ${MAX_GRADER_ERRORS}).` }, signal).catch(() => undefined);
     } else if (held && ungraded && !graderFailed && attempts < MAX_ATTEMPTS) {
       // v6.1: the grader failed, not the author (Dec 3 16:00 ET, MIND "P4 App Store + Play listings": "the grader answered without a
@@ -1311,7 +1311,7 @@ export class Cycle {
         return { ...base, ref: r.id, before, paused: patch.enabled === false || undefined, result: `changed routine "${r.name}" (${r.id}) on ${bot2?.name ?? "the bot"}: ${what}; the record keeps what it was` };
       }
       case "instructions": {
-        // v7.3: append to one of the company's OWN bots' instructions (Dec 6 16:00 ET, YSF: ysf-dae's bot_manage append_instructions was
+        // v7.3: append to one of the company's OWN bots' instructions (Dec 6 16:00 ET, a client: the client bot's bot_manage append_instructions was
         // refused on the autopilot's non-user turn, so the item was held). Guardrails like routine_change: at most 2 per cycle, one per
         // bot, the CEO and any autopilot or Heartbeat bot locked, and the record keeps the whole text it replaced.
         const I = this.d.instructions;

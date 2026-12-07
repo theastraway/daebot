@@ -171,7 +171,7 @@ test("quality gate: still failing after the one revision means blocked with the 
   assert.equal(card.spec.autopilot.grade.passed, false);
 });
 
-// v7.1 (Dec 6 2026): Hook & Half's first v7 on-demand cycle held all three routine items: the grader read "applied this cycle" while the
+// v7.1 (Dec 6 2026): A client's first v7 on-demand cycle held all three routine items: the grader read "applied this cycle" while the
 // routine was still old, because the lane applies EXECUTE steps only after a passing grade. The grader now sees the pending steps.
 test("v7.1: the grader is told which EXECUTE steps are pending, so 'applied this cycle' is not a factual error before the lane runs", async () => {
   assert.doesNotMatch(gradePrompt({ company: "Co", title: "t", body: "b" }), /PENDING EXECUTE/);
