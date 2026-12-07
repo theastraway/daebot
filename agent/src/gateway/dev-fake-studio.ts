@@ -141,6 +141,21 @@ export function fakeMindRest(now = Date.now()): (r: { method: string; path: stri
 }
 
 /** The desk bubbles of the fixture office (what GET /studio/live adds as `activity`). */
+/** Dev only: GET /studio/mymind as a hosted daebot.live would answer it for someone who owns a dozen MINDs (MIND reporting stats).
+ *  MYMIND_N=<n> sets how many tenants (to try the ring layout at 1..150); MYMIND_STATS=0 drops the stats (an older MIND). */
+export function mymindFixture(now = Date.now(), n = Number(process.env.MYMIND_N ?? 12), stats = process.env.MYMIND_STATS !== "0") {
+  const names = ["Atlas Adjustments", "ContentsCounter", "Olympus", "Wick & Edge", "MIND Academy", "Opus Videos", "Security MIND", "EarthMind", "Evie", "Castaldi Group", "Daebot Labs", "Field Notes"];
+  const docs = [18420, 6310, 9875, 412, 2204, 1388, 960, 3540, 127, 5120, 744, 58];
+  const ages = [0.4, 2, 9, 30, 70, 5, 200, 0.05, 400, 26, 1.5, 900]; // hours since the newest document
+  const tenants = Array.from({ length: Math.max(0, n) }, (_, i) => {
+    const base = names[i % names.length]!;
+    const label = i < names.length ? base : `${base} ${Math.floor(i / names.length) + 1}`;
+    const username = label.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "") + "_" + (0x1a2b3c + i * 977).toString(16).slice(-6);
+    return { username, label, active: false, ...(stats ? { documents: Math.round(docs[i % docs.length]! * (1 + (i >= names.length ? 0.3 : 0))), lastAt: now - ages[i % ages.length]! * 3_600_000 } : {}) };
+  });
+  return { me: { username: "anthonyjconti", label: "Anthony Conti", active: true, ...(stats ? { documents: 48210, lastAt: now - 4 * 60_000 } : {}) }, tenants, hosted: true, at: now };
+}
+
 export function activityFixture(now = Date.now()): Record<string, BotActivity> {
   const W = 128_000;
   const ctx = (used: number) => ({ contextLeft: Math.round(100 * (1 - used / W)), contextUsed: used, contextWindow: W });
