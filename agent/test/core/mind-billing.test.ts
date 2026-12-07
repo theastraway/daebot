@@ -248,7 +248,7 @@ test("openrouter mode is unchanged: OpenRouter URL + bearer key, and a non-retry
 
 // ---------- config ----------
 test("config: DAEBOT_BILLING defaults to openrouter; mind only on an explicit value; DAEBOT_FREE_MODEL overrides a tool-calling free default", () => {
-  const e = { MINDCLAW_CONFIG: "/nonexistent/none.json", HOME: "/nonexistent" };
+  const e = { DAEBOT_CONFIG: "/nonexistent/none.json", HOME: "/nonexistent" };
   const d = loadConfig(e);
   assert.equal(d.billing, "openrouter");
   assert.equal(d.freeModel, "openrouter/free");
@@ -271,7 +271,7 @@ async function world(o: { limit?: number | null; script?: NonNullable<Parameters
   const ownerRuntime = createRuntime(cfg, { fetchImpl: llm.f, credits, hosted: { dailyUsdCap: 50, sharedCap: globalCap, exempt: true } });
   const hosted = { token: rnd(), allowedHosts: ["daebot.live", "localhost"] };
   const dir = mkdtempSync(join(tmpdir(), "daebot-mb-"));
-  const env = { DATA_DIR: dir, DAEBOT_SECRET_KEY: rnd() + rnd(), DAEBOT_ADMINS: "boss", MIND_OAUTH_BASE_URL: fake.url, ...(o.userCap ? { MINDCLAW_USER_DAILY_USD_CAP: o.userCap } : {}) };
+  const env = { DATA_DIR: dir, DAEBOT_SECRET_KEY: rnd() + rnd(), DAEBOT_ADMINS: "boss", MIND_OAUTH_BASE_URL: fake.url, ...(o.userCap ? { DAEBOT_USER_DAILY_USD_CAP: o.userCap } : {}) };
   const auth = createAuthContext({ env, cfg, hosted, ownerRuntime, globalCap, fetchImpl: llm.f, credits });
   const principal = (name: "alice" | "boss") => { auth.store.upsert(name, { kind: "key", mindKey: keys[name] }); return auth.store.principal(userIdFor(name))!; };
   return { fake, llm, auth, keys, serverKey, cfg, credits, ownerRuntime, principal, hosted, dir, close: () => fake.close() };

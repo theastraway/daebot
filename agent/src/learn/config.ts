@@ -1,4 +1,5 @@
-// Learning is on when MINDCLAW_LEARNING=1, or by default in hosted mode (unless MINDCLAW_LEARNING=0).
+// Learning is on when DAEBOT_LEARNING=1, or by default in hosted mode (unless DAEBOT_LEARNING=0).
+import { envOf } from "../env-names.ts";
 export interface LearnConfig {
   enabled: boolean;
   user: string;                 // username the per-user model is filed under
@@ -28,8 +29,8 @@ export const DEFAULTS: Omit<LearnConfig, "enabled" | "user"> = {
 };
 
 export function resolveLearnConfig(env: NodeJS.ProcessEnv = process.env, o: { hosted?: boolean } = {}): LearnConfig {
-  const v = (env.MINDCLAW_LEARNING ?? "").trim().toLowerCase();
+  const v = (envOf(env, "LEARNING") ?? "").trim().toLowerCase();
   const enabled = v === "" ? !!o.hosted : /^(1|true|yes|on)$/.test(v);
-  const user = (env.MINDCLAW_LEARN_USER ?? "anthony").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "") || "anthony";
+  const user = (envOf(env, "LEARN_USER") ?? "anthony").trim().toLowerCase().replace(/[^a-z0-9_-]/g, "") || "anthony";
   return { enabled, user, ...DEFAULTS };
 }

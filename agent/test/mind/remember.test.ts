@@ -61,7 +61,7 @@ test("routes: get/list/search/delete for entry and document, supersedes on POST 
   assert.equal(delD.method, "DELETE");
   assert.equal(delD.path, "/documents/d1");
 
-  const post = routeFor("remember", { title: "t", content: "c", tags: ["a"], source: "mindclaw", supersedes: ["old-1", "old-2"], reason: REASON });
+  const post = routeFor("remember", { title: "t", content: "c", tags: ["a"], source: "daebot", supersedes: ["old-1", "old-2"], reason: REASON });
   assert.equal(post.method, "POST");
   assert.equal(post.path, "/entries");
   assert.deepEqual(post.body?.supersedes, ["old-1", "old-2"]);
@@ -74,10 +74,10 @@ test("routes: get/list/search/delete for entry and document, supersedes on POST 
   assert.equal(doc.body?.supersedes, undefined);
 
   // A create with no action is still a plain POST, same fields as before.
-  const plain = routeFor("remember", { title: "t", content: "c", tags: ["a"], source: "mindclaw" });
+  const plain = routeFor("remember", { title: "t", content: "c", tags: ["a"], source: "daebot" });
   assert.equal(plain.method, "POST");
   assert.equal(plain.path, "/entries");
-  assert.deepEqual(plain.body, { title: "t", content: "c", tags: ["a"], source: "mindclaw" });
+  assert.deepEqual(plain.body, { title: "t", content: "c", tags: ["a"], source: "daebot" });
 });
 
 test("classFor: get/list/search read, create/supersede write, delete irreversible; danger gate asks only for delete", () => {
@@ -296,7 +296,7 @@ test("plain create with no action posts the entry and tags origin:agent_inferred
   assert.equal(seen.length, 1);
   assert.equal(seen[0].method, "POST");
   assert.equal(seen[0].url, "https://m-i-n-d.ai/developer/v1/entries");
-  assert.deepEqual(seen[0].body, { title: "t", content: "c", tags: ["a", "origin:agent_inferred"], source: "mindclaw" });
+  assert.deepEqual(seen[0].body, { title: "t", content: "c", tags: ["a", "origin:agent_inferred"], source: "daebot" });
 });
 
 test("entry search and list hit the entry routes; feed_post is still refused", async () => {

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { focusedContextOn } from "./focus.ts";
 import { daebotHome } from "./home.ts";
 import type { Config } from "./types.ts";
+import { envOf } from "./env-names.ts";
 
 const DEFAULTS = {
   // MIND's API service directly. The public site (m-i-n-d.ai) sits behind Cloudflare "block AI bots", which answers non-browser
@@ -56,7 +57,7 @@ function fraction(v: string | undefined): number | undefined {
 }
 
 export function configFilePath(env: NodeJS.ProcessEnv = process.env): string {
-  return env.MINDCLAW_CONFIG || join(daebotHome(env), "config.json");
+  return envOf(env, "CONFIG") || join(daebotHome(env), "config.json");
 }
 
 function readFileConfig(path: string): Record<string, unknown> {
@@ -101,10 +102,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const file = readFileConfig(configFilePath(env));
   const fileModels = (file.models && typeof file.models === "object" ? file.models : {}) as Record<string, unknown>;
 
-  const shadowEnv = env.MINDCLAW_SHADOW;
-  const kernelEnv = env.MINDCLAW_KERNEL;
+  const shadowEnv = envOf(env, "SHADOW");
+  const kernelEnv = envOf(env, "KERNEL");
   // Optional operator override. Unset (or not a positive number) = no round limit: a turn runs until the model answers or the user presses Stop.
-  const roundsRaw = env.MINDCLAW_MAX_TOOL_ROUNDS ?? file.maxToolRoundsPerTurn;
+  const roundsRaw = envOf(env, "MAX_TOOL_ROUNDS") ?? file.maxToolRoundsPerTurn;
   const rounds = roundsRaw === undefined || roundsRaw === null || String(roundsRaw).trim() === "" ? NaN : Number(roundsRaw);
 
   const mindApiKey = str(env.MIND_API_KEY) ?? str(file.mindApiKey) ?? "";
@@ -114,7 +115,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     mindApiKey,
     ...(str(env.MIND_BACKEND_URL) ?? str(file.mindBackendUrl) ? { mindBackendUrl: (str(env.MIND_BACKEND_URL) ?? str(file.mindBackendUrl))!.replace(/\/+$/, "") } : {}),
     mindSessionApiKey: str(env.MIND_SESSION_API_KEY) ?? str(file.mindSessionApiKey) ?? mindApiKey,
-    clientNames: nameList(env.MINDCLAW_CLIENT_NAMES, file.clientNames),
+    clientNames: nameList(envOf(env, "CLIENT_NAMES"), file.clientNames),
     ...(str(env.ASTRA_PORTAL_URL) ? { astraPortalUrl: str(env.ASTRA_PORTAL_URL)!.replace(/\/+$/, "") } : {}),
     ...(str(env.PORTAL_DAEBOT_TOKEN) ? { portalDaebotToken: str(env.PORTAL_DAEBOT_TOKEN)! } : {}),
     openrouterKey: str(env.OPENROUTER_API_KEY) ?? str(file.openrouterKey) ?? "",
@@ -127,17 +128,17 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     speechModel: str(env.DAEBOT_SPEECH_MODEL) ?? DEFAULTS.speechModel,
     models: {
-      // The main model comes from the environment only (MINDCLAW_MODEL); a stray config file never picks it.
-      default: str(env.MINDCLAW_MODEL) ?? DEFAULTS.defaultModel,
-      cheap: str(env.MINDCLAW_CHEAP_MODEL) ?? str(fileModels.cheap) ?? DEFAULTS.cheapModel,
+      // The main model comes from the environment only (DAEBOT_MODEL); a stray config file never picks it.
+      default: str(envOf(env, "MODEL")) ?? DEFAULTS.defaultModel,
+      cheap: str(envOf(env, "CHEAP_MODEL")) ?? str(fileModels.cheap) ?? DEFAULTS.cheapModel,
       fallback: strList(fileModels.fallback) ?? [...DEFAULTS.fallback],
     },
     shadow: shadowEnv !== undefined ? truthy(shadowEnv) : file.shadow === true,
     kernel: kernelEnv !== undefined ? kernelEnv.trim() !== "0" : file.kernel !== false,
     ...(Number.isFinite(rounds) && rounds >= 1 ? { maxToolRoundsPerTurn: Math.floor(rounds) } : {}),
     checkInMs: posMs(env.DAEBOT_CHECKIN_MS) ?? DEFAULTS.checkInMs,
-    contextWindow: posInt(env.MINDCLAW_CONTEXT_WINDOW) ?? DEFAULTS.contextWindow,
+    contextWindow: posInt(envOf(env, "CONTEXT_WINDOW")) ?? DEFAULTS.contextWindow,
     // Focused context (DAEBOT_FOCUSED_CONTEXT, default on): compact at 40% of the window instead of 60%.
-    compactAt: fraction(env.MINDCLAW_COMPACT_AT) ?? (focusedContextOn(env) ? 0.4 : DEFAULTS.compactAt),
+    compactAt: fraction(envOf(env, "COMPACT_AT")) ?? (focusedContextOn(env) ? 0.4 : DEFAULTS.compactAt),
   };
 }

@@ -1,5 +1,5 @@
 // The web UI's localStorage, kept across app restarts.
-// The window uses the in-memory "mindclaw" partition (no cookies or keychain on disk) and the gateway listens on a new random
+// The window uses the in-memory "daebot" partition (no cookies or keychain on disk) and the gateway listens on a new random
 // loopback port every launch, so Chromium's own localStorage is gone after every restart: the composer's Chat | Craft switch,
 // theme, model pick, bots view, hotkeys and the rest all reset. The preload mirrors localStorage into ui-storage.json in the
 // desktop home instead: main hands the saved snapshot to the preload before page scripts run, and the preload sends changes back.

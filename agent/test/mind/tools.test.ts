@@ -63,7 +63,7 @@ test("write tool refuses without owner_check or without '==' and makes no reques
 
 test("owner_check is stripped before sending to MIND", async () => {
   const { by, seen } = setup();
-  const r = await by("mind_remember").run({ title: "t", content: "c", type: "document", owner_check: "MINDClaw spec belongs to Astra AI; Anthony asked about Astra AI; A == B" }, ctx);
+  const r = await by("mind_remember").run({ title: "t", content: "c", type: "document", owner_check: "Daebot spec belongs to Astra AI; Anthony asked about Astra AI; A == B" }, ctx);
   assert.equal(r.ok, true, r.output);
   assert.equal(seen[0].url, "https://m-i-n-d.ai/developer/v1/documents");
   assert.ok(!JSON.stringify(seen[0].body).includes("owner_check"));

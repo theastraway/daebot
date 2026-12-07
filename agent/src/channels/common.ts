@@ -70,7 +70,7 @@ export interface IMessageConfig extends PolicyConfig {
 }
 export interface WebhookChannelConfig extends PolicyConfig {
   secret: string;
-  secretHeader?: string;                 // default "x-mindclaw-secret"
+  secretHeader?: string;                 // default "x-daebot-secret" (the pre-rename header is accepted too)
   channelName?: string;                  // default "webhook"
   allowedCallbackHosts?: string[];       // callbackUrl must be https and (if set) on this list
 }
@@ -420,10 +420,10 @@ function tiersFromEnv(env: NodeJS.ProcessEnv, prefix: string): Record<string, Ti
   return t;
 }
 
-/** Build ChannelsConfig from ~/.daebot/channels.json (or MINDCLAW_CHANNELS_FILE) overlaid with env.
+/** Build ChannelsConfig from ~/.daebot/channels.json (or DAEBOT_CHANNELS_FILE) overlaid with env.
  *  Env wins. Tokens are never logged. */
 export function loadChannelsConfig(env: NodeJS.ProcessEnv = process.env, file?: string): ChannelsConfig {
-  const path = file ?? env.MINDCLAW_CHANNELS_FILE ?? join(daebotHome(env), "channels.json");
+  const path = file ?? envOf(env, "CHANNELS_FILE") ?? join(daebotHome(env), "channels.json");
   let fromFile: ChannelsConfig = {};
   try { fromFile = JSON.parse(readFileSync(path, "utf8")) as ChannelsConfig; } catch { /* absent or invalid: env only */ }
   const cfg: ChannelsConfig = { ...fromFile };
@@ -457,11 +457,12 @@ export function loadChannelsConfig(env: NodeJS.ProcessEnv = process.env, file?: 
       },
     };
   }
-  if (env.MINDCLAW_WEBHOOK_SECRET) {
+  const webhookSecret = envOf(env, "WEBHOOK_SECRET");
+  if (webhookSecret) {
     const prev = cfg.webhook;
     cfg.webhook = {
-      ...prev, secret: env.MINDCLAW_WEBHOOK_SECRET,
-      tiers: { ...prev?.tiers, ...tiersFromEnv(env, "MINDCLAW_WEBHOOK") },
+      ...prev, secret: webhookSecret,
+      tiers: { ...prev?.tiers, ...tiersFromEnv(env, legacyEnvName("WEBHOOK")), ...tiersFromEnv(env, envName("WEBHOOK")) },
     };
   }
   return cfg;
@@ -498,6 +499,7 @@ export function headerValue(headers: WebhookRequestLike["headers"], name: string
 }
 
 import { createHash, timingSafeEqual } from "node:crypto";
+import { envName, envOf, legacyEnvName } from "../env-names.ts";
 /** Constant-time string compare (hash first so lengths do not leak). */
 export function secretsEqual(a: string, b: string): boolean {
   if (!a || !b) return false;

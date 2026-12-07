@@ -151,7 +151,7 @@ test("client.remember backstop: explicit origin wins, one valid tag is kept, oth
 });
 
 test("internal writers tag origin:tool exactly once", async () => {
-  const learn = resolveLearnConfig({ MINDCLAW_LEARNING: "1" });
+  const learn = resolveLearnConfig({ DAEBOT_LEARNING: "1" });
   const { FakeMind } = await import("../../src/eval/learning/fake-mind.ts");
   const mind = new FakeMind();
   const store = new LearnStore(mind, learn, { now: () => new Date("2026-10-15T12:00:00Z") });

@@ -278,21 +278,21 @@ export interface Config {
   mindApiKey: string;        // from env MIND_API_KEY or ~/.daebot/config.json
   mindBackendUrl?: string;   // env MIND_BACKEND_URL; MIND's API origin for the routes that live outside /developer/v1 (Email Manager). Default: derived from mindBaseUrl.
   mindSessionApiKey?: string; // env MIND_SESSION_API_KEY; key with chat:write for Agent Session sync; falls back to mindApiKey
-  clientNames?: string[];    // optional registry of client entity names (env MINDCLAW_CLIENT_NAMES, comma separated); default empty
+  clientNames?: string[];    // optional registry of client entity names (env DAEBOT_CLIENT_NAMES, comma separated); default empty
   openrouterKey: string;     // env OPENROUTER_API_KEY (not needed when billing is "mind")
   billing?: "openrouter" | "mind"; // env DAEBOT_BILLING; "mind" bills each user's MIND plan/credits instead of our OpenRouter key. Default openrouter.
   freeModel?: string;        // env DAEBOT_FREE_MODEL; the model MIND's free tier (Explorer) runs on
   vision?: VisionConfig;     // models behind the view_photo tool (env DAEBOT_VISION_MODEL, DAEBOT_VISION_FALLBACK, DAEBOT_VISION_FREE_MODEL)
   models: { default: string; cheap: string; fallback: string[] };
   speechModel?: string;      // env DAEBOT_SPEECH_MODEL; the speech writer (voice/speech.ts). Unset = models.cheap
-  shadow: boolean;           // MINDCLAW_SHADOW=1
-  kernel: boolean;           // MINDCLAW_KERNEL=0 turns the kernel off (used by the eval harness)
-  maxToolRoundsPerTurn?: number; // optional operator override (env MINDCLAW_MAX_TOOL_ROUNDS); unset = no round limit
+  shadow: boolean;           // DAEBOT_SHADOW=1
+  kernel: boolean;           // DAEBOT_KERNEL=0 turns the kernel off (used by the eval harness)
+  maxToolRoundsPerTurn?: number; // optional operator override (env DAEBOT_MAX_TOOL_ROUNDS); unset = no round limit
   astraPortalUrl?: string;   // env ASTRA_PORTAL_URL; the Astra AI portal API for the astra_board tool. Default https://api.theastraway.com (theastraway.com is the website and is mapped to it).
   portalDaebotToken?: string; // env PORTAL_DAEBOT_TOKEN; Bearer token for the portal's Daebot board API. Absent = no astra_board tool. Never printed.
   checkInMs?: number;        // env DAEBOT_CHECKIN_MS; default 300000. A running turn gets a one-line-update reminder this often. Absent = off
-  contextWindow?: number;    // model context window in tokens, used for compaction (env MINDCLAW_CONTEXT_WINDOW); default 128000
-  compactAt?: number;        // fraction of contextWindow that triggers compaction (env MINDCLAW_COMPACT_AT); default 0.6
+  contextWindow?: number;    // model context window in tokens, used for compaction (env DAEBOT_CONTEXT_WINDOW); default 128000
+  compactAt?: number;        // fraction of contextWindow that triggers compaction (env DAEBOT_COMPACT_AT); default 0.6
 }
 
 /** One end of an agent exchange: the user's own Daebot ("main") or one of their bots. */

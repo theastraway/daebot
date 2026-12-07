@@ -306,10 +306,10 @@ test("runtime: when MIND cannot be read the prompt says so plainly and invents n
   assert.ok(!/Google|GitHub|Dropbox/.test(sys.slice(sys.indexOf("## Connected apps and connectors"))), "no app is named");
 });
 
-test("runtime: MINDCLAW_CONNECTED_APPS=0 turns the whole thing off (no read, no section, no tools)", async () => {
+test("runtime: DAEBOT_CONNECTED_APPS=0 turns the whole thing off (no read, no section, no tools)", async () => {
   const f = fakeFetch((req) => (req.url.endsWith("/context") ? json(200, { sections: [{ section: "soul", status: "ok", items: ["x"] }] }) : json(200, LIVE)));
   const provider = new FakeProvider([{ text: "ok" }]);
-  const rt = createRuntime(baseCfg({ mindBaseUrl: BASE }), { provider, fetchImpl: f.fetch, env: { MINDCLAW_CONNECTED_APPS: "0" } });
+  const rt = createRuntime(baseCfg({ mindBaseUrl: BASE }), { provider, fetchImpl: f.fetch, env: { DAEBOT_CONNECTED_APPS: "0" } });
   const s = await rt.openSession({ surface: "web", title: "t" });
   await collect(s.send("hi"));
   assert.ok(!String(provider.requests[0].messages[0].content).includes("## Connected apps and connectors"));

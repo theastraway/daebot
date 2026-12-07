@@ -1,4 +1,4 @@
-# MINDClaw Agent: Architecture Spec (v0)
+# Daebot Agent: Architecture Spec (v0)
 
 Our own agent. Own loop, own kernel, own tools, MIND built in. Not a wrapper over OpenClaw or Hermes.
 Owner: Anthony Conti / Astra AI. Language: TypeScript (erasable syntax only), Node >= 22.18, run with
@@ -8,7 +8,7 @@ Dependencies: keep near zero (Node built-ins, fetch, WebSocket via `ws` only if 
 ## 1. Principle
 MIND rules (MIND.md, AGENTS.md, Integration Protocols) are not prose in a prompt. They are Gates in
 `kernel/` that run at four hooks in `loop.ts` and can refuse to proceed. Prose is only the system prompt
-on top. Shadow mode (MINDCLAW_SHADOW=1) logs violations without blocking, kernel off (MINDCLAW_KERNEL=0)
+on top. Shadow mode (DAEBOT_SHADOW=1) logs violations without blocking, kernel off (DAEBOT_KERNEL=0)
 exists so the eval harness can measure the difference.
 
 ## 2. Layout (each directory has ONE owner during the build)
@@ -51,7 +51,7 @@ THIRD-PARTY-NOTICES.md  provenance of any borrowed code (see section 7)
 - All gates return ONE-line reasons that say what to do next. Shadow mode downgrades block -> log.
 
 ## 5. Gateway protocol (gateway/)
-`mindclaw serve` starts the daemon on 127.0.0.1:7777 (configurable). Auth: bearer token in
+`daebot serve` starts the daemon on 127.0.0.1:7777 (configurable). Auth: bearer token in
 ~/.daebot/gateway-token (generated on first run, 0600). HTTP: `GET /health`, `GET /sessions`,
 `POST /sessions` {surface,title,resumeId} -> {sessionId}, `POST /sessions/:id/send` {text} -> SSE stream of AgentEvent,
 `POST /sessions/:id/abort`, `DELETE /sessions/:id`. WebSocket `/ws` carries ClientFrame/ServerFrame from types.ts.
@@ -60,7 +60,7 @@ Remote access later via tunnel; bind to localhost by default.
 
 Device relay (gateway/device-relay.ts, tools/apple-calendar.ts). A tool never runs anything on a client device itself; it asks the client
 attached to the turn. `POST /sessions/:id/send` may carry `capabilities: ["apple_calendar"]` (the web UI adds it when `deviceCalendar()`
-finds a bridge: the iPhone app's `webkit.messageHandlers.daebotCalendar` or the Mac app's `window.mindclawDesktop.calendar`). A tool with
+finds a bridge: the iPhone app's `webkit.messageHandlers.daebotCalendar` or the Mac app's `window.daebotDesktop.calendar`). A tool with
 `requires: "<capability>"` is offered only on such a turn. The tool's call becomes a run event
 `{type:"device_call", id, tool, op, args}` on the SSE stream (never saved to the transcript, never replayed once answered); the client runs
 it natively and answers `POST /sessions/:id/device-result {id, ok, result | error}`. Only the session's owner can answer, an id answers once,

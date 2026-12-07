@@ -10,7 +10,7 @@ import { loadConfig } from "../../src/config.ts";
 import type { AgentSession, HistoryEvent, Runtime } from "../../src/types.ts";
 import { auth, fakeRuntime, http, parseSse, tmpStatic } from "./helpers.ts";
 
-const cfg = loadConfig({ MINDCLAW_CONFIG: "/nonexistent.json", MINDCLAW_MODEL: "qwen/qwen3.8-flash" });
+const cfg = loadConfig({ DAEBOT_CONFIG: "/nonexistent.json", DAEBOT_MODEL: "qwen/qwen3.8-flash" });
 
 test("local /health reports the model and provider", async () => {
   const st = tmpStatic();

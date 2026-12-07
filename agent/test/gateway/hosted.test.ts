@@ -28,7 +28,7 @@ const login = (base: string, token: unknown, headers: Record<string, string> = H
 const cookieOf = (r: { headers: Record<string, string | string[] | undefined> }) => String(([] as string[]).concat(r.headers["set-cookie"] as string[])[0]).split(";")[0];
 
 test("hosted start: refuses without GATEWAY_TOKEN, a short one, or no ALLOWED_HOSTS; never echoes the secret", async () => {
-  assert.throws(() => loadHostedOptions({ MINDCLAW_HOSTED: "1", ALLOWED_HOSTS: "daebot.live" }), HostedConfigError);
+  assert.throws(() => loadHostedOptions({ DAEBOT_HOSTED: "1", ALLOWED_HOSTS: "daebot.live" }), HostedConfigError);
   assert.throws(() => loadHostedOptions({ GATEWAY_TOKEN: "short-secret-123", ALLOWED_HOSTS: "daebot.live" }), /too short/);
   const t = secret();
   assert.throws(() => loadHostedOptions({ GATEWAY_TOKEN: t }), (e: Error) => /ALLOWED_HOSTS/.test(e.message) && !e.message.includes(t));
@@ -46,7 +46,7 @@ test("cli: `serve --hosted` exits non-zero without GATEWAY_TOKEN and prints noth
   (process.stderr as any).write = (c: any) => { err.push(String(c)); return true; };
   try {
     delete process.env.GATEWAY_TOKEN;
-    process.env.MINDCLAW_HOSTED = "1";
+    process.env.DAEBOT_HOSTED = "1";
     process.env.ALLOWED_HOSTS = "daebot.live";
     process.env.OPENROUTER_API_KEY = "or-test";
     const code = await main(["serve", "--hosted"]);
@@ -176,7 +176,7 @@ test("hosted Host allowlist: accepts listed hosts, rejects others and spoofed X-
     // /health stays reachable for platform probes and says nothing else
     const h = await http(gw.url, "GET", "/health", { headers: { host: "10.0.0.5" } });
     assert.equal(h.status, 200);
-    assert.deepEqual(JSON.parse(h.body), { ok: true, name: "mindclaw-gateway", hosted: true, build: "dev", bots: false });
+    assert.deepEqual(JSON.parse(h.body), { ok: true, name: "daebot-gateway", hosted: true, build: "dev", bots: false });
   } finally { await gw.close(); }
 });
 

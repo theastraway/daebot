@@ -71,7 +71,7 @@ test("capped at MAX_ACCOUNTS", () => {
 });
 
 test("isolation: each account has its own data directory; only the legacy one keeps the default", () => {
-  const env = { MINDCLAW_DESKTOP_HOME: "/h" };
+  const env = { DAEBOT_HOME: "/h" };
   const { store } = fresh();
   const legacy = store.add({ key: K1, name: "ann", legacy: true });
   const other = store.add({ key: K2, name: "bob" });

@@ -16,9 +16,15 @@
   var inApp = iosApp || /DaebotApp\//.test(ua);
   var ios = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 
+  // The desktop bridge is window.daebotDesktop. Desktop apps from before the rename expose the same bridge under its old name, and they
+  // load this page from daebot.live too, so alias it once, here (the first script on every page), and every other script reads
+  // window.daebotDesktop only.
+  var LEGACY_DESKTOP_GLOBAL = "mindclawDesktop";
+  if (!w.daebotDesktop && w[LEGACY_DESKTOP_GLOBAL]) w.daebotDesktop = w[LEGACY_DESKTOP_GLOBAL];
+
   // Daebot for Windows and Linux: no native title bar, so the page owns the top edge (html.win-overlay) and the OS draws only
   // the minimize / maximize / close buttons over it. --wco-right is the width of that button block.
-  var desk = w.mindclawDesktop;
+  var desk = w.daebotDesktop;
   if (desk && (desk.platform === "win32" || desk.platform === "linux") && desk.titleBar) {
     root.classList.add("win-overlay");
     var wco = navigator.windowControlsOverlay;

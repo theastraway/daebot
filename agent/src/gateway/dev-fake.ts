@@ -166,7 +166,7 @@ export function createFakeRuntime(opts: { speed?: number; extras?: () => StudioE
           yield* say("MIND says the gateway is in build. Here is the shape of it:\n\n- **Transport:** HTTP, SSE and a hand-written WebSocket\n- **Auth:** bearer token, `0600` file\n- **Surfaces:** terminal, web, desktop\n\n");
           yield { type: "retract", reason: "Draft claims 'shipped' without a SURFACE✓ receipt; verify on the live surface first." };
           yield { type: "gate", verdict: { gate: "receipt", action: "block", reason: "Draft claims 'shipped' without a SURFACE✓ receipt; verify on the live surface first." }, enforced: true };
-          yield* tool("bash", { command: "curl -s http://127.0.0.1:7777/health" }, true, '{"ok":true,"name":"mindclaw-gateway","sessions":1}');
+          yield* tool("bash", { command: "curl -s http://127.0.0.1:7777/health" }, true, '{"ok":true,"name":"daebot-gateway","sessions":1}');
           yield { type: "gate", verdict: { gate: "owner", action: "rewrite", reason: "owner_check added: Astra AI == Astra AI." }, enforced: false };
           yield* tool("read", { path: "/tmp/missing.txt" }, false, "ENOENT: no such file or directory");
           if (wantsEmail) {

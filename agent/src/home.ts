@@ -2,19 +2,21 @@
 // desktop-state.json, channels.json, history and data/ (saved chats, bots, permissions). Every module that needs a path in there calls
 // daebotHome(); nothing else spells the folder name.
 //
-// Before the rename the folder was ~/.mindclaw. migrateHome() moves it once, safely (see below). The desktop app has a plain-JS mirror of
+// Before the rename the folder had another name (LEGACY_HOME_DIR below). migrateHome() moves it once, safely (see below). The desktop app has a plain-JS mirror of
 // this file at desktop/src/lib/home.mjs (the packaged app does not ship the agent TypeScript); test/core/home.test.ts runs both through the
 // same scenarios, so change them together.
 //
-// Resolution order: env DAEBOT_HOME, else env MINDCLAW_DESKTOP_HOME (the old override, still honoured), else ~/.daebot. While a pre-rename
-// install has not been moved yet (~/.daebot absent, ~/.mindclaw a directory) the answer is ~/.mindclaw, so nothing ever starts "empty".
+// Resolution order: env DAEBOT_HOME, else the pre-rename DESKTOP_HOME override (still honoured), else ~/.daebot. While a pre-rename
+// install has not been moved yet (~/.daebot absent, ~/<legacy> a directory) the answer is ~/<legacy>, so nothing ever starts "empty".
 import { lstatSync, renameSync, statSync, symlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { legacyEnvName } from "./env-names.ts";
 
 type Env = Record<string, string | undefined>;
 
 export const HOME_DIR = ".daebot";
+/** The pre-rename home folder name (written ~/<legacy> in the comments here). Kept only to find and move an old install. */
 export const LEGACY_HOME_DIR = ".mindclaw";
 
 export interface HomeIo {
@@ -24,17 +26,17 @@ export interface HomeIo {
 }
 
 export type MigrateAction =
-  | "override"     // DAEBOT_HOME / MINDCLAW_DESKTOP_HOME is set: that folder is used as it is, nothing is moved
-  | "current"      // ~/.daebot already exists: used as it is; ~/.mindclaw (if any) is never touched
+  | "override"     // DAEBOT_HOME / the pre-rename DESKTOP_HOME override is set: that folder is used as it is, nothing is moved
+  | "current"      // ~/.daebot already exists: used as it is; ~/<legacy> (if any) is never touched
   | "fresh"        // neither exists: a new install, ~/.daebot will be created on first write
-  | "migrated"     // ~/.mindclaw was renamed to ~/.daebot
-  | "legacy-link"  // ~/.mindclaw is a symlink to a folder (the user's own arrangement): left alone and used
-  | "kept-legacy"; // the rename failed (cross-device, permission, locked on Windows): ~/.mindclaw is used for this run
+  | "migrated"     // ~/<legacy> was renamed to ~/.daebot
+  | "legacy-link"  // ~/<legacy> is a symlink to a folder (the user's own arrangement): left alone and used
+  | "kept-legacy"; // the rename failed (cross-device, permission, locked on Windows): ~/<legacy> is used for this run
 
 export interface MigrateResult {
   home: string;
   action: MigrateAction;
-  /** migrated only: whether the ~/.mindclaw -> ~/.daebot link was created (a failure to link is ignored). */
+  /** migrated only: whether the ~/<legacy> -> ~/.daebot link was created (a failure to link is ignored). */
   linked?: boolean;
   /** kept-legacy only: the error code of the failed rename. */
   error?: string;
@@ -62,11 +64,11 @@ function isDirectory(p: string): boolean {
   try { return statSync(p).isDirectory(); } catch { return false; }
 }
 
-/** The explicit override, if one is set (DAEBOT_HOME wins over the old MINDCLAW_DESKTOP_HOME). */
+/** The explicit override, if one is set (DAEBOT_HOME wins over the pre-rename DESKTOP_HOME override (read through legacyEnvName)). */
 export function homeOverride(env: Env = process.env): string | undefined {
   const a = (env.DAEBOT_HOME ?? "").trim();
   if (a) return a;
-  const b = (env.MINDCLAW_DESKTOP_HOME ?? "").trim();
+  const b = (env[legacyEnvName("DESKTOP_HOME")] ?? "").trim();
   return b || undefined;
 }
 
@@ -87,10 +89,10 @@ export function daebotHome(env: Env = process.env): string {
 
 /**
  * One-time move of a pre-rename install. Idempotent and never destructive:
- *  - an explicit override (DAEBOT_HOME / MINDCLAW_DESKTOP_HOME) or an existing ~/.daebot: nothing is touched (both exist: ~/.daebot wins);
- *  - ~/.mindclaw a real directory and ~/.daebot absent: renameSync(~/.mindclaw, ~/.daebot) (same mode and files, so 0700 / 0600 stay), then a
- *    symlink (a junction on Windows) ~/.mindclaw -> ~/.daebot so an older Daebot still running finds its files; a link failure is ignored;
- *  - the rename fails: one line on stderr and ~/.mindclaw stays in use for this run. The run is pinned with env.DAEBOT_HOME so the gateway
+ *  - an explicit override (DAEBOT_HOME / the pre-rename DESKTOP_HOME override) or an existing ~/.daebot: nothing is touched (both exist: ~/.daebot wins);
+ *  - ~/<legacy> a real directory and ~/.daebot absent: renameSync(~/<legacy>, ~/.daebot) (same mode and files, so 0700 / 0600 stay), then a
+ *    symlink (a junction on Windows) ~/<legacy> -> ~/.daebot so an older Daebot still running finds its files; a link failure is ignored;
+ *  - the rename fails: one line on stderr and ~/<legacy> stays in use for this run. The run is pinned with env.DAEBOT_HOME so the gateway
  *    child (which inherits the environment) uses the same folder instead of racing to move it.
  * Never call it for a hosted deployment: those set DATA_DIR and their paths explicitly and have no home folder to move.
  */

@@ -13,14 +13,14 @@ function iphone(reply: (m: { op: string; args: unknown }) => unknown) {
   const sent: { op: string; args: unknown }[] = [];
   return { sent, win: { webkit: { messageHandlers: { daebotCalendar: { postMessage: async (m: { op: string; args: unknown }) => { sent.push(m); return reply(m); } } } } } };
 }
-/** A fake window with the Mac bridge (window.mindclawDesktop.calendar.call). */
+/** A fake window with the Mac bridge (window.daebotDesktop.calendar.call). */
 function mac(reply: (op: string, args: unknown) => unknown) {
   const sent: { op: string; args: unknown }[] = [];
-  return { sent, win: { mindclawDesktop: { platform: "darwin", calendar: { call: async (op: string, args: unknown) => { sent.push({ op, args }); return reply(op, args); } } } } };
+  return { sent, win: { daebotDesktop: { platform: "darwin", calendar: { call: async (op: string, args: unknown) => { sent.push({ op, args }); return reply(op, args); } } } } };
 }
 
 test("no bridge, no calendar: a plain browser, Windows and Linux desktops, Android all get null and offer no capability", () => {
-  for (const win of [{}, { webkit: {} }, { webkit: { messageHandlers: {} } }, { mindclawDesktop: { platform: "win32" } }, { mindclawDesktop: { platform: "linux", notify() {} } }, undefined, null]) {
+  for (const win of [{}, { webkit: {} }, { webkit: { messageHandlers: {} } }, { daebotDesktop: { platform: "win32" } }, { daebotDesktop: { platform: "linux", notify() {} } }, undefined, null]) {
     assert.equal(deviceCalendar(win as any), null);
     assert.deepEqual(calendarCapabilities(win as any), []);
   }
@@ -37,7 +37,7 @@ test("iPhone: detected by webkit.messageHandlers.daebotCalendar; call posts { op
   assert.deepEqual(sent, [{ op: "calendars", args: {} }, { op: "events", args: { start: "a", end: "b" } }]);
 });
 
-test("Mac: detected by window.mindclawDesktop.calendar; same shape", async () => {
+test("Mac: detected by window.daebotDesktop.calendar; same shape", async () => {
   const { win, sent } = mac(() => ({ ok: true, result: { deleted: true } }));
   const cal = deviceCalendar(win as any);
   assert.ok(cal);

@@ -37,12 +37,12 @@ test("the terminal's model wins over the desktop app's, and the environment wins
   const env: NodeJS.ProcessEnv = {};
   const fromTerminal = applyTerminalState(env, { model: "ollama/ornith-1.5:122b", home: "computer" });
   applyDesktopChoice(env, { key: "mind_abcdefghijk", model: "deepseek/deepseek-v4-flash", home: "cloud" });
-  assert.deepEqual(fromTerminal, ["MINDCLAW_MODEL", "DAEBOT_DEFAULT_HOME"]);
-  assert.equal(env.MINDCLAW_MODEL, "ollama/ornith-1.5:122b");
+  assert.deepEqual(fromTerminal, ["DAEBOT_MODEL", "DAEBOT_DEFAULT_HOME"]);
+  assert.equal(env.DAEBOT_MODEL, "ollama/ornith-1.5:122b");
   assert.equal(env.DAEBOT_DEFAULT_HOME, "computer");
-  const env2: NodeJS.ProcessEnv = { MINDCLAW_MODEL: "x/y" };
+  const env2: NodeJS.ProcessEnv = { DAEBOT_MODEL: "x/y" };
   applyTerminalState(env2, { model: "ollama/ornith-1.5:122b" });
-  assert.equal(env2.MINDCLAW_MODEL, "x/y");
+  assert.equal(env2.DAEBOT_MODEL, "x/y");
 });
 
 test("the desktop app is detected by its install or its own settings, not by a setup the terminal wrote", () => {

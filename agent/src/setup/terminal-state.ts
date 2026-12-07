@@ -6,6 +6,7 @@
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { daebotHome } from "../home.ts";
+import { envName, envUnset } from "../env-names.ts";
 
 type Env = Record<string, string | undefined>;
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,127}$/;
@@ -66,7 +67,7 @@ export function desktopAppPresent(env: Env = process.env, exists: (p: string) =>
   } catch { return false; }
 }
 
-/** Fills MINDCLAW_MODEL / DAEBOT_DEFAULT_HOME from terminal.json where still unset. Returns the names it set. Run before the desktop choice. */
+/** Fills DAEBOT_MODEL / DAEBOT_DEFAULT_HOME from terminal.json where still unset. Returns the names it set. Run before the desktop choice. */
 export function applyTerminalState(env: NodeJS.ProcessEnv, s: TerminalState, accounts?: { id: string; key: string; legacy: boolean }[], home?: string): string[] {
   const set: string[] = [];
   const put = (k: string, v: string | undefined) => { if (v && (env[k] ?? "").trim() === "") { env[k] = v; set.push(k); } };
@@ -76,7 +77,7 @@ export function applyTerminalState(env: NodeJS.ProcessEnv, s: TerminalState, acc
     put("MIND_API_KEY", a.key); put("DAEBOT_BILLING", "mind");
     if (!a.legacy && home) put("DATA_DIR", join(home, "accounts", a.id, "data"));
   }
-  put("MINDCLAW_MODEL", s.model);
+  if (s.model && envUnset(env, "MODEL")) { env[envName("MODEL")] = s.model; set.push(envName("MODEL")); } // the legacy name counts as set too
   put("DAEBOT_DEFAULT_HOME", s.home);
   return set;
 }

@@ -282,7 +282,7 @@ test("the hosted allowlist contains view_photo (and still refuses host tools)", 
 });
 
 test("config: vision models default to the measured pair and read DAEBOT_VISION_MODEL / _FALLBACK / _FREE_MODEL", () => {
-  const empty = { MINDCLAW_CONFIG: "/nonexistent/cfg.json" } as NodeJS.ProcessEnv;
+  const empty = { DAEBOT_CONFIG: "/nonexistent/cfg.json" } as NodeJS.ProcessEnv;
   assert.deepEqual(loadConfig(empty).vision, { model: "anthropic/claude-haiku-5.5", fallback: ["openai/gpt-6-luna"], freeModel: "google/gemma-4-31b-it:free" });
   assert.deepEqual(loadConfig({ ...empty, DAEBOT_VISION_MODEL: "a/b", DAEBOT_VISION_FALLBACK: "c/d, e/f ,", DAEBOT_VISION_FREE_MODEL: "g/h:free" }).vision, { model: "a/b", fallback: ["c/d", "e/f"], freeModel: "g/h:free" });
   assert.deepEqual(DEFAULT_VISION, loadConfig(empty).vision);

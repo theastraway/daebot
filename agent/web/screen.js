@@ -1,5 +1,5 @@
 // "Let Daebot watch my screen": the switch in the account menu, the red "watching" pill with a one-click Stop, and the macOS permission card.
-// Desktop app only: everything stays hidden unless the shell exposes window.mindclawDesktop.screen (the website and the phone never show it).
+// Desktop app only: everything stays hidden unless the shell exposes window.daebotDesktop.screen (the website and the phone never show it).
 // The USER grants the macOS permission; this file only shows the state and a button that opens the System Settings pane.
 
 /** What to show for a state from the shell. Pure so it is unit tested. */
@@ -85,7 +85,7 @@ function makePillMovable(pill) {
 }
 
 export function initScreen(o) {
-  const bridge = typeof window !== "undefined" && window.mindclawDesktop && window.mindclawDesktop.screen;
+  const bridge = typeof window !== "undefined" && window.daebotDesktop && window.daebotDesktop.screen;
   if (!bridge || typeof bridge.get !== "function") return { available: false };
   const { h, item, pill } = o;
   let state = null;

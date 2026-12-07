@@ -4,7 +4,7 @@
 //   DAEBOT_ADMINS                comma list of MIND usernames that get the unrestricted tier (e.g. owner_test)
 //   DAEBOT_ALLOWED_USERS         optional comma list; empty = any MIND account may sign in
 //   DAEBOT_PROVISION_TOKEN       optional service token (24+ chars) for POST /auth/provision (Astra AI client portal); unset = off
-//   MINDCLAW_USER_DAILY_USD_CAP  per-user daily spend cap, default 1 (admins and the owner login are exempt from this and the global cap).
+//   DAEBOT_USER_DAILY_USD_CAP  per-user daily spend cap, default 1 (admins and the owner login are exempt from this and the global cap).
 //                                Ignored when DAEBOT_BILLING=mind: the user's MIND plan and credits are the cap.
 //   MIND_OAUTH_CLIENT_ID/SECRET  optional; Daebot registers itself with MIND (RFC 7591) when no client id is given
 //   MIND_OAUTH_BASE_URL          optional MIND origin for /oauth/mcp/* (default: origin of MIND_BASE_URL)
@@ -25,6 +25,7 @@ import type { MindCredits } from "../provider/mind.ts";
 import { UserStore, parseList } from "./users.ts";
 import { EntryCodes, RuntimeAllowList } from "./provision.ts";
 import { TenantDirectory } from "./tenants.ts";
+import { envOf } from "../env-names.ts";
 
 export const DEFAULT_USER_DAILY_USD_CAP = 1;
 
@@ -62,7 +63,7 @@ export function createAuthContext(o: {
   for (const line of coderGrants.problems) process.stderr.write(`${line}\n`);
   const hub = createRuntimeHub({
     baseCfg: o.cfg, ownerRuntime: o.ownerRuntime, store, oauth, globalCap: o.globalCap,
-    userCapUsd: parseUserCap(env.MINDCLAW_USER_DAILY_USD_CAP), fetchImpl: o.fetchImpl, provider: o.provider, now: o.now, sessionStore: o.sessionStore, bootCache: o.bootCache, credits: o.credits, bots: o.bots, mcpConnect: o.mcpConnect, coders: coderGrants.coders,
+    userCapUsd: parseUserCap(envOf(env, "USER_DAILY_USD_CAP")), fetchImpl: o.fetchImpl, provider: o.provider, now: o.now, sessionStore: o.sessionStore, bootCache: o.bootCache, credits: o.credits, bots: o.bots, mcpConnect: o.mcpConnect, coders: coderGrants.coders,
     uncapped: parseList(env.DAEBOT_UNCAPPED_USERS),
   });
   return {

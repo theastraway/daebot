@@ -123,7 +123,7 @@ export async function runSession(o: SessionOpts): Promise<SessionResult> {
   if (o.hooks === "learning" || o.hooks === undefined) {
     learning = createLearning({
       client: o.mind, provider: o.reflector ?? new Reflector([]), cfg,
-      learn: resolveLearnConfig({ MINDCLAW_LEARNING: "1", ...(o.env ?? {}) }), tier: o.tier ?? "admin", now: o.now,
+      learn: resolveLearnConfig({ DAEBOT_LEARNING: "1", ...(o.env ?? {}) }), tier: o.tier ?? "admin", now: o.now,
     });
     hooks = learning;
   } else if (o.hooks !== "none") hooks = o.hooks;

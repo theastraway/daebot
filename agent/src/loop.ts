@@ -573,7 +573,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         if (confirmed) {
           finalText = pendingNarration;
         } else {
-          // Only reachable when an operator set MINDCLAW_MAX_TOOL_ROUNDS; by default there is no round limit.
+          // Only reachable when an operator set DAEBOT_MAX_TOOL_ROUNDS; by default there is no round limit.
           yield { type: "notice", level: "warn", text: `stopped after ${cfg.maxToolRoundsPerTurn} tool rounds` };
           finalText = pendingNarration || `[stopped after ${cfg.maxToolRoundsPerTurn} tool rounds without a final answer]`;
         }

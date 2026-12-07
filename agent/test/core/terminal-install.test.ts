@@ -167,7 +167,7 @@ test("terminal setup writes the desktop app's own files, and the CLI reads them 
   assert.equal(c.dataDir, dataDirFor(a, env));
   const e: NodeJS.ProcessEnv = {};
   applyDesktopChoice(e, c);
-  assert.equal(e.MINDCLAW_MODEL, "ollama/ornith-1.5:122b");
+  assert.equal(e.DAEBOT_MODEL, "ollama/ornith-1.5:122b");
   assert.equal(e.DAEBOT_BILLING, "mind");
   // a second account becomes active; the same key again is one account
   addAccount({ key: KEY2, name: "other" }, env);

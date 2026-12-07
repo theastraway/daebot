@@ -4,6 +4,5 @@ dist/
 .DS_Store
 .env
 .env.local
-.mindclaw/
 .daebot/
 package-lock.json

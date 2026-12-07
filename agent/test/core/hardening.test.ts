@@ -108,18 +108,18 @@ test("a delete through a write tool needs an explicit go end to end", async () =
 // ---------- config ----------
 test("config: session key falls back to the main key, env wins, client names parse", () => {
   const none = join(mkdtempSync(join(tmpdir(), "mc-")), "none.json");
-  const a = loadConfig({ MINDCLAW_CONFIG: none, MIND_API_KEY: "mk" });
+  const a = loadConfig({ DAEBOT_CONFIG: none, MIND_API_KEY: "mk" });
   assert.equal(a.mindSessionApiKey, "mk");
   assert.deepEqual(a.clientNames, []);
-  const b = loadConfig({ MINDCLAW_CONFIG: none, MIND_API_KEY: "mk", MIND_SESSION_API_KEY: "sk", MINDCLAW_CLIENT_NAMES: "Acme, Northside Claim Services ,," });
+  const b = loadConfig({ DAEBOT_CONFIG: none, MIND_API_KEY: "mk", MIND_SESSION_API_KEY: "sk", DAEBOT_CLIENT_NAMES: "Acme, Northside Claim Services ,," });
   assert.equal(b.mindSessionApiKey, "sk");
   assert.deepEqual(b.clientNames, ["Acme", "Northside Claim Services"]);
   const f = join(mkdtempSync(join(tmpdir(), "mc-")), "config.json");
   writeFileSync(f, JSON.stringify({ mindApiKey: "fk", mindSessionApiKey: "fsk", clientNames: ["Acme"] }));
-  const c = loadConfig({ MINDCLAW_CONFIG: f });
+  const c = loadConfig({ DAEBOT_CONFIG: f });
   assert.equal(c.mindSessionApiKey, "fsk");
   assert.deepEqual(c.clientNames, ["Acme"]);
-  assert.equal(loadConfig({ MINDCLAW_CONFIG: f, MIND_SESSION_API_KEY: "esk" }).mindSessionApiKey, "esk");
+  assert.equal(loadConfig({ DAEBOT_CONFIG: f, MIND_SESSION_API_KEY: "esk" }).mindSessionApiKey, "esk");
 });
 
 // ---------- runtime ----------
@@ -191,7 +191,7 @@ test("runtime: session sync uses MIND_SESSION_API_KEY and a per-session external
   const open = seen.find((r) => /agent-sessions\/open/.test(r.url))!;
   assert.equal(open.key, "mind_SESS1234567890abcd");
   assert.equal(open.body.external_session_id, s.id);
-  assert.match(open.body.source_key, new RegExp(`^mindclaw-web-${s.id}$`));
+  assert.match(open.body.source_key, new RegExp(`^daebot-web-${s.id}$`));
   assert.ok(seen.filter((r) => /context/.test(r.url)).every((r) => r.key === "mind_MAIN1234567890abcd"));
   const s2 = await rt.openSession({ surface: "web", title: "t2" });
   const opens = seen.filter((r) => /agent-sessions\/open/.test(r.url));

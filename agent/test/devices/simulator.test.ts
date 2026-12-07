@@ -314,8 +314,8 @@ test("a simulator request becomes a hub job for the paired Mac, and erase does n
 test("the fixture simulator is off unless every smoke flag is set", async () => {
   assert.equal(simulatorFakeEnabled({}), false);
   assert.equal(simulatorFakeEnabled({ DAEBOT_SIMULATOR_FAKE: "1", DAEBOT_DEV_SHOTS: "1" }), false);
-  assert.equal(simulatorFakeEnabled({ DAEBOT_SIMULATOR_FAKE: "1", DAEBOT_DEV_SHOTS: "1", MINDCLAW_DESKTOP_FAKE: "1" }, true), false);
-  assert.equal(simulatorFakeEnabled({ DAEBOT_SIMULATOR_FAKE: "1", DAEBOT_DEV_SHOTS: "1", MINDCLAW_DESKTOP_FAKE: "1" }), true);
+  assert.equal(simulatorFakeEnabled({ DAEBOT_SIMULATOR_FAKE: "1", DAEBOT_DEV_SHOTS: "1", DAEBOT_DESKTOP_FAKE: "1" }, true), false);
+  assert.equal(simulatorFakeEnabled({ DAEBOT_SIMULATOR_FAKE: "1", DAEBOT_DEV_SHOTS: "1", DAEBOT_DESKTOP_FAKE: "1" }), true);
   const fake = createFakeSimulatorService();
   const st = await fake.status();
   assert.equal(st.fixture, true);

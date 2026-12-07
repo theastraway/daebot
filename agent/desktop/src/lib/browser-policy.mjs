@@ -38,7 +38,7 @@ export function navigationAllowed(url, gatewayOrigin) {
 }
 
 /**
- * Page webPreferences. No preload and no node. The partition is Daebot's browser, never "mindclaw" and never the user's Chrome profile.
+ * Page webPreferences. No preload and no node. The partition is Daebot's browser, never the app's "daebot" partition and never the user's Chrome profile.
  * @returns {Electron.WebPreferences}
  */
 export function pageWebPreferences() {

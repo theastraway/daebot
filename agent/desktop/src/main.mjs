@@ -42,14 +42,16 @@ import { startBrowserChannel } from "./lib/browser-channel.mjs";
 import { UI_STORAGE_LOAD, UI_STORAGE_SAVE, loadUiStorage, saveUiStorage, uiStoragePath } from "./lib/ui-storage.mjs";
 
 const here = dirname(fileURLToPath(import.meta.url));
-const SMOKE = process.argv.includes("--mindclaw-smoke");
+const SMOKE = process.argv.includes("--daebot-smoke");
+// The app window's session partition. No "persist:" prefix: in-memory, so nothing about it is stored on disk.
+const APP_PARTITION = "daebot";
 // Screenshot flags are ignored unless this is the smoke process. A normal launch never sees them.
 const DEVICE_SHOTS = devicesShotsFromArgv(process.argv, SMOKE);
 const argValue = (name) => {
   const hit = process.argv.find((a) => a.startsWith(name + "="));
   return hit ? hit.slice(name.length + 1) : "";
 };
-// Persistence proof only. Visual panes use --daebot-devices-pane. Both are ignored without --mindclaw-smoke.
+// Persistence proof only. Visual panes use --daebot-devices-pane. Both are ignored without --daebot-smoke.
 const BROWSER_PHASE = SMOKE ? argValue("--daebot-browser-phase") : "";
 const BROWSER_PAGE = SMOKE ? argValue("--daebot-browser-page") : "";
 const log = (...a) => process.stderr.write(`[daebot-desktop] ${a.join(" ")}\n`);
@@ -62,7 +64,7 @@ protocol.registerSchemesAsPrivileged([{ scheme: APP_SCHEME, privileges: { standa
 if (SMOKE) {
   // Browser shots reuse one userData so the partition can still be signed in on the second process.
   const browserShots = !!(DEVICE_SHOTS && !DEVICE_SHOTS.error && DEVICE_SHOTS.pane === "browser");
-  const dir = browserShots ? join(DEVICE_SHOTS.dir, "userdata") : mkdtempSync(join(tmpdir(), "mindclaw-desktop-smoke-"));
+  const dir = browserShots ? join(DEVICE_SHOTS.dir, "userdata") : mkdtempSync(join(tmpdir(), "daebot-desktop-smoke-"));
   if (browserShots) mkdirSync(dir, { recursive: true });
   app.setPath("userData", dir);
   if (browserShots) process.env.DAEBOT_BROWSER_SHOTS = "1";
@@ -71,8 +73,8 @@ if (SMOKE) {
 }
 const gotLock = SMOKE ? true : app.requestSingleInstanceLock();
 if (!gotLock) app.quit();
-// Daebot's home is ~/.daebot. A pre-rename install has ~/.mindclaw: move it once, here, before anything reads desktop.json, accounts.json or
-// mind-key and before the gateway child starts (lib/home.mjs; if the move fails this run keeps using ~/.mindclaw and the child follows).
+// Daebot's home is ~/.daebot. A pre-rename install has the legacy folder (lib/home.mjs LEGACY_HOME_DIR): move it once, here, before anything reads desktop.json, accounts.json or
+// mind-key and before the gateway child starts (lib/home.mjs; if the move fails this run keeps using the legacy folder and the child follows).
 if (!SMOKE && gotLock) migrateHome(process.env, log);
 
 let config = loadConfig(SMOKE ? join(app.getPath("userData"), "desktop.json") : configPath());
@@ -156,7 +158,7 @@ function createWindow() {
       webSecurity: true,
       spellcheck: false,
       backgroundThrottling: false,
-      partition: "mindclaw", // no "persist:" prefix: in-memory, so no cookie/keychain storage on disk
+      partition: APP_PARTITION, // no "persist:" prefix: in-memory, so no cookie/keychain storage on disk
     },
   });
   if (b.maximized) win.maximize();
@@ -654,7 +656,7 @@ function openSetup(mode = "first") {
       setupWin = null;
       resolve(ok);
       const after = JSON.stringify({ m: config.setup?.model ?? null, h: config.setup?.home ?? null });
-      // The gateway reads the model and home at start (MINDCLAW_MODEL, DAEBOT_DEFAULT_HOME): a change from Settings restarts it.
+      // The gateway reads the model and home at start (DAEBOT_MODEL, DAEBOT_DEFAULT_HOME): a change from Settings restarts it.
       // Restarting stops whatever Daebot is doing (the engineer may be mid-run), so it is the person's call: now, or at the next launch.
       if (mode === "settings" && after !== before && gatewayInfo) void confirmRestartForSetup();
     };
@@ -869,7 +871,7 @@ function setKeepWorking(on) {
 }
 const handlers = { toggle: toggleWindow, newSession, setKernelMode, setKeepWorking, setWatchScreen, signOut, quit: () => app.quit(), hideWindow };
 
-// Auto-update (electron-updater, generic feed; see lib/updater.mjs). Off in --mindclaw-smoke and in unpackaged runs.
+// Auto-update (electron-updater, generic feed; see lib/updater.mjs). Off in --daebot-smoke and in unpackaged runs.
 const updater = createUpdater({
   loadAutoUpdater: () => createRequire(import.meta.url)("electron-updater").autoUpdater, // CJS; loaded only when updates are on
   dialog, platform: process.platform, arch: process.arch, version: app.getVersion(), env: process.env,
@@ -996,7 +998,7 @@ async function runSmoke() {
   const hard = setTimeout(() => { log("smoke: hard timeout"); try { gateway.child?.kill("SIGKILL"); } catch { /* ignore */ } app.exit(2); }, 20_000);
   hard.unref?.();
   log("smoke: start");
-  const probe = `({ title: document.title, hasNew: !!document.getElementById('btn-new'), bodyText: document.body.innerText.slice(0, 200), api: typeof window.mindclawDesktop, sandboxed: typeof require, url: location.origin })`;
+  const probe = `({ title: document.title, hasNew: !!document.getElementById('btn-new'), bodyText: document.body.innerText.slice(0, 200), api: typeof window.daebotDesktop, sandboxed: typeof require, url: location.origin })`;
   let state = null;
   for (let i = 0; i < 30; i++) {
     state = await Promise.race([win.webContents.executeJavaScript(probe, true).catch((e) => ({ err: String(e) })), new Promise((r) => setTimeout(() => r({ err: "exec timeout" }), 2000))]);
@@ -1057,7 +1059,7 @@ async function typeIntoPty(wc, text) {
 }
 
 // Dev-only: open one device pane in the smoke window and write PNGs. A pane adds a branch in shotFilesFor
-// and a probe in shotProbeFor. Flags without --mindclaw-smoke never reach this function.
+// and a probe in shotProbeFor. Flags without --daebot-smoke never reach this function.
 // The browser pane composites the child view itself (capturePage misses it): shots-browser.mjs.
 async function runDeviceShots(spec) {
   const browser = spec.pane === "browser";
@@ -1177,7 +1179,7 @@ app.whenReady().then(async () => {
   if (!gotLock) return;
   if (DEVICE_SHOTS?.error) { log("shots:", DEVICE_SHOTS.error); smokeFail(DEVICE_SHOTS.error); return; }
   nativeTheme.themeSource = "system";
-  const ses = session.fromPartition("mindclaw");
+  const ses = session.fromPartition(APP_PARTITION);
   // Everything is denied except the microphone for our own UI (mic button, hands-free). On macOS this shows the system prompt.
   installMediaPermissions(ses, { getOrigin: () => gatewayInfo?.origin, askOs: askMicAccess, log });
   if (!SMOKE) {
@@ -1188,7 +1190,7 @@ app.whenReady().then(async () => {
   }
   // Serve the setup and boot screens (lib/app-protocol.mjs) on the sessions that show them.
   const appRoot = join(here, "setup");
-  for (const part of ["daebot-setup", "mindclaw"]) { try { session.fromPartition(part).protocol.handle(APP_SCHEME, appProtocolHandler(appRoot)); } catch (e) { log("setup screens unavailable:", String(e?.message ?? e)); } }
+  for (const part of ["daebot-setup", APP_PARTITION]) { try { session.fromPartition(part).protocol.handle(APP_SCHEME, appProtocolHandler(appRoot)); } catch (e) { log("setup screens unavailable:", String(e?.message ?? e)); } }
   // Where the terminal command finds the CLI: refreshed every launch, so `daebot` keeps working after an auto-update or an app move.
   if (!SMOKE) { try { recordCliPath({ binaryPath: cliBinary(), version: app.getVersion() }); } catch (e) { log("could not record the terminal command's path:", String(e?.code ?? e?.message ?? e)); } }
   if (!(await ensureSignedIn())) return app.quit();
