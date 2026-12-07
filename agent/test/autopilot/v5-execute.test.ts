@@ -379,7 +379,7 @@ test("cycle: the next cycle checks each outcome and writes it back; an owner-app
 });
 
 test("cycle: EXEC kinds are exactly the internal set", () => {
-  assert.deepEqual([...EXEC_KINDS].sort(), ["doc", "draft", "pr", "routine", "routine_change", "todo"]);
+  assert.deepEqual([...EXEC_KINDS].sort(), ["doc", "draft", "instructions", "pr", "routine", "routine_change", "todo"]);
 });
 
 test("cycle: a failed hand-back is not counted as executed, the next cycle retries it once, then never again", async () => {
@@ -488,7 +488,7 @@ test("v7 lane: routine_change parses and is executed when internal; outward or e
 
 test("v7 prompts: routine items are applied through routine_change, not written up as an owner spec", () => {
   assert.match(internalDone("Narrow the Post drafts routine to internal output"), /APPLIED this cycle through a routine_change EXECUTE block/);
-  assert.match(internalDone("Update the bot instructions in daebot.md"), /owner step/);
+  assert.match(internalDone("Update the bot instructions in daebot.md"), /APPLIED this cycle through an instructions EXECUTE block/);
   assert.doesNotMatch(RULES, /cannot be created, changed, paused or removed/);
   assert.match(RULES, /routine_change/);
   assert.match(REPLY_FORMAT, /routine: <routine_change only/);

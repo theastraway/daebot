@@ -24,8 +24,8 @@
 // kernel, which holds every outward call for the owner's own "send it").
 import { isOwnerAsk } from "./core.ts";
 
-export type ExecKind = "doc" | "todo" | "routine" | "routine_change" | "pr" | "draft";
-export const EXEC_KINDS: readonly ExecKind[] = ["doc", "todo", "routine", "routine_change", "pr", "draft"];
+export type ExecKind = "doc" | "todo" | "routine" | "routine_change" | "instructions" | "pr" | "draft";
+export const EXEC_KINDS: readonly ExecKind[] = ["doc", "todo", "routine", "routine_change", "instructions", "pr", "draft"];
 
 /** One EXECUTE block, as the worker wrote it. */
 export interface ExecStep {
@@ -34,6 +34,8 @@ export interface ExecStep {
   routine?: string;
   /** routine_change only: "on" / "off" (pause) when the change turns the routine on or off */
   enabled?: string;
+  /** v7.3 instructions only: the company bot whose instructions (DAEBOT.md) get the appended text (its slug, name or id) */
+  bot?: string;
 }
 export type Lane = "execute" | "queue" | "approval";
 export interface LaneVerdict { lane: Lane; kind?: ExecKind; why: string }
@@ -64,6 +66,8 @@ export interface ExecRecord {
   before?: { name: string; expression?: string; enabled: boolean; prompt: string };
   /** v7 routine_change: the change turned the routine off */
   paused?: boolean;
+  /** v7.3 instructions: the bot's whole instructions (DAEBOT.md) before the append, so the owner can put them back */
+  beforeInstructions?: { bot: string; text: string };
 }
 
 /** A hand-back that did not carry the step out: flagged, or (records written before the flag existed) its result says so. */
@@ -82,6 +86,9 @@ export const TODOS_PER_CYCLE = 4;
 export const ROUTINES_MAX = 6;
 /** v7: changes to EXISTING routines (prompt, schedule, pause) the lane may apply per company per cycle. */
 export const ROUTINE_CHANGES_PER_CYCLE = 2;
+/** v7.3: appends to a company bot's own instructions (DAEBOT.md) the lane may apply per company per cycle, and the longest append. */
+export const INSTRUCTION_CHANGES_PER_CYCLE = 2;
+export const INSTRUCTIONS_APPEND_MAX = 2000;
 /** An executed step's outcome is checked each cycle until it is final, at most this many times or this long. */
 export const OUTCOME_MAX_CHECKS = 6;
 export const OUTCOME_WINDOW_MS = 7 * 86_400_000;
@@ -97,6 +104,7 @@ const KIND_ALIAS: Record<string, ExecKind> = {
   todo: "todo", "to-do": "todo", task: "todo", "board item": "todo",
   routine: "routine", "scheduled routine": "routine", "new routine": "routine",
   routine_change: "routine_change", "routine change": "routine_change", "change routine": "routine_change", "routine update": "routine_change", "update routine": "routine_change", "pause routine": "routine_change", "routine pause": "routine_change",
+  instructions: "instructions", "append instructions": "instructions", "instructions append": "instructions", "bot instructions": "instructions", "append to instructions": "instructions", "instruction change": "instructions", "instructions change": "instructions", "daebot.md": "instructions", "daebot md": "instructions",
   pr: "pr", "pull request": "pr", "draft pr": "pr",
   draft: "draft", "approval draft": "draft",
 };
@@ -106,7 +114,7 @@ export function execKind(k: string): ExecKind | undefined {
 }
 
 const FIELD = (name: string) => new RegExp(`^\\s*[-*]?\\s*\\**${name}\\**\\s*:\\s*(.*)$`, "i");
-const NAMES = ["kind", "title", "to", "repo", "path", "schedule", "routine", "enabled", "body"] as const;
+const NAMES = ["kind", "title", "to", "repo", "path", "schedule", "routine", "enabled", "bot", "body"] as const;
 
 /** Every EXECUTE block of a reply (the fenced trailer, or the reply itself). A block without a kind or a title is dropped. */
 export function parseExecute(text: string): ExecStep[] {
@@ -130,7 +138,7 @@ export function parseExecute(text: string): ExecStep[] {
     const kind = line(f.kind, 40);
     const title = line(f.title, 200);
     if (!kind || !title) continue;
-    out.push({ kind, title, body: block(bodyLines.join("\n"), 12_000), to: line(f.to, 200) || undefined, repo: line(f.repo, 120) || undefined, path: line(f.path, 300) || undefined, schedule: line(f.schedule, 60) || undefined, routine: line(f.routine, 120) || undefined, enabled: line(f.enabled, 20) || undefined });
+    out.push({ kind, title, body: block(bodyLines.join("\n"), 12_000), to: line(f.to, 200) || undefined, repo: line(f.repo, 120) || undefined, path: line(f.path, 300) || undefined, schedule: line(f.schedule, 60) || undefined, routine: line(f.routine, 120) || undefined, enabled: line(f.enabled, 20) || undefined, bot: line(f.bot, 80) || undefined });
     if (out.length >= EXEC_PER_ITEM) break;
   }
   return out;
@@ -181,13 +189,13 @@ function cronOk(expr: string): boolean {
  */
 export function executionLane(s: ExecStep, ctx: { ownRepos?: string[]; company?: string; approvedStep?: boolean } = {}): LaneVerdict {
   const kind = execKind(s.kind);
-  if (!kind) return { lane: "approval", why: `"${line(s.kind, 30)}" is not an internal kind (doc, todo, routine, routine_change, pr, draft)` };
+  if (!kind) return { lane: "approval", why: `"${line(s.kind, 30)}" is not an internal kind (doc, todo, routine, routine_change, instructions, pr, draft)` };
   // A draft is the one kind that may describe an outward act: queuing it is the whole execution. It still needs a body to queue.
   if (kind === "draft") return s.body.trim() ? { lane: "queue", kind, why: "a draft for an outward step: queued for the owner's approval, nothing is sent" } : { lane: "approval", kind, why: "a draft with no text" };
   // A document or to-do may be ABOUT a platform ("LinkedIn content plan"); only an outward verb in its title makes it outward. Its
   // addressee, and any routine or PR, is checked against the platforms too.
   // A routine change's title names the routine it changes ("Narrow the Instagram drafts routine"); its new prompt is checked in full below.
-  const loose = kind === "doc" || kind === "todo" || kind === "routine_change";
+  const loose = kind === "doc" || kind === "todo" || kind === "routine_change" || kind === "instructions";
   if (outwardWords(s.title, { platforms: !loose }) || (s.to && outwardWords(s.to))) return { lane: "approval", kind, why: "its title or addressee describes an outward act (a send, post, spend, legal act, public site copy, DNS or production change)" };
   if (PEOPLE.test(s.to ?? "") || (s.to && !internalTo(s.to, ctx.company))) return { lane: "approval", kind, why: `it is addressed to "${line(s.to, 60)}", not to the company's own board, MIND or bots` };
   // v6.1: "approve / reject / accept X" is the owner's decision, not a to-do a bot can do: it goes to the owner's queue. (A step that
@@ -211,6 +219,17 @@ export function executionLane(s: ExecStep, ctx: { ownRepos?: string[]; company?:
     if (on === true && !prompt) return { lane: "approval", kind, why: "turning a routine on needs its full internal prompt in the same change" };
     if (prompt && outwardWords(prompt)) return { lane: "approval", kind, why: "the routine's new prompt would send, post, spend or change something outside" };
   }
+  if (kind === "instructions") {
+    // v7.3: an append to one of the company's own bots' instructions (DAEBOT.md). The bot reads them on every turn, unwatched, so the
+    // appended text must be internal (no send, post, spend, public site, DNS or production words) and short. The executor refuses the
+    // CEO (it runs the autopilot) and any autopilot or Heartbeat bot, and records the whole text it replaced.
+    if (!s.bot) return { lane: "approval", kind, why: "an instructions change that names no bot (bot: its slug or name)" };
+    const add = s.body.trim();
+    if (!add) return { lane: "approval", kind, why: "an instructions change with no text to append" };
+    if (add.length > INSTRUCTIONS_APPEND_MAX) return { lane: "approval", kind, why: `the text to append is over ${INSTRUCTIONS_APPEND_MAX} characters` };
+    if (outwardWords(add, { platforms: false })) return { lane: "approval", kind, why: "the appended instructions would have the bot send, post, spend or change something outside" };
+    if (/BEGIN [A-Z ]*PRIVATE KEY|\b(sk|pk|rk)_(live|test)_[A-Za-z0-9]{8,}|\bmind_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}/.test(add)) return { lane: "approval", kind, why: "the text looks like it carries a secret" };
+  }
   if (kind === "pr") {
     const own = new Set((ctx.ownRepos ?? []).map((r) => r.toLowerCase().trim()));
     const repo = (s.repo ?? "").toLowerCase().trim();
@@ -220,7 +239,7 @@ export function executionLane(s: ExecStep, ctx: { ownRepos?: string[]; company?:
     if (/BEGIN [A-Z ]*PRIVATE KEY|\b(sk|pk|rk)_(live|test)_[A-Za-z0-9]{8,}|\bmind_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}/.test(s.body)) return { lane: "approval", kind, why: "the content looks like it carries a secret" };
   }
   if (kind === "doc" && !s.body.trim()) return { lane: "approval", kind, why: "a document with no content" };
-  return { lane: "execute", kind, why: kind === "doc" ? "a MIND document in the company's own MIND" : kind === "todo" ? "a to-do on the company's own board" : kind === "routine" ? "an internal routine on the company's own bot" : kind === "routine_change" ? "a change to an existing routine on the company's own bot (reversible: the record keeps what it was)" : "a draft PR to the company's own repo (never merged by the loop)" };
+  return { lane: "execute", kind, why: kind === "doc" ? "a MIND document in the company's own MIND" : kind === "todo" ? "a to-do on the company's own board" : kind === "routine" ? "an internal routine on the company's own bot" : kind === "routine_change" ? "a change to an existing routine on the company's own bot (reversible: the record keeps what it was)" : kind === "instructions" ? "an append to a company bot's own instructions (reversible: the record keeps what they were)" : "a draft PR to the company's own repo (never merged by the loop)" };
 }
 
 /** "off", "pause", "false" -> false; "on", "resume", "true" -> true; anything else undefined. */
@@ -295,6 +314,8 @@ export function outcomeOf(r: ExecRecord, f: OutcomeFacts): ExecOutcome {
       if (r.paused) return f.routine.enabled === false ? done("paused", "the routine stays paused") : done("resumed", "the routine was turned back on since the change");
       if (f.routine.runs > 0) return done("ran", `the changed routine ran ${f.routine.runs} time${f.routine.runs === 1 ? "" : "s"} since${f.routine.lastStatus ? `, last: ${f.routine.lastStatus}` : ""}`);
       return done("changed", `changed${f.routine.enabled === false ? "; turned off" : ""}; it has not run since`, false);
+    case "instructions":
+      return done("applied", "appended to the bot's instructions (DAEBOT.md); the bot reads them on every turn, and the record keeps what they were");
     case "pr":
       if (!f.pr) return done("unknown", "the PR's state could not be read", false);
       if (f.pr.state === "merged") return done("merged", "the draft PR was merged");
