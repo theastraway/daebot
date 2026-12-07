@@ -23,7 +23,7 @@ import { CREDIT_MARK } from "./store.ts";
 import type { OwnerGroups } from "./owner.ts";
 import { THEME_LABEL, digestDoc, digestEntries, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, triage } from "./decisions.ts";
 import type { PacketChild, Theme, Triage } from "./decisions.ts";
-import { anchorRegrade, changedLines, gradeNote, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt, type PendingStep } from "./quality.ts";
+import { anchorRegrade, changedLines, correctable, correctionPrompt, gradeNote, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt, type PendingStep } from "./quality.ts";
 import type { Grade } from "./quality.ts";
 import { compareGoals, ghRead, githubServer, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc, toolText } from "./kpi.ts";
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
@@ -991,8 +991,26 @@ export class Cycle {
           flags = factCheckFlags(res.body);
           grade = await this.grade(i, res.body, flags, signal, 2, gw, first, pendingOf(again.finalText));
           if (gw.setAside) row.regradeSetAside = gw.setAside;
+          // v7.2 correction pass: held only for 1-3 factual errors the grader already corrected, nothing unverified -> one narrow fix, graded again.
+          if (grade && correctable(grade) && !signal.aborted) {
+            const second = { grade, before: res.body };
+            await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Quality gate, attempt 2: ${gradeNote(grade)}\nOnly factual errors the grader already corrected are left: one correction pass applies exactly those.`.slice(0, 4000) }, signal).catch(() => undefined);
+            const cp = correctionPrompt(grade, { task: text, draft: res.body });
+            const fix = await this.finishCut(bot.id, threadFor(i.title), cp, await this.timedTurn(bot.id, threadFor(i.title), cp, signal), signal);
+            const r3 = fix.ok ? parseResult(fix.finalText) : undefined;
+            if (r3 && r3.status !== "blocked" && r3.body.length >= 300) {
+              const g3 = await this.grade(i, r3.body, factCheckFlags(r3.body), signal, 3, gw, second, pendingOf(fix.finalText));
+              if (g3) {
+                row.corrected = true;
+                out = fix;
+                res = { ...r3, approvals: r3.approvals.length ? r3.approvals : res.approvals, kernelStopped: r3.kernelStopped || res.kernelStopped };
+                flags = factCheckFlags(res.body);
+                grade = g3;
+              }
+            }
+          }
         }
-        if (!grade || !passes(grade)) held = grade ? `below the quality bar after one revision: ${grade.score}/10${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ""}${grade.unverified.length ? `, ${grade.unverified.length} unverified claim(s)` : ""}` : `the revision could not be graded (${gw.error || "no reason"})`;
+        if (!grade || !passes(grade)) held = grade ? `below the quality bar after one revision${row.corrected ? " and a correction pass" : ""}: ${grade.score}/10${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ""}${grade.unverified.length ? `, ${grade.unverified.length} unverified claim(s)` : ""}` : `the revision could not be graded (${gw.error || "no reason"})`;
       } else if (!grade) held = `the grader gave no verdict (${gw.error || "no reason"}); held until it can be graded`;
       // v6.1: no verdict is the grader's failure, not the author's: the item stays in progress and is delegated (and graded) again.
       if (held && !grade) ungraded = true;
@@ -1001,7 +1019,7 @@ export class Cycle {
     }
     if (flags.length) row.factCheck = flags.length;
     const flagNote = flags.length ? `> FACT-CHECK FLAG: ${flags.length} figure${flags.length === 1 ? "" : "s"} with legal or tax meaning ${flags.length === 1 ? "has" : "have"} no primary source next to ${flags.length === 1 ? "it" : "them"}. Do not rely on ${flags.length === 1 ? "it" : "them"} until the fact-check item on the board is done:\n${flags.map((f) => `> - ${f}`).join("\n")}\n\n` : "";
-    const gradeLine = grade ? `Quality gate: ${grade.score}/10${row.revised ? " after one revision" : ""}${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ", 0 factual errors"}${grade.unverified.length ? `, ${grade.unverified.length} unverified` : ""}.\n\n` : "";
+    const gradeLine = grade ? `Quality gate: ${grade.score}/10${row.revised ? " after one revision" : ""}${row.corrected ? " and a correction pass" : ""}${grade.errors.length ? `, ${grade.errors.length} factual error(s)` : ", 0 factual errors"}${grade.unverified.length ? `, ${grade.unverified.length} unverified` : ""}.\n\n` : "";
     // The deliverable goes into the company MIND (the bot's own writes land in its bot MIND; the company needs it in main).
     // A held draft is kept as a held draft (tagged, titled so), never as a deliverable.
     let draftDoc: string | undefined;
