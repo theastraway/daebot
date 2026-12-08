@@ -77,6 +77,11 @@ export interface BoardItem {
   description?: string;
   updatedAt?: number;
   createdAt?: number;
+  /** MIND's completion_note: what a done to-do says about itself (the note given when it was completed). */
+  completionNote?: string;
+  completedAt?: number;
+  /** MIND's working notes. While the item is open they are its current state; once it is done they are only history. */
+  notes?: string;
   auto: AutoSpec;
   spec: Record<string, unknown>;
 }
@@ -139,7 +144,22 @@ export function toBoardItem(row: unknown): BoardItem | undefined {
   const spec = r.spec && typeof r.spec === "object" && !Array.isArray(r.spec) ? (r.spec as Record<string, unknown>) : {};
   const auto = spec.autopilot && typeof spec.autopilot === "object" ? (spec.autopilot as AutoSpec) : {};
   const t = (v: unknown): number | undefined => { const n = Date.parse(String(v ?? "")); return Number.isFinite(n) ? n : undefined; };
-  return { id, title: line(r.title, 200), status, priority: r.priority ? String(r.priority) : undefined, description: r.description ? String(r.description) : undefined, updatedAt: t(r.updated_at), createdAt: t(r.created_at), auto, spec };
+  return { id, title: line(r.title, 200), status, priority: r.priority ? String(r.priority) : undefined, description: r.description ? String(r.description) : undefined, updatedAt: t(r.updated_at), createdAt: t(r.created_at),
+    completionNote: typeof r.completion_note === "string" && r.completion_note.trim() ? r.completion_note.trim() : undefined,
+    completedAt: t(r.completed_at),
+    // a mind_todos read hands a done row's notes over as notes_before_done (mind/todo-reading.ts)
+    notes: typeof r.notes === "string" && r.notes.trim() ? r.notes.trim() : typeof r.notes_before_done === "string" && r.notes_before_done.trim() ? r.notes_before_done.trim() : undefined,
+    auto, spec };
+}
+
+/**
+ * What a board item says about where it stands. A done item is judged by its completion note (then the loop's own last outcome),
+ * never by working notes written before it was completed; an open item by the loop's last outcome, then its notes.
+ * Dec 8 2026 (AstraHQ 154bf958): done with a 9.5/10 grade, but its notes still said "Not shipped yet ...".
+ */
+export function itemOutcome(i: BoardItem): string {
+  if (i.status === "done") return i.completionNote || i.auto.last || "";
+  return i.auto.last || i.notes || "";
 }
 
 export const isApproval = (i: BoardItem): boolean => i.auto.kind === "approval" || i.title.startsWith(APPROVAL_PREFIX);
@@ -558,7 +578,7 @@ export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; p
 
 export function planPrompt(c: PromptCompany, o: { board: BoardItem[]; roster: BotLite[]; cycle: string; want: number; lastCycle?: string; kpi?: string }): string {
   const open = o.board.filter(isOpenWork).map((i) => `- [${i.status}] ${i.title}`).slice(0, 25);
-  const done = o.board.filter((i) => !isApproval(i) && i.status === "done").sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).map((i) => `- ${i.title}${i.auto.last ? ` -> ${i.auto.last}` : ""}`).slice(0, 12);
+  const done = o.board.filter((i) => !isApproval(i) && i.status === "done").sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).map((i) => { const o = itemOutcome(i); return `- ${i.title}${o ? ` -> ${line(o, 300)}` : ""}`; }).slice(0, 12);
   const waiting = o.board.filter((i) => isApproval(i) && i.status !== "done").map((i) => `- ${i.title}`).slice(0, 10);
   const roster = o.roster.map((b) => `- ${b.slug}: ${b.name}${b.purpose ? ` (${line(b.purpose, 120)})` : ""}`).slice(0, 40);
   return [
@@ -701,7 +721,7 @@ const WEEK_MS = 7 * 24 * 60 * 60_000;
  */
 export function reworkTarget(board: BoardItem[], self: BoardItem, now: number, busy: Set<string> = new Set()): BoardItem | undefined {
   return board
-    .filter((x) => x.id !== self.id && !busy.has(x.id) && !isApproval(x) && !isRework(x) && !x.auto.human && !x.auto.reworkBlocked
+    .filter((x) => x.id !== self.id && !busy.has(x.id) && !isApproval(x) && !isRework(x) && !x.auto.human && !x.auto.reworkBlocked && x.status !== "done"
       && !!x.auto.grade && typeof x.auto.grade.score === "number" && !x.auto.grade.passed && (x.updatedAt ?? 0) >= now - WEEK_MS)
     .sort((a, b) => a.auto.grade!.score - b.auto.grade!.score || (b.updatedAt ?? 0) - (a.updatedAt ?? 0))[0];
 }
@@ -891,7 +911,7 @@ export function eodReport(company: string, date: string, o: { board: BoardItem[]
   const blocked = work.filter((i) => i.status === "blocked");
   const openW = work.filter((i) => i.status === "open");
   const waiting = o.board.filter((i) => isApproval(i) && i.status !== "done" && i.auto.decided !== "rejected");
-  const li = (i: BoardItem) => `- ${i.title}${i.auto.bot ? ` (${i.auto.bot})` : ""}${i.auto.last ? `: ${i.auto.last}` : ""}`;
+  const li = (i: BoardItem) => { const o = itemOutcome(i); return `- ${i.title}${i.auto.bot ? ` (${i.auto.bot})` : ""}${o ? `: ${line(o, 300)}` : ""}`; };
   const next = selectNext(work, 3).map((i) => `- ${i.title}`);
   return [
     `# End of day report - ${company} - ${date}`,
