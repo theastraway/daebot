@@ -173,7 +173,7 @@ export function botSessionTools(tools: Tool[], opts: { localTools?: boolean } = 
 }
 
 export function botIdentity(b: Pick<BotRecord, "name" | "slug" | "purpose">, userName?: string): string {
-  return `You are ${noKernelSpoof(clipLine(b.name, 80))} (bot "${b.slug}"), a persistent Daebot agent${userName ? ` working for the MIND user "${userName}"` : ""}.${b.purpose ? ` Purpose: ${noKernelSpoof(clipLine(b.purpose, 300))}.` : ""} Your home MIND is the bot MIND "${b.slug}": it is your memory and what you read and write by default. The user's main MIND is readable with mind:"main"; you never write to it.`;
+  return `You are ${noKernelSpoof(clipLine(b.name, 80))} (bot "${b.slug}"), a persistent Daebot agent${userName ? ` working for the MIND user "${userName}"` : ""}.${b.purpose ? ` Purpose: ${noKernelSpoof(clipLine(b.purpose, 300))}.` : ""} Your home MIND is the bot MIND "${b.slug}": it is your memory and what you read and write by default. The user's main MIND is readable with mind:"main"; you never write to it, except two narrow things: mind_mail save_draft puts a draft in the user's mailbox (you can never send; the user sends), and mind_contacts update adds a note or sets the stage on contacts tagged "bot:${b.slug}".`;
 }
 
 /** The code map and the helpers (codemap/tool.ts, agents/delegate.ts): MIND-first engineering. Loads with the work and build groups. */
@@ -992,8 +992,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       home, clientFor: clientForMind, roster: () => botStore?.roster() ?? [],
       refresh: botStore ? async () => { await botStore.list(); } : undefined,
     }, { user: hosted?.username }).filter((t) => on || t.spec.name !== "mind_tenants"),
-      // mail, calendar, contacts (the apps' synced data) + mind_apps. A bot reads them as the user's main account (like mind:"main") and can change nothing.
-      ...(appsOn() ? createAppTools({ clientFor: clientForMind, readOnly: !!selfBot, connected: connectedApps, servers: serverLites }) : []),
+      // mail, calendar, contacts (the apps' synced data) + mind_apps. A bot reads them as the user's main account (like mind:"main"); it may save mail drafts (never send) and update its own bot:<slug> contacts.
+      ...(appsOn() ? createAppTools({ clientFor: clientForMind, readOnly: !!selfBot, botSlug: selfBot ? home : undefined, connected: connectedApps, servers: serverLites }) : []),
       // mind_maps, mind_docs, mind_repos: what Daebot builds lands in the user's own MIND apps (the Workspace's Maps, Docs and Code tabs). A bot reads only.
       ...(appsOn() ? createWorkspaceTools({ clientFor: clientForMind, readOnly: !!selfBot }) : []),
       // mind_sessions: the user's own Agent Sessions (their Grok bots). Main sessions only: a bot or a peer-driven turn never directs the user's other agents.

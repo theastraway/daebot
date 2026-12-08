@@ -251,7 +251,7 @@ function emailRoute(args: Record<string, unknown>, action: string): Route {
     case "thread": return { method: "GET", path: `/email/thread/${need(args, "thread_id", "email", action)}`, root, timeoutMs };
     case "message": return { method: "GET", path: `/email/message/${need(args, "message_id", "email", action)}`, root, timeoutMs };
     case "draft": return { method: "POST", path: "/email/draft", root, timeoutMs: 90_000, noRetry: true, body: pick(args, ["message_id", "instructions"]) };
-    case "save_draft": return { method: "POST", path: "/email/draft/save", root, timeoutMs, noRetry: true, body: pick(args, ["message_id", "body_text"]) };
+    case "save_draft": return { method: "POST", path: "/email/draft/save", root, timeoutMs, noRetry: true, body: pick(args, ["message_id", "body_text", "to", "cc", "subject"]) };
     case "send": return { method: "POST", path: "/email/send", root, timeoutMs, noRetry: true, body: pick(args, ["to", "cc", "subject", "body_text", "reply_to_message_id"]) };
     default: throw new Error(`email: unknown action '${action}'`);
   }
