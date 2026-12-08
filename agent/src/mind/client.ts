@@ -1,8 +1,12 @@
 import type { Config, MindClient } from "../types.ts";
 import { ensureOriginTags } from "./origin.ts";
 import { routeFor } from "./routes.ts";
+import { readableTodos } from "./todo-reading.ts";
 import type { Route } from "./routes.ts";
 import { edgeFallbackFetch } from "../provider/edge-fallback.ts";
+
+/** mind_todos reads whose rows go through readableTodos. */
+const TODO_READS = new Set(["list", "search", "waiting", "get"]);
 
 export interface MindClientOpts {
   timeoutMs?: number;        // default 60_000
@@ -203,7 +207,9 @@ export function createMindClient(cfg: Config, fetchImpl?: typeof fetch, opts: Mi
       const name = tool.replace(/^mind_/, "");
       if (name === "context") return client.context(args.sections as string[] | undefined, args.for_task as string | undefined, signal);
       const route = routeFor(name, args);
-      return textOf(name, parse(await request(name + (args.action ? ` ${String(args.action)}` : ""), route, signal)));
+      const data = parse(await request(name + (args.action ? ` ${String(args.action)}` : ""), route, signal));
+      // A done to-do is judged by its status and completion_note, never by notes left from before it was completed (todo-reading.ts).
+      return textOf(name, name === "todos" && TODO_READS.has(String(args.action ?? "list")) ? readableTodos(data) : data);
     },
   };
   return client;
