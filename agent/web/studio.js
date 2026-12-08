@@ -2109,7 +2109,7 @@ export function initStudio({ json, h, ago, app, els }) {
     clearInterval(st.timer); st.timer = 0; clearInterval(st.clockTimer); st.clockTimer = 0; clearInterval(st.liveTimer); st.liveTimer = 0;
     if (!st.open && projects) projects.show(false);
     if (!st.open && mymind) mymind.show(false);
-    if (!st.open) { sheet.close(); closeFeed(); }
+    if (!st.open) { sheet.close(); closeFeed(); brainX.close(); } // leaving the Studio from the sidebar closes the Brain too
     if (st.open) { void load(); void loadPeople(true); openFeed(); st.timer = setInterval(tick, FALLBACK_MS); st.clockTimer = setInterval(tickClock, 1000); st.liveTimer = setInterval(liveTick, LIVE_MS); requestAnimationFrame(fit); }
   }
   document.addEventListener("visibilitychange", () => { if (st.open && document.visibilityState === "visible") void load(); });

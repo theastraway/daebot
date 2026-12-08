@@ -2919,7 +2919,10 @@ button.oc-brain-pill:focus-visible { outline: 2px solid var(--focus); outline-of
 }
 
 /* The Brain explorer: full screen, the mind picker on top, the graph, and the node details as a side panel (a bottom sheet on a phone). */
-.bx { position: fixed; inset: 0; z-index: 60; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); background: var(--o-bg); color: var(--o-ink); padding-top: env(safe-area-inset-top); }
+/* The Brain opens inside the app's main pane, under the top bar, so the sidebar and top bar (the app's own navigation) stay on
+   screen and clickable. It used to cover the whole window: on the Mac app its close button sat under the title bar's drag
+   region and did nothing, which left no way out. */
+.bx { position: absolute; top: calc(56px + env(safe-area-inset-top)); left: 0; right: 0; bottom: 0; z-index: 9; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); background: var(--o-bg); color: var(--o-ink); -webkit-app-region: no-drag; }
 .bx[hidden] { display: none; }
 .bx.has-detail { grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); }
 .bx-head, .bx-minds, .bx-tools { grid-column: 1 / -1; }
@@ -2927,6 +2930,10 @@ button.oc-brain-pill:focus-visible { outline: 2px solid var(--focus); outline-of
 .bx-title { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .bx-title h2 { margin: 0; font: 800 18px var(--sans); letter-spacing: -.01em; }
 .bx-sub { color: var(--o-ink-3); font: 600 12.5px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bx-back { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 40px; padding: 0 14px 0 10px; border: 0; border-radius: 12px; background: var(--o-panel-2); color: var(--o-ink); font: 650 13.5px var(--sans); cursor: pointer; box-shadow: 0 0 0 1px var(--o-line-2); }
+.bx-back span { font-size: 18px; line-height: 1; }
+.bx-back:hover, .bx-x:hover { box-shadow: 0 0 0 1px var(--o-led); }
+.bx-back:focus-visible, .bx-x:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .bx-x, .bx-d-x { flex: none; width: 40px; height: 40px; border: 0; border-radius: 12px; background: var(--o-panel-2); color: var(--o-ink); font: 400 24px/1 var(--sans); cursor: pointer; box-shadow: 0 0 0 1px var(--o-line-2); }
 .bx-minds { display: flex; gap: 8px; overflow-x: auto; padding: 6px 16px 8px; scrollbar-width: none; }
 .bx-minds::-webkit-scrollbar { display: none; }
