@@ -58,6 +58,8 @@ export interface AutoSpec {
   reworkOf?: string;        // on a rework item: the to-do id of the deliverable it reworked
   reworkBlocked?: string;
   needsRevision?: string;   // v7.4: why the last draft PR file was refused (cleared by the next attempt)
+  /** v7.5: the last cycle the grader gave no verdict on this item, with its raw reply (cleared by any verdict). */
+  ungraded?: { cycle: string; why: string; raw: string };
   graderErrors?: number;    // v7.3: grader failures in a row on this item (no verdict after the format reminder); reset by any verdict   // this deliverable cannot pass without the owner (the reason): never picked for rework again
   draftDoc?: string;        // MIND document id of the last draft (deliverable or held draft), so a rework can read it
   // execution lane (v5, execute.ts)
@@ -729,7 +731,7 @@ export function documentFrom(reply: string): string {
 }
 
 // ------------------------------------------------------------------------------------------------ reports
-export interface CycleItemReport { todoId: string; title: string; bot: string; status: WorkResult["status"] | "error" | "grader_error" | "needs_revision"; summary: string; docId?: string; approvals: number; /** figures with legal or tax meaning that had no primary source next to them */ factCheck?: number;
+export interface CycleItemReport { todoId: string; title: string; bot: string; status: WorkResult["status"] | "error" | "grader_error" | "ungraded" | "needs_revision"; summary: string; /** v7.5: the grader's raw reply when it gave no verdict */ graderRaw?: string; docId?: string; approvals: number; /** figures with legal or tax meaning that had no primary source next to them */ factCheck?: number;
   /** quality gate: the final grade, the factual errors and unverified claims it found, whether the draft was sent back, held (never shipped) */
   grade?: number; gradeErrors?: number; gradeUnverified?: number; revised?: boolean; corrected?: boolean; held?: string;
   /** v6: unverified claims in unchanged text the anchored re-grade did not count */
@@ -846,7 +848,7 @@ export function summarize(r: CycleReport): string {
   if (typeof r.kpiCount === "number") parts.push(`KPI snapshot: ${r.kpiCount} KPI${r.kpiCount === 1 ? "" : "s"} read${r.kpiDocError ? ", snapshot doc NOT saved" : ""}${r.kpiItem ? ", 1 KPI priority item planned" : ""}`);
   if (r.created.length) parts.push(`added ${r.created.length} item${r.created.length === 1 ? "" : "s"} to the board`);
   const done = r.items.filter((i) => i.status === "done").length;
-  if (r.items.length) parts.push(`delegated ${r.items.length} (${done} done, ${r.items.filter((i) => i.status === "partial").length} partial, ${r.items.filter((i) => i.status === "blocked" || i.status === "error").length} blocked${r.items.some((i) => i.status === "grader_error") ? `, ${r.items.filter((i) => i.status === "grader_error").length} grader error${r.items.filter((i) => i.status === "grader_error").length === 1 ? "" : "s"} (graded again next cycle)` : ""})`);
+  if (r.items.length) parts.push(`delegated ${r.items.length} (${done} done, ${r.items.filter((i) => i.status === "partial").length} partial, ${r.items.filter((i) => i.status === "blocked" || i.status === "error").length} blocked${r.items.some((i) => i.status === "grader_error") ? `, ${r.items.filter((i) => i.status === "grader_error").length} grader error${r.items.filter((i) => i.status === "grader_error").length === 1 ? "" : "s"} (graded again next cycle)` : ""}${r.items.some((i) => i.status === "ungraded") ? `, ${r.items.filter((i) => i.status === "ungraded").length} ungraded (raw grader reply recorded, not held)` : ""})`);
   if (r.queuedForApproval.length) parts.push(`${r.queuedForApproval.length} waiting on owner approval`);
   if (r.executed?.length) parts.push(`executed ${r.executed.length} (${r.executed.filter((x) => x.lane === "auto").length} internal, ${r.executed.filter((x) => x.lane === "approved").length} owner-approved)`);
   if (r.handbackRetried) parts.push(`retried ${r.handbackRetried} failed hand-back${r.handbackRetried === 1 ? "" : "s"}`);

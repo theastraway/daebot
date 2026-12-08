@@ -42,7 +42,7 @@ const BRIEF_LINE = "Also include the company autopilot: the to-dos titled \"Appr
 export interface AutopilotDeps {
   hub: RoutineHub;
   runner: () => RoutineRunner;
-  runTurn(a: { owner: string; botId: string; thread: string; text: string; signal: AbortSignal; fresh: true }): Promise<TurnResult>;
+  runTurn(a: { owner: string; botId: string; thread: string; text: string; signal: AbortSignal; fresh: true; lane?: "autopilot" }): Promise<TurnResult>;
   /** One MIND call with the owner's own key. Returns the raw text the MIND client gives back (JSON as text). */
   mindCall?(owner: string, tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<string>;
   /** MIND REST with the owner's own key (the measure step reads GitHub through the company's MIND GitHub connection). */
@@ -119,7 +119,8 @@ export function createAutopilot(d: AutopilotDeps) {
     return runCycle({
       company: d.username(owner), tz, store: storeOf(owner), mind: mind(owner), now,
       bots: () => d.bots(owner) ?? [],
-      turn: (botId, thread, text, sig) => d.runTurn({ owner, botId, thread, text, signal: sig, fresh: true }),
+      // v7.5: the cycle's own turns carry lane "autopilot" (bot_manage then allows append_instructions on a same-account bot, logged).
+      turn: (botId, thread, text, sig) => d.runTurn({ owner, botId, thread, text, signal: sig, fresh: true, lane: "autopilot" }),
       turnTimeoutMs: d.turnTimeoutMs, gate: d.gate ?? true,
       kpi: d.kpi ?? true, fetchImpl: d.fetchImpl,
       mindRest: d.mindRest ? (method, path, body, sig) => d.mindRest!(owner, method, path, body, sig) : undefined,
