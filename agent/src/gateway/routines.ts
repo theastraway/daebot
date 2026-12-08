@@ -94,7 +94,7 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
   const ipLimit = new TurnRateLimiter({ max: 60, windowMs: 60_000 });     // per caller address, any routine
   const nudges = new Map<string, { n: number; at: number }>();
 
-  async function pump(id: string, text: string, signal: AbortSignal | undefined, origin: "user" | "bot", client?: { peerReceipt?: string }, onActivity?: (e: RunActivity) => void): Promise<{ final: string; failed: string }> {
+  async function pump(id: string, text: string, signal: AbortSignal | undefined, origin: "user" | "bot", client?: { peerReceipt?: string; lane?: "autopilot" }, onActivity?: (e: RunActivity) => void): Promise<{ final: string; failed: string }> {
     const run = runs.start(id, text);
     let final = "", failed = "";
     try {
@@ -112,7 +112,7 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
     return { final, failed };
   }
 
-  async function runTurn(a: { owner: string; botId: string; thread: string; text: string; signal: AbortSignal; fresh?: boolean; onActivity?: (e: RunActivity) => void }): Promise<TurnResult> {
+  async function runTurn(a: { owner: string; botId: string; thread: string; text: string; signal: AbortSignal; fresh?: boolean; onActivity?: (e: RunActivity) => void; /** v7.5: set only by the autopilot cycle (gateway/autopilot.ts) */ lane?: "autopilot" }): Promise<TurnResult> {
     const p = d.principalOf(a.owner);
     const bad = (error: string): TurnResult => ({ ok: false, threadId: "", finalText: "", error });
     if (!p) return bad("this account is not signed in any more");
@@ -136,7 +136,8 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
     // A routine of the MAIN Daebot was written by its owner: that authorship is the requester's side of the two-receipt rule, so an outward act
     // the heartbeat decides on (a re-prompt to the owner's own agent session) needs only the turn's own decision receipt. It still goes through
     // the confirmation gate (a task-board "awaiting decision" card unless the owner saved an allow rule). Bot routines keep the old behaviour.
-    const r = await pump(id, a.text, a.signal, "bot", a.botId === MAIN_BOT_ID ? { peerReceipt: `routine:${a.thread}`.slice(0, 200) } : undefined, a.onActivity);
+    const extra = { ...(a.botId === MAIN_BOT_ID ? { peerReceipt: `routine:${a.thread}`.slice(0, 200) } : {}), ...(a.lane === "autopilot" ? { lane: "autopilot" as const } : {}) };
+    const r = await pump(id, a.text, a.signal, "bot", Object.keys(extra).length ? extra : undefined, a.onActivity);
     return r.failed ? { ok: false, threadId: id, finalText: r.final, error: r.failed } : { ok: true, threadId: id, finalText: r.final };
   }
 
@@ -150,7 +151,7 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
     // A bot routine's reply may ask for an outward step (APPROVAL NEEDED block): it goes to the company's approval queue on the
     // Company Autopilot board. The autopilot's own cycles call runTurn directly and queue their approvals themselves.
     runTurn: async (a) => {
-      const r = await runTurn(a);
+      const r = await runTurn({ ...a, lane: undefined });   // a routine run is never the autopilot lane (v7.5)
       if (r.ok && a.botId !== MAIN_BOT_ID && r.finalText) void autopilot.routineApprovals(a.owner, a.botId, a.thread, r.finalText).catch(() => undefined);
       return r;
     },

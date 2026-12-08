@@ -123,14 +123,14 @@ test("fix 1: still no block after the reminder: grader_error (not blocked, no at
   const rep2 = await runCycle(r2.deps, "cycle", new AbortController().signal);
   assert.equal(rep2.items[0].status, "done");
   assert.equal(t.spec.autopilot.graderErrors, 0);
-  // MAX_GRADER_ERRORS in a row: held (blocked) so the owner sees it
+  // MAX_GRADER_ERRORS in a row: v7.5 records it "ungraded" with the grader's raw reply (not a hold, not delegated again)
   const r3 = rig((_b, thread) => thread.startsWith("Autopilot: grade") ? { ok: true, threadId: "g", finalText: PROSE } : { ok: true, threadId: "w", finalText: DELIV("d") });
   await addItem(r3, "Draft the onboarding checklist", { graderErrors: MAX_GRADER_ERRORS - 1 });
   const rep3 = await runCycle(r3.deps, "cycle", new AbortController().signal);
-  assert.equal(rep3.items[0].status, "blocked");
+  assert.equal(rep3.items[0].status, "ungraded");
   const t3 = [...r3.f.todos.values()][0];
-  assert.equal(t3.status, "blocked");
-  assert.match(t3.notes, new RegExp(`the grader failed ${MAX_GRADER_ERRORS} cycles in a row`));
+  assert.equal(t3.status, "in_progress");
+  assert.match(t3.notes, new RegExp(`the grader gave no verdict ${MAX_GRADER_ERRORS} cycles in a row`));
 });
 
 test("fix 1: a grader turn that FAILED (not answered) still gets the tool-less quick grade, then a reminder if that one has no block", async () => {

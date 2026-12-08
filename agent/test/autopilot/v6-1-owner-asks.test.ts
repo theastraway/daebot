@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { runCycle } from "../../src/autopilot/cycle.ts";
 import type { CycleDeps, TurnOut } from "../../src/autopilot/cycle.ts";
 import { AutopilotStore } from "../../src/autopilot/store.ts";
-import { classifyApproval, isOwnerAsk, isOwnerAskItem, selectNext, toBoardItem } from "../../src/autopilot/core.ts";
+import { MAX_ATTEMPTS, classifyApproval, isOwnerAsk, isOwnerAskItem, selectNext, toBoardItem } from "../../src/autopilot/core.ts";
 import type { BotLite } from "../../src/autopilot/core.ts";
 import { executionLane } from "../../src/autopilot/execute.ts";
 
@@ -165,11 +165,13 @@ test("cycle: a revision the grader could not grade stays in progress (graded aga
   assert.equal(t.spec.autopilot.attempts ?? 0, 0);
   assert.equal(t.spec.autopilot.graderErrors, 1);
   assert.match(t.notes, /Not a content hold: it is graded again next cycle/);
-  // after MAX_GRADER_ERRORS grader failures in a row it is blocked as before (bounded)
+  // v7.5: after MAX_GRADER_ERRORS grader failures in a row it is recorded "ungraded" (not a hold): in progress, not delegated again (bounded)
   t.spec.autopilot.graderErrors = 2;
   grades = 0;
   r.setClock(NOW + 4 * 3_600_000);
   await runCycle(r.deps, "cycle", new AbortController().signal);
-  assert.equal(t.status, "blocked");
+  assert.equal(t.status, "in_progress");
+  assert.match(t.notes, /^Ungraded \(not a content hold\)/);
+  assert.equal(t.spec.autopilot.attempts, MAX_ATTEMPTS, "not delegated again automatically");
 });
 

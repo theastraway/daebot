@@ -172,7 +172,24 @@ export const MAX_GRADER_ERRORS = 3;
  * with one on both the draft and the revision: the 77 minutes above plus 10, still inside the 90-minute cycle limit.
  */
 export const CONTINUE_TURN_MS = 5 * 60_000;
-const CONTINUE_MAX = 2;   // v3.4: a long draft can need two (Dec 1 16:00 ET: three drafts were still cut after one)
+const CONTINUE_MAX = 2;
+/**
+ * v7.5: the cycle's own time budget (routines/runner.ts stops a cycle at 90 minutes). A REVISION or correction turn may run past the
+ * work-turn limit (Dec 6-7, AstraHQ mobile-engineer: long revisions were cut at the old limits) but only while the cycle still has room
+ * for the grade that follows: see Cycle.revisionLimit. Every other turn keeps its limit.
+ */
+export const CYCLE_LIMIT_MS = 90 * 60_000;
+/** v7.5: the hard cap of a revision or correction turn (the work-turn limit x 4/3: 20 minutes), and of its continuation (x 2: 10 minutes). */
+export const REVISION_TURN_FACTOR = 4 / 3;
+export const REVISION_CONTINUE_FACTOR = 2;
+/** v7.5: what a raised revision turn must leave in the cycle: the re-grade and its retry. */
+export const REVISION_RESERVE_MS = GRADE_TURN_MS + REVISION_GRADE_RETRY_MS;
+/** v7.5: base x factor, capped so the cycle (started at t0) keeps REVISION_RESERVE_MS, never below base. */
+export function revisionLimitMs(t0: number, now: number, base: number, factor: number): number {
+  const raised = Math.round(base * factor);
+  const left = t0 + CYCLE_LIMIT_MS - now - REVISION_RESERVE_MS;
+  return Math.max(base, Math.min(raised, left));
+}   // v3.4: a long draft can need two (Dec 1 16:00 ET: three drafts were still cut after one)
 const threadFor = (title: string): string => `Autopilot: ${title}`.replace(/\s+/g, " ").slice(0, THREAD_MAX);
 /** MIND titles: no slash, parentheses or em dash. */
 export const cleanTitle = (s: string): string => s.replace(/[\\/()—–[\]]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
@@ -217,6 +234,14 @@ export class Cycle {
   private creditHit = "";
   /** One credit read after a failed turn (memoized per cycle). */
   private creditCheck?: Promise<boolean>;
+  /** v7.5: when this cycle started (the revision limit's hard cap counts from here). */
+  private readonly t0: number;
+
+  /**
+   * v7.5: the limit of a revision or correction turn (and of its continuation): base x factor, capped so the cycle keeps
+   * REVISION_RESERVE_MS for the grade after it, and never below the base limit every other turn has. Lane revision steps only.
+   */
+  revisionLimit(base: number, factor: number): number { return revisionLimitMs(this.t0, this.d.now(), base, factor); }
 
   constructor(d: CycleDeps, mode: AutopilotMode) {
     // Every MIND call goes through here, so a credit refusal anywhere (a board write, a document, the execution lane) is noticed.
@@ -226,6 +251,7 @@ export class Cycle {
     } };
     this.report = { key: cycleKey(mode, d.now(), d.tz), mode, created: [], queuedForApproval: [], items: [], handedBack: [], summary: "" };
     this.company.name = d.company;
+    this.t0 = d.now();
   }
 
   get key(): string { return this.report.key; }
@@ -1002,8 +1028,10 @@ export class Cycle {
     let ungraded = false;    // v6.1: held only because the grader gave no verdict
     let graderFailed = false;  // v7.3: the grader failed this cycle (counted in auto.graderErrors, reset by any verdict)
     let graderErr = false;   // v7.3: ...and the grader itself failed (no block after a format reminder, or its turns failed): not a content hold
+    let ungradedFinal = false;  // v7.5: the grader failed MAX_GRADER_ERRORS cycles in a row: recorded "ungraded" with its raw reply, not a hold
+    let revisionCut = "";    // v7.5: the revision turn ran past its limit: not a content hold either
     if (this.d.gate && res.status !== "blocked" && res.body.length >= 300) {
-      const gw: { error?: string; setAside?: number; graderError?: boolean } = {};
+      const gw: { error?: string; setAside?: number; graderError?: boolean; raw?: string } = {};
       grade = await this.grade(i, res.body, flags, signal, 1, gw, undefined, pendingOf(out.finalText));
       if (grade && !passes(grade)) {
         const first = { grade, before: res.body };
@@ -1011,8 +1039,13 @@ export class Cycle {
         row.revised = true;
         // Every turn starts fresh: the send-back carries the item's own prompt and the draft being fixed.
         const rp = revisePrompt(grade, { task: text, draft: res.body });
-        const again = await this.finishCut(bot.id, threadFor(i.title), rp, await this.timedTurn(bot.id, threadFor(i.title), rp, signal), signal);
+        // v7.5: the revision turn and its continuation get the raised, capped limit (revisionLimit); the first draft keeps its own.
+        const workMs = this.d.turnTimeoutMs ?? WORK_TURN_MS;
+        const again = await this.finishCut(bot.id, threadFor(i.title), rp, await this.timedTurn(bot.id, threadFor(i.title), rp, signal, this.revisionLimit(workMs, REVISION_TURN_FACTOR)), signal, this.revisionLimit(CONTINUE_TURN_MS, REVISION_CONTINUE_FACTOR));
         const r2 = again.ok ? parseResult(again.finalText) : undefined;
+        // v7.5: the revision itself ran past its (raised, capped) limit: not a content hold. The item stays in progress and the next
+        // cycle sends it back with the same reasons; the attempt counts, so MAX_ATTEMPTS still bounds it.
+        if (!again.ok && /turn limit while still working/.test(again.error ?? "")) revisionCut = again.error!;
         if (r2 && r2.status !== "blocked" && r2.body.length >= 300) {
           out = again;
           res = { ...r2, approvals: r2.approvals.length ? r2.approvals : res.approvals, kernelStopped: r2.kernelStopped || res.kernelStopped };
@@ -1024,7 +1057,7 @@ export class Cycle {
             const second = { grade, before: res.body };
             await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Quality gate, attempt 2: ${gradeNote(grade)}\nOnly factual errors the grader already corrected are left: one correction pass applies exactly those.`.slice(0, 4000) }, signal).catch(() => undefined);
             const cp = correctionPrompt(grade, { task: text, draft: res.body });
-            const fix = await this.finishCut(bot.id, threadFor(i.title), cp, await this.timedTurn(bot.id, threadFor(i.title), cp, signal), signal);
+            const fix = await this.finishCut(bot.id, threadFor(i.title), cp, await this.timedTurn(bot.id, threadFor(i.title), cp, signal, this.revisionLimit(workMs, REVISION_TURN_FACTOR)), signal, this.revisionLimit(CONTINUE_TURN_MS, REVISION_CONTINUE_FACTOR));
             const r3 = fix.ok ? parseResult(fix.finalText) : undefined;
             if (r3 && r3.status !== "blocked" && r3.body.length >= 300) {
               const g3 = await this.grade(i, r3.body, factCheckFlags(r3.body), signal, 3, gw, second, pendingOf(fix.finalText));
@@ -1046,8 +1079,12 @@ export class Cycle {
       // next cycle. Only MAX_GRADER_ERRORS in a row turn it into a hold (blocked), so a grader that never answers cannot loop forever.
       graderFailed = ungraded && !!gw.graderError;
       if (graderFailed && (i.auto.graderErrors ?? 0) + 1 < MAX_GRADER_ERRORS) graderErr = true;
+      else if (graderFailed) ungradedFinal = true;
+      if (gw.raw && graderFailed) row.graderRaw = gw.raw.slice(-2000);
       if (grade) { row.grade = grade.score; row.gradeErrors = grade.errors.length; row.gradeUnverified = grade.unverified.length; }
       if (graderErr) { row.held = held; res = { ...res, status: "blocked", summary: `grader error, not a content hold: ${held}; graded again next cycle` }; row.status = "grader_error"; row.summary = res.summary; }
+      else if (ungradedFinal) { row.held = held; res = { ...res, status: "blocked", summary: `ungraded, not a content hold: the grader gave no verdict ${MAX_GRADER_ERRORS} cycles in a row (${gw.error || "no reason"}); its raw reply is recorded` }; row.status = "ungraded"; row.summary = res.summary; }
+      else if (revisionCut && held) { row.held = held; res = { ...res, status: "blocked", summary: `revision not finished, not a content hold: ${revisionCut}; sent back again next cycle` }; row.status = "needs_revision"; row.summary = res.summary; }
       else if (held) { row.held = held; res = { ...res, status: "blocked", summary: `held by the quality gate: ${held}` }; row.status = "blocked"; row.summary = res.summary; }
     }
     if (flags.length) row.factCheck = flags.length;
@@ -1057,7 +1094,8 @@ export class Cycle {
     // A held draft is kept as a held draft (tagged, titled so), never as a deliverable.
     let draftDoc: string | undefined;
     if (held && res.body.length >= 300) {
-      draftDoc = await this.saveDoc(`Held draft ${cleanTitle(i.title)}`, `# Held draft: ${cleanTitle(i.title)}\n\nNOT SHIPPED. ${this.d.company} - written by ${bot.name}, cycle ${r.key}, board to-do ${i.id}. The quality gate held it: ${held}.\n\n${grade ? `${gradeNote(grade)}\n\n` : ""}---\n\n${res.body}`, ["autopilot", "held-draft", bot.slug], signal).catch(() => undefined);
+      const ug = graderFailed;   // v7.5: a draft the grader never graded is an UNGRADED draft (with the grader's raw reply), not a held one
+      draftDoc = await this.saveDoc(`${ug ? "Ungraded" : "Held"} draft ${cleanTitle(i.title)}`, `# ${ug ? "Ungraded" : "Held"} draft: ${cleanTitle(i.title)}\n\nNOT SHIPPED. ${this.d.company} - written by ${bot.name}, cycle ${r.key}, board to-do ${i.id}. ${ug ? `Not graded: ${held}. Not a content hold.` : `The quality gate held it: ${held}.`}\n\n${grade ? `${gradeNote(grade)}\n\n` : ""}${ug && row.graderRaw ? `The grader's raw reply (no verdict could be read from it):\n\n> ${row.graderRaw.slice(-2000).replace(/\n/g, "\n> ")}\n\n` : ""}---\n\n${res.body}`, ["autopilot", ug ? "ungraded-draft" : "held-draft", bot.slug], signal).catch(() => undefined);
     } else if (res.status !== "blocked" && res.body.length >= 300) {
       row.docId = await this.saveDoc(cleanTitle(i.title), `# ${cleanTitle(i.title)}\n\n${this.d.company} - produced by ${bot.name} for the company autopilot, cycle ${r.key}. Board to-do ${i.id}.\n\n${gradeLine}${flagNote}${res.body}`, ["autopilot", "deliverable", bot.slug, ...(grade ? ["graded"] : []), ...(flags.length ? ["fact-check-needed"] : [])], signal).catch(() => undefined);
     }
@@ -1088,7 +1126,8 @@ export class Cycle {
     if (!held && res.kernelStopped && !res.approvals.length) {
       if (await this.queueApproval(i, bot, { action: `Outward step held by the kernel in ${bot.name}'s thread`, to: "", draft: "", why: `${res.summary}. Open the thread "${threadFor(i.title)}" to see it and answer there.` }, signal).catch(() => false)) row.approvals++;
     }
-    const attempts = (i.auto.attempts ?? 0) + (noCredit || graderErr ? 0 : 1);
+    // v7.5: an "ungraded" item (MAX_GRADER_ERRORS in a row) is not delegated again (attempts at MAX) but is NOT held: it stays in progress.
+    const attempts = ungradedFinal ? Math.max(MAX_ATTEMPTS, (i.auto.attempts ?? 0)) : (i.auto.attempts ?? 0) + (noCredit || graderErr ? 0 : 1);
     draftDoc ??= row.docId;
     // v7.4: a draft PR whose file was refused: the item is not done, it comes back to the author with the reason (its "last" is the
     // next prompt's "Last attempt ended"). attempts still count, so a file that keeps failing stops at MAX_ATTEMPTS.
@@ -1097,6 +1136,7 @@ export class Cycle {
     const spec: AutoSpec = { ...i.auto, kind: "work", attempts, bot: bot.slug, last: (prWhy ? `needs revision: the draft PR was NOT opened because ${prWhy}. Write the whole file in a FILE block (read the existing file from the default branch first when editing).` : `${res.status}: ${res.summary}`).slice(0, 300),
       needsRevision: prWhy ? prWhy.slice(0, 300) : undefined,
       graderErrors: graderFailed ? (i.auto.graderErrors ?? 0) + 1 : 0,
+      ...(graderFailed ? { ungraded: { cycle: r.key, why: (held || "no verdict").slice(0, 300), raw: (row.graderRaw ?? "").slice(-1500) } } : { ungraded: undefined }),
       ...(draftDoc ? { draftDoc } : {}), ...(needsOwner ? { reworkBlocked: needsOwner } : {}), ...(recs.length ? { executed: [...(i.auto.executed ?? []), ...recs] } : {}),
       ...(grade ? { grade: { score: grade.score, errors: grade.errors.length, unverified: grade.unverified.length, reasons: [...grade.errors.map((e) => `error: ${e.claim}${e.correct ? ` -> ${e.correct}` : ""}`), ...grade.unverified.map((u) => `unverified: ${u.claim}`), ...grade.reasons].slice(0, 12).map((x) => x.slice(0, 300)), attempt: row.revised ? 2 : 1, passed: passes(grade) } } : {}) };
     await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: spec } }, signal).catch(() => undefined);
@@ -1110,6 +1150,11 @@ export class Cycle {
     } else if (graderErr) {
       // v7.3: the grader failed (Dec 6 16:00 ET, a client: "the grader answered without a grade block"): not counted as blocked or as an attempt.
       await this.d.mind("todos", { action: "update", todo_id: i.id, status: "in_progress", notes: `Not shipped yet: the grader failed (${held}). Not a content hold: it is graded again next cycle (grader error ${(i.auto.graderErrors ?? 0) + 1} of ${MAX_GRADER_ERRORS}).` }, signal).catch(() => undefined);
+    } else if (ungradedFinal) {
+      await this.d.mind("todos", { action: "update", todo_id: i.id, status: "in_progress", notes: `Ungraded (not a content hold): the grader gave no verdict ${MAX_GRADER_ERRORS} cycles in a row (${held}). The draft${draftDoc ? ` is MIND document ${draftDoc}` : " is kept"} with the grader's raw reply; a person grades it. Not delegated again automatically.`.slice(0, 2000) }, signal).catch(() => undefined);
+      if (row.graderRaw) await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Ungraded: the grader's raw reply (no verdict could be read from it):\n${row.graderRaw}`.slice(0, 4000) }, signal).catch(() => undefined);
+    } else if (revisionCut && held && attempts < MAX_ATTEMPTS) {
+      await this.d.mind("todos", { action: "update", todo_id: i.id, status: "in_progress", notes: `Not shipped yet: the revision ran past its turn limit (${revisionCut}). Not a content hold: it is sent back with the same reasons next cycle (attempt ${attempts} of ${MAX_ATTEMPTS}).` }, signal).catch(() => undefined);
     } else if (held && ungraded && !graderFailed && attempts < MAX_ATTEMPTS) {
       // v6.1: the grader failed, not the author (Dec 3 16:00 ET, MIND "P4 App Store + Play listings": "the grader answered without a
       // grade block", blocked for good with no grade, so never reworked): it stays in progress and is graded again on a later cycle.
@@ -1179,10 +1224,10 @@ export class Cycle {
   }
 
   /** A reply the model's output limit cut off (an open ```markdown draft, no trailer) gets a continuation turn, stitched on. */
-  private async finishCut(botId: string, thread: string, task: string, out: TurnOut, signal: AbortSignal): Promise<TurnOut> {
+  private async finishCut(botId: string, thread: string, task: string, out: TurnOut, signal: AbortSignal, limitMs = CONTINUE_TURN_MS): Promise<TurnOut> {
     let o = out;
     for (let n = 0; n < CONTINUE_MAX && o.ok && cutOff(o.finalText) && !signal.aborted; n++) {
-      const more = await this.timedTurn(botId, thread, continuePrompt(task, o.finalText), signal, CONTINUE_TURN_MS);
+      const more = await this.timedTurn(botId, thread, continuePrompt(task, o.finalText), signal, limitMs);
       if (!more.ok || !more.finalText.trim()) break;
       o = { ...o, finalText: stitch(o.finalText, more.finalText) };
     }
@@ -1190,7 +1235,7 @@ export class Cycle {
   }
 
   /** One grader turn (the CEO bot, its own thread per item). A reply without a verdict is retried once. */
-  private async grade(i: BoardItem, body: string, flags: string[], signal: AbortSignal, attempt = 1, why: { error?: string; setAside?: number; graderError?: boolean } = {}, prev?: { grade: Grade; before: string }, pending: PendingStep[] = []): Promise<Grade | undefined> {
+  private async grade(i: BoardItem, body: string, flags: string[], signal: AbortSignal, attempt = 1, why: { error?: string; setAside?: number; graderError?: boolean; raw?: string } = {}, prev?: { grade: Grade; before: string }, pending: PendingStep[] = []): Promise<Grade | undefined> {
     const ceo = findCeo(this.d.bots());
     if (!ceo) return undefined;
     // v6: the re-grade is anchored to the first grade (quality.ts regradeSection / anchorRegrade); the bar itself is unchanged.
@@ -1216,11 +1261,15 @@ export class Cycle {
       ? await this.timedTurn(ceo.id, fmtThread, formatReminderPrompt(prompt, out.finalText), signal, GRADE_FORMAT_MS)
       : await this.timedTurn(ceo.id, `${thread} retry`.slice(0, 60), quickGradePrompt(prompt), signal, gradeRetryMs(attempt));
     let g2 = anchor(again.ok ? parseGrade(again.finalText) : undefined);
+    let last = answered(again) ? again.finalText : answered(out) ? out.finalText : "";
     // The quick grade answered but without the block: one format reminder for that reply too (at most one reminder per grade).
     if (!g2 && !signal.aborted && !answered(out) && answered(again)) {
       const fmt = await this.timedTurn(ceo.id, fmtThread, formatReminderPrompt(prompt, again.finalText), signal, GRADE_FORMAT_MS);
       g2 = anchor(fmt.ok ? parseGrade(fmt.finalText) : undefined);
+      if (answered(fmt)) last = fmt.finalText;
     }
+    // v7.5: still no verdict: the grader's own last reply is kept (recorded with the "ungraded" status), never thrown away.
+    if (!g2 && last.trim()) why.raw = last.trim().slice(-4000);
     if (!g2) { why.error = again.ok ? "the grader answered without a grade block, even after a format reminder" : again.error ?? out.error ?? "the grader turn failed"; why.graderError = true; }
     return g2;
   }

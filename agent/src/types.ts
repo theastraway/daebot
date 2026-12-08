@@ -147,6 +147,11 @@ export interface ToolContext {
   peerReceipt?: string;
   /** "bot" when the turn was started by a peer bot, not the human. */
   origin?: "user" | "bot";
+  /**
+   * v7.5: "autopilot" on a bot-origin turn the company autopilot's own cycle started (set by server code in gateway/autopilot.ts, never by
+   * message text, never on a peer bot's turn). bot_manage lets such a turn append to a same-account bot's DAEBOT.md (append only, logged).
+   */
+  lane?: "autopilot";
   /** What the client that sent this turn can do (e.g. "apple_calendar"). */
   capabilities?: string[];
   /** The relay to that client, present only on a turn that listed a capability. */
@@ -366,7 +371,7 @@ export interface AgentSession {
   // interactive: a person is looking at a UI that can answer a `permission` card (web, desktop, mobile). Absent/false = typed confirmations only.
   // photos: already stored for this session (Runtime.photos); the model is told about them in the message text and reads them with view_photo.
   // capabilities/device: what the sending client can do and the relay to it, for this turn only (see DeviceBridge).
-  send(userMessage: string, opts?: { signal?: AbortSignal; origin?: "user" | "bot"; peerReceipt?: string; interactive?: boolean; photos?: PhotoRef[]; quote?: MessageQuote; capabilities?: string[]; device?: DeviceBridge; /** A delegating agent's tier for this piece (a handoff card): the router's floor for this turn. */ routeHint?: ModelTier }): AsyncIterable<AgentEvent>;
+  send(userMessage: string, opts?: { signal?: AbortSignal; origin?: "user" | "bot"; peerReceipt?: string; /** v7.5: see ToolContext.lane (bot-origin turns only). */ lane?: "autopilot"; interactive?: boolean; photos?: PhotoRef[]; quote?: MessageQuote; capabilities?: string[]; device?: DeviceBridge; /** A delegating agent's tier for this piece (a handoff card): the router's floor for this turn. */ routeHint?: ModelTier }): AsyncIterable<AgentEvent>;
   /** Model for the next turn (per-session model). undefined = the configured default. */
   setModel?(model: string | undefined): void;
   /** Saves a notice into this session's history (shown now and on every reload), outside a turn. */
