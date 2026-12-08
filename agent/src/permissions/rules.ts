@@ -431,19 +431,32 @@ export function describeCall(f: CallFacts, args: Record<string, unknown>): { tit
       if (text(args.description, 160)) rows.push({ label: "Notes", value: text(args.description, 160) });
     }
   }
+  else if (f.tool === "mind_contacts" && typeof args.action === "string" && args.action.trim().toLowerCase() === "update") {
+    const text = (v: unknown, n: number): string => (typeof v === "string" ? clip(oneLine(v), n) : "");
+    title = "Update a contact in your MIND CRM";
+    rows.push({ label: "Contact id", value: text(args.contact_id, 80) });
+    if (text(args.stage, 40)) rows.push({ label: "Stage", value: text(args.stage, 40) });
+    if (text(args.note, 400)) rows.push({ label: "Add note", value: text(args.note, 400) });
+  }
   else if (f.tool === "mind_mail") {
     // The card for a send shows exactly what goes out and to whom, in plain words.
     const op = typeof args.action === "string" ? args.action.trim().toLowerCase() : "inbox";
     const text = (v: unknown, n: number): string => (typeof v === "string" ? clip(oneLine(v), n) : "");
     const addrs = (v: unknown): string => (Array.isArray(v) ? clip(v.map((x) => oneLine(String(x))).join(", "), 200) : text(v, 200));
-    title = op === "send" ? "Send an email" : op === "save_draft" ? "Save a draft reply in your mailbox" : "Read your email";
+    const compose = op === "save_draft" && !text(args.message_id, 80);
+    title = op === "send" ? "Send an email" : op === "save_draft" ? (compose ? "Save a new email draft in your mailbox" : "Save a draft reply in your mailbox") : "Read your email";
     if (op === "send") {
       rows.push({ label: "To", value: addrs(args.to) });
       if (addrs(args.cc)) rows.push({ label: "Cc", value: addrs(args.cc) });
       rows.push({ label: "Subject", value: text(args.subject, 160) }, { label: "Message", value: clip(String(args.body_text ?? "").replace(/[ \t]+/g, " ").trim(), 400) });
       if (text(args.reply_to_message_id, 80)) rows.push({ label: "Replying to", value: text(args.reply_to_message_id, 80) });
     } else if (op === "save_draft") {
-      rows.push({ label: "Message id", value: text(args.message_id, 80) }, { label: "Draft", value: clip(String(args.body_text ?? "").replace(/[ \t]+/g, " ").trim(), 400) });
+      if (compose) {
+        rows.push({ label: "To", value: addrs(args.to) });
+        if (addrs(args.cc)) rows.push({ label: "Cc", value: addrs(args.cc) });
+        rows.push({ label: "Subject", value: text(args.subject, 160) });
+      } else rows.push({ label: "Message id", value: text(args.message_id, 80) });
+      rows.push({ label: "Draft", value: clip(String(args.body_text ?? "").replace(/[ \t]+/g, " ").trim(), 400) });
     }
   }
   else if (f.tool === "gods_eye") {

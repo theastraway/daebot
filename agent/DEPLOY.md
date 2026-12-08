@@ -20,6 +20,7 @@ Every `DAEBOT_*` setting below was called `MINDCLAW_*` before the rename. The ol
 | `ALLOWED_HOSTS` | no | `daebot.live,www.daebot.live` (the `<service>.onrender.com` name is added automatically from `RENDER_EXTERNAL_HOSTNAME`) |
 | `MIND_API_KEY` | yes | MIND key for the agent's tenant |
 | `MIND_SESSION_API_KEY` | yes | key with `chat:write` for Agent Session sync (falls back to `MIND_API_KEY`) |
+| `DAEBOT_MAIL_BLOCKED_DOMAINS` | no | optional, comma-separated domains no mail draft or send may be addressed to (`mind_mail` refuses them, also for replies to a message from them). Kept out of the repo on purpose. |
 | `OPENROUTER_API_KEY` | yes | OpenRouter key |
 | `DAEBOT_MODEL` | no | main model, read from the environment only. Built-in default `deepseek/deepseek-v4-flash`; fallback `deepseek/deepseek-v4.1-flash`. It must have an OpenRouter Zero Data Retention endpoint that supports tools (MIND is ZDR-only and the chat loop always sends tools); hosted startup logs a WARNING when it does not. `/health` reports the active model as `model` (provider `openrouter`). The service logs a warning if this is unset. |
 | `DAEBOT_CHEAP_MODEL` | no | cheap model for light work |
