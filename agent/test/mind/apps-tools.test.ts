@@ -12,7 +12,7 @@ import { PermissionService } from "../../src/permissions/index.ts";
 import { describeCall, factsOf, scopeOptions } from "../../src/permissions/rules.ts";
 import { createMindClient, backendOrigin, MIND_API_ORIGIN } from "../../src/mind/client.ts";
 import { routeFor } from "../../src/mind/routes.ts";
-import { createAppTools, createCalendarTool, createContactsTool, createMailTool, calendarClass, mailClass, stripHtml } from "../../src/mind/apps-tools.ts";
+import { createAppTools, createCalendarTool, createContactsTool, createMailTool, calendarClass, contactsClass, mailClass, stripHtml, blockedAddress, blockedMailDomains } from "../../src/mind/apps-tools.ts";
 import { botSessionTools } from "../../src/runtime.ts";
 import { filterHostedTools, hostedToolAllowed } from "../../src/hosted.ts";
 import { loadConfig } from "../../src/config.ts";
@@ -350,16 +350,107 @@ test("a staff account can read but a send or an added event is blocked by its ti
 
 // ---------------------------------------------------------------- bots follow the bot rules
 
-test("a bot session reads as the main account and can change nothing: no send, no save, no add; the spec does not even offer them", async () => {
-  const c = stubClient(() => INBOX);
-  const tools = botSessionTools(createAppTools({ clientFor: () => c, readOnly: true }));
+test("a bot session reads as the main account, may save drafts but never send, and adds no events", async () => {
+  const c = stubClient((_t, a) => (a.action === "save_draft" ? { status: "saved", draft: "r-1" } : INBOX));
+  const tools = botSessionTools(createAppTools({ clientFor: () => c, readOnly: true, botSlug: "partnerships", blockedDomains: [] }));
   const mail = tools.find((t) => t.spec.name === "mind_mail")!;
   const cal = tools.find((t) => t.spec.name === "mind_calendar")!;
-  assert.deepEqual(((mail.spec.parameters.properties as Record<string, { enum: string[] }>).action).enum, ["status", "inbox", "search", "thread", "message", "draft"]);
+  assert.deepEqual(((mail.spec.parameters.properties as Record<string, { enum: string[] }>).action).enum, ["status", "inbox", "search", "thread", "message", "draft", "save_draft"]);
   assert.deepEqual(((cal.spec.parameters.properties as Record<string, { enum: string[] }>).action).enum, ["list"]);
-  assert.equal((mail.spec.parameters.properties as Record<string, unknown>).to, undefined);
+  assert.equal((mail.spec.parameters.properties as Record<string, unknown>).reply_to_message_id, undefined);
   assert.equal((await mail.run({ action: "inbox" }, CTX)).ok, true);
-  for (const a of [SEND, { action: "save_draft", message_id: "m1", body_text: "x" }]) assert.match((await mail.run(a, CTX)).output, /a bot session can read mail but not send or save mail/);
+  const sent = await mail.run(SEND, CTX);
+  assert.equal(sent.ok, false);
+  assert.match(sent.output, /cannot send email/);
   assert.match((await cal.run({ action: "create", title: "x", start: "2026-10-29T12:00:00-04:00" }, CTX)).output, /a bot session can read the calendar/);
-  assert.equal(c.calls.length, 1, "only the read reached MIND");
+  const d = await mail.run({ action: "save_draft", to: ["dana@example-partner.com"], subject: "Hello", body_text: "Draft body" }, CTX);
+  assert.equal(d.ok, true, d.output);
+  assert.match(d.output, /draft id r-1/);
+  assert.match(d.output, /Nothing was sent/);
+  assert.deepEqual(c.calls.map((x) => x.args.action), ["inbox", "save_draft"], "the send never reached MIND");
+  assert.deepEqual(c.calls[1].args, { action: "save_draft", body_text: "Draft body", to: ["dana@example-partner.com"], subject: "Hello" });
+});
+
+test("save_draft: a new email needs to[] and a subject; addresses are checked; MIND gets to/cc/subject on the draft route", async () => {
+  const c = stubClient(() => ({ status: "saved", draft: "r-9" }));
+  const mail = createMailTool({ clientFor: () => c, blockedDomains: [] });
+  assert.match((await mail.run({ action: "save_draft", body_text: "x" }, CTX)).output, /needs message_id \(a reply\) or to\[\] and subject/);
+  assert.match((await mail.run({ action: "save_draft", to: ["a@b.co"], body_text: "x" }, CTX)).output, /needs a subject/);
+  assert.match((await mail.run({ action: "save_draft", to: ["not an address"], subject: "s", body_text: "x" }, CTX)).output, /not a plain email address/);
+  assert.match((await mail.run({ action: "save_draft", to: ["a@b.co"], subject: "s" }, CTX)).output, /needs body_text/);
+  assert.match((await mail.run({ action: "save_draft", to: Array.from({ length: 21 }, (_, i) => `p${i}@b.co`), subject: "s", body_text: "x" }, CTX)).output, /at most 20/);
+  assert.equal(c.calls.length, 0);
+  const r = await mail.run({ action: "save_draft", to: ["a@b.co"], cc: ["c@d.co"], subject: "Hi", body_text: "Body" }, CTX);
+  assert.equal(r.ok, true);
+  const route = routeFor("email", c.calls[0].args);
+  assert.deepEqual([route.method, route.path, route.noRetry], ["POST", "/email/draft/save", true]);
+  assert.deepEqual(route.body, { body_text: "Body", to: ["a@b.co"], cc: ["c@d.co"], subject: "Hi" });
+  // a reply still works as before
+  const reply = await mail.run({ action: "save_draft", message_id: "m1", body_text: "Thanks" }, CTX);
+  assert.equal(reply.ok, true);
+  assert.deepEqual(routeFor("email", c.calls[1].args).body, { message_id: "m1", body_text: "Thanks" });
+});
+
+test("blocked domains: no draft or send to them, including a reply to a message from them; subdomains count", async () => {
+  assert.deepEqual(blockedMailDomains({ DAEBOT_MAIL_BLOCKED_DOMAINS: " Blocked.example, @other.example ,," }), ["blocked.example", "other.example"]);
+  assert.deepEqual(blockedMailDomains({}), []);
+  assert.equal(blockedAddress("Pat <pat@mail.blocked.example>", ["blocked.example"]), true);
+  assert.equal(blockedAddress("pat@notblocked.example", ["blocked.example"]), false);
+  const c = stubClient((_t, a) => (a.action === "message" ? { id: a.message_id, from_email: a.message_id === "m-bad" ? "boss@Blocked.example" : "dana@example-partner.com", to: ["owner@example.com"] } : { status: "saved", draft: "r-2" }));
+  for (const readOnly of [true, false]) {
+    const mail = createMailTool({ clientFor: () => c, readOnly, blockedDomains: ["blocked.example"] });
+    const before = c.calls.length;
+    assert.match((await mail.run({ action: "save_draft", to: ["ok@fine.example"], cc: ["x@BLOCKED.example"], subject: "s", body_text: "b" }, CTX)).output, /refused/);
+    assert.match((await mail.run({ action: "save_draft", message_id: "m-bad", body_text: "b" }, CTX)).output, /refused, boss@Blocked.example/);
+    assert.ok(!c.calls.slice(before).some((x) => x.args.action === "save_draft"), "nothing saved");
+    assert.equal((await mail.run({ action: "save_draft", message_id: "m-ok", body_text: "b" }, CTX)).ok, true);
+  }
+  const main = createMailTool({ clientFor: () => c, blockedDomains: ["blocked.example"] });
+  const n = c.calls.length;
+  assert.match((await main.run({ ...SEND, to: ["a@blocked.example"] }, CTX)).output, /refused/);
+  assert.equal(c.calls.length, n, "a blocked send never reaches MIND");
+});
+
+test("mind_contacts update: bots only, only on contacts tagged bot:<slug>, appends a dated note, stage from the list, class write", async () => {
+  assert.equal(contactsClass({ action: "update" }), "write");
+  assert.equal(contactsClass({ action: "get" }), "read");
+  const book: Record<string, any> = {
+    mine: { contact_id: "mine", name: "Omi", tags: ["partner-prospect", "bot:partnerships"], notes: "Old note" },
+    other: { contact_id: "other", name: "Someone", tags: ["partner-prospect"], notes: "" },
+  };
+  const c = stubClient((_t, a) => (a.action === "get" ? book[String(a.contact_id)] ?? {} : { ok: true }));
+  const now = () => new Date("2026-12-08T15:00:00Z");
+  const main = createContactsTool({ clientFor: () => c });
+  assert.ok(!((main.spec.parameters.properties as Record<string, { enum: string[] }>).action).enum.includes("update"));
+  assert.match((await main.run({ action: "update", contact_id: "mine", note: "x" }, CTX)).output, /cannot change contacts/);
+  const bot = createContactsTool({ clientFor: () => c, botSlug: "partnerships", now });
+  assert.match((await bot.run({ action: "update", contact_id: "other", note: "x" }, CTX)).output, /refused, that contact is not tagged "bot:partnerships"/);
+  assert.match((await bot.run({ action: "update", contact_id: "mine", stage: "married" }, CTX)).output, /stage must be one of/);
+  assert.match((await bot.run({ action: "update", contact_id: "mine" }, CTX)).output, /needs a note or a stage/);
+  assert.match((await bot.run({ action: "update", contact_id: "mine", note: "y".repeat(5000) }, CTX)).output, /would pass 5000/);
+  assert.ok(!c.calls.some((x) => x.args.action === "update"), "no write so far");
+  const r = await bot.run({ action: "update", contact_id: "mine", note: "Draft saved in Gmail", stage: "Contacted" }, CTX);
+  assert.equal(r.ok, true, r.output);
+  const up = c.calls.find((x) => x.args.action === "update")!;
+  assert.deepEqual(up.args, { action: "update", contact_id: "mine", stage: "contacted", notes: "Old note\n\n[2026-12-08 partnerships] Draft saved in Gmail" });
+  const route = routeFor("crm", up.args);
+  assert.deepEqual([route.method, route.path, route.body], ["PATCH", "/crm/contacts/mine", { stage: "contacted", notes: "Old note\n\n[2026-12-08 partnerships] Draft saved in Gmail" }]);
+  // the bot gets it only through createAppTools with readOnly + botSlug
+  const viaApps = createAppTools({ clientFor: () => c, readOnly: true, botSlug: "partnerships" }).find((t) => t.spec.name === "mind_contacts")!;
+  assert.ok(((viaApps.spec.parameters.properties as Record<string, { enum: string[] }>).action).enum.includes("update"));
+  const mainApps = createAppTools({ clientFor: () => c, botSlug: "partnerships" }).find((t) => t.spec.name === "mind_contacts")!;
+  assert.ok(!((mainApps.spec.parameters.properties as Record<string, { enum: string[] }>).action).enum.includes("update"));
+});
+
+test("permission cards: a new-email draft shows To and Subject; a contact update shows the change", () => {
+  const args = { action: "save_draft", to: ["dana@example-partner.com"], subject: "Hello", body_text: "Body" };
+  const d = describeCall(factsOf("mind_mail", "write", args, "/"), args);
+  assert.equal(d.title, "Save a new email draft in your mailbox");
+  const rows = Object.fromEntries(d.detail.map((x) => [x.label, x.value]));
+  assert.equal(rows.To, "dana@example-partner.com");
+  assert.equal(rows.Subject, "Hello");
+  const cu = { action: "update", contact_id: "c1", stage: "contacted", note: "hi" };
+  const cd = describeCall(factsOf("mind_contacts", "write", cu, "/"), cu);
+  assert.equal(cd.title, "Update a contact in your MIND CRM");
+  assert.equal(Object.fromEntries(cd.detail.map((x) => [x.label, x.value])).Stage, "contacted");
 });
