@@ -6,6 +6,7 @@
 // money is NEVER done by the loop: it becomes an item in the approval queue (a blocked "Approval needed" to-do) that the owner decides on.
 // The kernel enforces the same rule underneath: autopilot turns run with origin "bot", which can never grant an outward-action confirmation.
 import { createHash } from "node:crypto";
+import { parseFiles } from "./prfile.ts";
 import type { ExecRecord } from "./execute.ts";
 
 export type TodoStatus = "open" | "in_progress" | "blocked" | "done";
@@ -56,6 +57,7 @@ export interface AutoSpec {
   reworks?: number;         // how many times a "rework the lowest-graded deliverable" item reworked this deliverable
   reworkOf?: string;        // on a rework item: the to-do id of the deliverable it reworked
   reworkBlocked?: string;
+  needsRevision?: string;   // v7.4: why the last draft PR file was refused (cleared by the next attempt)
   graderErrors?: number;    // v7.3: grader failures in a row on this item (no verdict after the format reminder); reset by any verdict   // this deliverable cannot pass without the owner (the reason): never picked for rework again
   draftDoc?: string;        // MIND document id of the last draft (deliverable or held draft), so a rework can read it
   // execution lane (v5, execute.ts)
@@ -414,7 +416,8 @@ const KERNEL_STOP = /needs your explicit go|needs-confirmation|awaiting (your )?
 
 /** A worker's final reply, read: RESULT line, SUMMARY line, the approvals it asked for, and whether the kernel stopped an outward call. */
 export function parseResult(text: string): WorkResult {
-  const full = text ?? "";
+  // v7.4: a pr's FILE blocks are the file to commit, not part of the deliverable (or of the trailer)
+  const full = parseFiles(text ?? "").rest;
   // The trailer lives in a fenced ```autopilot block (fences keep the kernel's receipt gate from reading "RESULT: done" or a draft's
   // figures as claims). An unfenced trailer is still read.
   const fence = /```autopilot[^\n]*\n([\s\S]*?)(?:```|$)/i.exec(full);
@@ -522,10 +525,15 @@ export const REPLY_FORMAT = [
   "bot: <instructions only: the company bot's slug whose instructions (daebot.md) get the text>",
   "repo: <pr only: owner/name>",
   "path: <pr only: the file path>",
-  "body: <the full content, last: the document text, the to-do details, the routine prompt (for routine_change: the new full prompt, or leave it empty to change only the schedule or pause), for instructions only the text to append, the file>",
+  "body: <the full content, last: the document text, the to-do details, the routine prompt (for routine_change: the new full prompt, or leave it empty to change only the schedule or pause), for instructions only the text to append; for pr only the pull request description (what changed and why)>",
   "```",
+  "For each pr step, put the WHOLE file AFTER the fence, in its own FILE block, exactly like this (the path the same as in the step):",
+  "<<<FILE path/to/the/file.ext>>>",
+  "<the complete file, every line, exactly as it should be committed>",
+  "<<<END FILE>>>",
+  "To edit an existing file, read it first from the repo's default branch and write the whole edited file, never a summary of the change. Never put a summary, your notes or citation markers (SURFACE✓, MIND✓) in a FILE block. The autopilot parses code and config files (JavaScript, TypeScript, Python, JSON, YAML) and refuses a file that does not parse, reads like prose, or cuts an existing file by more than 70% (unless the item says to delete or stub it): a refused file is never committed and the item comes back to you for revision.",
   "Leave out the APPROVAL NEEDED part when no outward step is needed; repeat it once per outward step.",
-  "EXECUTE blocks are the internal follow-through the autopilot carries out for you this cycle, with no owner approval: kind doc (a knowledge update filed in the company MIND), todo (a next step on the company board), routine (a NEW internal recurring job on your bot, at most hourly; its prompt must never send, post or spend), routine_change (a change to an EXISTING routine on the company's bots: its new internal prompt, a new schedule, or enabled: off to pause one that is noisy or does outward work; at most 2 per cycle, reversible), instructions (text appended to a company bot's own instructions, daebot.md: internal guidance only, at most 2000 characters and 2 per cycle, never the CEO's or an autopilot or Heartbeat bot's; reversible), pr (a draft pull request to one of the company's own repos; never merged by the autopilot). Add one per concrete next step your deliverable calls for (at most 5), the body last and without code fences. Anything that would send, post, publish, spend, sign, contact a person, change a public site, DNS or production is NEVER an EXECUTE block: it goes in an APPROVAL NEEDED block.",
+  "EXECUTE blocks are the internal follow-through the autopilot carries out for you this cycle, with no owner approval: kind doc (a knowledge update filed in the company MIND), todo (a next step on the company board), routine (a NEW internal recurring job on your bot, at most hourly; its prompt must never send, post or spend), routine_change (a change to an EXISTING routine on the company's bots: its new internal prompt, a new schedule, or enabled: off to pause one that is noisy or does outward work; at most 2 per cycle, reversible), instructions (text appended to a company bot's own instructions, daebot.md: internal guidance only, at most 2000 characters and 2 per cycle, never the CEO's or an autopilot or Heartbeat bot's; reversible), pr (a draft pull request to one of the company's own repos; never merged by the autopilot; its file in a FILE block after the fence). Add one per concrete next step your deliverable calls for (at most 5), the body last and without code fences. Anything that would send, post, publish, spend, sign, contact a person, change a public site, DNS or production is NEVER an EXECUTE block: it goes in an APPROVAL NEEDED block.",
 ].join("\n");
 
 export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; previous?: string; routines?: string }): string {
@@ -721,7 +729,7 @@ export function documentFrom(reply: string): string {
 }
 
 // ------------------------------------------------------------------------------------------------ reports
-export interface CycleItemReport { todoId: string; title: string; bot: string; status: WorkResult["status"] | "error" | "grader_error"; summary: string; docId?: string; approvals: number; /** figures with legal or tax meaning that had no primary source next to them */ factCheck?: number;
+export interface CycleItemReport { todoId: string; title: string; bot: string; status: WorkResult["status"] | "error" | "grader_error" | "needs_revision"; summary: string; docId?: string; approvals: number; /** figures with legal or tax meaning that had no primary source next to them */ factCheck?: number;
   /** quality gate: the final grade, the factual errors and unverified claims it found, whether the draft was sent back, held (never shipped) */
   grade?: number; gradeErrors?: number; gradeUnverified?: number; revised?: boolean; corrected?: boolean; held?: string;
   /** v6: unverified claims in unchanged text the anchored re-grade did not count */
@@ -815,6 +823,8 @@ export interface CycleReport {
   executed?: { kind: string; title: string; ref?: string; lane: "auto" | "approved"; source: string }[];
   /** v5: EXECUTE steps the lane sent to the owner's approval queue instead (outward or not provably internal) */
   execToApproval?: number;
+  /** v7.4: draft PRs not opened because the file failed the checks (their to-dos went back for revision) */
+  prRejected?: number;
   /** v5: hand-backs of an approved step that failed this cycle (not counted as executed), and failed ones retried this cycle */
   handbackFailed?: number;
   handbackRetried?: number;
