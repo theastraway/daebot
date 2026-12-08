@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import v8 from "node:v8";
 import type { AgentEvent, AgentSession, DeviceBridge, MessageQuote, PhotoRef, Runtime, ModelTier } from "../types.ts";
 import type { SessionPermMode } from "../permissions/store.ts";
 import { noteActivity } from "./load.ts";
@@ -42,6 +43,21 @@ export const MAX_LIVE_PER_OWNER = 64;
 export const MAX_LIVE_TOTAL = Math.max(100, Number(process.env.DAEBOT_MAX_LIVE_SESSIONS) || 20_000);
 /** A chat opened this recently is never closed for the cap (it is about to get its first message); the sweep catches up later. */
 export const OPEN_GRACE_MS = 60_000;
+/** Unattended threads (routine runs, Company Autopilot cycles, bot-to-bot DMs) have no person waiting on them. Holding each one in memory for
+ *  IDLE_MS after its turn is what filled daebot.live's 256 MB heap (live climbed ~2/min with every cycle and OOM-crashed the process five times
+ *  in two weeks, Dec 2026). They are closed soon after their turn instead; the next run reopens them from disk with nothing lost. */
+export const BACKGROUND_IDLE_MS = 10 * 60 * 1000;
+export const BACKGROUND_SURFACES = new Set(["routine", "bot"]);
+/** Memory guard. Past HEAP_PRESSURE of the V8 heap limit, the sweep closes idle live sessions (unattended ones first, then the least recently
+ *  used) that have been idle PRESSURE_IDLE_MS, so the process sheds memory long before an out-of-memory crash. A closed chat reopens from disk. */
+export const HEAP_PRESSURE = 0.6;
+export const PRESSURE_IDLE_MS = 2 * 60 * 1000;
+export const SWEEP_MS = 60_000;
+export function heapNow(): { used: number; limit: number } {
+  const h = v8.getHeapStatistics();
+  return { used: h.used_heap_size, limit: h.heap_size_limit };
+}
+const isBackground = (ls: LiveSession) => BACKGROUND_SURFACES.has(ls.surface) || !!ls.peer;
 
 export class SessionManager {
   private live = new Map<string, LiveSession>();
@@ -57,14 +73,22 @@ export class SessionManager {
   /** Owner of a persisted (not live) session, from the shared store; undefined = unknown id. */
   private storedOwner?: (id: string) => string | undefined;
 
-  constructor(runtime: Runtime, opts: { idleMs?: number; sweepMs?: number; runtimeFor?: (owner: string) => Runtime; storedOwner?: (id: string) => string | undefined } = {}) {
+  private heap: () => { used: number; limit: number };
+  private log: (line: string) => void;
+
+  constructor(runtime: Runtime, opts: { idleMs?: number; sweepMs?: number; runtimeFor?: (owner: string) => Runtime; storedOwner?: (id: string) => string | undefined; heap?: () => { used: number; limit: number }; log?: (line: string) => void } = {}) {
     this.runtime = runtime;
     this.runtimeFor = opts.runtimeFor;
     this.storedOwner = opts.storedOwner;
     this.idleMs = opts.idleMs ?? IDLE_MS;
-    this.timer = setInterval(() => { noteActivity("job sessions.sweep"); void this.sweep(); }, opts.sweepMs ?? 10 * 60 * 1000);
+    this.heap = opts.heap ?? heapNow;
+    this.log = opts.log ?? ((line) => { process.stdout.write(line); });
+    this.timer = setInterval(() => { noteActivity("job sessions.sweep"); void this.sweep(); }, opts.sweepMs ?? SWEEP_MS);
     this.timer.unref();
   }
+
+  /** Live sessions with no person behind them (routine runs, autopilot cycles, bot-to-bot DMs): the load line's bg= count. */
+  backgroundCount(): number { let n = 0; for (const ls of this.live.values()) if (isBackground(ls)) n++; return n; }
 
   async open(o: { surface: string; title?: string; resumeId?: string; identity?: string; owner?: string; bot?: string; peer?: string; model?: string; fresh?: boolean }): Promise<LiveSession> {
     const owner = o.owner ?? LOCAL_OWNER;
@@ -341,14 +365,32 @@ export class SessionManager {
     return true;
   }
 
+  private sweeping = false;
   async sweep(now = Date.now()): Promise<number> {
+    if (this.sweeping) return 0; // closes await MIND; a slow sweep is never stacked on by the next tick
+    this.sweeping = true;
+    try { return await this.sweepOnce(now); } finally { this.sweeping = false; }
+  }
+
+  private async sweepOnce(now: number): Promise<number> {
     let n = 0;
     for (const ls of [...this.live.values()]) {
-      const limit = ls.turns === 0 ? Math.min(this.idleMs, EMPTY_IDLE_MS) : this.idleMs;
+      const limit = Math.min(ls.turns === 0 ? Math.min(this.idleMs, EMPTY_IDLE_MS) : this.idleMs, isBackground(ls) ? BACKGROUND_IDLE_MS : Infinity);
       if (!ls.busy && now - ls.lastUsed > limit) {
         await this.close(ls.id, "idle timeout");
         n++;
       }
+    }
+    // Memory guard: near the heap limit, shed idle sessions (unattended first, then never-used, then least recently used).
+    const h = this.heap();
+    if (h.limit > 0 && h.used / h.limit > HEAP_PRESSURE) {
+      const victims = [...this.live.values()]
+        .filter((x) => !x.busy && now - x.lastUsed > PRESSURE_IDLE_MS && now - x.createdAt >= OPEN_GRACE_MS)
+        .sort((a, b) => (isBackground(a) ? 0 : 1) - (isBackground(b) ? 0 : 1) || (a.turns === 0 ? 0 : 1) - (b.turns === 0 ? 0 : 1) || a.lastUsed - b.lastUsed);
+      for (const v of victims) await this.close(v.id, "memory pressure");
+      n += victims.length;
+      const mb = (b: number) => Math.round(b / 1048576);
+      if (victims.length) this.log(`memory pressure heap=${mb(h.used)}MB of ${mb(h.limit)}MB: closed ${victims.length} idle live sessions, ${this.live.size} left\n`);
     }
     // The cap again, now that opens made during a burst are past their grace.
     const owners = new Map<string, number>();
