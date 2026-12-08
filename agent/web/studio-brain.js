@@ -108,6 +108,11 @@ export function createBrainExplorer({ h, json, faceSvg, safeColor, host }) {
   const flame = h("img", "bx-flame"); flame.src = "/brand/mind-flame.png"; flame.alt = ""; flame.width = 20; flame.height = 20;
   const title = h("h2", "", "The Brain");
   const sub = h("span", "bx-sub", "");
+  // A labelled way back on the left (where a back button is looked for) and the × on the right; Escape and the browser or
+  // phone back gesture close it too.
+  const backBtn = h("button", "bx-back"); backBtn.type = "button"; backBtn.setAttribute("aria-label", "Back to the Studio");
+  backBtn.append(h("span", "", "←"), document.createTextNode("Studio"));
+  titleBox.prepend(backBtn);
   titleBox.append(flame, title, sub);
   const close = h("button", "bx-x", "×"); close.type = "button"; close.setAttribute("aria-label", "Close the Brain");
   head.append(titleBox, close);
@@ -129,10 +134,20 @@ export function createBrainExplorer({ h, json, faceSvg, safeColor, host }) {
   root.append(head, minds, tools, stage, detail);
   host.append(root);
 
-  let back = null;
+  let back = null, pushed = false;
   close.addEventListener("click", () => hide());
-  root.addEventListener("keydown", (e) => { if (e.key === "Escape") { e.stopPropagation(); if (st.sel) select(""); else hide(); } });
-  function hide() { if (root.hidden) return; root.hidden = true; document.documentElement.classList.remove("bx-on"); if (back && back.isConnected) back.focus(); }
+  backBtn.addEventListener("click", () => hide());
+  // Escape closes it wherever focus is (a click on the graph can leave focus on the page, not in the overlay).
+  const onKey = (e) => { if (e.key !== "Escape" || root.hidden || e.defaultPrevented) return; e.stopPropagation(); if (st.sel) select(""); else hide(); };
+  document.addEventListener("keydown", onKey);
+  // The browser back button and the phone's back gesture close the Brain instead of leaving the app.
+  window.addEventListener("popstate", () => { if (pushed) { pushed = false; hide({ fromHistory: true }); } });
+  function hide(opts) {
+    if (root.hidden) return;
+    root.hidden = true; document.documentElement.classList.remove("bx-on");
+    if (pushed && !(opts && opts.fromHistory)) { pushed = false; try { if (history.state && history.state.bx) history.back(); } catch {} }
+    if (back && back.isConnected) back.focus();
+  }
 
   // ---- whose mind ----
   function paintMinds() {
@@ -352,7 +367,9 @@ export function createBrainExplorer({ h, json, faceSvg, safeColor, host }) {
       st.minds = [{ id: "main", name: "Your MIND" }, ...(list || []).filter((b) => b && b.id && b.id !== "main")];
       st.mind = st.minds.some((m) => m.id === mind) ? mind : "main";
       st.trail = focus && focus !== "*" ? [focus] : []; st.sel = ""; find.value = "";
+      const was = !root.hidden;
       root.hidden = false; document.documentElement.classList.add("bx-on");
+      if (!was && !pushed) { try { history.pushState({ ...(history.state || {}), bx: 1 }, ""); pushed = true; } catch {} }
       paintMinds(); void load();
       requestAnimationFrame(() => root.focus({ preventScroll: true }));
     },
