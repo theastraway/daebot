@@ -757,7 +757,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   // The first line a minute after boot and a final one when Render stops the process (a deploy), so frequent deploys cannot hide it.
   const loadLog = hosted || process.env.DAEBOT_LOAD_LOG === "1" ? startLoadLog({
     write: (line) => process.stdout.write(line),
-    inputs: () => { let streams = 0; for (const s of subscribers.values()) streams += s.size; for (const s of shareStreams.values()) streams += s.size; return { liveSessions: manager.count(), busySessions: manager.busyCount(), streams }; },
+    inputs: () => { let streams = 0; for (const s of subscribers.values()) streams += s.size; for (const s of shareStreams.values()) streams += s.size; return { liveSessions: manager.count(), busySessions: manager.busyCount(), streams, backgroundSessions: manager.backgroundCount() }; },
   }) : undefined;
   // Hosted only (the desktop shell has its own SIGTERM handling): print the final line, then let the signal stop the process as before.
   const onTerm = () => { try { loadLog?.emit("final"); } catch { /* the log line must never block shutdown */ } process.kill(process.pid, "SIGTERM"); };
