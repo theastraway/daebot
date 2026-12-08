@@ -23,6 +23,7 @@
 // a draft PR. Nothing in this lane can send, post, spend or change DNS, even when the owner approved the step (that send stays with the
 // kernel, which holds every outward call for the owner's own "send it").
 import { isOwnerAsk } from "./core.ts";
+import { normPath, parseFiles } from "./prfile.ts";
 
 export type ExecKind = "doc" | "todo" | "routine" | "routine_change" | "instructions" | "pr" | "draft";
 export const EXEC_KINDS: readonly ExecKind[] = ["doc", "todo", "routine", "routine_change", "instructions", "pr", "draft"];
@@ -36,7 +37,12 @@ export interface ExecStep {
   enabled?: string;
   /** v7.3 instructions only: the company bot whose instructions (DAEBOT.md) get the appended text (its slug, name or id) */
   bot?: string;
+  /** v7.4 pr only: the whole file from the reply's FILE block for this path (body is then only the PR description) */
+  content?: string;
 }
+
+/** v7.4: what a pr step commits: its FILE block when it has one, else (older replies) its body. */
+export const prContent = (s: ExecStep): string => s.content ?? s.body;
 export type Lane = "execute" | "queue" | "approval";
 export interface LaneVerdict { lane: Lane; kind?: ExecKind; why: string }
 
@@ -119,7 +125,9 @@ const NAMES = ["kind", "title", "to", "repo", "path", "schedule", "routine", "en
 /** Every EXECUTE block of a reply (the fenced trailer, or the reply itself). A block without a kind or a title is dropped. */
 export function parseExecute(text: string): ExecStep[] {
   const out: ExecStep[] = [];
-  const parts = (text ?? "").split(/^\s*#*\s*\**EXECUTE\**:?\s*$/im).slice(1);
+  // v7.4: FILE blocks carry a PR's whole file, apart from the trailer (and taken out first, so a file's own lines are never fields)
+  const { files, rest } = parseFiles(text ?? "");
+  const parts = rest.split(/^\s*#*\s*\**EXECUTE\**:?\s*$/im).slice(1);
   for (const p of parts) {
     const f: Record<string, string> = {};
     const bodyLines: string[] = [];
@@ -138,7 +146,9 @@ export function parseExecute(text: string): ExecStep[] {
     const kind = line(f.kind, 40);
     const title = line(f.title, 200);
     if (!kind || !title) continue;
-    out.push({ kind, title, body: block(bodyLines.join("\n"), 12_000), to: line(f.to, 200) || undefined, repo: line(f.repo, 120) || undefined, path: line(f.path, 300) || undefined, schedule: line(f.schedule, 60) || undefined, routine: line(f.routine, 120) || undefined, enabled: line(f.enabled, 20) || undefined, bot: line(f.bot, 80) || undefined });
+    const path = line(f.path, 300) || undefined;
+    const content = path && execKind(kind) === "pr" ? files.get(normPath(path)) : undefined;
+    out.push({ ...(content !== undefined ? { content } : {}), kind, title, body: block(bodyLines.join("\n"), 12_000), to: line(f.to, 200) || undefined, repo: line(f.repo, 120) || undefined, path: line(f.path, 300) || undefined, schedule: line(f.schedule, 60) || undefined, routine: line(f.routine, 120) || undefined, enabled: line(f.enabled, 20) || undefined, bot: line(f.bot, 80) || undefined });
     if (out.length >= EXEC_PER_ITEM) break;
   }
   return out;
@@ -235,8 +245,8 @@ export function executionLane(s: ExecStep, ctx: { ownRepos?: string[]; company?:
     const repo = (s.repo ?? "").toLowerCase().trim();
     if (!repo || !own.has(repo)) return { lane: "approval", kind, why: `${repo ? `"${repo}" is not one of the company's own repos` : "no repo named"} (a draft PR goes only to a repo in the company's KPI config)` };
     if (!s.path || /(^|\/)\.\.?(\/|$)|^\/|\.github\/workflows\/|(^|\/)\.env|secret|credential|\.pem$|\.key$/i.test(s.path)) return { lane: "approval", kind, why: "the file path is missing or touches CI, secrets or a parent folder" };
-    if (!s.body.trim()) return { lane: "approval", kind, why: "a PR with no file content" };
-    if (/BEGIN [A-Z ]*PRIVATE KEY|\b(sk|pk|rk)_(live|test)_[A-Za-z0-9]{8,}|\bmind_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}/.test(s.body)) return { lane: "approval", kind, why: "the content looks like it carries a secret" };
+    if (!prContent(s).trim()) return { lane: "approval", kind, why: "a PR with no file content" };
+    if (/BEGIN [A-Z ]*PRIVATE KEY|\b(sk|pk|rk)_(live|test)_[A-Za-z0-9]{8,}|\bmind_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}/.test(`${s.body}\n${s.content ?? ""}`)) return { lane: "approval", kind, why: "the content looks like it carries a secret" };
   }
   if (kind === "doc" && !s.body.trim()) return { lane: "approval", kind, why: "a document with no content" };
   return { lane: "execute", kind, why: kind === "doc" ? "a MIND document in the company's own MIND" : kind === "todo" ? "a to-do on the company's own board" : kind === "routine" ? "an internal routine on the company's own bot" : kind === "routine_change" ? "a change to an existing routine on the company's own bot (reversible: the record keeps what it was)" : kind === "instructions" ? "an append to a company bot's own instructions (reversible: the record keeps what they were)" : "a draft PR to the company's own repo (never merged by the loop)" };

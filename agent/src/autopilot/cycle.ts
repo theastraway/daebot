@@ -29,8 +29,9 @@ import { compareGoals, ghRead, githubServer, kpiBrief, measure, missingOf, prior
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
 import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
 import type { Snap } from "./scorecard.ts";
-import { EXEC_PER_CYCLE, HANDBACK_RETRIES, INSTRUCTION_CHANGES_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute } from "./execute.ts";
+import { EXEC_PER_CYCLE, HANDBACK_RETRIES, INSTRUCTION_CHANGES_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute, prContent } from "./execute.ts";
 import type { ExecRecord, ExecStep, OutcomeFacts } from "./execute.ts";
+import { isNotFound, parseFileContents, validatePrFile } from "./prfile.ts";
 
 export interface TurnOut { ok: boolean; finalText: string; threadId: string; error?: string }
 
@@ -133,6 +134,8 @@ const KPI_ITEM_EVERY_MS = 20 * 60 * 60_000;
 const THREAD_MAX = 60;
 /** v5: the only GitHub write tools the execution lane may call (a branch, a file, a DRAFT pull request); never a merge. */
 const PR_WRITE_TOOLS = new Set(["create_branch", "create_or_update_file", "create_pull_request"]);
+/** v7.4: the two reads a draft PR needs first: the repo's default branch, and the file it would replace there. */
+const PR_READ_TOOLS = new Set(["search_repositories", "get_file_contents"]);
 /** Approval items read for an owner decision per cycle. */
 const DECIDE_MAX = 40;
 /** Queue items the tidy pass may close per cycle (bounded work; the rest goes next cycle). */
@@ -207,6 +210,8 @@ export class Cycle {
   private instructionsChanged = new Set<string>();
   /** v7: existing routines changed this cycle (ROUTINE_CHANGES_PER_CYCLE), by id so one routine is changed once. */
   private routinesChanged = new Set<string>();
+  /** v7.4: board to-do id -> why its draft PR file was refused this cycle (the to-do goes back for revision) */
+  private prRejected = new Map<string, string[]>();
   private todosAdded = 0;
   /** The first credit refusal (HTTP 402) any MIND call hit this cycle: the cycle then ends "blocked", not "done" or "error". */
   private creditHit = "";
@@ -1085,14 +1090,21 @@ export class Cycle {
     }
     const attempts = (i.auto.attempts ?? 0) + (noCredit || graderErr ? 0 : 1);
     draftDoc ??= row.docId;
-    const spec: AutoSpec = { ...i.auto, kind: "work", attempts, bot: bot.slug, last: `${res.status}: ${res.summary}`.slice(0, 300),
+    // v7.4: a draft PR whose file was refused: the item is not done, it comes back to the author with the reason (its "last" is the
+    // next prompt's "Last attempt ended"). attempts still count, so a file that keeps failing stops at MAX_ATTEMPTS.
+    const prWhy = (this.prRejected.get(i.id) ?? []).join("; ");
+    if (prWhy) { row.status = "needs_revision"; row.summary = `needs revision: the draft PR file was refused (${prWhy})`.slice(0, 400); }
+    const spec: AutoSpec = { ...i.auto, kind: "work", attempts, bot: bot.slug, last: (prWhy ? `needs revision: the draft PR was NOT opened because ${prWhy}. Write the whole file in a FILE block (read the existing file from the default branch first when editing).` : `${res.status}: ${res.summary}`).slice(0, 300),
+      needsRevision: prWhy ? prWhy.slice(0, 300) : undefined,
       graderErrors: graderFailed ? (i.auto.graderErrors ?? 0) + 1 : 0,
       ...(draftDoc ? { draftDoc } : {}), ...(needsOwner ? { reworkBlocked: needsOwner } : {}), ...(recs.length ? { executed: [...(i.auto.executed ?? []), ...recs] } : {}),
       ...(grade ? { grade: { score: grade.score, errors: grade.errors.length, unverified: grade.unverified.length, reasons: [...grade.errors.map((e) => `error: ${e.claim}${e.correct ? ` -> ${e.correct}` : ""}`), ...grade.unverified.map((u) => `unverified: ${u.claim}`), ...grade.reasons].slice(0, 12).map((x) => x.slice(0, 300)), attempt: row.revised ? 2 : 1, passed: passes(grade) } } : {}) };
     await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: spec } }, signal).catch(() => undefined);
     const note = `${AUTO_TAG} ${bot.name}: ${res.status.toUpperCase()}. ${res.summary}${grade ? `\n${gradeNote(grade)}${row.revised ? "\n(after one revision)" : ""}\n` : ""}${row.docId ? ` Deliverable: MIND document ${row.docId}.` : ""}${row.approvals ? ` ${row.approvals} step${row.approvals === 1 ? "" : "s"} queued for the owner's approval.` : ""}${flags.length ? ` Fact-check flag: ${flags.length} legal or tax figure${flags.length === 1 ? "" : "s"} without a primary source; a fact-check item is on the board.` : ""}${recs.length ? `\nExecuted now (internal, no approval needed):\n${recs.map((x) => `- ${x.kind}: ${x.title}${x.ref ? ` (${x.ref})` : ""}`).join("\n")}\nThe next cycle checks each outcome and writes it here.` : ""}`;
     await this.d.mind("todos", { action: "comment", todo_id: i.id, body: note.slice(0, 4000) }, signal).catch(() => undefined);
-    if (res.status === "done" && !(i.auto.outward && !row.approvals)) {
+    if (prWhy) {
+      await this.d.mind("todos", { action: "update", todo_id: i.id, status: attempts >= MAX_ATTEMPTS ? "blocked" : "in_progress", notes: `Needs revision: the draft PR file was refused, no PR was opened: ${prWhy}`.slice(0, 2000) }, signal).catch(() => undefined);
+    } else if (res.status === "done" && !(i.auto.outward && !row.approvals)) {
       if (i.auto.outward) await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: "Prepared; waiting on the owner's approval (see the Approval needed to-do)." }, signal).catch(() => undefined);
       else await this.d.mind("todos", { action: "complete", todo_id: i.id, notes: res.summary }, signal).catch(() => undefined);
     } else if (graderErr) {
@@ -1329,8 +1341,15 @@ export class Cycle {
         return { ...base, ref: t.id, beforeInstructions: { bot: t.slug, text: cur.slice(0, 16_000) }, result: `appended ${st.body.trim().length} characters to ${t.name}'s instructions (DAEBOT.md); the record keeps what they were` };
       }
       case "pr": {
-        const url = await this.openPr(st, src, bot, signal);
-        return url ? { ...base, ref: url, result: `draft PR ${url} (the autopilot never merges it)` } : undefined;
+        const r = await this.openPr(st, src, bot, signal);
+        if (r && "rejected" in r) {
+          // v7.4: the file failed the checks: no branch, no commit, no PR. The board to-do goes back for revision with the reason.
+          this.prRejected.set(src.id, [...(this.prRejected.get(src.id) ?? []), r.rejected]);
+          this.report.prRejected = (this.report.prRejected ?? 0) + 1;
+          await this.d.mind("todos", { action: "comment", todo_id: src.id, body: `${AUTO_TAG} Needs revision: the draft PR "${cleanTitle(st.title)}" to ${st.repo} was NOT opened. ${r.rejected}. Next attempt: put the whole file in a FILE block (<<<FILE ${st.path}>>> ... <<<END FILE>>>); to edit an existing file, read it from the default branch first.`.slice(0, 4000) }, signal).catch(() => undefined);
+          return undefined;
+        }
+        return r?.url ? { ...base, ref: r.url, result: `draft PR ${r.url} (the autopilot never merges it)` } : undefined;
       }
       case "draft": {
         const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId, group: this.d.group }, src, bot, { action: st.title, to: st.to ?? "", draft: st.body.slice(0, 3000), why: "A draft the team prepared; queued for the owner by the execution lane. Nothing is sent until the owner approves it." }, this.report.key, signal);
@@ -1342,24 +1361,44 @@ export class Cycle {
     return undefined;
   }
 
-  /** A draft PR to one of the company's own repos (the lane checked the repo), through the company's MIND GitHub connection. Never merged. */
-  private async openPr(st: ExecStep, src: { id: string; title: string }, bot: BotLite, signal: AbortSignal): Promise<string | undefined> {
+  /**
+   * A draft PR to one of the company's own repos (the lane checked the repo), through the company's MIND GitHub connection. Never merged.
+   * v7.4: branches from the repo's real default branch, reads the file it replaces there, and commits only a file that passes
+   * validatePrFile (otherwise { rejected: why } and nothing is written to GitHub).
+   */
+  private async openPr(st: ExecStep, src: { id: string; title: string }, bot: BotLite, signal: AbortSignal): Promise<{ url?: string } | { rejected: string } | undefined> {
     const rest = this.d.mindRest;
     if (!rest || !st.repo || !st.path) return undefined;
     const server = await githubServer({ mindRest: rest } as never, signal).catch(() => undefined);
     if (!server) return undefined;
     const call = async (name: string, args: Record<string, unknown>) => {
-      if (!PR_WRITE_TOOLS.has(name)) throw new Error(`refused: ${name}`);
+      if (!PR_WRITE_TOOLS.has(name) && !PR_READ_TOOLS.has(name)) throw new Error(`refused: ${name}`);
       return toolText(await rest("POST", `/mcp/servers/${encodeURIComponent(server)}/tools/call`, { name, arguments: args }, signal));
     };
     const [owner, repo] = st.repo.split("/");
-    const branch = `autopilot/${normTitle(st.title).split(" ").slice(0, 5).join("-")}-${this.report.key.slice(6).replace(/[^0-9]/g, "")}`.slice(0, 80);
+    const content = prContent(st);
+    // the repo's default branch (Dec 7: hook-and-half's is not main, so the edit was made against a main without the file)
     let base = "";
-    for (const b of ["main", "master"]) { try { await call("create_branch", { owner, repo, branch, from_branch: b }); base = b; break; } catch { /* try the next default */ } }
-    if (!base) return undefined;
-    await call("create_or_update_file", { owner, repo, path: st.path, content: st.body, message: `${cleanTitle(st.title)} (company autopilot)`, branch });
-    const t = await call("create_pull_request", { owner, repo, title: cleanTitle(st.title), head: branch, base, draft: true, body: `Draft opened by the ${this.d.company} company autopilot (execution lane) from ${src.title} (board to-do ${src.id}), written by ${bot.name}, cycle ${this.report.key}. Review before merging; the autopilot never merges.` });
-    return /https:\/\/github\.com\/[^\s"]+\/pull\/\d+/.exec(t)?.[0];
+    try { base = /"default_branch"\s*:\s*"([^"]+)"/.exec(await call("search_repositories", { query: `repo:${owner}/${repo}`, perPage: 1 }))?.[1] ?? ""; } catch { base = ""; }
+    // the file it replaces on that branch: its text for the checks, its sha for the update
+    let before: { sha?: string; content: string } | undefined;
+    const readOn = async (ref: string): Promise<"ok" | "new" | "error"> => {
+      try { const t = await call("get_file_contents", { owner, repo, path: st.path, ref }); before = parseFileContents(t); return before ? "ok" : isNotFound(t) ? "new" : "error"; }
+      catch (e) { return isNotFound(String((e as Error)?.message ?? e)) ? "new" : "error"; }
+    };
+    if (!base) {
+      for (const b of ["main", "master"]) { const r = await readOn(b); if (r !== "error") { base = b; break; } }
+      if (!base) return undefined;
+    } else if (await readOn(base) === "error") return undefined;   // cannot see the file it would replace: nothing is written
+    const v = validatePrFile({ path: st.path, content, base: before?.content, baseTruncated: (before?.content.length ?? 0) >= 19_000, task: `${st.title} ${src.title}` });
+    if (!v.ok) return { rejected: v.why };
+    if (before && before.content === content) return { rejected: `${st.path} is unchanged from ${base}: there is nothing to commit` };
+    const branch = `autopilot/${normTitle(st.title).split(" ").slice(0, 5).join("-")}-${this.report.key.slice(6).replace(/[^0-9]/g, "")}`.slice(0, 80);
+    try { await call("create_branch", { owner, repo, branch, from_branch: base }); } catch { return undefined; }
+    await call("create_or_update_file", { owner, repo, path: st.path, content, message: `${cleanTitle(st.title)} (company autopilot)`, branch, ...(before?.sha ? { sha: before.sha } : {}) });
+    const desc = st.content !== undefined && st.body.trim() ? `${st.body.trim().slice(0, 3000)}\n\n` : "";
+    const t = await call("create_pull_request", { owner, repo, title: cleanTitle(st.title), head: branch, base, draft: true, body: `${desc}Draft opened by the ${this.d.company} company autopilot (execution lane) from ${src.title} (board to-do ${src.id}), written by ${bot.name}, cycle ${this.report.key}. Review before merging; the autopilot never merges.` });
+    return { url: /https:\/\/github\.com\/[^\s"]+\/pull\/\d+/.exec(t)?.[0] };
   }
 
   /** The draft PR's state, read-only. */
