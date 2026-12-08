@@ -171,7 +171,35 @@ export function parseGrade(text: string): Grade | undefined {
       return g;
     } catch { /* next */ }
   }
-  return undefined;
+  return parsePlainGrade(text ?? "");
+}
+
+/**
+ * v7.5: a verdict written as plain text, not JSON (YSF Dec 6, Hook & Half Dec 5: "the grader answered without a grade block"). Read only
+ * when it is unambiguous: a labelled score ("Score: 7.5/10", "**Grade:** 8 out of 10"). A score at or above the bar counts only when the
+ * reply also states the factual-error and unverified counts (so prose can never pass a draft by accident); a failing score is read with
+ * whatever reasons the reply lists. Anything else is no verdict.
+ */
+export function parsePlainGrade(text: string): Grade | undefined {
+  const t = (text ?? "").replace(/[*_`]+/g, "");
+  const sm = /\b(?:score|grade|rating)\b\s*[:=\-]?\s*(\d{1,2}(?:\.\d+)?)\s*(?:\/\s*10\b|out of 10\b)?/i.exec(t);
+  if (!sm) return undefined;
+  const score = Number(sm[1]);
+  if (!Number.isFinite(score) || score > 10) return undefined;
+  const count = (re: RegExp): number | undefined => {
+    const m = re.exec(t);
+    if (!m) return undefined;
+    return /^(none|no|zero)$/i.test(m[1]) ? 0 : Number(m[1]);
+  };
+  const errN = count(/\b(?:factual\s+)?errors?\b\s*[:=\-]\s*(none|no|zero|\d+)/i);
+  const unvN = count(/\bunverified(?:\s+claims?)?\b\s*[:=\-]\s*(none|no|zero|\d+)/i);
+  const rounded = Math.round(Math.min(10, Math.max(0, score)) * 10) / 10;
+  if (rounded >= GRADE_MIN && (errN === undefined || unvN === undefined)) return undefined;
+  const bullets = t.split("\n").map((l) => l.trim()).filter((l) => /^([-•]|\d+[.)])\s+/.test(l)).map((l) => l.replace(/^([-•]|\d+[.)])\s+/, "").slice(0, 300)).filter(Boolean);
+  const listed = (n: number | undefined, what: string): FactIssue[] => Array.from({ length: Math.min(12, n ?? 0) }, (_, k) => ({ claim: `${what} ${k + 1} (named in the grader's plain-text reply)` }));
+  const g: Grade = { score: rounded, errors: listed(errN, "factual error"), unverified: listed(unvN, "unverified claim"), reasons: [...bullets.slice(0, 9), "the grader wrote its verdict as plain text; read from it"].slice(0, 10) };
+  if (g.errors.length && g.score > 6) g.score = 6;
+  return g;
 }
 
 /** One block of text for the card and the send-back: the grade and every reason. */

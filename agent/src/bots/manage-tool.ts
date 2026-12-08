@@ -414,6 +414,12 @@ export function createBotManageTool(d: BotManageDeps): Tool {
           return { ok: n > 0, output: JSON.stringify({ proposed: n, rows, note: n ? "Filed as a hiring proposal: the user approves or declines it in the Studio (waiting on you, and the Org chart). The bot does NOT exist yet; say so plainly. Read the answer later with bot_manage proposals." : "Nothing was proposed." }) };
         }
 
+        // ---- v7.5: the company autopilot's own cycle turn (ctx.lane, set by server code only) may APPEND to a bot's DAEBOT.md (YSF, Dec 4:
+        // "bot_manage append_instructions refused in non-user turn" held an approved instructions change). Only append_instructions, only
+        // a bot of this same account (d.bots is the account's own bots), never the main Daebot, a CEO, autopilot or Heartbeat bot; the
+        // text is tagged in DAEBOT.md and logged. Every other bot-origin change (patch, update, delete, a peer bot's turn) stays refused.
+        if (ctx.origin === "bot" && ctx.lane === "autopilot" && action === "append_instructions") return laneAppend(d, args, checkInstr);
+
         // ---- everything below changes something: only the human may ask for it
         if (ctx.origin === "bot") return fail("a message from another bot cannot create, change or delete bots. Only the user can.");
 
@@ -656,4 +662,31 @@ export function createBotManageTool(d: BotManageDeps): Tool {
     },
   };
   return tool;
+}
+
+/** v7.5: the most an autopilot-lane append may add in one call. */
+export const LANE_APPEND_MAX = 4000;
+/** Bots the autopilot lane never changes: the CEO (it grades and plans), the autopilot's own and Heartbeat bots. */
+export const LANE_LOCKED = /\b(ceo|chief executive|autopilot|heartbeat)\b/i;
+
+/** append_instructions on the company autopilot's lane (see the guard in run): append only, same account, locked bots refused, logged. */
+function laneAppend(d: BotManageDeps, args: Record<string, unknown>, checkInstr: (v: unknown) => string | undefined): ToolResult {
+  const fail = (m: string): ToolResult => ({ ok: false, output: m });
+  const slug = (typeof args.slug === "string" ? args.slug : "").trim();
+  if (!slug || slug === "self" && !d.selfBot) return fail("append_instructions on the autopilot lane needs the bot's slug (call list)");
+  const rec = slug === "self" && d.selfBot ? d.bots.get(d.selfBot) : d.bots.bySlug(slug);
+  if (!rec) return fail(`no bot "${slug.slice(0, 40)}" in this account. Valid: ${d.bots.snapshot().map((b) => b.slug).join(", ") || "(none yet)"}`);
+  if (rec.id === MAIN_BOT_ID || LANE_LOCKED.test(`${rec.slug} ${rec.name}`)) return fail(`the autopilot lane does not change "${rec.slug}" (the main Daebot, the CEO, autopilot and Heartbeat bots are changed only by the user)`);
+  const add = (typeof args.text === "string" ? args.text : "").trim();
+  if (!add) return fail("append_instructions needs text");
+  if (add.length > LANE_APPEND_MAX) return fail(`the autopilot lane appends at most ${LANE_APPEND_MAX} characters at a time (this is ${add.length})`);
+  const cur = d.bots.instructions(rec.id);
+  if (cur.includes(add)) return { ok: true, output: JSON.stringify({ bot: rec.slug, appended: 0, note: "that text is already in the instructions; nothing changed" }) };
+  const at = new Date().toISOString();
+  const next = `${cur.replace(/\s+$/, "")}${cur.trim() ? "\n\n" : ""}<!-- Added by the company autopilot lane (bot_manage append_instructions), ${at}. -->\n${add}\n`;
+  const bad = checkInstr(next);
+  if (bad) return fail(bad);
+  d.bots.setInstructions(rec.id, next);
+  console.log(JSON.stringify({ evt: "autopilot_lane_append_instructions", owner: d.owner, bot: rec.slug, by: d.selfBot ?? "main", chars: add.length, at }));
+  return { ok: true, output: JSON.stringify({ bot: rec.slug, appended: add.length, instructionsBytes: Buffer.byteLength(next, "utf8"), note: "Appended on the company autopilot lane (append only, logged). The previous instructions are unchanged above the new text." }) };
 }

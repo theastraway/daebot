@@ -280,6 +280,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
   // OOC/EMR receipts: decisions filed in THIS turn (mind_decision_record), and the receipt the requesting peer attached. Both die with the turn.
   let turnDecisions: DecisionReceipt[] = [];
   let turnPeerReceipt: string | undefined;
+  let turnLane: "autopilot" | undefined;   // v7.5: see ToolContext.lane
   let turnInteractive = false;
   let turnCaps: string[] = [];
   let turnDevice: DeviceBridge | undefined;
@@ -296,7 +297,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
   // A tool that needs a client capability is offered (and runs) only on a turn whose client listed it.
   const hasCap = (t: Pick<Tool, "requires">): boolean => !t.requires || turnCaps.includes(t.requires);
 
-  async function* runTurn(userMessage: string, signal?: AbortSignal, origin: "user" | "bot" = "user", interactive = false, caps: string[] = [], device?: DeviceBridge, peerReceipt?: string, routeHint?: ModelTier): AsyncGenerator<AgentEvent> {
+  async function* runTurn(userMessage: string, signal?: AbortSignal, origin: "user" | "bot" = "user", interactive = false, caps: string[] = [], device?: DeviceBridge, peerReceipt?: string, routeHint?: ModelTier, lane?: "autopilot"): AsyncGenerator<AgentEvent> {
     // ---- start of turn
     state.userMessageIndex += 1;
     state.turnIndex += 1;
@@ -306,6 +307,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     state.calls = [];
     turnOrigin = origin;
     turnDecisions = [];
+    turnLane = origin === "bot" && lane === "autopilot" ? "autopilot" : undefined;
     turnPeerReceipt = origin === "bot" && typeof peerReceipt === "string" && peerReceipt.trim() ? peerReceipt.trim().slice(0, 200) : undefined;
     turnInteractive = interactive && origin !== "bot";
     // Client capabilities and the relay to that client belong to the human's own turn: a peer bot's turn never carries them.
@@ -888,7 +890,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
   let currentSignal: AbortSignal | undefined;
   async function execute(tool: Tool, args: Record<string, unknown>, progress?: (ev: ToolProgressEvent) => void, notice?: (text: string) => void): Promise<ToolResult> {
     try {
-      const r = await raceAbort(tool.run(args, { cwd, signal: currentSignal, sessionId: id, origin: turnOrigin, capabilities: turnCaps, device: turnDevice, decisions: turnDecisions, calls: state.calls, ...(turnPeerReceipt ? { peerReceipt: turnPeerReceipt } : {}), ...(progress ? { progress } : {}), ...(notice ? { notice } : {}) }), currentSignal);
+      const r = await raceAbort(tool.run(args, { cwd, signal: currentSignal, sessionId: id, origin: turnOrigin, capabilities: turnCaps, device: turnDevice, decisions: turnDecisions, calls: state.calls, ...(turnPeerReceipt ? { peerReceipt: turnPeerReceipt } : {}), ...(turnLane ? { lane: turnLane } : {}), ...(progress ? { progress } : {}), ...(notice ? { notice } : {}) }), currentSignal);
       return r && typeof r.output === "string" ? r : { ok: false, output: "tool returned an invalid result" };
     } catch (e) {
       if (currentSignal?.aborted) return { ok: false, output: "aborted by user" };
@@ -901,7 +903,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     surface,
     send(userMessage, opts) {
       currentSignal = opts?.signal;
-      return runTurn(userMessage, opts?.signal, opts?.origin === "bot" ? "bot" : "user", opts?.interactive === true, Array.isArray(opts?.capabilities) ? opts.capabilities : [], opts?.device, typeof opts?.peerReceipt === "string" ? opts.peerReceipt : undefined, opts?.routeHint);
+      return runTurn(userMessage, opts?.signal, opts?.origin === "bot" ? "bot" : "user", opts?.interactive === true, Array.isArray(opts?.capabilities) ? opts.capabilities : [], opts?.device, typeof opts?.peerReceipt === "string" ? opts.peerReceipt : undefined, opts?.routeHint, opts?.lane === "autopilot" ? "autopilot" : undefined);
     },
     setModel(m) { model = m && m.trim() ? m.trim() : undefined; },
     violations() {
