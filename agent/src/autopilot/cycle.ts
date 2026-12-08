@@ -32,6 +32,7 @@ import type { Snap } from "./scorecard.ts";
 import { EXEC_PER_CYCLE, HANDBACK_RETRIES, INSTRUCTION_CHANGES_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute, prContent } from "./execute.ts";
 import type { ExecRecord, ExecStep, OutcomeFacts } from "./execute.ts";
 import { isNotFound, parseFileContents, validatePrFile } from "./prfile.ts";
+import { AUTOPILOT_STATUS_NOTE } from "../mind/todo-reading.ts";
 
 export interface TurnOut { ok: boolean; finalText: string; threadId: string; error?: string }
 
@@ -431,6 +432,18 @@ export class Cycle {
     return id;
   }
 
+  /**
+   * Complete a board item. MIND keeps the item's working notes beside the completion note (other clients rely on that), so a status
+   * note the autopilot itself wrote while the item was open ("Not shipped yet ...", "Held by the quality gate ...") is replaced first;
+   * otherwise a done item keeps saying it is held (Dec 8 2026, AstraHQ 154bf958, done at 9.5/10). Notes a person wrote are left alone.
+   */
+  private async complete(i: BoardItem, note: string, signal: AbortSignal): Promise<void> {
+    if (i.notes && AUTOPILOT_STATUS_NOTE.test(i.notes)) {
+      await this.d.mind("todos", { action: "update", todo_id: i.id, notes: `Done: ${note.replace(/^\[autopilot\]\s*/, "")}`.slice(0, 2000) }, signal).catch(() => undefined);
+    }
+    await this.d.mind("todos", { action: "complete", todo_id: i.id, notes: note }, signal).catch(() => undefined);
+  }
+
   private async board(signal: AbortSignal): Promise<BoardItem[]> {
     const j = await this.d.mind("todos", { action: "list", project_id: this.projectId, limit: BOARD_LIMIT }, signal);
     const main = listOf(j, "todos", "items").map(toBoardItem).filter((x): x is BoardItem => !!x);
@@ -575,7 +588,7 @@ export class Cycle {
         const finished = kids.every((k) => done.has(k.id));
         spec = { ...spec, handedIds: [...done], handled: finished, ...(recs.length ? { executed: [...(a.auto.executed ?? []), ...recs] } : {}) };
         await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: spec } }, signal).catch(() => undefined);
-        if (finished && a.status !== "done") await this.d.mind("todos", { action: "complete", todo_id: a.id, notes: `${AUTO_TAG} approved by the ${by}${pickN ? ` (steps ${pickN.join(", ")} only)` : ""}` }, signal).catch(() => undefined);
+        if (finished && a.status !== "done") await this.complete(a, `${AUTO_TAG} approved by the ${by}${pickN ? ` (steps ${pickN.join(", ")} only)` : ""}`, signal);
         continue;
       }
       let after: (() => Promise<void>) | undefined;
@@ -593,7 +606,7 @@ export class Cycle {
         this.report.handedBack.push(a.title);
       }
       await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: spec } }, signal).catch(() => undefined);
-      if (a.status !== "done") await this.d.mind("todos", { action: "complete", todo_id: a.id, notes: `${AUTO_TAG} ${decision} by the ${by === "ceo" ? "CEO (in policy)" : "owner"}` }, signal).catch(() => undefined);
+      if (a.status !== "done") await this.complete(a, `${AUTO_TAG} ${decision} by the ${by === "ceo" ? "CEO (in policy)" : "owner"}`, signal);
       if (after) handbacks.push(after());
     }
     await Promise.allSettled(handbacks);
@@ -642,7 +655,7 @@ export class Cycle {
     let changed = 0;
     const close = async (a: BoardItem, why: NonNullable<AutoSpec["dismissed"]>, note: string, extra: Partial<AutoSpec> = {}) => {
       await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: { ...a.auto, ...extra, dismissed: why, handled: true } } }, signal).catch(() => undefined);
-      await this.d.mind("todos", { action: "complete", todo_id: a.id, notes: `${AUTO_TAG} closed: ${note}. Not approved and nothing was executed.` }, signal).catch(() => undefined);
+      await this.complete(a, `${AUTO_TAG} closed: ${note}. Not approved and nothing was executed.`, signal);
       this.report.tidied = (this.report.tidied ?? 0) + 1;
       changed++;
     };
@@ -1146,7 +1159,7 @@ export class Cycle {
       await this.d.mind("todos", { action: "update", todo_id: i.id, status: attempts >= MAX_ATTEMPTS ? "blocked" : "in_progress", notes: `Needs revision: the draft PR file was refused, no PR was opened: ${prWhy}`.slice(0, 2000) }, signal).catch(() => undefined);
     } else if (res.status === "done" && !(i.auto.outward && !row.approvals)) {
       if (i.auto.outward) await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: "Prepared; waiting on the owner's approval (see the Approval needed to-do)." }, signal).catch(() => undefined);
-      else await this.d.mind("todos", { action: "complete", todo_id: i.id, notes: res.summary }, signal).catch(() => undefined);
+      else await this.complete(i, res.summary, signal);
     } else if (graderErr) {
       // v7.3: the grader failed (Dec 6 16:00 ET, a client: "the grader answered without a grade block"): not counted as blocked or as an attempt.
       await this.d.mind("todos", { action: "update", todo_id: i.id, status: "in_progress", notes: `Not shipped yet: the grader failed (${held}). Not a content hold: it is graded again next cycle (grader error ${(i.auto.graderErrors ?? 0) + 1} of ${MAX_GRADER_ERRORS}).` }, signal).catch(() => undefined);
@@ -1184,7 +1197,7 @@ export class Cycle {
     const close = async (status: "done" | "blocked", note: string, target?: BoardItem) => {
       await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} ${note}`.slice(0, 4000) }, signal).catch(() => undefined);
       await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: { ...i.auto, attempts: (i.auto.attempts ?? 0) + 1, last: `${status}: ${note}`.slice(0, 300), ...(target ? { reworkOf: target.id } : {}) } } }, signal).catch(() => undefined);
-      if (status === "done") await this.d.mind("todos", { action: "complete", todo_id: i.id, notes: note.slice(0, 1000) }, signal).catch(() => undefined);
+      if (status === "done") await this.complete(i, note.slice(0, 1000), signal);
       else await this.d.mind("todos", { action: "update", todo_id: i.id, status: "blocked", notes: note.slice(0, 1000) }, signal).catch(() => undefined);
     };
     if (i.status === "open") await this.d.mind("todos", { action: "start", todo_id: i.id }, signal).catch(() => undefined);
