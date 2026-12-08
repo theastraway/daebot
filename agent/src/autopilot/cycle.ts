@@ -29,7 +29,7 @@ import { compareGoals, ghRead, githubServer, kpiBrief, measure, missingOf, prior
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
 import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
 import type { Snap } from "./scorecard.ts";
-import { EXEC_PER_CYCLE, HANDBACK_RETRIES, INSTRUCTION_CHANGES_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute, prContent } from "./execute.ts";
+import { EXEC_PER_CYCLE, HANDBACK_RETRIES, INSTRUCTION_CHANGES_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execKind, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute, prContent } from "./execute.ts";
 import type { ExecRecord, ExecStep, OutcomeFacts } from "./execute.ts";
 import { isNotFound, parseFileContents, validatePrFile } from "./prfile.ts";
 import { AUTOPILOT_STATUS_NOTE } from "../mind/todo-reading.ts";
@@ -208,7 +208,7 @@ function idOf(j: unknown): string | undefined {
 }
 
 /** v7.1: the deliverable's EXECUTE steps, for the grader (they are applied only after a passing grade). */
-const pendingOf = (text: string): PendingStep[] => parseExecute(text).map((x) => ({ kind: x.kind, title: x.title, routine: x.routine, schedule: x.schedule, enabled: x.enabled }));
+export const pendingOf = (text: string): PendingStep[] => parseExecute(text).map((x) => ({ kind: execKind(x.kind) ?? x.kind, title: x.title, routine: x.routine, schedule: x.schedule, enabled: x.enabled, repo: x.repo, path: x.path, ...(execKind(x.kind) === "pr" ? { content: prContent(x), fromBody: x.content === undefined } : {}) }));
 
 export class Cycle {
   private d: CycleDeps;
