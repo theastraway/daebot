@@ -845,6 +845,8 @@ export interface CycleReport {
   executed?: { kind: string; title: string; ref?: string; lane: "auto" | "approved"; source: string }[];
   /** v5: EXECUTE steps the lane sent to the owner's approval queue instead (outward or not provably internal) */
   execToApproval?: number;
+  /** v7.9: routine pauses held because a replacement routine from the same reply was not created (the old routine keeps running) */
+  pausesHeld?: number;
   /** v7.4: draft PRs not opened because the file failed the checks (their to-dos went back for revision) */
   prRejected?: number;
   /** v5: hand-backs of an approved step that failed this cycle (not counted as executed), and failed ones retried this cycle */
@@ -875,6 +877,7 @@ export function summarize(r: CycleReport): string {
   if (r.handbackFailed) parts.push(`${r.handbackFailed} hand-back${r.handbackFailed === 1 ? "" : "s"} failed (not executed)`);
   if (r.ownerAsksConverted) parts.push(`${r.ownerAsksConverted} owner decision${r.ownerAsksConverted === 1 ? "" : "s"} taken off the bots' work and queued for the owner`);
   if (r.handbackGivenUp) parts.push(`${r.handbackGivenUp} failed hand-back${r.handbackGivenUp === 1 ? "" : "s"} given up (flagged on the card)`);
+  if (r.pausesHeld) parts.push(`${r.pausesHeld} routine pause${r.pausesHeld === 1 ? "" : "s"} held until the replacement routines are live`);
   if (r.execToApproval) parts.push(`${r.execToApproval} step${r.execToApproval === 1 ? "" : "s"} sent to the approval queue by the execution lane`);
   if (r.outcomes) parts.push(`${r.outcomes} outcome check${r.outcomes === 1 ? "" : "s"} (${r.outcomesFinal ?? 0} settled)`);
   if (r.tidied) parts.push(`${r.tidied} approval item${r.tidied === 1 ? "" : "s"} closed as not needing the owner`);

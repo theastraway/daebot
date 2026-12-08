@@ -1300,7 +1300,22 @@ export class Cycle {
    */
   private async executeSteps(src: { id: string; title: string }, bot: BotLite, steps: ExecStep[], lane: "auto" | "approved", signal: AbortSignal): Promise<ExecRecord[]> {
     const out: ExecRecord[] = [];
-    for (const st of steps) {
+    // v7.9 (Dec 8 2026, AC2): a reply that splits a routine (new routines + pause the old one) paused the old "Compliance check" while
+    // its four replacements went to the approval queue, leaving no compliance coverage. A pause now runs AFTER every other step of the
+    // reply, and only when each new routine the reply asked for was actually created; otherwise the old routine keeps running.
+    const isPause = (st: ExecStep) => execKind(st.kind) === "routine_change" && enabledOf(st.enabled) === false;
+    const wanted = steps.filter((st) => execKind(st.kind) === "routine").length;
+    const ordered = wanted ? [...steps.filter((st) => !isPause(st)), ...steps.filter(isPause)] : steps;
+    let made = 0;
+    for (let st of ordered) {
+      if (isPause(st) && made < wanted) {
+        const held = `${AUTO_TAG} Held: "${cleanTitle(st.title)}" would pause routine "${String(st.routine ?? "").slice(0, 80)}", but ${wanted - made} of the ${wanted} new routine${wanted === 1 ? "" : "s"} meant to replace it ${wanted - made === 1 ? "was" : "were"} not created this cycle (sent for approval or over the cap). The old routine keeps running; pause it in the cycle after its replacements are live.`;
+        this.report.pausesHeld = (this.report.pausesHeld ?? 0) + 1;
+        await this.d.mind("todos", { action: "comment", todo_id: src.id, body: held.slice(0, 4000) }, signal).catch(() => undefined);
+        // The rest of the change (a new prompt or schedule) still goes through; only the pause is held.
+        if (!st.body.trim() && !st.schedule) continue;
+        st = { ...st, enabled: undefined };
+      }
       if (signal.aborted) break;
       const approvedStep = src.title.startsWith(APPROVAL_PREFIX);
       const v = executionLane(st, { ownRepos: this.d.store.data.kpi?.repos, company: this.d.company, approvedStep });
@@ -1312,6 +1327,7 @@ export class Cycle {
       if (this.execCount >= EXEC_PER_CYCLE) continue;
       const rec = await this.execOne(src, bot, st, v.kind!, lane, signal).catch(() => undefined);
       if (!rec) continue;
+      if (rec.kind === "routine") made++;
       this.execCount++;
       out.push(rec);
       this.report.executed = [...(this.report.executed ?? []), { kind: rec.kind, title: rec.title, ref: rec.ref, lane, source: src.title.slice(0, 120) }];
