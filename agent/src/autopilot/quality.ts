@@ -129,6 +129,37 @@ export function pendingSection(steps: PendingStep[]): string {
   ].join("\n");
 }
 
+/**
+ * v7.8 (Dec 8 2026): a deliverable can SAY a change was applied with no EXECUTE step that applies it. AC² 85ae37e6 (Dec 8 16:00 ET) wrote
+ * the legal bot's DAEBOT.md addition as a plain code block, stated "legal bot instructions appended", and passed at 8.8; the lane ran only
+ * its routine_change, so the bot's instructions never changed. The grader is now told which kinds of change have a pending step, and a
+ * claim of an instructions change with no instructions step is listed for it as a factual error to check.
+ */
+const CLAIM_VERB = /\b(appended|applied|added|updated|changed|amended|written|split|paused|disabled|enabled)\b/i;
+const INSTR_NOUN = /\b(instructions|daebot\.md)\b/i;
+export function unbackedClaims(body: string, pending: PendingStep[] = []): string[] {
+  if (pending.some((s) => s.kind === "instructions")) return [];
+  const out: string[] = [];
+  for (const raw of body.split(/\n|(?<=[.!?])\s+/)) {
+    const line = raw.replace(/[*_`#>|-]+/g, " ").replace(/\s+/g, " ").trim();
+    if (line.length < 12 || !INSTR_NOUN.test(line) || !CLAIM_VERB.test(line)) continue;
+    if (/\b(owner step|approval needed|to append|will append|should|proposed|draft|not (yet )?(applied|appended))\b/i.test(line)) continue;
+    out.push(line.slice(0, 200));
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+export function claimsSection(body: string, pending: PendingStep[] = []): string {
+  const kinds = [...new Set(pending.map((s) => s.kind))];
+  const lines = [
+    `CLAIMED CHANGES. Only EXECUTE steps change anything: ${kinds.length ? `this deliverable has pending steps of kind ${kinds.join(", ")}` : "this deliverable has NO EXECUTE steps"}. A statement that a routine, a bot's instructions (DAEBOT.md), a to-do or a document was changed, appended, created, paused or disabled this cycle with no matching pending step is a factual error: nothing will apply it (text in a code block is not applied).`,
+  ];
+  const u = unbackedClaims(body, pending);
+  if (u.length) lines.push("These lines claim a bot-instructions change, and there is NO pending instructions step. Unless the line plainly says it is left to the owner, count it as a factual error:", ...u.map((x) => `- "${x}"`));
+  return lines.join("\n");
+}
+
 export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[]; previous?: { grade: Grade; changed: string }; pending?: PendingStep[] }): string {
   const body = o.body.length > BODY_MAX ? `${o.body.slice(0, BODY_MAX)}\n\n[GRADER NOTE: the quality gate cut this copy at ${BODY_MAX} characters to fit your turn; the author's deliverable continues. Do not count this cut as "cut off" or incomplete; grade what you can read.]` : o.body;
   return [
@@ -139,6 +170,7 @@ export function gradePrompt(o: { company: string; title: string; done?: string; 
     RUBRIC,
     o.pending?.length ? pendingSection(o.pending) : "",
     o.pending?.length ? prFileSection(o.pending) : "",
+    claimsSection(o.body, o.pending),
     o.previous ? regradeSection(o.previous.grade, o.previous.changed) : "",
     "Check at most the 6 most important claims; use at most 6 tool calls; finish within 4 minutes. Keep your notes short. As soon as you have checked them, write the grade block: a reply without it counts as no grade.",
     "Reply with ONLY one fenced block in exactly this shape:",
