@@ -467,7 +467,17 @@ export function composeSystemPrompt(o: {
 
 /** How long a human turn's tools may run with no words before the orchestrator says what is happening. */
 const ACK_AFTER_MS = 1_200;
-const OPEN_ACK_MS = 3_500;
+const OPEN_ACK_MS = 2_500;
+/** The most a turn waits for its pre-turn reads (connected apps, MCP servers, credits, agenda) before the model is called. */
+const PREP_BUDGET_MS = 1_500;
+/** Waits for p at most ms; never throws (a failed or slow read leaves the last good state in place). */
+function within(p: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise<void>((res) => {
+    const t = setTimeout(res, ms);
+    t.unref?.();
+    p.then(() => { clearTimeout(t); res(); }, () => { clearTimeout(t); res(); });
+  });
+}
 interface Entry { session: AgentSession; surface: string; title: string; updatedAt: number; tier: Tier; recorder: HistoryRecorder; createdAt: number; bot?: string; peer?: string; model?: string; permMode?: SessionPermMode; titleSet?: boolean; run?: RunMark; board?: BoardTask[]; proof?: TurnProof; handoff?: HandoffCard; scope?: string; msgMeta?: Record<string, MessageMeta>; unreadFrom?: string; archived?: boolean; metaAt?: number; env?: EnvTag; envAt?: number; envBy?: EnvBy; pinnedAt?: number; learn?: Learning; /** The running turn's side outbox (orchestrator asides); undefined between turns. */ side?: SideBox }
 
 // The model router (provider/router.ts): mode and policy are read once per process (DAEBOT_ROUTER, DAEBOT_ROUTING_POLICY, DAEBOT_TIER_*).
@@ -1362,7 +1372,10 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           // A spoken turn, or a question about their day: hand the model what MIND already says needs them (the opening brief's read),
           // so it answers at once instead of searching. Main Daebot only; at most ~6 s when nothing is cached yet.
           curAgendaFacts = "";
-          if (!botId && o?.origin !== "bot" && (curCaps.includes("spoken") || AGENDA_QUESTION.test(msg))) curAgendaFacts = await agendaFactsNow(6_000);
+          // Started now, awaited below with the other pre-turn reads (in parallel, bounded): a question about their day waits up to 6 s for it,
+          // any other spoken turn only PREP_BUDGET_MS (talk mode never waits on a slow read).
+          const agendaRead = !botId && o?.origin !== "bot" && (curCaps.includes("spoken") || AGENDA_QUESTION.test(msg))
+            ? within(agendaFactsNow(6_000).then((f) => { curAgendaFacts = f; }), AGENDA_QUESTION.test(msg) ? 6_000 : PREP_BUDGET_MS) : undefined;
           entry.updatedAt = Date.now();
           // The user is replying: whatever was stopped waiting on them goes back to in progress.
           if (o?.origin !== "bot" && entry.board?.some((t) => t.status === "stopped")) {
@@ -1393,13 +1406,18 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           try {
           while (startNotices.length) { const n = startNotices.shift()!; entry.recorder.push(n); yield n; }
           // MIND holds the user's connected MCP servers (when it does): make this turn's view of them current before the model is called (cached for seconds; never waits long).
-          if (overrides.mcpConnect?.enabled()) { try { await overrides.mcpConnect.prepare(ownerKey, 5000); } catch { /* the last good read stands */ } }
           // Read the user's connected apps before the model is called, so this turn's prompt names them (cached; a failed read is remembered and said plainly).
-          if (!botRec && appsOn()) { try { await connectedApps.refresh(false, o?.signal); } catch { /* the prompt says the read failed */ } }
+          // The MIND account's model is part of the default: read the (cached) account state first so a new thread starts on it.
+          // All of these run at once and the turn waits at most PREP_BUDGET_MS for them (live on the sandbox Dec 9 2026 they took 8 s in a row,
+          // with nothing on screen): a read that is not back in time finishes in the background and the last good state stands for this turn.
+          await Promise.all([
+            agendaRead,
+            overrides.mcpConnect?.enabled() ? within(overrides.mcpConnect.prepare(ownerKey, 5000), PREP_BUDGET_MS) : undefined,
+            !botRec && appsOn() ? within(connectedApps.refresh(false, o?.signal), PREP_BUDGET_MS) : undefined,
+            mindBilled && credits ? within(credits.get(billingKey()), PREP_BUDGET_MS) : undefined,
+          ]);
           // A bot's thread runs on the bot's model, read fresh every turn (set or cleared in Bot settings, no reopen needed).
           // Main and other bots' sessions are never touched here.
-          // The MIND account's model is part of the default: read the (cached) account state first so a new thread starts on it.
-          if (mindBilled && credits) { try { await credits.get(billingKey()); } catch { /* the last known state stands */ } }
           if (botId) inner.setModel?.(resolveTurnModel({ botModel: botStore?.get(botId)?.model, sessionModel: curModel, userDefault: userDefault() }));
           else if (mindBilled) { const m = resolveTurnModel({ sessionModel: curModel, userDefault: userDefault() }); if (m) inner.setModel?.(m); }
           // "/loop <goal>" from any surface: the transcript keeps what the user typed; the model gets the instruction to run the loop tool.
