@@ -4,6 +4,7 @@
 // Nothing here makes anything public except the Docs tab's Publish button, which asks first.
 // Built with createElement and textContent only (a document's HTML is shown in the canvas's sandboxed frame, never in this page).
 
+import { writeClipboard } from "./msgmenu.js";
 const SVGNS = "http://www.w3.org/2000/svg";
 const svg = (tag, attrs = {}) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
 const NODE_W = 180, NODE_H = 54;
@@ -270,7 +271,7 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
         try {
           const r = await json(`/ws/mind/docs/${encodeURIComponent(d.id)}/publish`, { method: "POST", body: "{}" });
           linkOut.replaceChildren(h("span", "", "Published. Link: "), Object.assign(h("a", "mw-link", r.url), { href: r.url, target: "_blank", rel: "noopener" }));
-          const cp = btn("Copy"); cp.addEventListener("click", async () => { try { await navigator.clipboard.writeText(r.url); cp.textContent = "Copied"; } catch { cp.textContent = "Copy failed"; } });
+          const cp = btn("Copy"); cp.addEventListener("click", async () => { try { await writeClipboard(r.url); cp.textContent = "Copied"; } catch { cp.textContent = "Copy failed"; } });
           linkOut.append(" ", cp); linkOut.hidden = false;
         } catch (e) { status(linkOut, err(e), true); } finally { pub.disabled = false; }
       });

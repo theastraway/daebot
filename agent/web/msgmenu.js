@@ -263,6 +263,11 @@ export function initMessageMenu({ h, icon, host, pick, onRequest }) {
 }
 
 /** Writes text to the clipboard; true when it worked. Falls back to a hidden textarea where the async API is blocked. */
+/** Like navigator.clipboard.writeText, but falls back to the old copy command and rejects only when both fail. */
+export async function writeClipboard(text) {
+  if (!(await copyText(String(text ?? "")))) throw new Error("copy failed");
+}
+
 export async function copyText(text) {
   try { await navigator.clipboard.writeText(text); return true; } catch { /* try the old way */ }
   try {
