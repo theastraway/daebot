@@ -31,6 +31,24 @@ test("sameDecision: same action and same target is a duplicate, including light 
   assert.equal(sameDecision({ action: "Compliance: Wick & Edge" }, { action: "Compliance: Kobe AI" }), false);
 });
 
+// Real closes from the Dec 1-8 2026 boards: true repeats still close, distinct asks don't.
+test("sameDecision: real repeats from the boards still dedupe", () => {
+  assert.equal(sameDecision({ action: "Submit proposal to start YSF Electron desktop repo", to: "Andrew Castaldi" }, { action: "Submit proposal to start YSF Electron desktop repo", to: "Andrew Castaldi (CEO/CMO)" }), true);
+  assert.equal(sameDecision({ action: "Publish blog article", to: "" }, { action: "Publish blog article on YSF site", to: "" }), true);
+  assert.equal(sameDecision({ action: "Sign off Brand Voice Guide v1 as canonical", to: "Anthony (CMO/Astra HQ owner)" }, { action: "Sign off Brand Voice Guide v1 as canonical", to: "Anthony (CMO)" }), true);
+  assert.equal(sameDecision({ action: "Decide how to populate the sales pipeline", to: "Andrew (CEO)" }, { action: "Decide how to populate the sales pipeline", to: "Andrew (Kobe AI CEO)" }), true);
+  assert.equal(sameDecision({ action: "Post to LinkedIn", to: "@mindforscience" }, { action: "Post to LinkedIn - @mindforscience page", to: "" }), true);
+  assert.equal(sameDecision({ action: "Approve and publish the Support FAQ v0 draft (or reject with changes)", to: "COO" }, { action: "Approve and publish the Support FAQ v0 draft", to: "COO" }), true);
+});
+
+test("sameDecision: real distinct asks from the boards stay apart", () => {
+  assert.equal(sameDecision({ action: "Approve and send outreach (7 prospects)", to: "Owner" }, { action: "Approve and send outreach (3 oldest prospects)", to: "Owner" }), false);
+  assert.equal(sameDecision({ action: "Review and approve LAB guest pitch", to: "" }, { action: "Send the guest pitch", to: "" }), false);
+  assert.equal(sameDecision({ action: "Draft Week 2 Instagram + Threads carousel post", to: "@wickandedge" }, { action: "Draft Week 2 Instagram + Threads single-image post", to: "@wickandedge" }), false, "two different posts to one channel");
+  assert.equal(sameDecision({ action: "Post X Dec 5 afternoon", to: "@theastraway (X)" }, { action: "Post X Dec 5 morning", to: "@theastraway (X)" }), false);
+  assert.equal(sameDecision({ action: "Schedule post", to: "LinkedIn /company/mind" }, { action: "Schedule post", to: "X @MIND" }), false, "two channels");
+});
+
 // ---------------------------------------------------------------- the cycle's tidy pass, end to end
 const BOTS: BotLite[] = [
   { id: "b_1", slug: "co-ceo", name: "CEO", purpose: "Runs it" },

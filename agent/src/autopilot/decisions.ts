@@ -196,36 +196,51 @@ export function digestDoc(company: string, date: string, entries: DigestEntry[],
   ].filter(Boolean).join("\n\n");
 }
 
+const DEDUPE_STOP = new Set(["the", "a", "an", "and", "of", "for", "to", "in", "on", "with", "draft", "write", "create", "build", "plan", "via", "or", "at", "by"]);
+const wordsOf = (s: string): Set<string> => new Set(normTitle(s).split(" ").filter((w) => w && !DEDUPE_STOP.has(w)));
+const overlap = (a: Set<string>, b: Set<string>): number => { let n = 0; for (const w of a) if (b.has(w)) n++; return n; };
+const within = (a: Set<string>, b: Set<string>): boolean => a.size > 0 && overlap(a, b) === a.size;
+
 /**
- * Two asks name the same action: the same words, or rewordings whose word sets match BOTH ways (at least 80% of each side's words are
- * in the other). sameWork's one-way test made a short ask the "same" as any long ask that contained its words.
+ * Two asks name the same action: the same words, or a close rewording (see below), and never two different numbers. sameWork alone is
+ * one-way, so a short ask matched any long ask that contained its words ("Compliance: Hook & Half" vs a 16-word ask about page drafts
+ * that mentions a compliance footer).
  */
 export function sameAction(a: string, b: string): boolean {
   const na = normTitle(a), nb = normTitle(b);
   if (!na || !nb) return false;
   if (na === nb) return true;
-  return sameWork(na, nb) && sameWorkBothWays(na, nb);
+  const wa = wordsOf(a), wb = wordsOf(b);
+  if (!wa.size || !wb.size) return false;
+  // different numbers are different asks ("outreach (7 prospects)" vs "(3 oldest prospects)", "week 2" vs "week 3", "PR #31" vs "#32")
+  const num = (w: Set<string>) => [...w].filter((x) => /\d/.test(x)).sort().join(" ");
+  if (num(wa) !== num(wb) && num(wa) && num(wb)) return false;
+  // a rewording: one side's words are all in the other's and cover at least half of it (an elaboration of the same ask). When each
+  // side carries words the other lacks ("carousel" vs "single image", "morning" vs "afternoon") they are two asks.
+  return (within(wa, wb) || within(wb, wa)) && overlap(wa, wb) / Math.max(wa.size, wb.size) >= 0.5;
 }
 
-function sameWorkBothWays(na: string, nb: string): boolean {
-  const stop = new Set(["the", "a", "an", "and", "of", "for", "to", "in", "on", "with", "draft", "write", "create", "build", "plan"]);
-  const wa = new Set(na.split(" ").filter((w) => !stop.has(w))), wb = new Set(nb.split(" ").filter((w) => !stop.has(w)));
-  if (!wa.size || !wb.size) return false;
-  let both = 0;
-  for (const w of wa) if (wb.has(w)) both++;
-  return both / Math.max(wa.size, wb.size) >= 0.8;
+/** A destination as compared for duplicates: its words without the notes in parentheses ("Anthony (CMO)" is "anthony"). */
+const targetWords = (to?: string): Set<string> => wordsOf(String(to ?? "").replace(/\([^)]*\)/g, " ").replace(/\*\*/g, " "));
+
+/**
+ * Same destination: both unnamed; or both named and one's words are all in the other ("Andrew" and "Andrew Castaldi CEO"); or only one is
+ * named and the other ask's own action names it ("Post to X - x.com/theastraway" and to "@theastraway"). Anything else is a different target.
+ */
+function sameTarget(a: { action: string; to?: string }, b: { action: string; to?: string }): boolean {
+  const ta = targetWords(a.to), tb = targetWords(b.to);
+  if (!ta.size && !tb.size) return true;
+  if (ta.size && tb.size) return within(ta, tb) || within(tb, ta);
+  return ta.size ? within(ta, wordsOf(b.action)) : within(tb, wordsOf(a.action));
 }
 
 /**
- * Two pending owner asks are the same decision only when they have the same target AND the same action (v7.10, Dec 8 2026).
- * Before, a missing target matched every target and a short action matched any longer one that contained its words, so AC2's
- * "Compliance: Hook & Half" (no target) was closed as a duplicate of "Approve Hook & Half page drafts ... add compliance footer ...".
- * Two asks with no target are the same target; one with a target and one without are not (the owner keeps both, the safe side).
+ * Two pending owner asks are the same decision only when they have the same target AND the same action (v7.10, Dec 8 2026). Before,
+ * a missing target matched every target and a short action matched any longer one that contained its words, so AC2's "Compliance: Hook & Half" was closed as a duplicate of "Approve Hook & Half page drafts ... add compliance
+ * footer ...", and 90+ distinct asks across the companies were closed in a week (different posts to one channel, different prospects).
  */
 export function sameDecision(a: { action: string; to?: string }, b: { action: string; to?: string }): boolean {
-  const ta = normTitle(a.to ?? ""), tb = normTitle(b.to ?? "");
-  const sameTarget = (!ta && !tb) || (!!ta && !!tb && (ta === tb || sameAction(ta, tb)));
-  return sameTarget && sameAction(a.action, b.action);
+  return sameAction(a.action, b.action) && sameTarget(a, b);
 }
 
 // ------------------------------------------------------------------------------------------------ the CEO's picks for the digest
