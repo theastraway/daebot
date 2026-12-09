@@ -236,8 +236,9 @@ function sameTarget(a: { action: string; to?: string }, b: { action: string; to?
 
 /**
  * Two pending owner asks are the same decision only when they have the same target AND the same action (v7.10, Dec 8 2026). Before,
- * a missing target matched every target and a short action matched any longer one that contained its words, so AC2's "Compliance: Hook & Half" was closed as a duplicate of "Approve Hook & Half page drafts ... add compliance
- * footer ...", and 90+ distinct asks across the companies were closed in a week (different posts to one channel, different prospects).
+ * a missing target matched every target and a short action matched any longer one that contained its words, so AC2's "Compliance: Hook
+ * & Half" was closed as a duplicate of "Approve Hook & Half page drafts ... add compliance footer ...", and distinct asks were closed in
+ * the week before (outreach to 7 prospects vs 3, a LinkedIn post vs an X post, a Week 2 carousel vs a single-image post).
  */
 export function sameDecision(a: { action: string; to?: string }, b: { action: string; to?: string }): boolean {
   return sameAction(a.action, b.action) && sameTarget(a, b);
