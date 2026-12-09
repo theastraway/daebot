@@ -3,7 +3,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { hostedToolAllowed, hostedCallAllowed } from "../../src/hosted.ts";
-import { CANVAS_NUDGE, CANVAS_TRIM_NUDGE, canvasDue, canvasTrimDue, deliveryLine, looksLikeDocument } from "../../src/skills/deliver.ts";
+import { CANVAS_PLACED_NUDGE, CANVAS_TRIM_NUDGE, canvasDue, canvasTrimDue, deliveryLine, looksLikeDocument } from "../../src/skills/deliver.ts";
 import { INDEX_LINE_MAX, indexLine, loadSkills, skillsPrompt } from "../../src/skills/index.ts";
 import { createSkillLoadTool } from "../../src/tools/skill-load.ts";
 import { createAgentSession } from "../../src/loop.ts";
@@ -46,11 +46,10 @@ test("canvasDue: only a document-shaped final draft, with a deliverable skill in
   assert.equal(canvasDue({ ...base, draft: "Short answer." }), false, "a short reply stays in chat");
 });
 
-test("loop: a deliverable pasted into chat is retracted once and the model puts it on the canvas", async () => {
+test("loop: a deliverable pasted into chat is retracted once and the runtime puts it on the canvas itself", async () => {
   const canvas = fakeTool("canvas_show", "read", "Shown on the canvas");
   const provider = new FakeProvider([
     { text: PROPOSAL },
-    { calls: [call("k1", "canvas_show", { title: "Lakeview Dental proposal", kind: "html", content: "<h1>Proposal</h1>" })] },
     { text: "The proposal is on the canvas: $4,500 flat, two weeks. Check the start date." },
   ]);
   const session = createAgentSession({
@@ -61,9 +60,14 @@ test("loop: a deliverable pasted into chat is retracted once and the model puts 
   const ev = await collect(session.send("write a one-page proposal for Lakeview Dental"));
   assert.ok(ev.some((e) => e.type === "retract"), "the pasted draft is taken back");
   assert.equal(canvas.calls.length, 1, "canvas_show ran");
+  const placed = canvas.calls[0] as { content?: string; kind?: string; title?: string };
+  assert.equal(placed.content, PROPOSAL.trim(), "the draft itself went on the canvas, nothing re-typed by the model");
+  assert.equal(placed.kind, "markdown");
+  assert.ok(placed.title && placed.title.length <= 60);
   const done = ev.find((e) => e.type === "done") as { finalText: string };
   assert.match(done.finalText, /on the canvas/);
-  assert.ok(provider.requests[1].messages.some((m) => m.role === "system" && m.content === CANVAS_NUDGE));
+  assert.equal(provider.requests.length, 2, "one model round after the draft: the short chat line");
+  assert.ok(provider.requests[1].messages.some((m) => m.role === "system" && m.content === CANVAS_PLACED_NUDGE));
   // Once per turn: a second document-shaped draft after the nudge ships as is.
   const p2 = new FakeProvider([{ text: PROPOSAL }, { text: PROPOSAL }]);
   const s2 = createAgentSession({
