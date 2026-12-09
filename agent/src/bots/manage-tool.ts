@@ -414,7 +414,7 @@ export function createBotManageTool(d: BotManageDeps): Tool {
           return { ok: n > 0, output: JSON.stringify({ proposed: n, rows, note: n ? "Filed as a hiring proposal: the user approves or declines it in the Studio (waiting on you, and the Org chart). The bot does NOT exist yet; say so plainly. Read the answer later with bot_manage proposals." : "Nothing was proposed." }) };
         }
 
-        // ---- v7.5: the company autopilot's own cycle turn (ctx.lane, set by server code only) may APPEND to a bot's DAEBOT.md (YSF, Dec 4:
+        // ---- v7.5: the company autopilot's own cycle turn (ctx.lane, set by server code only) may APPEND to a bot's DAEBOT.md (Globex, Dec 4:
         // "bot_manage append_instructions refused in non-user turn" held an approved instructions change). Only append_instructions, only
         // a bot of this same account (d.bots is the account's own bots), never the main Daebot, a CEO, autopilot or Heartbeat bot; the
         // text is tagged in DAEBOT.md and logged. Every other bot-origin change (patch, update, delete, a peer bot's turn) stays refused.

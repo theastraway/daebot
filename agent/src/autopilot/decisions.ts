@@ -203,7 +203,7 @@ const within = (a: Set<string>, b: Set<string>): boolean => a.size > 0 && overla
 
 /**
  * Two asks name the same action: the same words, or a close rewording (see below), and never two different numbers. sameWork alone is
- * one-way, so a short ask matched any long ask that contained its words ("Compliance: Hook & Half" vs a 16-word ask about page drafts
+ * one-way, so a short ask matched any long ask that contained its words ("Compliance: Northwind" vs a 16-word ask about page drafts
  * that mentions a compliance footer).
  */
 export function sameAction(a: string, b: string): boolean {
@@ -225,7 +225,7 @@ export function sameAction(a: string, b: string): boolean {
 const targetWords = (to?: string): Set<string> => wordsOf(String(to ?? "").replace(/\([^)]*\)/g, " ").replace(/\*\*/g, " "));
 
 /**
- * Same destination: both unnamed; or both named and one's words are all in the other ("Andrew" and "Andrew Castaldi CEO"); or only one is
+ * Same destination: both unnamed; or both named and one's words are all in the other ("Sam" and "Sam Rivera CEO"); or only one is
  * named and the other ask's own action names it ("Post to X - x.com/theastraway" and to "@theastraway"). Anything else is a different target.
  */
 function sameTarget(a: { action: string; to?: string }, b: { action: string; to?: string }): boolean {
@@ -238,7 +238,7 @@ function sameTarget(a: { action: string; to?: string }, b: { action: string; to?
 /**
  * Two pending owner asks are the same decision only when they have the same target AND the same action (v7.10, Dec 8 2026). Before,
  * a missing target matched every target and a short action matched any longer one that contained its words, so AC2's "Compliance: Hook
- * & Half" was closed as a duplicate of "Approve Hook & Half page drafts ... add compliance footer ...", and distinct asks were closed in
+ * & Half" was closed as a duplicate of "Approve Northwind page drafts ... add compliance footer ...", and distinct asks were closed in
  * the week before (outreach to 7 prospects vs 3, a LinkedIn post vs an X post, a Week 2 carousel vs a single-image post).
  */
 export function sameDecision(a: { action: string; to?: string; draft?: string }, b: { action: string; to?: string; draft?: string }): boolean {
@@ -253,7 +253,7 @@ const DRAFT_MIN_WORDS = 8;
 /**
  * v7.11 (Dec 9 2026): two asks with the same short title ("Post to X", "Post to LinkedIn") are different decisions when both carry a
  * real draft and the drafts share under half their words. The title of an outward post names the channel, not the post: on Dec 9 the
- * tidy pass closed six new posts with new copy (MIND, Kobe, Wick, AstraHQ) as duplicates of older, different posts, so the owner never
+ * tidy pass closed six new posts with new copy (MIND, Acme, Bright Harbor, AstraHQ) as duplicates of older, different posts, so the owner never
  * saw them. When either side has no real draft the titles and targets decide, as before.
  */
 export function sameDraft(a?: string, b?: string): boolean {

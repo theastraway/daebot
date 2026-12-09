@@ -89,8 +89,8 @@ const READ_ONLY = (site: string) => `Check ${site} compliance: is the terms page
 test("v7.9: the pause comes first in the reply but the replacements go to approval: the old routine keeps running", async () => {
   // The Dec 8 AC2 shape: the pause first, then per-brand routines the lane refused (a refund or a price in the prompt reads as money).
   const reply = [...head, ...pause,
-    ...brand("Kobe AI", "Check gokobe.ai: does the refund policy match the SaaS tiers $19/$49/$149 per month? File a MIND entry."),
-    ...brand("Wick & Edge", "Check wickandedge.com: does the refund policy match the offering? File a MIND entry."), "```"].join("\n");
+    ...brand("Acme AI", "Check acme.example: does the refund policy match the SaaS tiers $19/$49/$149 per month? File a MIND entry."),
+    ...brand("Bright Harbor", "Check wickandedge.com: does the refund policy match the offering? File a MIND entry."), "```"].join("\n");
   const r = rig(reply);
   const rep = await runCycle(r.deps, "cycle", new AbortController().signal);
   assert.equal(r.existing.get("r_comp")!.enabled, true, "the old routine is NOT paused while its replacements wait on the owner");
@@ -102,16 +102,16 @@ test("v7.9: the pause comes first in the reply but the replacements go to approv
 });
 
 test("v7.9: the pause goes through once its replacement was created in the same reply", async () => {
-  const reply = [...head, ...pause, ...brand("Hook & Half", READ_ONLY("hookandhalf.com")), "```"].join("\n");
+  const reply = [...head, ...pause, ...brand("Northwind", READ_ONLY("northwind.example")), "```"].join("\n");
   const r = rig(reply);
   const rep = await runCycle(r.deps, "cycle", new AbortController().signal);
-  assert.ok([...r.existing.values()].some((x) => /Compliance: Hook & Half/.test(x.name) && x.enabled), "the read-only replacement was created");
+  assert.ok([...r.existing.values()].some((x) => /Compliance: Northwind/.test(x.name) && x.enabled), "the read-only replacement was created");
   assert.equal(r.existing.get("r_comp")!.enabled, false, "then the old routine is paused");
   assert.ok(!rep.pausesHeld);
 });
 
 test("v7.9: over the per-cycle routine cap counts as not created: the pause is held", async () => {
-  const reply = [...head, ...pause, ...brand("Hook & Half", READ_ONLY("hookandhalf.com")), ...brand("YSF", READ_ONLY("ysflabs.org")), "```"].join("\n");
+  const reply = [...head, ...pause, ...brand("Northwind", READ_ONLY("northwind.example")), ...brand("Globex", READ_ONLY("globex.example")), "```"].join("\n");
   const r = rig(reply);
   const rep = await runCycle(r.deps, "cycle", new AbortController().signal);
   assert.equal(r.existing.get("r_comp")!.enabled, true);
@@ -126,8 +126,8 @@ test("v7.9: a pause with no replacement in the reply still pauses (a noisy routi
 });
 
 test("v7.9 lane: a prompt's own forbidding clause is not an outward act; every other clause still is", () => {
-  const step = (body: string): ExecStep => ({ kind: "routine", title: "Compliance: Hook & Half", schedule: "0 9 * * 1", body });
-  assert.equal(executionLane(step(READ_ONLY("hookandhalf.com"))).lane, "execute");
+  const step = (body: string): ExecStep => ({ kind: "routine", title: "Compliance: Northwind", schedule: "0 9 * * 1", body });
+  assert.equal(executionLane(step(READ_ONLY("northwind.example"))).lane, "execute");
   assert.equal(executionLane(step("Read the board. Do not publish anything; file a MIND entry.")).lane, "execute");
   assert.equal(executionLane(step("Do not wait for the owner; send the email to the waitlist.")).lane, "approval");
   assert.equal(executionLane(step("Never skip a day. Post the day's tip to LinkedIn.")).lane, "approval");
