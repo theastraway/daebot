@@ -196,10 +196,36 @@ export function digestDoc(company: string, date: string, entries: DigestEntry[],
   ].filter(Boolean).join("\n\n");
 }
 
-/** Two pending owner asks are the same decision (same words, same destination). */
+/**
+ * Two asks name the same action: the same words, or rewordings whose word sets match BOTH ways (at least 80% of each side's words are
+ * in the other). sameWork's one-way test made a short ask the "same" as any long ask that contained its words.
+ */
+export function sameAction(a: string, b: string): boolean {
+  const na = normTitle(a), nb = normTitle(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  return sameWork(na, nb) && sameWorkBothWays(na, nb);
+}
+
+function sameWorkBothWays(na: string, nb: string): boolean {
+  const stop = new Set(["the", "a", "an", "and", "of", "for", "to", "in", "on", "with", "draft", "write", "create", "build", "plan"]);
+  const wa = new Set(na.split(" ").filter((w) => !stop.has(w))), wb = new Set(nb.split(" ").filter((w) => !stop.has(w)));
+  if (!wa.size || !wb.size) return false;
+  let both = 0;
+  for (const w of wa) if (wb.has(w)) both++;
+  return both / Math.max(wa.size, wb.size) >= 0.8;
+}
+
+/**
+ * Two pending owner asks are the same decision only when they have the same target AND the same action (v7.10, Dec 8 2026).
+ * Before, a missing target matched every target and a short action matched any longer one that contained its words, so AC2's
+ * "Compliance: Hook & Half" (no target) was closed as a duplicate of "Approve Hook & Half page drafts ... add compliance footer ...".
+ * Two asks with no target are the same target; one with a target and one without are not (the owner keeps both, the safe side).
+ */
 export function sameDecision(a: { action: string; to?: string }, b: { action: string; to?: string }): boolean {
   const ta = normTitle(a.to ?? ""), tb = normTitle(b.to ?? "");
-  return sameWork(a.action, b.action) && (!ta || !tb || ta === tb || sameWork(ta, tb));
+  const sameTarget = (!ta && !tb) || (!!ta && !!tb && (ta === tb || sameAction(ta, tb)));
+  return sameTarget && sameAction(a.action, b.action);
 }
 
 // ------------------------------------------------------------------------------------------------ the CEO's picks for the digest
