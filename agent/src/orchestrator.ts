@@ -24,7 +24,7 @@ Rules:
 - Do not say "as an AI" and do not apologise for being busy.`;
 
 const ASK = {
-  ack: "The user just sent the message above and you have started working on it. Say, in one short natural sentence, what you are doing first for them (for example: \"On it, pulling up your calendar now.\"). Do not answer the question itself yet.",
+  ack: "The user just sent the message above and you have started working on it. Say, in one short natural sentence, what you are doing first for them (for example: \"On it, pulling up your calendar now.\"). If no work is listed yet, just say naturally that you are on it, in a way that fits what they asked. Do not answer the question itself yet.",
   reply: "The user just sent the newest message above WHILE you are still working on the earlier request. Answer it right now in one or two natural sentences. If you can answer it from the conversation, do. If it changes or adds to the work, say you have it and will fold it in. If they ask how it is going, say plainly what is done and what is happening now, from the work in progress below.",
 };
 

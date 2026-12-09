@@ -467,6 +467,7 @@ export function composeSystemPrompt(o: {
 
 /** How long a human turn's tools may run with no words before the orchestrator says what is happening. */
 const ACK_AFTER_MS = 1_200;
+const OPEN_ACK_MS = 3_500;
 interface Entry { session: AgentSession; surface: string; title: string; updatedAt: number; tier: Tier; recorder: HistoryRecorder; createdAt: number; bot?: string; peer?: string; model?: string; permMode?: SessionPermMode; titleSet?: boolean; run?: RunMark; board?: BoardTask[]; proof?: TurnProof; handoff?: HandoffCard; scope?: string; msgMeta?: Record<string, MessageMeta>; unreadFrom?: string; archived?: boolean; metaAt?: number; env?: EnvTag; envAt?: number; envBy?: EnvBy; pinnedAt?: number; learn?: Learning; /** The running turn's side outbox (orchestrator asides); undefined between turns. */ side?: SideBox }
 
 // The model router (provider/router.ts): mode and policy are read once per process (DAEBOT_ROUTER, DAEBOT_ROUTING_POLICY, DAEBOT_TIER_*).
@@ -1412,20 +1413,30 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           entry.side = box;
           const humanTurn = o?.origin !== "bot" && o?.interactive === true && entry.surface !== "routine" && !entry.peer;
           let sawWords = false, ackFired = false;
+          // One quick acknowledgement per human turn, written by the cheap model beside the main loop: when no words have reached the user
+          // OPEN_ACK_MS after the message (a long first model round: ~9 s on a 30k-token prompt, sandbox Dec 9 2026), or ACK_AFTER_MS after
+          // the first tool starts, whichever comes first. A quick answer, or an aside already shown (a steer reply), needs none.
+          const ackAllowed = () => humanTurn && !sawWords && !ackFired && !box.closed && !(userCap?.exceeded() || costCap?.exceeded());
+          const fireAck = () => {
+            if (!ackAllowed()) return;
+            ackFired = true;
+            void writeAside({ provider, model: cfg.models.cheap, botName: botNameOf(entry), events: entry.recorder.events(), kind: "ack", signal: o?.signal, timeoutMs: 6_000 }).then((r) => {
+              if (!r) return;
+              if (r.usage) { costCap?.add(r.usage.costUsd); userCap?.add(r.usage.costUsd); }
+              if (!box.closed && !sawWords) { box.q.push({ type: "aside", text: r.text }); box.wake?.(); }
+            });
+          };
+          const openAck = humanTurn ? setTimeout(fireAck, OPEN_ACK_MS) : undefined;
+          openAck?.unref?.();
+          let toolAckArmed = false;
           for await (const ev of mergeSide(inner.send(messageWithContext(messageWithQuote(messageWithPhotos(modelMsg, photos), o?.quote), ctx), o), box)) {
             entry.recorder.push(ev);
-            if (ev.type === "text" && ev.delta.trim()) sawWords = true;
-            if (ev.type === "toolStart" && humanTurn && !sawWords && !ackFired && !(userCap?.exceeded() || costCap?.exceeded())) {
-              ackFired = true;
+            if ((ev.type === "text" && ev.delta.trim()) || ev.type === "aside") sawWords = true;
+            if (ev.type === "done" && openAck) clearTimeout(openAck);
+            if (ev.type === "toolStart" && !toolAckArmed && ackAllowed()) {
+              toolAckArmed = true;
               // Only when the work is still running after ACK_AFTER_MS: a quick lookup answers by itself and needs no "on it".
-              const t = setTimeout(() => {
-                if (box.closed || sawWords) return;
-                void writeAside({ provider, model: cfg.models.cheap, botName: botNameOf(entry), events: entry.recorder.events(), kind: "ack", signal: o?.signal, timeoutMs: 6_000 }).then((r) => {
-                  if (!r) return;
-                  if (r.usage) { costCap?.add(r.usage.costUsd); userCap?.add(r.usage.costUsd); }
-                  if (!box.closed && !sawWords) { box.q.push({ type: "aside", text: r.text }); box.wake?.(); }
-                });
-              }, ACK_AFTER_MS);
+              const t = setTimeout(fireAck, ACK_AFTER_MS);
               t.unref?.();
             }
             if (tap) { const rows = tap.feed(ev); if (rows.length) auditLog!.append(rows); }
