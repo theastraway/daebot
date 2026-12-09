@@ -18,6 +18,7 @@ import { signInWithMind, DEFAULT_MIND_BASE_URL, migrateMindBaseUrl } from "./lib
 import { saveSetup } from "./lib/config.mjs";
 import { APP_SCHEME, SETUP_URL, appProtocolHandler } from "./lib/app-protocol.mjs";
 import { installTerminalCommand, recordCliPath, terminalStatus } from "./lib/terminal-cmd.mjs";
+import { noteFor, runMindCompanion } from "./lib/mind-companion.mjs";
 import { setupModels } from "./lib/model-probe.mjs";
 import { loadConfig, saveKernelMode, saveKeepWorking, saveShortcut, saveWatchScreen, isValidAccelerator, configPath, statePath, loadState, writeJson, resolveBounds, desktopHome } from "./lib/config.mjs";
 import { isKernelMode } from "./lib/kernel.mjs";
@@ -1197,6 +1198,13 @@ app.whenReady().then(async () => {
   createWindow();
   const loading = loadUi();
   void updater.start().catch((e) => log("updater did not start:", String(e?.message ?? e)));
+  // MIND for Mac comes along with Daebot (lib/mind-companion.mjs): in the background, once per Mac; the only UI is one small note.
+  if (!SMOKE) {
+    void runMindCompanion({ binary: cliBinary(), log: (m) => log(m) }).then((r) => {
+      const n = noteFor(r);
+      if (n && Notification.isSupported()) new Notification({ title: n.title, body: n.body, silent: true }).show();
+    });
+  }
   if (SMOKE) {
     await loading;
     if (gatewayInfo) {
