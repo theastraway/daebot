@@ -109,7 +109,7 @@ import { createSafeFetch } from "./mcpconnect/ssrf.ts";
 import { localSecret } from "./mcpconnect/local-secret.ts";
 import { WorkflowStore } from "./tools/media-workflow-store.ts";
 import { PhotoStore, messageWithPhotos } from "./photos.ts";
-import { HistoryRecorder, messageWithQuote, withMessageIds } from "./events.ts";
+import { HistoryRecorder, messageWithContext, messageWithQuote, withMessageIds } from "./events.ts";
 import { createMcpLoader, parseMcpServers } from "./mcp/client.ts";
 import { createMcpConnectTool } from "./mcpconnect/tool.ts";
 import { BOARD_PROMPT, DECISION_PROMPT, MAX_TASKS, cancelTask, checkTask, closeTask, createTaskBoardTool, deleteLinked, loadTasks, pushTask, resumeStopped, reviewTask, rowsFor } from "./board/board.ts";
@@ -1401,7 +1401,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           const craftTurn = curCaps.includes(CRAFT_CAPABILITY) && o?.origin !== "bot";
           if (craftTurn && !loopTool) { const n: AgentEvent = { type: "notice", level: "info", text: "Craft mode is not available in this chat, so this went as a normal message." }; entry.recorder.push(n); yield n; }
           const modelMsg = craftTurn && loopTool ? expandCraftMessage(msg, { canBuild: canBuild && !hosted }) : loopTool && o?.origin !== "bot" ? expandLoopCommand(msg) : msg;
-          for await (const ev of inner.send(messageWithQuote(messageWithPhotos(modelMsg, photos), o?.quote), o)) {
+          const ctx = o?.origin !== "bot" && typeof o?.context === "string" ? o.context.trim() : "";
+          for await (const ev of inner.send(messageWithContext(messageWithQuote(messageWithPhotos(modelMsg, photos), o?.quote), ctx), o)) {
             entry.recorder.push(ev);
             if (tap) { const rows = tap.feed(ev); if (rows.length) auditLog!.append(rows); }
             if (ev.type === "route") turnDecision = ev.decision; // the row for the route log is written when the proof arrives

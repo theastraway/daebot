@@ -2012,6 +2012,9 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (raw.length > MAX_BODY && b.photos === undefined) throw new HttpError(413, "body too large");
     } finally { if (big) photoBodies--; }
     const text = optStr(b.text, 200_000);
+    // `context`: private framing for this turn (MIND's onboarding brief). The model reads it before the message; the transcript, the
+    // session title and every client show only `text`, so a session opened later on daebot.live never shows the brief as a user message.
+    const context = optStr(b.context, 40_000)?.trim() || undefined;
     const check = b.photos === undefined ? { ok: true as const, photos: [] as UploadedPhoto[] } : checkPhotos(b.photos);
     if (!check.ok) return sendJson(res, check.status, { error: check.error });
     if ((!text || !text.trim()) && check.photos.length === 0) return sendJson(res, 400, { error: "text required" });
@@ -2057,9 +2060,10 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       const qtext = (saved ?? optStr((qb as any).text, 600) ?? "").trim().slice(0, 600);
       if (qtext) quote = { ...(qid ? { id: qid } : {}), text: qtext };
     }
-    if (remoteHub && (await routeRemote(res, principal, ls.id, homePlanOf(principal.id, ls.id, ls.bot), ls.surface, ls.title, text ?? "", quote, refs, { headers: { "x-daebot-session": ls.id }, first: { type: "session", sessionId: ls.id } }))) return;
+    // A computer of the user runs remote turns with its own transcript: the context goes along in the text there (rare: a new agent-API session runs in the cloud).
+    if (remoteHub && (await routeRemote(res, principal, ls.id, homePlanOf(principal.id, ls.id, ls.bot), ls.surface, ls.title, context ? `${context}\n\n${text ?? ""}` : text ?? "", quote, refs, { headers: { "x-daebot-session": ls.id }, first: { type: "session", sessionId: ls.id } }))) return;
     // A desktop's MIND Cloud session sends its composer's capabilities ("craft" runs the message as a loop); device ones have no relay on this route.
-    return streamTurn(res, ls.id, text ?? "", { "x-daebot-session": ls.id }, { type: "session", sessionId: ls.id }, principal, false, refs, cloudCapabilities(b.capabilities), quote);
+    return streamTurn(res, ls.id, text ?? "", { "x-daebot-session": ls.id }, { type: "session", sessionId: ls.id }, principal, false, refs, cloudCapabilities(b.capabilities), quote, context);
   }
 
   // One turn, shared by POST /sessions/:id/send and POST /api/agent/turn. The turn is a server-owned run: it is started here
@@ -2118,7 +2122,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     return ls;
   }
 
-  async function streamTurn(res: ServerResponse, id: string, text: string, extraHeaders: Record<string, string> = {}, first?: Record<string, unknown>, me?: Principal, interactive = false, photos?: PhotoRef[], capabilities: string[] = [], quote?: MessageQuote): Promise<void> {
+  async function streamTurn(res: ServerResponse, id: string, text: string, extraHeaders: Record<string, string> = {}, first?: Record<string, unknown>, me?: Principal, interactive = false, photos?: PhotoRef[], capabilities: string[] = [], quote?: MessageQuote, context?: string): Promise<void> {
     res.writeHead(200, sseHeaders(extraHeaders));
     const run = runs.start(id, text, photos);
     // A client that listed a capability (e.g. the iPhone or Mac app's Apple Calendar bridge) gets a relay for this turn: tools ask the device through the run feed.
@@ -2135,7 +2139,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         await manager.turn(id, text, (ev) => {
           run.publish(ev);
           broadcast(id, ev);
-        }, undefined, "user", interactive, photos, capabilities.length ? { capabilities, ...(device ? { device } : {}) } : undefined, quote);
+        }, undefined, "user", interactive, photos, capabilities.length || context ? { ...(capabilities.length ? { capabilities } : {}), ...(device ? { device } : {}), ...(context ? { context } : {}) } : undefined, quote);
       } catch (err) {
         const msg = err instanceof BusyError || err instanceof NotFoundError ? err.message : "internal error";
         run.publish({ type: "notice", level: "warn", text: msg });

@@ -36,7 +36,7 @@ async function rig(o: { allowed?: string; rpm?: number; hosted?: boolean } = {})
   const env: NodeJS.ProcessEnv = { DATA_DIR: dir, DAEBOT_SECRET_KEY: rnd() + rnd(), DAEBOT_ADMINS: "", MIND_OAUTH_BASE_URL: fake.url, DAEBOT_PUBLIC_URL: "https://daebot.live", ...(o.allowed ? { DAEBOT_ALLOWED_USERS: o.allowed } : {}) };
   const auth = createAuthContext({ env, cfg, hosted: hostedOpts, ownerRuntime, globalCap, provider, sessionStore, bootCache });
   const gw = await startGateway({ runtime: ownerRuntime, port: 0, host: "127.0.0.1", staticDir: st.dir, hosted: o.hosted === false ? undefined : hostedOpts, auth, sessionStore, agentApiPerMinute: o.rpm });
-  return { gw, fake, keys, provider, close: async () => { await gw.close(); await fake.close(); } };
+  return { gw, fake, keys, provider, sessionStore, close: async () => { await gw.close(); await fake.close(); } };
 }
 
 const turn = (r: Awaited<ReturnType<typeof rig>>, key: string | undefined, body: unknown, extra: Record<string, string> = {}) =>
@@ -178,4 +178,23 @@ test("TurnRateLimiter and KeyIdentityCache unit behavior", () => {
   assert.equal(c.get("mind_k"), "alice");
   t = 101;
   assert.equal(c.get("mind_k"), undefined);
+});
+
+test("context: the model reads it before the message; the saved transcript and title keep only the text", async () => {
+  const r = await rig();
+  try {
+    const brief = "PRIVATE BRIEF " + rnd();
+    const res = await turn(r, r.keys.alice, { text: "Hi Daebot, calibrate to me.", context: brief, title: "Calibrate MIND" });
+    assert.equal(res.status, 200, res.body);
+    const sid = String(res.headers["x-daebot-session"]);
+    const sent = r.provider.requests.at(-1)!.messages.map((m) => JSON.stringify(m.content ?? "")).join("\n");
+    assert.ok(sent.includes(brief), "the model got the brief");
+    assert.ok(sent.indexOf(brief) < sent.indexOf("calibrate to me"), "brief first, then the message");
+    const saved = r.sessionStore.load(sid)!;
+    const users = (saved.history as any[]).filter((e) => e.type === "user");
+    assert.deepEqual(users.map((u) => u.text), ["Hi Daebot, calibrate to me."]);
+    assert.ok(!JSON.stringify(saved).includes(brief), "the brief is never saved");
+    await turn(r, r.keys.alice, { text: "next", sessionId: sid });
+    assert.ok(!JSON.stringify(r.provider.requests.at(-1)!.messages.at(-1)!.content ?? "").includes("PRIVATE BRIEF"), "a later turn carries none");
+  } finally { await r.close(); }
 });
