@@ -45,7 +45,7 @@ export class SseParser {
   }
 }
 
-const TYPES = new Set(["text", "toolStart", "toolEnd", "gate", "confirm", "permission", "permissionResolved", "notice", "exchange", "usage", "retract", "done"]);
+const TYPES = new Set(["text", "toolStart", "toolEnd", "gate", "confirm", "permission", "permissionResolved", "notice", "exchange", "usage", "retract", "aside", "done"]);
 
 export function parseAgentEvent(data: string): AgentEvent | undefined {
   try {

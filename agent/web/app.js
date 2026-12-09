@@ -398,6 +398,8 @@ const shownText = (t) => {
 function updateAssistant(node, it) {
   node.replaceChildren(renderMarkdown(shownText(it.text)));
   node.classList.toggle("streaming", !!it.streaming);
+  node.classList.toggle("revising", !!it.revising); // a gate pulled this draft back: it stays, dimmed, until the rewrite replaces its words
+  node.classList.toggle("aside", !!it.aside); // the orchestrator's quick line while the work runs
   // Emoji reactions sit under the message; tapping one toggles your own.
   if (it.reactions?.length && !it.streaming) {
     const row = h("div", "mx-reacts");
@@ -582,27 +584,31 @@ function rememberScroll() {
   tr.scrollMem = scrollMemory({ scrollHeight: sc.scrollHeight, scrollTop: sc.scrollTop, clientHeight: sc.clientHeight, total: tr.items.length, from: tr.from });
 }
 
-// A gate withheld a streamed draft. The runtime always follows the retract with a gate card carrying the same reason (src/loop.ts),
-// so the note only says what is happening; repeating the reason here printed it twice, once in grey and once in the card.
-const REWRITING_NOTE = "Rewriting the draft…";
-// Swap one transcript item for another in place (a retracted draft becomes a "rewriting" note).
-function replaceItem(sessionId, oldIt, newIt) {
+// Take one item out of the transcript (a withheld draft that was never rewritten in place).
+function removeItem(sessionId, it) {
   const tr = transcript(sessionId);
-  const i = tr.items.indexOf(oldIt);
-  if (i < 0) return addItem(sessionId, newIt);
-  tr.items[i] = newIt;
-  if (sessionId === tkey() && oldIt.node) {
-    const node = buildItem(newIt, tr);
-    oldIt.node.replaceWith(node);
-  }
-  return newIt;
+  const i = tr.items.indexOf(it);
+  if (i >= 0) tr.items.splice(i, 1);
+  if (it.node) it.node.remove();
+}
+
+// POST a message into the turn that is running (the agent reads it at its next step and answers it). false: hold it in the queue.
+async function steerTurn(id, text) {
+  if (!id || !text.trim()) return false;
+  try {
+    const r = await api(`/sessions/${encodeURIComponent(id)}/steer`, { method: "POST", body: JSON.stringify({ text }) });
+    if (!r.ok) return false;
+    const j = await r.json().catch(() => ({}));
+    return !!j.ok;
+  } catch { return false; }
 }
 
 // Rebuild transcript items from the server's saved history (same shapes the live stream produces).
 function itemsFromHistory(events) {
   const items = [], byReceipt = new Map(), usage = { in: 0, out: 0, cost: 0 }, permById = new Map();
-  let asst = null, model = "";
+  let asst = null, model = "", afterRetract = false;
   for (const ev of events) {
+    if (ev.type !== "gate" && ev.type !== "retract" && ev.type !== "usage") afterRetract = false;
     switch (ev.type) {
       case "user": asst = null; items.push({ kind: "user", text: ev.text, ...(ev.id ? { mid: ev.id } : {}), ...(ev.rid ? { rid: ev.rid } : {}), ...(ev.quote ? { quote: ev.quote } : {}), ...(ev.photos?.length ? { photos: ev.photos } : {}) }); break;
       case "thinking": {
@@ -615,18 +621,18 @@ function itemsFromHistory(events) {
       case "text":
         if (!asst) { asst = { kind: "assistant", text: "", streaming: false, ...(ev.id ? { mid: ev.id } : {}), ...(ev.rid ? { rid: ev.rid } : {}) }; items.push(asst); }
         asst.text += ev.delta; break;
-      case "retract": {
-        const note = { kind: "notice", level: "info", text: REWRITING_NOTE }; // the gate card right after it says why
-        if (asst) items[items.indexOf(asst)] = note; else items.push(note);
-        asst = null; break;
+      case "retract": { // the withheld draft never shows in a saved chat; only the rewrite that replaced it does
+        if (asst) items.splice(items.indexOf(asst), 1);
+        asst = null; afterRetract = true; break;
       }
+      case "aside": asst = null; items.push({ kind: "assistant", text: ev.text, streaming: false, aside: true }); break;
       case "toolStart": {
         asst = null;
         const it = { kind: "tool", receiptId: ev.receiptId, tool: ev.tool, args: ev.args, status: "run" };
         byReceipt.set(ev.receiptId, it); items.push(it); break;
       }
       case "toolEnd": { const it = byReceipt.get(ev.receiptId); if (it) { it.status = ev.ok ? "ok" : "fail"; it.preview = ev.preview; } break; }
-      case "gate": asst = null; items.push({ kind: "gate", verdict: ev.verdict, enforced: ev.enforced }); break;
+      case "gate": asst = null; if (!afterRetract) items.push({ kind: "gate", verdict: ev.verdict, enforced: ev.enforced }); afterRetract = false; break;
       case "confirm": asst = null; items.push({ kind: "confirm", id: ev.id, tool: ev.tool, args: ev.args, reason: ev.reason, done: true }); break;
       case "permission": { asst = null; const it = permissionItem(ev); items.push(it); permById.set(ev.id, it); break; }
       case "permissionResolved": { const it = permById.get(ev.id); if (it) resolvePermission(it, ev); break; }
@@ -1498,8 +1504,10 @@ function markInflight(id, on) {
 
 // The assistant text of one turn: every assistant block after that turn's user message.
 function answerText(tr, userItem) {
-  const i = tr.items.indexOf(userItem);
-  return tr.items.slice(i < 0 ? 0 : i + 1).filter((x) => x.kind === "assistant").map((x) => x.text).join("\n\n");
+  // What the turn finally said: after the last message the user sent into it (a steer lands mid-turn), without the quick asides already spoken.
+  let i = tr.items.indexOf(userItem);
+  for (let k = tr.items.length - 1; k > i; k--) if (tr.items[k].kind === "user") { i = k; break; }
+  return tr.items.slice(i < 0 ? 0 : i + 1).filter((x) => x.kind === "assistant" && !x.aside).map((x) => x.text).join("\n\n");
 }
 
 // Keep the visible conversation across reloads (this browser tab only).
@@ -1568,17 +1576,33 @@ function onEvent(id, ev, asst, toolByReceipt) {
     case "proof": case "handoff": board.poke(); return asst;
     case "text":
       closeThink(tr);
+      if (asst && asst.revising) { asst.text = ""; asst.revising = false; tr.revising = null; } // the rewrite takes the same bubble
       if (!asst) asst = addItem(id, { kind: "assistant", text: "", streaming: true });
       asst.text += ev.delta; paintAssistant(asst);
       return asst;
     case "retract": {
-      // A gate withheld the draft that just streamed: swap it for a small note; the rewrite streams in a new block.
-      const note = { kind: "notice", level: "info", text: REWRITING_NOTE }; // the gate card right after it says why
-      if (asst) replaceItem(id, asst, note); else addItem(id, note);
+      // A gate withheld the draft that just streamed: keep the bubble, dimmed, and let the rewrite stream into it (no flash, no note).
+      if (!asst) return null;
+      asst.revising = true; asst.streaming = true; paintAssistant(asst);
+      tr.revising = asst;
+      return asst;
+    }
+    case "aside": { // the orchestrator's quick natural-language line while tools run
+      if (asst && asst.revising) { removeItem(id, asst); tr.revising = null; asst = null; }
+      if (asst) { asst.streaming = false; paintAssistant(asst); }
+      addItem(id, { kind: "assistant", text: ev.text, streaming: false, aside: true });
+      if (id === state.currentId) { try { voice.speakAside(ev.text); } catch { /* voice not ready yet */ } }
+      return null;
+    }
+    case "steer": { // a message the user sent while the turn ran: it joins the thread here, and the answer continues below it
+      if (asst && asst.revising) { removeItem(id, asst); tr.revising = null; asst = null; }
+      if (asst) { asst.streaming = false; paintAssistant(asst); }
+      if (!(ev.id && tr.items.some((x) => x.mid === ev.id))) addItem(id, { kind: "user", text: ev.text, mine: true, ...(ev.id ? { mid: ev.id } : {}) });
       return null;
     }
     case "toolStart": {
       closeThink(tr);
+      if (asst && asst.revising) { removeItem(id, asst); tr.revising = null; asst = null; }
       if (asst) { asst.streaming = false; paintAssistant(asst); }
       const it = addItem(id, { kind: "tool", receiptId: ev.receiptId, tool: ev.tool, args: ev.args, status: "run" });
       toolByReceipt.set(ev.receiptId, it);
@@ -1609,6 +1633,7 @@ function onEvent(id, ev, asst, toolByReceipt) {
       return asst;
     }
     case "gate":
+      if (tr.revising && tr.revising === asst) return asst; // the gate behind a pulled draft: the rewrite says it, no card
       if (asst) { asst.streaming = false; paintAssistant(asst); }
       addItem(id, { kind: "gate", verdict: ev.verdict, enforced: ev.enforced });
       return null;
@@ -1653,6 +1678,8 @@ function onEvent(id, ev, asst, toolByReceipt) {
       return asst;
     case "done":
       closeThink(tr);
+      if (asst && asst.revising) { removeItem(id, asst); asst = null; }
+      tr.revising = null;
       if (asst) { asst.streaming = false; paintAssistant(asst); }
       refreshPlan();
       if (ev.finalText) { // a live voice call on this chat hears what Daebot finished (not what it asked for itself: that comes back as the tool result)
@@ -1675,7 +1702,7 @@ async function abortTurn() {
 // live and gets the same POST /sessions/:id/send; the turn is server-owned, so we only wait for the server to accept it.
 async function replyInto(id, text) {
   if (id === state.currentId) {
-    if (state.busy.has(id)) { enqueue(id, text, []); return; }
+    if (state.busy.has(id)) { if (!(await steerTurn(id, text))) enqueue(id, text, []); return; }
     sendMessage(text, []);
     return;
   }
@@ -1904,12 +1931,23 @@ els.composer.addEventListener("submit", (e) => {
   const attached = photos.take();
   const quote = replies.get(tkey());
   replies.delete(tkey()); paintReplyChip();
-  if (state.busy.has(tkey())) { enqueue(tkey(), t, attached, quote); return; } // never refuse: hold it and send when the turn ends
+  if (state.busy.has(tkey())) { // talk to the turn that is running: the agent reads it at its next step; photos or a quote wait for the turn to end
+    const key = tkey();
+    if (attached.length || quote || !state.currentId) { enqueue(tkey(), t, attached, quote); return; } // queued messages keep their photos
+    void steerTurn(state.currentId, t).then((ok) => { if (!ok) enqueue(key, t, attached, quote); });
+    return;
+  }
   sendMessage(t, attached, quote);
 });
+let escArmed = 0;
 document.addEventListener("keydown", (e) => {
   if (e.key !== "Escape") return;
-  if (state.busy.has(tkey())) { e.preventDefault(); abortTurn(); }
+  if (state.busy.has(tkey())) { // one press warns, a second within 1.5 s stops: a stray Esc no longer kills the answer
+    e.preventDefault();
+    const now = Date.now();
+    if (now - escArmed < 1500) { escArmed = 0; abortTurn(); }
+    else { escArmed = now; menu.toast("Press Esc again to stop"); }
+  }
   else if (!els.drawer.hidden) toggleDrawer(false);
   else if (board.isOpen()) board.close();
   else if (bots.drawerOpen()) bots.closeDrawer();
