@@ -333,7 +333,8 @@ export function initVoice(o) {
   }
 
   function submit(text) {
-    if (o.isBusy()) { setState("idle"); els.input.value = text; els.input.dispatchEvent(new Event("input")); return o.notify("Daebot is still answering. Your words are in the box; press Enter to send when it finishes."); }
+    // Daebot is mid-turn: the words still go out. The composer hands them to the running turn (steer), which reads them at its next step and
+    // answers them; the answer that ends that turn is the one spoken back.
     els.input.value = text;
     els.input.dispatchEvent(new Event("input"));
     pendingTurn = true; voiceTurn = true;
@@ -362,6 +363,23 @@ export function initVoice(o) {
       fillerAudio.src = url;
       await fillerAudio.play();
     } catch { /* a missing filler is only silence */ }
+  }
+  /** The orchestrator's quick line while tools run ("On it, pulling your calendar now."): spoken at once, instead of a filler. */
+  async function speakAside(text) {
+    const t = String(text || "").trim();
+    if (!t || unavailable || state !== "thinking" || !pendingTurn || !(convo || voiceTurn || speakOn)) return;
+    clearTimeout(fillerTimer);
+    try {
+      const res = await fetch("/voice/tts", { method: "POST", credentials: "same-origin", headers: { ...o.authHeaders(), "content-type": "application/json" }, body: JSON.stringify({ text: t.slice(0, 400), ...(o.botSlug ? { bot: o.botSlug() } : {}) }) });
+      if (!res.ok) return;
+      const url = URL.createObjectURL(await res.blob());
+      if (state !== "thinking" || !pendingTurn) { URL.revokeObjectURL(url); return; } // the answer beat it
+      try { fillerAudio.pause(); } catch { /* idle */ }
+      fillerAudio.src = url;
+      fillerAudio.onended = () => URL.revokeObjectURL(url);
+      await fillerAudio.play();
+      o.creditsChanged();
+    } catch { /* an unspoken aside is only silence; the answer still comes */ }
   }
   function stopFiller() { clearTimeout(fillerTimer); try { fillerAudio.pause(); } catch { /* idle */ } }
 
@@ -621,6 +639,7 @@ export function initVoice(o) {
       if (text && text.trim()) speak(text); else convoNext();
     },
     cancel,
+    speakAside,
     /** This turn's answer will be read aloud (a voice send, a call, or spoken answers on): the server answers like a person on a call. */
     spokenTurn: () => pendingTurn || convo || speakOn,
     holdStart,

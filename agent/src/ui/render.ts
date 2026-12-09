@@ -72,6 +72,10 @@ export class TurnFolder {
       }
       case "notice":
         return [{ kind: "notice", level: ev.level, text: ev.text }];
+      case "aside": // the orchestrator's quick line while the turn works
+        return [{ kind: "notice", level: "info", text: ev.text }];
+      case "steer":
+        return [];
       case "exchange":
         return [{ kind: "notice", level: "info", text: `${ev.from.name} messaged ${ev.to.name}${ev.reply ? ` and ${ev.reply.ok ? "got a reply" : "got no reply"}` : ""}` }];
       case "retract":

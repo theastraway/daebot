@@ -227,6 +227,10 @@ code, pre, kbd { font-family: var(--mono); }
 .msg-user { align-self: flex-end; max-width: 85%; background: var(--surface-2); border-radius: 14px 14px 4px 14px; padding: 10px 14px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .msg-asst { font: 17px/1.68 var(--serif); overflow-wrap: anywhere; }
 .msg-asst > :first-child { margin-top: 0; }
+/* A draft the gate pulled back: it stays in place, dimmed, until the rewrite streams into the same bubble. */
+.msg-asst.revising { opacity: .45; transition: opacity .2s ease; }
+/* The orchestrator's quick line while tools run: plain, quieter than an answer. */
+.msg-asst.aside { font: 15px/1.55 var(--sans); color: var(--ink-2); }
 .msg-asst > :last-child { margin-bottom: 0; }
 .msg-asst p { margin: 0 0 .9em; }
 .msg-asst h3, .msg-asst h4 { font: 650 16px/1.4 var(--sans); letter-spacing: -.005em; margin: 1.3em 0 .4em; }

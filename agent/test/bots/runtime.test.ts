@@ -38,6 +38,8 @@ test("a bot session: boots through the bot-scoped client on the MAIN key, home t
     assert.equal(ctxCalls.length, 1);
     assert.equal(ctxCalls[0].bot, "sales", "boot read the BOT's MIND");
     assert.equal(ctxCalls[0].key, w.key, "with the user's main key");
+    // MIND Chat sync opens in the background (openSession no longer waits on it): give it a moment.
+    for (let i = 0; i < 50 && !w.fake.seen.some((x) => x.path === "/developer/v1/agent-sessions/open"); i++) await new Promise((r) => setTimeout(r, 10));
     const open = w.fake.seen.find((x) => x.path === "/developer/v1/agent-sessions/open")!;
     assert.equal(open.key, w.key);
     assert.equal(open.bot, undefined, "MIND Chat sync is the MAIN workspace");
