@@ -6,6 +6,7 @@
 // link that opens the OOC/EMR document. A card can be cancelled (kept as history) or deleted (from the board and from MIND, after a confirm).
 // The list can be filtered by scope and by project. All dynamic text goes through textContent. No innerHTML.
 
+import { writeClipboard } from "./msgmenu.js";
 /** Colors and labels copied from the client portal's TodoStatusBox. "stopped" is the same red with its own label. */
 export const LIGHTS = {
   not_started: { label: "Not started", cls: "red" },
@@ -150,7 +151,7 @@ export function initBoard({ json, h, els, app }) {
         const a = h("a", `bd-decision ${role}`, `Decision ✓ ${String(id).length > 14 ? `${String(id).slice(0, 8)}…${String(id).slice(-4)}` : id}`);
         a.href = "https://m-i-n-d.ai/documents"; a.target = "_blank"; a.rel = "noopener noreferrer";
         a.title = `${role === "receiver" ? "Receiver" : "Requester"} OOC/EMR decision record (MIND document ${id})`; a.dataset.decision = id;
-        a.addEventListener("click", (e) => { e.stopPropagation(); try { navigator.clipboard.writeText(id); } catch { /* clipboard blocked */ } });
+        a.addEventListener("click", (e) => { e.stopPropagation(); writeClipboard(id).catch(() => { /* clipboard blocked */ }); });
         chips.append(a);
       }
       peerChips = chips;

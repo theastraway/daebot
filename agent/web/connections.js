@@ -5,6 +5,7 @@
 //   Portal to-dos  GET/PUT /settings/engineer, POST /settings/engineer/stop -> this computer works the Astra AI portal to-dos routed to your MIND account
 // DOM is built with createElement + textContent only. Keys and passwords are sent once and never shown again. Pure helpers are exported for tests.
 
+import { writeClipboard } from "./msgmenu.js";
 export const FALLBACK_PROVIDERS = [
   { id: "openrouter", label: "OpenRouter", baseUrl: "https://openrouter.ai/api/v1" },
   { id: "openai", label: "OpenAI", baseUrl: "https://api.openai.com/v1" },
@@ -316,7 +317,7 @@ export function initConnections({ json, h, notify, isHosted, onPick, currentMode
       const cmd = "curl -fsSL https://claude.ai/install.sh | bash";
       const copy = h("button", "btn-primary sm", "Copy install command"); copy.type = "button";
       copy.title = cmd;
-      copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(cmd); state.textContent = "Copied. Paste it in Terminal, then sign in with `claude`."; } catch { state.textContent = cmd; } });
+      copy.addEventListener("click", async () => { try { await writeClipboard(cmd); state.textContent = "Copied. Paste it in Terminal, then sign in with `claude`."; } catch { state.textContent = cmd; } });
       const docs = h("a", "btn-quiet sm", "How to install"); docs.href = "https://docs.claude.com/en/docs/claude-code/setup"; docs.target = "_blank"; docs.rel = "noopener";
       fix.append(copy, docs);
     }

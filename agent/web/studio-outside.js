@@ -2,6 +2,7 @@
 // (src/studio/outside.ts) and gets a desk on the "Outside agents" island and a place in the Org chart under the main Daebot. A desk that
 // has not beaten for five minutes goes grey. The connect snippet shows placeholders for the credential, never a real token.
 
+import { writeClipboard } from "./msgmenu.js";
 export const OUTSIDE_SLUG = "outside-agents";
 export const EXT_PREFIX = "ext:";
 const KIND_LABEL = { "claude-code": "Claude Code", grok: "Grok", script: "Script", agent: "Agent" };
@@ -72,7 +73,7 @@ export function connectBox(ctx, info, origin = location.origin) {
   const copy = h("button", "sp-btn", "Copy"); copy.type = "button";
   const state = h("span", "sp-state", ""); state.setAttribute("role", "status");
   copy.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(code.textContent); state.textContent = "Copied. Put your own key where it says $" + (hosted ? "MIND_API_KEY" : "DAEBOT_TOKEN") + "."; }
+    try { await writeClipboard(code.textContent); state.textContent = "Copied. Put your own key where it says $" + (hosted ? "MIND_API_KEY" : "DAEBOT_TOKEN") + "."; }
     catch { state.textContent = "Select the text and copy it."; }
   });
   const row = h("div", "sp-actions"); row.append(copy, state);

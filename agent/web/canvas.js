@@ -4,6 +4,7 @@
 // page: it gets a short-lived view ticket (POST /canvas/ticket) and loads in a sandboxed frame with its own strict policy (gateway/canvas.ts).
 // Built with createElement and textContent only.
 
+import { writeClipboard } from "./msgmenu.js";
 /** Markdown sent as an html page (kind html is the default): no tags at all, and markdown structure. Shown as the document it is,
  *  never as raw text in a frame. The same test as canvasFromArgs (src/tools/canvas.ts looksLikeMarkdown), for transcripts made before it. */
 export function looksLikeMarkdown(content) {
@@ -82,7 +83,7 @@ export function initCanvas({ $, h, json, renderMarkdown }) {
       if (!doc) { doc = await json("/ws/mind/canvas/save", { method: "POST", body: body(c, "page") }); saved.set(`${c.id}:${c.version}:page`, doc); }
       const r = await json(`/ws/mind/docs/${encodeURIComponent(doc.doc.id)}/publish`, { method: "POST", body: "{}" });
       const cp = h("button", "btn-quiet mw-btn", "Copy link"); cp.type = "button";
-      cp.addEventListener("click", async () => { try { await navigator.clipboard.writeText(r.url); cp.textContent = "Copied"; } catch { cp.textContent = "Copy failed"; } });
+      cp.addEventListener("click", async () => { try { await writeClipboard(r.url); cp.textContent = "Copied"; } catch { cp.textContent = "Copy failed"; } });
       say([document.createTextNode("Published: "), link(r.url, r.url), document.createTextNode(" "), cp]);
     } catch (e) { say([document.createTextNode(`Not published: ${(e && e.message) || "error"}`)], true); } finally { pub.disabled = false; }
   });
@@ -135,7 +136,7 @@ export function initCanvas({ $, h, json, renderMarkdown }) {
     const a = document.createElement("a"); a.href = url; a.download = f.name; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   });
-  copy.addEventListener("click", async () => { const c = current(); if (!c) return; try { await navigator.clipboard.writeText(canvasSource(c)); copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy source"; }, 1400); } catch { copy.textContent = "Copy failed"; } });
+  copy.addEventListener("click", async () => { const c = current(); if (!c) return; try { await writeClipboard(canvasSource(c)); copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy source"; }, 1400); } catch { copy.textContent = "Copy failed"; } });
 
   return {
     /** Shows one canvas (by its id or title) in the Workspace. */
