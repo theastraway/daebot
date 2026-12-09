@@ -4,6 +4,7 @@
 // deployment can really detect); a plain-words summary and the next three runs, in the routine's time zone.
 // DOM is built with createElement + textContent only. The pure helpers are exported and unit tested.
 
+import { writeClipboard } from "./msgmenu.js";
 export const PRESETS = [
   { id: "m15", label: "Every 15 minutes" },
   { id: "m30", label: "Every 30 minutes" },
@@ -237,7 +238,7 @@ export function initRoutines(ctx) {
       const u = h("div", "rt-url");
       const code = h("code", "rt-code", r.webhookUrl); code.title = "Anyone with this address can run the routine. Keep it private.";
       const cp = h("button", "btn-quiet rt-btn", "Copy"); cp.type = "button";
-      cp.addEventListener("click", async () => { try { await navigator.clipboard.writeText(r.webhookUrl); cp.textContent = "Copied"; setTimeout(() => { cp.textContent = "Copy"; }, 1500); } catch { notify("Copy failed. Select the address and copy it."); } });
+      cp.addEventListener("click", async () => { try { await writeClipboard(r.webhookUrl); cp.textContent = "Copied"; setTimeout(() => { cp.textContent = "Copy"; }, 1500); } catch { notify("Copy failed. Select the address and copy it."); } });
       const rot = h("button", "btn-quiet rt-btn", "New address"); rot.type = "button";
       rot.addEventListener("click", async () => {
         if (!(await confirmDialog({ title: "Make a new address?", body: "The old address stops working at once.", yes: "New address", danger: false }))) return;
@@ -319,7 +320,7 @@ export function initRoutines(ctx) {
   }
   function codeLine(text, title) {
     const u = h("div", "rt-url"); const code = h("code", "rt-code", text); if (title) code.title = title;
-    const cp = btn("Copy", async () => { try { await navigator.clipboard.writeText(text); cp.textContent = "Copied"; setTimeout(() => { cp.textContent = "Copy"; }, 1500); } catch { notify("Copy failed. Select the text and copy it."); } });
+    const cp = btn("Copy", async () => { try { await writeClipboard(text); cp.textContent = "Copied"; setTimeout(() => { cp.textContent = "Copy"; }, 1500); } catch { notify("Copy failed. Select the text and copy it."); } });
     u.append(code, cp);
     return u;
   }
@@ -333,7 +334,7 @@ export function initRoutines(ctx) {
       catch (e) { if (e.message !== "unauthorized") say("The test event did not run.", true); }
       b.disabled = false; b.textContent = a.label; load(); scheduleSetup(true);
     });
-    if (a.type === "copy") return btn(a.label, async () => { try { await navigator.clipboard.writeText(routine.webhookUrl); say("Address copied."); } catch { notify("Copy failed. Select the address and copy it."); } });
+    if (a.type === "copy") return btn(a.label, async () => { try { await writeClipboard(routine.webhookUrl); say("Address copied."); } catch { notify("Copy failed. Select the address and copy it."); } });
     return btn(a.label, () => {});
   }
   /** Re-checks every 3 seconds (up to 10 minutes) while the person finishes the step in another tab, so the check turns green by itself. */

@@ -3,6 +3,7 @@
 // Reconnect, + Add Another Account); Tools ("N of M enabled", each with a switch that the server remembers per user and that removes the tool
 // from what Daebot can use); Apps; Information. Built with createElement + textContent only; everything from a server is untrusted text.
 import { markFor } from "/apps-icons.js";
+import { writeClipboard } from "./msgmenu.js";
 
 const NS = "http://www.w3.org/2000/svg";
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text !== undefined) e.textContent = text; return e; };
@@ -75,7 +76,7 @@ export async function openConnectorDetail(ctx) {
     body.append(confirm);
     share.addEventListener("click", async () => {
       const link = `${location.origin}/?connector=${encodeURIComponent(d.id)}`;
-      try { await navigator.clipboard.writeText(link); say("Link copied. It opens this connector's page in Daebot.", "ok"); }
+      try { await writeClipboard(link); say("Link copied. It opens this connector's page in Daebot.", "ok"); }
       catch { say(`Copy this link: ${link}`, "off"); }
     });
     un.addEventListener("click", () => {

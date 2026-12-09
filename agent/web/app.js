@@ -42,7 +42,7 @@ import { initSearch } from "/search.js";
 import { initPhotos, normQueue, packQueue, queueLabel, SAYS as PHOTO_SAYS } from "/photos.js";
 import { createVideoBox } from "/videos.js";
 import { calendarCapabilities, createDeviceCalls } from "/device-calendar.js";
-import { initMessageMenu, copyText } from "/msgmenu.js";
+import { initMessageMenu, copyText, writeClipboard } from "/msgmenu.js";
 import { initToolRoll } from "/toolroll.js";
 import { initTerminalPane } from "/terminal-pane.js";
 import { initSimulatorPane } from "/simulator-pane.js";
@@ -221,7 +221,7 @@ function codeBlock(lang, body) {
   const copy = document.createElement("button"); copy.type = "button"; copy.className = "copy";
   copy.append(icon("i-copy"), document.createTextNode("Copy"));
   copy.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(body); copy.lastChild.textContent = "Copied"; setTimeout(() => (copy.lastChild.textContent = "Copy"), 1200); } catch { /* clipboard blocked */ }
+    try { await writeClipboard(body); copy.lastChild.textContent = "Copied"; setTimeout(() => (copy.lastChild.textContent = "Copy"), 1200); } catch { /* clipboard blocked */ }
   });
   head.append(l, copy);
   const pre = document.createElement("pre"); const code = document.createElement("code"); code.textContent = body; pre.append(code);
@@ -962,7 +962,7 @@ function renderQueue() {
     send.title = state.busy.has(tkey()) ? "Stop what Dae is doing and send this now" : "Send this message";
     send.onclick = () => { sendQueued(i); };
     const copy = h("button", "btn-quiet queue-btn", "Copy"); copy.type = "button"; copy.title = "Copy this message"; copy.hidden = !t.trim();
-    copy.onclick = async () => { try { await navigator.clipboard.writeText(t); copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy"; }, 1200); } catch { els.input.value = t; grow(); els.input.focus(); } };
+    copy.onclick = async () => { try { await writeClipboard(t); copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy"; }, 1200); } catch { els.input.value = t; grow(); els.input.focus(); } };
     const x = h("button", "btn-quiet queue-x", "×"); x.type = "button"; x.title = "Remove from queue"; x.setAttribute("aria-label", "Remove queued message");
     x.onclick = () => { q.splice(i, 1); if (!q.length) delete queue[tkey()]; saveQueue(); renderQueue(); };
     row.append(send, copy, x); box.append(row);

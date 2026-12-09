@@ -9,6 +9,7 @@
 // DOM is built with createElement + textContent only; there is no innerHTML. The pure helpers are exported and unit tested.
 
 import { mascotFor } from "./mbadge.js";
+import { writeClipboard } from "./msgmenu.js";
 
 /** MIND has no per-document deep link; /documents is its real documents route (MINDapp App.tsx). The chip copies the id so it can be found there. */
 export const MIND_DOCS_URL = "https://m-i-n-d.ai/documents";
@@ -290,8 +291,8 @@ export function initExchanges(ctx) {
           const a = h("a", `xv-decision ${d.role === "receiver" ? "recv" : "req"}`, l.text);
           a.href = MIND_DOCS_URL; a.target = "_blank"; a.rel = "noopener noreferrer"; a.title = l.title;
           a.dataset.decision = d.id;
-          a.addEventListener("click", () => { try { navigator.clipboard.writeText(d.id); } catch { /* clipboard blocked */ } });
-          a.addEventListener("click", () => { try { navigator.clipboard.writeText(d.id); } catch { /* clipboard blocked */ } });
+          a.addEventListener("click", () => { writeClipboard(d.id).catch(() => { /* clipboard blocked */ }); });
+          a.addEventListener("click", () => { writeClipboard(d.id).catch(() => { /* clipboard blocked */ }); });
           chips.append(a);
         }
         col.append(chips);

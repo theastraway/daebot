@@ -4,6 +4,7 @@
 // The approval is the user's own click on the exact steps shown (the server checks the hash of what was reviewed), never Daebot's.
 // Built with createElement and textContent only.
 
+import { writeClipboard } from "./msgmenu.js";
 const SVGNS = "http://www.w3.org/2000/svg";
 const svg = (tag, attrs = {}) => { const e = document.createElementNS(SVGNS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v)); return e; };
 export const NODE_W = 200, NODE_H = 64;
@@ -174,7 +175,7 @@ export function initWorkflows({ $, h, json }) {
       const url = `${location.origin}${v.webhookPath}`;
       const code = h("code", "wf-url", url);
       const copy = btn("Copy URL");
-      copy.addEventListener("click", async () => { try { await navigator.clipboard.writeText(url); copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy URL"; }, 1500); } catch { /* select it instead */ } });
+      copy.addEventListener("click", async () => { try { await writeClipboard(url); copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy URL"; }, 1500); } catch { /* select it instead */ } });
       hookRow.append(h("span", "mw-note", v.enabled ? "Webhook (POST JSON):" : "Webhook (turn the workflow on first):"), code, copy);
       hookRow.hidden = false;
     } else hookRow.hidden = true;

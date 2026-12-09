@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { allowMediaCheck, allowMediaRequest, installMediaPermissions, isMicRequest } from "../src/lib/media-permission.mjs";
+import { allowClipboardWrite, allowMediaCheck, allowMediaRequest, installMediaPermissions, isMicRequest } from "../src/lib/media-permission.mjs";
 
 const GW = "http://127.0.0.1:48123";
 
@@ -59,4 +59,17 @@ test("a failing OS prompt denies instead of hanging", async () => {
   const ses = fakeSession();
   installMediaPermissions(ses, { getOrigin: () => GW, askOs: async () => { throw new Error("boom"); } });
   assert.equal(await ask(ses, "media", { mediaTypes: ["audio"], requestingUrl: `${GW}/` }), false);
+});
+
+test("our own UI may write to the clipboard; other origins and clipboard reads may not", async () => {
+  assert.equal(allowClipboardWrite({ permission: "clipboard-sanitized-write", url: `${GW}/chat`, gatewayOrigin: GW }), true);
+  assert.equal(allowClipboardWrite({ permission: "clipboard-sanitized-write", url: "https://evil.example/", gatewayOrigin: GW }), false);
+  assert.equal(allowClipboardWrite({ permission: "clipboard-read", url: GW, gatewayOrigin: GW }), false);
+  const ses = fakeSession();
+  installMediaPermissions(ses, { getOrigin: () => GW, askOs: async () => true });
+  assert.equal(await ask(ses, "clipboard-sanitized-write", {}), true);
+  assert.equal(await ask(ses, "clipboard-sanitized-write", {}, "https://evil.example/"), false);
+  assert.equal(await ask(ses, "clipboard-read", {}), false);
+  assert.equal(ses.chk(null, "clipboard-sanitized-write", GW, {}), true);
+  assert.equal(ses.chk(null, "clipboard-sanitized-write", "https://evil.example", {}), false);
 });
