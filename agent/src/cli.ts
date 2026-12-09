@@ -350,6 +350,14 @@ export async function main(argv: string[]): Promise<number> {
   const cmd = rest[0] ?? "chat";
   if (cmd === "help" || flags.has("--help") || flags.has("-h")) { process.stdout.write(HELP); return 0; }
   if (cmd === "update") return update(flags.has("--force"));
+  // Not in HELP: installs MIND for Mac when it is missing (src/setup/mind-companion.ts). Started in the background by setup, and by the
+  // desktop app on launch (`--json`: one line of JSON for it to read).
+  if (cmd === "mind-companion") {
+    const { ensureMindApp } = await import("./setup/mind-companion.ts");
+    const r = await ensureMindApp();
+    process.stdout.write(flags.has("--json") ? `${JSON.stringify(r)}\n` : `${r.status === "installed" ? "Installed MIND" : `MIND for Mac: ${r.status}`}${r.detail ? ` (${r.detail})` : ""}\n`);
+    return r.status === "failed" ? 1 : 0;
+  }
   if (cmd === "config" || cmd === "settings") {
     if (!(process.stdin.isTTY && process.stdout.isTTY)) { process.stderr.write("daebot config needs a terminal. daebot status prints the settings.\n"); return 1; }
     const [{ runConfigMenu }, { desktopAppPresent }] = await Promise.all([import("./setup/settings-menu.ts"), import("./setup/terminal-state.ts")]);
@@ -384,6 +392,8 @@ export async function main(argv: string[]): Promise<number> {
     const { runTerminalSetup } = await import("./setup/terminal-setup.ts");
     const r = await runTerminalSetup({ version: version(), mindBaseUrl: cfg.mindBaseUrl, mode: cmd === "setup" ? "rerun" : "first", defaultModel: cfg.models.default });
     if (!r.ok) return 1;
+    // Daebot brings MIND for Mac along, quietly: a detached child, so setup never waits on the download.
+    if (!hostedEnv) { try { await (await import("./setup/mind-companion.ts")).startInBackground(); } catch { /* never blocks setup */ } }
     if (cmd === "setup") return 0;
     // Re-read what setup just saved, exactly as at startup (the environment still wins where it was set).
     for (const k of [...fromTerminal, ...fromDesktop]) delete process.env[k];
@@ -414,6 +424,8 @@ export async function main(argv: string[]): Promise<number> {
     // The quiet update check: a cached answer only (refreshed in the background at most once a day), so launch never waits on the network.
     if (!hostedEnv && interactive) {
       try { const n = (await import("./setup/update.ts")).launchUpdateNotice({ current: version() }); if (n) process.stderr.write(dim(`${n}\n`)); } catch { /* never blocks chat */ }
+      // "Installed MIND", once, after the background install from setup finished.
+      try { const n = (await import("./setup/mind-companion.ts")).takeNotice(); if (n) process.stderr.write(dim(`${n}\n`)); } catch { /* never blocks chat */ }
     }
     return chat(cfg, flags.has("--plain"));
   }
