@@ -1410,6 +1410,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           // The MIND account's model is part of the default: read the (cached) account state first so a new thread starts on it.
           // All of these run at once and the turn waits at most PREP_BUDGET_MS for them (live on the sandbox Dec 9 2026 they took 8 s in a row,
           // with nothing on screen): a read that is not back in time finishes in the background and the last good state stands for this turn.
+          const prepStart = Date.now();
           await Promise.all([
             agendaRead,
             overrides.mcpConnect?.enabled() ? within(overrides.mcpConnect.prepare(ownerKey, 5000), PREP_BUDGET_MS) : undefined,
@@ -1447,8 +1448,16 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           const openAck = humanTurn ? setTimeout(fireAck, OPEN_ACK_MS) : undefined;
           openAck?.unref?.();
           let toolAckArmed = false;
+          // A slow start is logged with where the time went (pre-turn reads vs the first model round), so the next one is found in the logs.
+          const loopStart = Date.now();
+          let firstSeen = false;
           for await (const ev of mergeSide(inner.send(messageWithContext(messageWithQuote(messageWithPhotos(modelMsg, photos), o?.quote), ctx), o), box)) {
             entry.recorder.push(ev);
+            if (!firstSeen && ev.type !== "route" && ev.type !== "notice") {
+              firstSeen = true;
+              const total = Date.now() - run.startedAt;
+              if (total > 3_000) process.stderr.write(`[daebot] slow start ${total}ms (session ${id.slice(0, 8)}): pre-turn reads ${loopStart - prepStart}ms, first ${ev.type} ${Date.now() - loopStart}ms after the loop started\n`);
+            }
             if ((ev.type === "text" && ev.delta.trim()) || ev.type === "aside") sawWords = true;
             if (ev.type === "done" && openAck) clearTimeout(openAck);
             if (ev.type === "toolStart" && !toolAckArmed && ackAllowed()) {

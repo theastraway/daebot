@@ -2133,8 +2133,13 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     void (async () => {
       try {
         if (me) {
-          const note = await enforceModel(me, id).catch(() => undefined);
+          // The plan check reads MIND (plan, model access): bounded so a slow read never holds the reply. If it lands later its change
+          // (a model the plan no longer covers) still applies, from the next turn, and its notice still shows.
+          const t0 = Date.now();
+          const check = enforceModel(me, id).catch(() => undefined);
+          const note = await Promise.race([check, new Promise<undefined>((r) => { const t = setTimeout(() => r(undefined), 1_500); t.unref?.(); })]);
           if (note) run.publish({ type: "notice", level: "warn", text: note });
+          else if (Date.now() - t0 >= 1_500) void check.then((n) => { if (n) run.publish({ type: "notice", level: "warn", text: n }); });
         }
         await manager.turn(id, text, (ev) => {
           run.publish(ev);
