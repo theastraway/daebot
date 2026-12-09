@@ -177,6 +177,17 @@ function internalTo(to: string, company?: string): boolean {
   return INTERNAL_TO.test(t);
 }
 
+/**
+ * v7.9 (Dec 8 2026, AC2): a routine prompt's own guard sentence ("Never send, post or email.", "Do not publish") made the lane read
+ * the prompt as outward, so four read-only compliance checks went to the owner. A clause that FORBIDS an act is dropped before the
+ * prompt is checked; every other clause is still checked in full ("Do not wait; send the email" is still outward).
+ */
+// A double negative ("Don't forget to email", "never fail to post") is an order, not a guard: it is left in and checked.
+const GUARD_CLAUSE = /\b(?:never|do not|don't|must not|should not|may not|cannot|can't)\b(?!\s+(?:forget|fail|hesitate|neglect|omit|miss|skip|stop|delay|wait|ignore|hold)\b)[^.;:!?\n]*/gi;
+export function withoutGuards(s: string): string { return s.replace(GUARD_CLAUSE, " "); }
+/** outwardWords for a prompt or instructions a bot will follow unwatched: its forbidding clauses do not count as acts. */
+export function promptOutward(s: string, o: { platforms?: boolean } = {}): boolean { return outwardWords(withoutGuards(s), o); }
+
 /** True when a text describes an act toward a real person, a public place, money, the law, DNS or production. */
 /** A title that STARTS with an outward verb ("Post Instagram carousel", "Share the deck", "Pitch Patch Westchester") is outward. */
 const LEAD_VERB = /^\W*(post|repost|publish|tweet|retweet|share|send|resend|email|e-mail|mail|dm|message|pitch|submit|announce|upload|reply|respond|call|text|invite|book|buy|purchase|order|pay|sign|register|deploy|merge|release|launch|go live|advertise|boost|promote)\b/i;
@@ -216,7 +227,7 @@ export function executionLane(s: ExecStep, ctx: { ownRepos?: string[]; company?:
     if (!s.body.trim()) return { lane: "approval", kind, why: "a routine with no prompt" };
     if (!s.schedule || !cronOk(s.schedule)) return { lane: "approval", kind, why: `the schedule "${line(s.schedule, 30)}" is not a 5-field cron at most hourly` };
     // A routine runs again and again with nobody watching: its whole prompt must be internal.
-    if (outwardWords(s.body)) return { lane: "approval", kind, why: "the routine's prompt would send, post, spend or change something outside" };
+    if (promptOutward(s.body)) return { lane: "approval", kind, why: "the routine's prompt would send, post, spend or change something outside" };
   }
   if (kind === "routine_change") {
     if (!s.routine) return { lane: "approval", kind, why: "a routine change that names no routine (routine: its id or exact name)" };
@@ -227,7 +238,7 @@ export function executionLane(s: ExecStep, ctx: { ownRepos?: string[]; company?:
     if (s.schedule && !cronOk(s.schedule)) return { lane: "approval", kind, why: `the schedule "${line(s.schedule, 30)}" is not a 5-field cron at most hourly` };
     // Turning a routine ON (or giving it a new prompt) makes it run unwatched: only with a whole prompt that is internal.
     if (on === true && !prompt) return { lane: "approval", kind, why: "turning a routine on needs its full internal prompt in the same change" };
-    if (prompt && outwardWords(prompt)) return { lane: "approval", kind, why: "the routine's new prompt would send, post, spend or change something outside" };
+    if (prompt && promptOutward(prompt)) return { lane: "approval", kind, why: "the routine's new prompt would send, post, spend or change something outside" };
   }
   if (kind === "instructions") {
     // v7.3: an append to one of the company's own bots' instructions (DAEBOT.md). The bot reads them on every turn, unwatched, so the
@@ -237,7 +248,7 @@ export function executionLane(s: ExecStep, ctx: { ownRepos?: string[]; company?:
     const add = s.body.trim();
     if (!add) return { lane: "approval", kind, why: "an instructions change with no text to append" };
     if (add.length > INSTRUCTIONS_APPEND_MAX) return { lane: "approval", kind, why: `the text to append is over ${INSTRUCTIONS_APPEND_MAX} characters` };
-    if (outwardWords(add, { platforms: false })) return { lane: "approval", kind, why: "the appended instructions would have the bot send, post, spend or change something outside" };
+    if (promptOutward(add, { platforms: false })) return { lane: "approval", kind, why: "the appended instructions would have the bot send, post, spend or change something outside" };
     if (/BEGIN [A-Z ]*PRIVATE KEY|\b(sk|pk|rk)_(live|test)_[A-Za-z0-9]{8,}|\bmind_[A-Za-z0-9]{16,}|ghp_[A-Za-z0-9]{20,}/.test(add)) return { lane: "approval", kind, why: "the text looks like it carries a secret" };
   }
   if (kind === "pr") {
