@@ -37,18 +37,19 @@
 .login-btn { margin-top: 8px; padding: 13px 14px; font-size: 15px; border-radius: 12px; background: #d92d2d; border-color: #d92d2d; color: #fff; font-weight: 650; box-shadow: 0 10px 22px -12px #d92d2d; transition: transform .15s; }
 .login-group { display: grid; gap: 10px; }
 .login-link { display: block; text-align: center; text-decoration: none; }
-.login-alt { background: transparent; color: var(--ink); border-color: var(--line-strong); box-shadow: none; }
+.login-alt { background: transparent; color: var(--brand-blue-ink); border-color: color-mix(in srgb, var(--brand-blue) 55%, var(--line-strong)); box-shadow: none; }
+.login-alt:hover { background: var(--brand-blue-soft); border-color: var(--brand-blue); }
 .login-hint { margin: 0; color: var(--ink-3); font-size: 12.5px; }
 .get-app { display: grid; gap: 8px; margin-top: 6px; border-top: 1px solid var(--line); padding-top: 12px; }
 .get-app-btn { display: flex; align-items: center; justify-content: center; text-decoration: none; }
-.get-app-other { color: var(--ink-3); font-size: 12px; text-underline-offset: 3px; }
+.get-app-other { color: var(--brand-blue-ink); font-size: 12px; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--brand-blue) 45%, transparent); }
 .login-owner { margin-top: 6px; border-top: 1px solid var(--line); padding-top: 10px; }
 /* a small toggle, not a section heading over nothing: a chevron that turns when it opens */
-.login-owner summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-3); }
+.login-owner summary { cursor: pointer; list-style: none; display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--brand-blue-ink); }
 .login-owner summary::-webkit-details-marker { display: none; }
 .login-owner summary::before { content: ""; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(-45deg); transition: transform .15s; }
 .login-owner[open] summary::before { transform: rotate(45deg); }
-.login-owner summary:hover { color: var(--ink-2); }
+.login-owner summary:hover { color: var(--brand-blue); }
 .login-owner form { display: grid; gap: 10px; margin-top: 10px; }
 #key-form { display: grid; gap: 8px; }
 .login-btn:hover { transform: translateY(-1px); }
