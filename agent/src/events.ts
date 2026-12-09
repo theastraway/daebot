@@ -83,3 +83,11 @@ export function messageWithQuote(text: string, quote: MessageQuote | undefined):
   if (!q) return text;
   return `Replying to: "${q.length > 600 ? q.slice(0, 600) + "..." : q}"\n\n${text}`;
 }
+
+/** The model-facing form of a turn that carries private framing (agent API `context`): the framing first, then the user's message.
+ *  The transcript records only the message. */
+export function messageWithContext(text: string, context: string | undefined): string {
+  const c = context?.trim();
+  if (!c) return text;
+  return text.trim() ? `${c}\n\n${text}` : c;
+}
