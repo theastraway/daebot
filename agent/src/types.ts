@@ -371,7 +371,7 @@ export interface AgentSession {
   // interactive: a person is looking at a UI that can answer a `permission` card (web, desktop, mobile). Absent/false = typed confirmations only.
   // photos: already stored for this session (Runtime.photos); the model is told about them in the message text and reads them with view_photo.
   // capabilities/device: what the sending client can do and the relay to it, for this turn only (see DeviceBridge).
-  send(userMessage: string, opts?: { signal?: AbortSignal; origin?: "user" | "bot"; peerReceipt?: string; /** v7.5: see ToolContext.lane (bot-origin turns only). */ lane?: "autopilot"; interactive?: boolean; photos?: PhotoRef[]; quote?: MessageQuote; capabilities?: string[]; device?: DeviceBridge; /** A delegating agent's tier for this piece (a handoff card): the router's floor for this turn. */ routeHint?: ModelTier }): AsyncIterable<AgentEvent>;
+  send(userMessage: string, opts?: { /** Private framing (agent API `context`): the model reads it before the message; the transcript keeps only the message. */ context?: string; signal?: AbortSignal; origin?: "user" | "bot"; peerReceipt?: string; /** v7.5: see ToolContext.lane (bot-origin turns only). */ lane?: "autopilot"; interactive?: boolean; photos?: PhotoRef[]; quote?: MessageQuote; capabilities?: string[]; device?: DeviceBridge; /** A delegating agent's tier for this piece (a handoff card): the router's floor for this turn. */ routeHint?: ModelTier }): AsyncIterable<AgentEvent>;
   /** Model for the next turn (per-session model). undefined = the configured default. */
   setModel?(model: string | undefined): void;
   /** Saves a notice into this session's history (shown now and on every reload), outside a turn. */
