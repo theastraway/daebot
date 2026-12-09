@@ -17,6 +17,7 @@ export const WIDGET_JS = String.raw`(function () {
   function start(brand) {
   if (document.getElementById(HOST_ID)) return;
   var color = /^#[0-9a-fA-F]{6}$/.test(brand.color || "") ? brand.color : "#000000";
+  var RING = "-2.5px 0 0 #F43F3F,2.5px 0 0 #397DA4";
   var host = document.createElement("div");
   host.id = HOST_ID;
   var root = host.attachShadow({ mode: "open" });
@@ -24,10 +25,25 @@ export const WIDGET_JS = String.raw`(function () {
     '<style>' +
     ':host{all:initial}' +
     '*{box-sizing:border-box}' +
-    '.btn{position:fixed;right:24px;bottom:calc(24px + env(safe-area-inset-bottom,0px));width:60px;height:60px;border-radius:50%;border:2px solid #fff;background:' + color + ';padding:0;cursor:pointer;z-index:2147483000;box-shadow:0 6px 24px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;overflow:hidden;transition:transform .15s ease,box-shadow .15s ease}' +
+    '.btn{position:fixed;right:24px;bottom:calc(24px + env(safe-area-inset-bottom,0px));width:60px;height:60px;border-radius:50%;border:2px solid #fff;background:' + color + ';padding:0;cursor:pointer;z-index:2147483000;box-shadow:' + RING + ',0 6px 24px rgba(0,0,0,.35);display:flex;align-items:center;justify-content:center;overflow:hidden;isolation:isolate;transition:transform .15s ease,box-shadow .15s ease}' +
     '.btn:hover{transform:scale(1.06)}' +
     '.btn:focus-visible,.x:focus-visible{outline:3px solid #fff;outline-offset:2px;box-shadow:0 0 0 5px ' + color + '}' +
-    '.btn img{width:44px;height:44px;object-fit:contain;display:block;pointer-events:none}' +
+    '.btn img{position:relative;width:44px;height:44px;object-fit:contain;display:block;pointer-events:none}' +
+    // The MIND "scratch / skip" split (the brand's signature edge, same look as m-i-n-d.ai's .mind-glitch): a red copy offset
+    // left and a blue (#397DA4) copy offset right. At rest: a static edge on the ring and the mascot. On hover: the scratch
+    // plays once (four hard frames, 280ms) and settles. Reduced motion keeps the static split only.
+    '.g{position:absolute;left:50%;top:50%;width:44px;height:44px;margin:-22px 0 0 -22px;pointer-events:none;-webkit-mask:url("' + origin + '/brand/daebot-avatar.png") center/contain no-repeat;mask:url("' + origin + '/brand/daebot-avatar.png") center/contain no-repeat}' +
+    '.g.r{background:#F43F3F;transform:translateX(-1.5px)}' +
+    '.g.b{background:#397DA4;transform:translateX(1.5px)}' +
+    '@media (prefers-reduced-motion:no-preference){' +
+    '.btn:hover{animation:gring 280ms steps(1,end) 1}' +
+    '.btn:hover .g.r{animation:gr 280ms steps(1,end) 1}' +
+    '.btn:hover .g.b{animation:gb 280ms steps(1,end) 1}' +
+    '.btn:hover img{animation:gm 280ms steps(1,end) 1}}' +
+    '@keyframes gring{0%{box-shadow:-4px 0 0 #F43F3F,3.5px 0 0 #397DA4,0 6px 24px rgba(0,0,0,.35)}25%{box-shadow:-1.5px 0 0 #F43F3F,4px 0 0 #397DA4,0 6px 24px rgba(0,0,0,.35)}50%{box-shadow:-4px 0 0 #F43F3F,2px 0 0 #397DA4,0 6px 24px rgba(0,0,0,.35)}75%{box-shadow:-3px 0 0 #F43F3F,3px 0 0 #397DA4,0 6px 24px rgba(0,0,0,.35)}100%{box-shadow:' + RING + ',0 6px 24px rgba(0,0,0,.35)}}' +
+    '@keyframes gr{0%{transform:translateX(-3.5px);clip-path:inset(8% 0 58% 0)}25%{transform:translateX(-1px);clip-path:inset(56% 0 10% 0)}50%{transform:translateX(-4px);clip-path:inset(30% 0 40% 0)}75%{transform:translateX(-2px);clip-path:inset(0)}100%{transform:translateX(-1.5px);clip-path:inset(0)}}' +
+    '@keyframes gb{0%{transform:translateX(3.5px);clip-path:inset(48% 0 22% 0)}25%{transform:translateX(1px);clip-path:inset(4% 0 64% 0)}50%{transform:translateX(4px);clip-path:inset(66% 0 4% 0)}75%{transform:translateX(2px);clip-path:inset(0)}100%{transform:translateX(1.5px);clip-path:inset(0)}}' +
+    '@keyframes gm{0%{transform:translateX(.75px)}25%{transform:translateX(-.5px)}50%{transform:translateX(1px)}75%,100%{transform:none}}' +
     '.panel{position:fixed;right:24px;bottom:calc(96px + env(safe-area-inset-bottom,0px));width:380px;height:min(560px,calc(100vh - 120px));background:#fff;border:1px solid ' + color + ';border-radius:16px;overflow:hidden;z-index:2147483001;box-shadow:0 18px 60px rgba(0,0,0,.4);display:none;flex-direction:column;opacity:0;transform:translateY(8px) scale(.98);transition:opacity .16s ease,transform .16s ease}' +
     '.panel.open{display:flex}' +
     '.panel.show{opacity:1;transform:none}' +
@@ -38,7 +54,7 @@ export const WIDGET_JS = String.raw`(function () {
     '@media (max-width:639px){.panel{inset:0;width:100%;height:100%;border:0;border-radius:0;box-shadow:none}.bar{height:52px;padding-top:env(safe-area-inset-top,0px)}}' +
     '@media (prefers-reduced-motion:reduce){.btn,.panel{transition:none}.btn:hover{transform:none}}' +
     '</style>' +
-    '<button class="btn" type="button" aria-expanded="false" aria-controls="p"><img alt="" src="' + origin + '/brand/daebot-avatar.png"></button>' +
+    '<button class="btn" type="button" aria-expanded="false" aria-controls="p"><span class="g r"></span><span class="g b"></span><img alt="" src="' + origin + '/brand/daebot-avatar.png"></button>' +
     '<div class="panel" id="p" role="dialog"><div class="bar"><span class="t"></span><button class="x" type="button" aria-label="Close chat">&times;</button></div></div>';
   var label = brand.name || "Daebot";
   root.querySelector(".t").textContent = brand.title || "Daebot for Astra AI";

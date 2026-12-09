@@ -36,6 +36,114 @@
   --serif: "Iowan Old Style", "Charter", "Palatino Linotype", Georgia, serif;
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
+
+/* ======================= MIND "scratch / skip" split =======================
+   The brand's signature edge, shared with m-i-n-d.ai (MINDapp frontend/src/components/brand/mind-glitch.css):
+   the moment the MIND commercial skipped, the frame split into a brand-red copy offset left and a brand-blue
+   copy offset right. This block is the ONE place that look is defined in Daebot.
+
+   Scope rule: brand marks only (the M mascot, logo moments). Never buttons, links, navigation, tabs, toggles
+   or other UI chrome. Brand blue does not spread into the interface.
+
+   Usage: class="mind-glitch" on the mark (box matches the artwork) and --glitch-src pointing at the artwork.
+   At rest a static red/blue edge (--glitch-x). .is-glitching plays the scratch once (JS adds it);
+   .mind-glitch-trigger on the mark or an ancestor plays it once on hover. Reduced motion: static split only. */
+:root {
+  --glitch-red: #F43F3F;
+  --glitch-blue: #397DA4;
+}
+
+.mind-glitch {
+  --glitch-x: 2px;
+  position: relative;
+  display: inline-block;
+  isolation: isolate;
+}
+/* The Daebot mascot: ghosts are silhouettes of the head render, positioned to match m-bot's viewBox crop
+   (viewBox 100 60 1848 1900 over a 2048 square image). */
+m-bot.mind-glitch { --glitch-src: url("/brand/daebot-head.webp"); --glitch-fit: 107.8%; --glitch-pos: 50% 40.6%; display: block; }
+.brand-bot.mind-glitch { --glitch-x: 1.5px; }
+.hero-bot.mind-glitch, .face.mind-glitch { --glitch-x: 2.5px; }
+/* Login: the face box is taller than wide (its inline SVG sits in a line box), so the mascot is drawn width-limited and
+   vertically centred. Give the ghosts the SVG's exact viewBox (1848 x 1900) at the same spot, then map the 2048 image onto it. */
+.face.mind-glitch { --glitch-fit: 110.82%; }
+.face.mind-glitch::before, .face.mind-glitch::after { top: 50%; bottom: auto; aspect-ratio: 1848 / 1900; margin-top: -51.41%; }
+
+.mind-glitch::before,
+.mind-glitch::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  -webkit-mask-image: var(--glitch-src);
+          mask-image: var(--glitch-src);
+  -webkit-mask-repeat: no-repeat;
+          mask-repeat: no-repeat;
+  -webkit-mask-position: var(--glitch-pos, center);
+          mask-position: var(--glitch-pos, center);
+  -webkit-mask-size: var(--glitch-fit, contain);
+          mask-size: var(--glitch-fit, contain);
+}
+
+.mind-glitch::before {
+  background: var(--glitch-red);
+  transform: translate3d(calc(var(--glitch-x) * -1), 0, 0);
+}
+
+.mind-glitch::after {
+  background: var(--glitch-blue);
+  transform: translate3d(var(--glitch-x), 0, 0);
+}
+
+/* The scratch: four hard frames (~280ms), then it settles back to the rest
+   split. steps() keeps the frames hard-cut, like a skipped video frame. */
+@media (prefers-reduced-motion: no-preference) {
+  .mind-glitch.is-glitching::before,
+  .mind-glitch.mind-glitch-trigger:hover::before,
+  .mind-glitch-trigger:hover .mind-glitch::before,
+  .mind-glitch-trigger:focus-visible .mind-glitch::before {
+    animation: mind-glitch-red 280ms steps(1, end) 1;
+  }
+  .mind-glitch.is-glitching::after,
+  .mind-glitch.mind-glitch-trigger:hover::after,
+  .mind-glitch-trigger:hover .mind-glitch::after,
+  .mind-glitch-trigger:focus-visible .mind-glitch::after {
+    animation: mind-glitch-blue 280ms steps(1, end) 1;
+  }
+  .mind-glitch.is-glitching > *,
+  .mind-glitch.mind-glitch-trigger:hover > *,
+  .mind-glitch-trigger:hover .mind-glitch > *,
+  .mind-glitch-trigger:focus-visible .mind-glitch > * {
+    animation: mind-glitch-body 280ms steps(1, end) 1;
+  }
+}
+
+@keyframes mind-glitch-red {
+  0%   { transform: translate3d(calc(var(--glitch-x) * -1.6), 0, 0); clip-path: inset(8% 0 58% 0); }
+  25%  { transform: translate3d(calc(var(--glitch-x) * -0.6), 0, 0); clip-path: inset(56% 0 10% 0); }
+  50%  { transform: translate3d(calc(var(--glitch-x) * -1.6), 0, 0); clip-path: inset(30% 0 40% 0); }
+  75%  { transform: translate3d(calc(var(--glitch-x) * -1.3), 0, 0); clip-path: inset(0 0 0 0); }
+  100% { transform: translate3d(calc(var(--glitch-x) * -1), 0, 0); clip-path: inset(0 0 0 0); }
+}
+
+@keyframes mind-glitch-blue {
+  0%   { transform: translate3d(calc(var(--glitch-x) * 1.6), 0, 0); clip-path: inset(48% 0 22% 0); }
+  25%  { transform: translate3d(calc(var(--glitch-x) * 0.6), 0, 0); clip-path: inset(4% 0 64% 0); }
+  50%  { transform: translate3d(calc(var(--glitch-x) * 1.6), 0, 0); clip-path: inset(66% 0 4% 0); }
+  75%  { transform: translate3d(calc(var(--glitch-x) * 1.3), 0, 0); clip-path: inset(0 0 0 0); }
+  100% { transform: translate3d(var(--glitch-x), 0, 0); clip-path: inset(0 0 0 0); }
+}
+
+/* The mark itself barely moves: a one-pixel-ish skip, then home. */
+@keyframes mind-glitch-body {
+  0%   { transform: translate3d(calc(var(--glitch-x) * 0.5), 0, 0); }
+  25%  { transform: translate3d(calc(var(--glitch-x) * -0.35), 0, 0); }
+  50%  { transform: translate3d(calc(var(--glitch-x) * 0.6), 0, 0); }
+  75%  { transform: translate3d(0, 0, 0); }
+  100% { transform: none; }
+}
+
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) { color-scheme: dark; --bg:#0c0b0a; --bg-side:#100f0e; --surface:#171513; --surface-2:#211e1b; --ink:#f6ead8; --ink-2:#bdb2a0; --ink-3:#8a806f; --line:#272320; --line-strong:#38322c; --accent:#ff5a52; --accent-soft:#2e1816; --led-ink:#ffd25a; --ok:#79b78c; --brand-blue:#6faacb; --brand-blue-ink:#8fc0dc; --brand-blue-soft:#14232d; --env-remote:var(--brand-blue); --warn:#d9a441; --warn-soft:#352c18; --focus:var(--brand-blue); --shadow:0 1px 2px rgba(0,0,0,.4), 0 8px 24px -12px rgba(0,0,0,.6); }
 }
