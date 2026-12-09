@@ -214,7 +214,8 @@ export function sameAction(a: string, b: string): boolean {
   if (!wa.size || !wb.size) return false;
   // different numbers are different asks ("outreach (7 prospects)" vs "(3 oldest prospects)", "week 2" vs "week 3", "PR #31" vs "#32")
   const num = (w: Set<string>) => [...w].filter((x) => /\d/.test(x)).sort().join(" ");
-  if (num(wa) !== num(wb) && num(wa) && num(wb)) return false;
+  // v7.11: a number on one side only is a different ask too ("Post to X - Dec 11, post 1 of 2" is not the undated "Post to X @theastraway")
+  if (num(wa) !== num(wb)) return false;
   // a rewording: one side's words are all in the other's and cover at least half of it (an elaboration of the same ask). When each
   // side carries words the other lacks ("carousel" vs "single image", "morning" vs "afternoon") they are two asks.
   return (within(wa, wb) || within(wb, wa)) && overlap(wa, wb) / Math.max(wa.size, wb.size) >= 0.5;
@@ -240,8 +241,25 @@ function sameTarget(a: { action: string; to?: string }, b: { action: string; to?
  * & Half" was closed as a duplicate of "Approve Hook & Half page drafts ... add compliance footer ...", and distinct asks were closed in
  * the week before (outreach to 7 prospects vs 3, a LinkedIn post vs an X post, a Week 2 carousel vs a single-image post).
  */
-export function sameDecision(a: { action: string; to?: string }, b: { action: string; to?: string }): boolean {
-  return sameAction(a.action, b.action) && sameTarget(a, b);
+export function sameDecision(a: { action: string; to?: string; draft?: string }, b: { action: string; to?: string; draft?: string }): boolean {
+  return sameAction(a.action, b.action) && sameTarget(a, b) && sameDraft(a.draft, b.draft);
+}
+
+/** The words of a draft that carry its content (markdown, links and the stop words dropped). */
+const draftWords = (s?: string): Set<string> => wordsOf(String(s ?? "").replace(/https?:\/\/\S+/g, " ").replace(/[*_>#`|-]+/g, " "));
+/** A draft needs this many content words before it can tell two asks apart (a bare "**" or "see above" cannot). */
+const DRAFT_MIN_WORDS = 8;
+
+/**
+ * v7.11 (Dec 9 2026): two asks with the same short title ("Post to X", "Post to LinkedIn") are different decisions when both carry a
+ * real draft and the drafts share under half their words. The title of an outward post names the channel, not the post: on Dec 9 the
+ * tidy pass closed six new posts with new copy (MIND, Kobe, Wick, AstraHQ) as duplicates of older, different posts, so the owner never
+ * saw them. When either side has no real draft the titles and targets decide, as before.
+ */
+export function sameDraft(a?: string, b?: string): boolean {
+  const wa = draftWords(a), wb = draftWords(b);
+  if (wa.size < DRAFT_MIN_WORDS || wb.size < DRAFT_MIN_WORDS) return true;
+  return overlap(wa, wb) / Math.min(wa.size, wb.size) >= 0.5;
 }
 
 // ------------------------------------------------------------------------------------------------ the CEO's picks for the digest

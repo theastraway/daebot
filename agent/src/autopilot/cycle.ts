@@ -675,7 +675,7 @@ export class Cycle {
       const keep: PacketChild[] = [];
       let out = 0;
       for (const k of kids) {
-        if (keep.some((x) => sameDecision({ action: x.action, to: x.to }, { action: k.action, to: k.to }))) { out++; continue; }
+        if (keep.some((x) => sameDecision({ action: x.action, to: x.to, draft: x.draft }, { action: k.action, to: k.to, draft: k.draft }))) { out++; continue; }
         const t = triageOf(k.action, k.to, k.why, k.draft);
         if (t.kind === "owner") { keep.push(k); continue; }
         if (t.kind === "noop" || t.kind === "meta" || t.kind === "expired") { out++; continue; }
@@ -748,7 +748,7 @@ export class Cycle {
         continue;
       }
       const g = groups.get(t.theme) ?? [];
-      const same = [...g.map((x) => this.child(x)), ...(packets.get(t.theme)?.auto.children ?? [])].find((c) => sameDecision({ action: c.action, to: c.to }, { action, to: a.auto.to }));
+      const same = [...g.map((x) => this.child(x)), ...(packets.get(t.theme)?.auto.children ?? [])].find((c) => sameDecision({ action: c.action, to: c.to, draft: c.draft }, { action, to: a.auto.to, draft: a.auto.draft }));
       if (same) { await close(a, "duplicate", `same ask as "${same.action}" (to-do ${same.id}), which stays with the owner`); continue; }
       g.push(a);
       groups.set(t.theme, g);
