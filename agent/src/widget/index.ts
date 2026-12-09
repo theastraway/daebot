@@ -449,7 +449,7 @@ export function createWidgetHandler(deps: WidgetDeps): (req: IncomingMessage, re
     }
     if ((method === "GET" || head) && path === "/brand/daebot-avatar.png") {
       try { mascot ??= readFileSync(deps.mascotPath ?? defaultMascot()); } catch { return sendJson(res, 404, { error: "not found" }); }
-      res.writeHead(200, { "content-type": "image/png", "content-length": String(mascot.length), "cache-control": "public, max-age=86400", "cross-origin-resource-policy": "cross-origin", ...BASE_HEADERS, "x-robots-tag": "noindex" });
+      res.writeHead(200, { "content-type": "image/png", "content-length": String(mascot.length), "cache-control": "public, max-age=86400", "cross-origin-resource-policy": "cross-origin", "access-control-allow-origin": "*", ...BASE_HEADERS, "x-robots-tag": "noindex" });
       return void res.end(head ? undefined : mascot);
     }
     if (path === "/api/widget/turn") {

@@ -186,3 +186,20 @@ async function showGetApp() {
   } catch { /* the footer link to /download/ still works */ }
 }
 if (typeof document !== "undefined") showGetApp();
+
+// The brand's scratch/skip split on the sign-in mascot (style.css .mind-glitch): once on load, then every 8-12 s.
+// Never loops constantly; skipped while the tab is hidden; reduced motion keeps only the static red/blue edge.
+(() => {
+  const el = document.querySelector(".face.mind-glitch");
+  if (!el || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  const play = () => {
+    if (!document.hidden) {
+      el.classList.remove("is-glitching");
+      void el.offsetWidth;
+      el.classList.add("is-glitching");
+      setTimeout(() => el.classList.remove("is-glitching"), 400);
+    }
+    setTimeout(play, 8000 + Math.random() * 4000);
+  };
+  setTimeout(play, 900);
+})();
