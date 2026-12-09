@@ -129,6 +129,9 @@ export function createOpenRouterProvider(cfg: Config, fetchImpl: typeof fetch = 
       messages: toWireMessages(acceptsImages(model) ? req.messages : stripImages(req.messages)),
       stream: true,
       usage: { include: true },
+      // Chat is live: of the endpoints allowed (ZDR keeps its own provider keys beside this one), take the fastest to first token.
+      // Live on the sandbox Dec 9 2026 the first model round waited 3-20 s before its first token on a 30k-token prompt.
+      provider: { sort: "latency" },
     };
     if (req.tools.length) { body.tools = toWireTools(req.tools); body.tool_choice = "auto"; }
     // The router's reasoning effort (OpenRouter's unified `reasoning` parameter; a model without reasoning ignores it).
