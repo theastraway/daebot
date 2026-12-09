@@ -20,6 +20,16 @@ export function deliveryLine(hasCanvas: boolean): string {
 /** Told to the model when its final draft was the deliverable itself. The user saw none of it (the draft was retracted). */
 export const CANVAS_NUDGE = "[canvas] Your draft was the deliverable itself, so it was taken back: the user saw NONE of it. Call canvas_show now with ALL of that content as a complete, polished html page (kind html, a stable id; nothing dropped, same sections, same numbers). Then reply in one or two lines: what is on the canvas and the one thing the user should check. Do not paste the document into the chat again.";
 
+/** Told to the model after the runtime itself put its draft on the canvas (the draft was the deliverable). */
+export const CANVAS_PLACED_NUDGE = "[canvas] Your draft was the deliverable itself, so it is now on the canvas beside the chat, exactly as you wrote it; the chat copy was taken back. Do not call canvas_show for it again. Reply in one or two natural lines only: what is on the canvas and the one thing the user should check.";
+
+/** A short canvas title from a document: its first heading, else its first line. */
+export function docTitle(doc: string): string {
+  const h = doc.match(/^\s{0,3}#{1,3}\s+(.+)$/m)?.[1] ?? doc.match(/<h1[^>]*>([^<]+)</i)?.[1] ?? doc.split("\n").find((l) => l.trim())?.replace(/[#*_`>]/g, "") ?? "Document";
+  const t = h.trim().replace(/\s+/g, " ");
+  return (t.length > 60 ? t.slice(0, 59) + "…" : t) || "Document";
+}
+
 /** Told to the model when it put the deliverable on the canvas AND pasted it into the chat too. The user saw none of the pasted copy. */
 export const CANVAS_TRIM_NUDGE = "[canvas] The document is already on the canvas, but your reply pasted it into the chat again, so that reply was taken back: the user saw NONE of it. Do not call canvas_show again. Reply in one or two lines only: what is on the canvas and the one thing the user should check.";
 

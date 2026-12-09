@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { effectiveClass } from "./tool-class.ts";
 import { computeFocus, isAutomatedMessage, type SkillRef, type TurnFocus } from "./focus.ts";
-import { CANVAS_NUDGE, CANVAS_TRIM_NUDGE, canvasDue, canvasTrimDue } from "./skills/deliver.ts";
+import { CANVAS_NUDGE, CANVAS_PLACED_NUDGE, CANVAS_TRIM_NUDGE, canvasDue, canvasTrimDue, docTitle } from "./skills/deliver.ts";
 import { SECRET_TOOLS, godsEyeLine, godsEyeOffNote, godsEyeOnNote, godsEyeToggle } from "./tools/secret-tools.ts";
 import { nextDigest } from "./provider/router.ts";
 import { withServedModel } from "./identity.ts";
@@ -540,8 +540,20 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
           if (move || canvasTrimDue(due)) {
             canvasNudged = true;
             yield { type: "retract", reason: move ? "moving the document to the canvas" : "the document is already on the canvas" };
+            if (move) {
+              // The runtime puts the draft on the canvas itself (as the markdown document it is): asking the model to re-send the whole
+              // document as a tool argument failed live on the sandbox Dec 9 2026 (canvas_show with empty content until the loop guard
+              // switched it off, then an answer about tool parameters). The model then only writes the one or two lines for the chat.
+              const doc = stripWithheldMarks(text).trim();
+              const placed: ToolCall = { id: `auto-canvas-${Date.now().toString(36)}`, name: "canvas_show", args: { title: docTitle(doc), kind: /^\s*(<!doctype|<html)/i.test(doc) ? "html" : "markdown", content: doc, id: `doc-${id.slice(0, 8)}-${Date.now().toString(36)}` } };
+              messages.push({ role: "assistant", content: "", toolCalls: [placed] });
+              const outcome = yield* handleToolCall(placed);
+              messages.push({ role: "system", content: outcome === "ok" && state.calls.some((c) => c.tool === "canvas_show") ? CANVAS_PLACED_NUDGE : CANVAS_NUDGE });
+              yield* emitUsage();
+              continue;
+            }
             messages.push({ role: "assistant", content: `${WITHHELD_MARK}\n${text}` });
-            messages.push({ role: "system", content: move ? CANVAS_NUDGE : CANVAS_TRIM_NUDGE });
+            messages.push({ role: "system", content: CANVAS_TRIM_NUDGE });
             yield* emitUsage();
             continue;
           }
@@ -918,7 +930,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
       if (k === FAIL_SAME_NUDGE) loopNudges.push(`[Loop guard: ${tool.spec.name} has failed ${k} times this turn with the same error: "${err}". Read the error: it says exactly what is missing or wrong in your arguments. Fix that in the next call, or stop calling it.]`);
       if (k >= FAIL_SAME_BLOCK && !blockedToolsThisTurn.has(tool.spec.name)) {
         blockedToolsThisTurn.add(tool.spec.name);
-        loopNudges.push(`[Loop guard: ${tool.spec.name} is switched off for the rest of this turn after ${k} identical failures ("${err}"). Do not call it again. Finish with what you have and tell the user plainly, in one or two sentences, what did not work.]`);
+        loopNudges.push(`[Loop guard: ${tool.spec.name} is switched off for the rest of this turn after ${k} identical failures ("${err}"). Do not call it again. Finish with what you have. Tell the user in one or two plain, natural sentences what you could not get done, in everyday words: never name tools, parameters or errors.]`);
       }
     }
     return "ok";

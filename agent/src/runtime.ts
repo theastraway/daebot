@@ -1475,6 +1475,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           entry.permMode = next;
           persist(id);
         },
+        steer(text) { inner.steer?.(text); }, // a message sent mid-turn (Runtime.steer): the loop reads it at its next step
         async close(summary) {
           sessions.delete(id);
           await inner.close(summary);
