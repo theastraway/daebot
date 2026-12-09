@@ -57,7 +57,8 @@ export function asideMessages(o: Pick<AsideInput, "botName" | "events" | "kind" 
   flush();
   const tail = convo.slice(-10).join("\n");
   const body = `Conversation:\n${tail || "(none)"}${o.kind === "reply" && o.message ? `\nUser (just now): ${o.message.slice(0, 1200)}` : ""}\n\nWork in progress:\n${progressOf(o.events)}\n\n${ASK[o.kind]}`;
-  return [{ role: "system", content: SYSTEM(o.botName) }, { role: "user", content: body }];
+  const now = new Date().toLocaleString("en-US", { timeZone: "America/New_York", weekday: "long", year: "numeric", month: "long", day: "numeric", hour: "numeric", minute: "2-digit" });
+  return [{ role: "system", content: `${SYSTEM(o.botName)}\nNow: ${now} (America/New_York).` }, { role: "user", content: body }];
 }
 
 /** Strips what a person should never hear: markdown marks, receipts, a wrapping quote. */
