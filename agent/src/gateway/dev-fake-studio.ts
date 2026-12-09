@@ -144,7 +144,7 @@ export function fakeMindRest(now = Date.now()): (r: { method: string; path: stri
 /** Dev only: GET /studio/mymind as a hosted daebot.live would answer it for someone who owns a dozen MINDs (MIND reporting stats).
  *  MYMIND_N=<n> sets how many tenants (to try the ring layout at 1..150); MYMIND_STATS=0 drops the stats (an older MIND). */
 export function mymindFixture(now = Date.now(), n = Number(process.env.MYMIND_N ?? 12), stats = process.env.MYMIND_STATS !== "0") {
-  const names = ["Atlas Adjustments", "ContentsCounter", "Olympus", "Wick & Edge", "MIND Academy", "Opus Videos", "Security MIND", "EarthMind", "Evie", "Castaldi Group", "Daebot Labs", "Field Notes"];
+  const names = ["Contoso Adjustments", "Initech", "Umbrella", "Bright Harbor", "MIND Academy", "Opus Videos", "Security MIND", "EarthMind", "Evie", "Rivera Group", "Daebot Labs", "Field Notes"];
   const docs = [18420, 6310, 9875, 412, 2204, 1388, 960, 3540, 127, 5120, 744, 58];
   const ages = [0.4, 2, 9, 30, 70, 5, 200, 0.05, 400, 26, 1.5, 900]; // hours since the newest document
   const tenants = Array.from({ length: Math.max(0, n) }, (_, i) => {

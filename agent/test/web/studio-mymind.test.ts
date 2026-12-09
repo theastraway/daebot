@@ -80,7 +80,7 @@ test("constellations are seeded: the same MIND always looks the same", () => {
   assert.equal(a.pts.length, 12);
   assert.ok(a.edges.length >= 11, "connected");
   for (const p of a.pts) assert.ok(Math.hypot(p.x, p.y, p.z) <= 1.0001);
-  assert.equal(palFor("atlas"), palFor("atlas"));
+  assert.equal(palFor("contoso"), palFor("contoso"));
   assert.ok(MM_PAL.includes(palFor("anything")));
 });
 
@@ -112,7 +112,7 @@ test("HUD totals never invent a document count", () => {
   assert.equal(some.today, 1);
   const all = mymindTotals({ me: { username: "me", documents: 1 }, tenants: [{ username: "a", documents: 2 }] }, now);
   assert.equal(all.partial, false);
-  assert.equal(mindSummary({ username: "a", label: "Atlas", documents: 1200, active: true }, () => "2h ago"), "Atlas, 1,200 documents, open in this Studio");
+  assert.equal(mindSummary({ username: "a", label: "Contoso", documents: 1200, active: true }, () => "2h ago"), "Contoso, 1,200 documents, open in this Studio");
   assert.equal(mindSummary({ username: "b", lastAt: now }, () => "just now"), "b, updated just now");
 });
 

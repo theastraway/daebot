@@ -1,10 +1,10 @@
 // Autopilot v7.5 (Dec 8 2026), on top of v7.4. The three hold causes still open after v7.3 (scorecard, Dec 5-7 cycles):
-//   a. the grader answered without a grade block (YSF "Supply the 8 open facts", Hook & Half Dec 5): a labelled plain-text verdict is now
+//   a. the grader answered without a grade block (Globex "Supply the 8 open facts", Northwind Dec 5): a labelled plain-text verdict is now
 //      read (a passing one only with its error and unverified counts); still none after the format reminder: "ungraded" with the
 //      grader's raw reply recorded, not a hold.
 //   b. the turn limit cut long revisions (AstraHQ mobile-engineer): revision and correction turns (and their continuations) get a raised
 //      limit with a hard cap that keeps room for the re-grade inside the 90-minute cycle; a revision still cut is not a content hold.
-//   c. bot_manage append_instructions refused on a non-user turn (YSF ysf-dae): allowed on the autopilot's own cycle turn only, for a bot
+//   c. bot_manage append_instructions refused on a non-user turn (Globex globex-dae): allowed on the autopilot's own cycle turn only, for a bot
 //      of the same account, append only, logged; CEO / autopilot / Heartbeat / main locked; every other bot-origin change still refused.
 process.env.DAEBOT_BOTS_ENABLED = "1";
 import { test } from "node:test";
@@ -181,31 +181,31 @@ function botRig() {
 
 test("c: the autopilot lane may APPEND to a same-account bot's DAEBOT.md (tagged, logged, deduped); nothing else", async () => {
   const r = botRig();
-  for (const b of [{ slug: "ysf-brand", name: "Brand" }, { slug: "ysf-ceo", name: "CEO" }, { slug: "ysf-heartbeat", name: "Heartbeat" }]) {
+  for (const b of [{ slug: "globex-brand", name: "Brand" }, { slug: "globex-ceo", name: "CEO" }, { slug: "globex-heartbeat", name: "Heartbeat" }]) {
     const c = await r.run({ action: "create", ...b, purpose: "x", instructions: "Base rules." }, { origin: "user" });
     assert.equal(c.ok, true, c.output);
   }
-  const brand = r.store.bySlug("ysf-brand")!;
+  const brand = r.store.bySlug("globex-brand")!;
   const lane = { origin: "bot" as const, lane: "autopilot" as const };
-  const ok = await r.run({ action: "append_instructions", slug: "ysf-brand", text: "Bounded work: at most 3 drafts per run." }, lane);
+  const ok = await r.run({ action: "append_instructions", slug: "globex-brand", text: "Bounded work: at most 3 drafts per run." }, lane);
   assert.equal(ok.ok, true, ok.output);
   const now = r.store.instructions(brand.id);
   assert.ok(now.startsWith("Base rules."), "append only: the old text is kept");
   assert.match(now, /<!-- Added by the company autopilot lane \(bot_manage append_instructions\), .+ -->\nBounded work: at most 3 drafts per run\.\n$/);
-  const again = await r.run({ action: "append_instructions", slug: "ysf-brand", text: "Bounded work: at most 3 drafts per run." }, lane);
+  const again = await r.run({ action: "append_instructions", slug: "globex-brand", text: "Bounded work: at most 3 drafts per run." }, lane);
   assert.equal(JSON.parse(again.output).appended, 0, "deduped");
   // refused: no lane (a peer bot's or a routine's turn), other actions on the lane, locked bots, the main Daebot, unknown bots, too long, secrets
   const refused: [Record<string, unknown>, Partial<ToolContext>, RegExp][] = [
-    [{ action: "append_instructions", slug: "ysf-brand", text: "x" }, { origin: "bot" }, /Only the user can/],
-    [{ action: "patch_instructions", slug: "ysf-brand", find: "Base", replace_with: "" }, lane, /Only the user can/],
-    [{ action: "write_instructions", slug: "ysf-brand", instructions: "y" }, lane, /Only the user can/],
-    [{ action: "delete", slug: "ysf-brand" }, lane, /Only the user can/],
-    [{ action: "append_instructions", slug: "ysf-ceo", text: "x" }, lane, /does not change "ysf-ceo"/],
-    [{ action: "append_instructions", slug: "ysf-heartbeat", text: "x" }, lane, /does not change "ysf-heartbeat"/],
+    [{ action: "append_instructions", slug: "globex-brand", text: "x" }, { origin: "bot" }, /Only the user can/],
+    [{ action: "patch_instructions", slug: "globex-brand", find: "Base", replace_with: "" }, lane, /Only the user can/],
+    [{ action: "write_instructions", slug: "globex-brand", instructions: "y" }, lane, /Only the user can/],
+    [{ action: "delete", slug: "globex-brand" }, lane, /Only the user can/],
+    [{ action: "append_instructions", slug: "globex-ceo", text: "x" }, lane, /does not change "globex-ceo"/],
+    [{ action: "append_instructions", slug: "globex-heartbeat", text: "x" }, lane, /does not change "globex-heartbeat"/],
     [{ action: "append_instructions", slug: "self", text: "x" }, lane, /needs the bot's slug/],
     [{ action: "append_instructions", slug: "other-co-bot", text: "x" }, lane, /no bot "other-co-bot" in this account/],
-    [{ action: "append_instructions", slug: "ysf-brand", text: "z".repeat(LANE_APPEND_MAX + 1) }, lane, /at most/],
-    [{ action: "append_instructions", slug: "ysf-brand", text: "key sk-ant-api03-" + "a".repeat(90) }, lane, /secret|key/i],
+    [{ action: "append_instructions", slug: "globex-brand", text: "z".repeat(LANE_APPEND_MAX + 1) }, lane, /at most/],
+    [{ action: "append_instructions", slug: "globex-brand", text: "key sk-ant-api03-" + "a".repeat(90) }, lane, /secret|key/i],
   ];
   for (const [args, ctx, re] of refused) {
     const res = await r.run(args, ctx);
@@ -214,5 +214,5 @@ test("c: the autopilot lane may APPEND to a same-account bot's DAEBOT.md (tagged
   }
   assert.equal(r.settings.get().main?.instructions ?? undefined, undefined, "the main Daebot is untouched");
   // a user turn still has the full tool
-  assert.equal((await r.run({ action: "patch_instructions", slug: "ysf-brand", find: "Base rules.", replace_with: "Rules." }, { origin: "user" })).ok, true);
+  assert.equal((await r.run({ action: "patch_instructions", slug: "globex-brand", find: "Base rules.", replace_with: "Rules." }, { origin: "user" })).ok, true);
 });

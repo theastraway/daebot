@@ -231,7 +231,7 @@ export function parseGrade(text: string): Grade | undefined {
 }
 
 /**
- * v7.5: a verdict written as plain text, not JSON (YSF Dec 6, Hook & Half Dec 5: "the grader answered without a grade block"). Read only
+ * v7.5: a verdict written as plain text, not JSON (Globex Dec 6, Northwind Dec 5: "the grader answered without a grade block"). Read only
  * when it is unambiguous: a labelled score ("Score: 7.5/10", "**Grade:** 8 out of 10"). A score at or above the bar counts only when the
  * reply also states the factual-error and unverified counts (so prose can never pass a draft by accident); a failing score is read with
  * whatever reasons the reply lists. Anything else is no verdict.
@@ -269,7 +269,7 @@ export function gradeNote(g: Grade): string {
 
 /**
  * v7.2 (Dec 7 2026): the correction pass. In the Dec 6 cycles most held drafts failed the re-grade on one to three small factual errors
- * the grader had already corrected itself (one client "98 posts" when 96 were listed, KobeAI "Dec 6 (Sat)" for a Sunday, a missing
+ * the grader had already corrected itself (one client "98 posts" when 96 were listed, AcmeAI "Dec 6 (Sat)" for a Sunday, a missing
  * altool -f flag at AstraHQ), with no unverified claim left. The bar is unchanged: such a draft gets ONE narrow correction turn that
  * applies exactly the grader's corrections, then a third anchored grade. Anything else after the revision is still held.
  */

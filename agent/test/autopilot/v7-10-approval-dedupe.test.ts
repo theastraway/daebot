@@ -1,5 +1,5 @@
-// Autopilot v7.10 (Dec 8 2026, AC2): the approval tidy pass closed "Compliance: Hook & Half" (no target) as a duplicate of
-// "Approve Hook & Half page drafts ... (add compliance footer, verify frequency numbers)", so a real ask to the owner disappeared.
+// Autopilot v7.10 (Dec 8 2026, AC2): the approval tidy pass closed "Compliance: Northwind" (no target) as a duplicate of
+// "Approve Northwind page drafts ... (add compliance footer, verify frequency numbers)", so a real ask to the owner disappeared.
 // Two approvals are duplicates only when they have the same target AND the same action.
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -11,12 +11,12 @@ import { runCycle } from "../../src/autopilot/cycle.ts";
 import { AutopilotStore } from "../../src/autopilot/store.ts";
 import type { BotLite } from "../../src/autopilot/core.ts";
 
-const DRAFTS = "Approve Hook & Half page drafts \"How Betting Odds Work\" and \"Key Numbers in Sports Betting\" with noted fixes (add compliance footer, verify frequency numbers)";
+const DRAFTS = "Approve Northwind page drafts \"How Betting Odds Work\" and \"Key Numbers in Sports Betting\" with noted fixes (add compliance footer, verify frequency numbers)";
 
 test("sameDecision: a short ask is not the same as a longer ask that contains its words", () => {
-  assert.equal(sameDecision({ action: "Compliance: Hook & Half" }, { action: DRAFTS, to: "Andrew / CMO" }), false);
-  assert.equal(sameDecision({ action: "Compliance: Hook & Half", to: "" }, { action: DRAFTS, to: "" }), false, "same (empty) target, different action");
-  assert.equal(sameAction("Compliance: Hook & Half", DRAFTS), false);
+  assert.equal(sameDecision({ action: "Compliance: Northwind" }, { action: DRAFTS, to: "Sam / CMO" }), false);
+  assert.equal(sameDecision({ action: "Compliance: Northwind", to: "" }, { action: DRAFTS, to: "" }), false, "same (empty) target, different action");
+  assert.equal(sameAction("Compliance: Northwind", DRAFTS), false);
 });
 
 test("sameDecision: same action to a different or unknown target is a different decision", () => {
@@ -25,18 +25,18 @@ test("sameDecision: same action to a different or unknown target is a different 
 });
 
 test("sameDecision: same action and same target is a duplicate, including light rewording", () => {
-  assert.equal(sameDecision({ action: "Compliance: Wick & Edge" }, { action: "compliance - wick & edge", to: "" }), true);
-  assert.equal(sameDecision({ action: "Publish the cookie notice page", to: "hookandhalf.com" }, { action: "Publish the cookie notice page", to: "HookAndHalf.com" }), true);
+  assert.equal(sameDecision({ action: "Compliance: Bright Harbor" }, { action: "compliance - bright harbor", to: "" }), true);
+  assert.equal(sameDecision({ action: "Publish the cookie notice page", to: "northwind.example" }, { action: "Publish the cookie notice page", to: "Northwind.example" }), true);
   assert.equal(sameDecision({ action: "Publish the refund policy page on the site", to: "Owner" }, { action: "Publish refund policy page on site", to: "Owner" }), true);
-  assert.equal(sameDecision({ action: "Compliance: Wick & Edge" }, { action: "Compliance: Kobe AI" }), false);
+  assert.equal(sameDecision({ action: "Compliance: Bright Harbor" }, { action: "Compliance: Acme AI" }), false);
 });
 
 // Real closes from the Dec 1-8 2026 boards: true repeats still close, distinct asks don't.
 test("sameDecision: real repeats from the boards still dedupe", () => {
-  assert.equal(sameDecision({ action: "Submit proposal to start YSF Electron desktop repo", to: "Andrew Castaldi" }, { action: "Submit proposal to start YSF Electron desktop repo", to: "Andrew Castaldi (CEO/CMO)" }), true);
-  assert.equal(sameDecision({ action: "Publish blog article", to: "" }, { action: "Publish blog article on YSF site", to: "" }), true);
+  assert.equal(sameDecision({ action: "Submit proposal to start Globex Electron desktop repo", to: "Sam Rivera" }, { action: "Submit proposal to start Globex Electron desktop repo", to: "Sam Rivera (CEO/CMO)" }), true);
+  assert.equal(sameDecision({ action: "Publish blog article", to: "" }, { action: "Publish blog article on Globex site", to: "" }), true);
   assert.equal(sameDecision({ action: "Sign off Brand Voice Guide v1 as canonical", to: "Anthony (CMO/Astra HQ owner)" }, { action: "Sign off Brand Voice Guide v1 as canonical", to: "Anthony (CMO)" }), true);
-  assert.equal(sameDecision({ action: "Decide how to populate the sales pipeline", to: "Andrew (CEO)" }, { action: "Decide how to populate the sales pipeline", to: "Andrew (Kobe AI CEO)" }), true);
+  assert.equal(sameDecision({ action: "Decide how to populate the sales pipeline", to: "Sam (CEO)" }, { action: "Decide how to populate the sales pipeline", to: "Sam (Acme AI CEO)" }), true);
   assert.equal(sameDecision({ action: "Post to LinkedIn", to: "@mindforscience" }, { action: "Post to LinkedIn - @mindforscience page", to: "" }), true);
   assert.equal(sameDecision({ action: "Approve and publish the Support FAQ v0 draft (or reject with changes)", to: "COO" }, { action: "Approve and publish the Support FAQ v0 draft", to: "COO" }), true);
 });
@@ -44,7 +44,7 @@ test("sameDecision: real repeats from the boards still dedupe", () => {
 test("sameDecision: real distinct asks from the boards stay apart", () => {
   assert.equal(sameDecision({ action: "Approve and send outreach (7 prospects)", to: "Owner" }, { action: "Approve and send outreach (3 oldest prospects)", to: "Owner" }), false);
   assert.equal(sameDecision({ action: "Review and approve LAB guest pitch", to: "" }, { action: "Send the guest pitch", to: "" }), false);
-  assert.equal(sameDecision({ action: "Draft Week 2 Instagram + Threads carousel post", to: "@wickandedge" }, { action: "Draft Week 2 Instagram + Threads single-image post", to: "@wickandedge" }), false, "two different posts to one channel");
+  assert.equal(sameDecision({ action: "Draft Week 2 Instagram + Threads carousel post", to: "@brightharbor" }, { action: "Draft Week 2 Instagram + Threads single-image post", to: "@brightharbor" }), false, "two different posts to one channel");
   assert.equal(sameDecision({ action: "Post X Dec 5 afternoon", to: "@theastraway (X)" }, { action: "Post X Dec 5 morning", to: "@theastraway (X)" }), false);
   assert.equal(sameDecision({ action: "Schedule post", to: "LinkedIn /company/mind" }, { action: "Schedule post", to: "X @MIND" }), false, "two channels");
 });
@@ -91,10 +91,10 @@ test("tidy pass: distinct asks stay with the owner (alone or carried in a packet
     f.todos.get(r.todo_id)!.status = "blocked";
     return r.todo_id;
   };
-  const drafts = await add(DRAFTS, "Andrew / CMO");
-  const hook = await add("Compliance: Hook & Half", "");
-  const wick = await add("Compliance: Wick & Edge", "");
-  const wickAgain = await add("Compliance: Wick & Edge", "");
+  const drafts = await add(DRAFTS, "Sam / CMO");
+  const hook = await add("Compliance: Northwind", "");
+  const wick = await add("Compliance: Bright Harbor", "");
+  const wickAgain = await add("Compliance: Bright Harbor", "");
   await runCycle({
     company: "Co", tz: "America/New_York", store, mind: f.mind, bots: () => BOTS, now: () => Date.parse("2026-12-08T21:00:30Z"),
     turn: async () => ({ ok: true, finalText: "nothing", threadId: "t" }), perCycle: 1,
