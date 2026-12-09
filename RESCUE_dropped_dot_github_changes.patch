@@ -1,0 +1,82 @@
+diff --git a/.github/workflows/daebot-desktop.yml b/.github/workflows/daebot-desktop.yml
+index 82e977c..c09663e 100644
+--- a/.github/workflows/daebot-desktop.yml
++++ b/.github/workflows/daebot-desktop.yml
+@@ -13,6 +13,9 @@
+ #             on the signing Mac (see agent/desktop/README.md).
+ #
+ # No secrets are needed for windows/linux. Artifacts are uploaded to the run; nothing is published or released from here.
++# Auto-update: every job also uploads its update-feed files (latest.yml + latest-arm64.yml for Windows, latest-linux.yml, latest-mac.yml)
++# and blockmaps. Publish them to the SAME folder as the installers (https://download.m-i-n-d.ai/download/daebot/), installers first and
++# the yml files last. The installed app (electron-updater, generic provider) reads them from there.
+ # After uploading the files to https://download.m-i-n-d.ai/daebot/<version>/, run agent/scripts/release-manifest.mjs to fill
+ # agent/web/download/releases.json (size, sha256, URL) and merge it; the page on daebot.live/download then lights up.
+ 
+@@ -94,14 +97,26 @@ jobs:
+         with:
+           name: daebot-win-bin
+           path: agent/desktop/build/bin
+-      - name: electron-builder --win (unsigned)
+-        run: npx electron-builder --config electron-builder.config.mjs --win --x64 --arm64 --publish never
++      # Two runs, because x64 and arm64 would both write latest.yml. x64 keeps latest.yml; arm64 is built under the update
++      # channel "latest-arm64" (config reads DAEBOT_FEED_CHANNEL) and writes latest-arm64.yml. The app picks its channel by process.arch.
++      - name: electron-builder --win x64 (unsigned) -> latest.yml
++        run: npx electron-builder --config electron-builder.config.mjs --win --x64 --publish never
++      - name: electron-builder --win arm64 (unsigned) -> latest-arm64.yml
++        env:
++          DAEBOT_FEED_CHANNEL: latest-arm64
++        run: npx electron-builder --config electron-builder.config.mjs --win --arm64 --publish never
+       - name: Check the installers carry the bundled gateway
+         shell: pwsh
+         run: |
+           Get-ChildItem dist -Filter "Daebot-Setup-*.exe" | Format-Table Name, Length
+           $setups = @(Get-ChildItem dist -Filter "Daebot-Setup-*.exe")
+           if ($setups.Count -lt 2) { Write-Host "::error::expected an x64 and an arm64 installer"; exit 1 }
++          foreach ($y in @("latest.yml", "latest-arm64.yml")) {
++            if (-not (Test-Path "dist/$y")) { Write-Host "::error::dist/$y is missing"; exit 1 }
++            Get-Content "dist/$y"
++          }
++          if (-not ((Get-Content dist/latest-arm64.yml -Raw) -match "arm64\.exe")) { Write-Host "::error::latest-arm64.yml does not point at the arm64 installer"; exit 1 }
++          if ((Get-Content dist/latest.yml -Raw) -match "arm64") { Write-Host "::error::latest.yml must only reference the x64 installer"; exit 1 }
+           foreach ($d in @("win-unpacked", "win-arm64-unpacked")) {
+             if (-not (Test-Path "dist/$d/resources/bin")) { Write-Host "::error::dist/$d/resources/bin is missing"; exit 1 }
+             Get-ChildItem "dist/$d/resources/bin" | Format-Table Name, Length
+@@ -109,7 +124,11 @@ jobs:
+       - uses: actions/upload-artifact@v4
+         with:
+           name: Daebot-windows-${{ github.sha }}
+-          path: agent/desktop/dist/Daebot-Setup-*.exe
++          path: |
++            agent/desktop/dist/Daebot-Setup-*.exe
++            agent/desktop/dist/Daebot-Setup-*.exe.blockmap
++            agent/desktop/dist/latest.yml
++            agent/desktop/dist/latest-arm64.yml
+           if-no-files-found: error
+           retention-days: 30
+ 
+@@ -136,6 +155,8 @@ jobs:
+       - name: Check the packages carry the bundled gateway
+         run: |
+           ls -la dist/*.AppImage dist/*.deb
++          cat dist/latest-linux.yml
++          grep -q "AppImage" dist/latest-linux.yml
+           test -x dist/linux-unpacked/resources/bin/daebot-linux-x64
+           dpkg-deb --contents dist/*.deb | grep -q "resources/bin/daebot-linux-x64"
+       - uses: actions/upload-artifact@v4
+@@ -144,6 +165,7 @@ jobs:
+           path: |
+             agent/desktop/dist/*.AppImage
+             agent/desktop/dist/*.deb
++            agent/desktop/dist/latest-linux.yml
+           if-no-files-found: error
+           retention-days: 30
+ 
+@@ -190,5 +212,8 @@ jobs:
+           path: |
+             agent/desktop/dist/Daebot-*-mac-universal.dmg
+             agent/desktop/dist/Daebot-*-mac-universal.zip
++            agent/desktop/dist/Daebot-*-mac-universal.zip.blockmap
++            agent/desktop/dist/Daebot-*-mac-universal.dmg.blockmap
++            agent/desktop/dist/latest-mac.yml
+           if-no-files-found: error
+           retention-days: 30
