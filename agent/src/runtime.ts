@@ -1,4 +1,5 @@
 // Runtime: wires MindClient, boot, kernel, tools and provider into AgentSessions.
+import { mergeSide, writeAside, type SideBox } from "./orchestrator.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join as joinPath } from "node:path";
@@ -109,7 +110,7 @@ import { createSafeFetch } from "./mcpconnect/ssrf.ts";
 import { localSecret } from "./mcpconnect/local-secret.ts";
 import { WorkflowStore } from "./tools/media-workflow-store.ts";
 import { PhotoStore, messageWithPhotos } from "./photos.ts";
-import { HistoryRecorder, messageWithContext, messageWithQuote, withMessageIds } from "./events.ts";
+import { HistoryRecorder, messageWithContext, messageWithQuote, withMessageIds, newMessageId } from "./events.ts";
 import { createMcpLoader, parseMcpServers } from "./mcp/client.ts";
 import { createMcpConnectTool } from "./mcpconnect/tool.ts";
 import { BOARD_PROMPT, DECISION_PROMPT, MAX_TASKS, cancelTask, checkTask, closeTask, createTaskBoardTool, deleteLinked, loadTasks, pushTask, resumeStopped, reviewTask, rowsFor } from "./board/board.ts";
@@ -464,7 +465,20 @@ export function composeSystemPrompt(o: {
   return lines.join("\n");
 }
 
-interface Entry { session: AgentSession; surface: string; title: string; updatedAt: number; tier: Tier; recorder: HistoryRecorder; createdAt: number; bot?: string; peer?: string; model?: string; permMode?: SessionPermMode; titleSet?: boolean; run?: RunMark; board?: BoardTask[]; proof?: TurnProof; handoff?: HandoffCard; scope?: string; msgMeta?: Record<string, MessageMeta>; unreadFrom?: string; archived?: boolean; metaAt?: number; env?: EnvTag; envAt?: number; envBy?: EnvBy; pinnedAt?: number; learn?: Learning }
+/** How long a human turn's tools may run with no words before the orchestrator says what is happening. */
+const ACK_AFTER_MS = 1_200;
+const OPEN_ACK_MS = 2_500;
+/** The most a turn waits for its pre-turn reads (connected apps, MCP servers, credits, agenda) before the model is called. */
+const PREP_BUDGET_MS = 1_500;
+/** Waits for p at most ms; never throws (a failed or slow read leaves the last good state in place). */
+function within(p: Promise<unknown>, ms: number): Promise<void> {
+  return new Promise<void>((res) => {
+    const t = setTimeout(res, ms);
+    t.unref?.();
+    p.then(() => { clearTimeout(t); res(); }, () => { clearTimeout(t); res(); });
+  });
+}
+interface Entry { session: AgentSession; surface: string; title: string; updatedAt: number; tier: Tier; recorder: HistoryRecorder; createdAt: number; bot?: string; peer?: string; model?: string; permMode?: SessionPermMode; titleSet?: boolean; run?: RunMark; board?: BoardTask[]; proof?: TurnProof; handoff?: HandoffCard; scope?: string; msgMeta?: Record<string, MessageMeta>; unreadFrom?: string; archived?: boolean; metaAt?: number; env?: EnvTag; envAt?: number; envBy?: EnvBy; pinnedAt?: number; learn?: Learning; /** The running turn's side outbox (orchestrator asides); undefined between turns. */ side?: SideBox }
 
 // The model router (provider/router.ts): mode and policy are read once per process (DAEBOT_ROUTER, DAEBOT_ROUTING_POLICY, DAEBOT_TIER_*).
 const ROUTER_MODE = routerMode();
@@ -1033,6 +1047,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     return learned.table;
   };
   const sessions = new Map<string, Entry>();
+  const botNameOf = (e: Entry): string => (e.bot ? botStore?.get(e.bot)?.name : settings?.get().main?.name) || "Daebot";
   const learnCfg = resolveLearnConfig(overrides.env ?? process.env, { hosted: !!hosted });
   const store = overrides.store;
   const ownerId = overrides.owner ?? "owner";
@@ -1200,7 +1215,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       const scopeOf = (): string => botRec ? botScope(botRec.slug) : (!hosted ? workspaceScope(cwd) : undefined) ?? personScope(hosted?.username ?? learnCfg.user);
       let boot: { ok: boolean; context: string; error?: string; degraded?: boolean };
       try { boot = await bootCache.get(botRec ? `${cfg.mindApiKey}|bot:${botRec.slug}` : cfg.mindApiKey, () => bootMind(clientForMind(home), { focused: focusedOn })); } catch (e) { boot = { ok: false, context: "", error: String((e as Error)?.message ?? e) }; }
-      try { await sync.open({ title, sourceKey, externalId: id }); } catch { /* sync is best effort */ }
+      // Not awaited: the MIND agent-session record opens behind the chat (append runs after it on the same chain). Awaiting it made a reopen wait on the network.
+      void sync.open({ title, sourceKey, externalId: id }).catch(() => { /* sync is best effort */ });
 
       // Admin sessions also carry Daebot's own top repeat failures (counts + prevention rules) from the Mistake Log,
       // read fresh each session (not cached with the MIND boot). Public, staff and bot sessions never see it.
@@ -1356,7 +1372,10 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           // A spoken turn, or a question about their day: hand the model what MIND already says needs them (the opening brief's read),
           // so it answers at once instead of searching. Main Daebot only; at most ~6 s when nothing is cached yet.
           curAgendaFacts = "";
-          if (!botId && o?.origin !== "bot" && (curCaps.includes("spoken") || AGENDA_QUESTION.test(msg))) curAgendaFacts = await agendaFactsNow(6_000);
+          // Started now, awaited below with the other pre-turn reads (in parallel, bounded): a question about their day waits up to 3 s for it,
+          // any other spoken turn only PREP_BUDGET_MS (talk mode never waits on a slow read).
+          const agendaRead = !botId && o?.origin !== "bot" && (curCaps.includes("spoken") || AGENDA_QUESTION.test(msg))
+            ? within(agendaFactsNow(6_000).then((f) => { curAgendaFacts = f; }), AGENDA_QUESTION.test(msg) ? 3_000 : PREP_BUDGET_MS) : undefined;
           entry.updatedAt = Date.now();
           // The user is replying: whatever was stopped waiting on them goes back to in progress.
           if (o?.origin !== "bot" && entry.board?.some((t) => t.status === "stopped")) {
@@ -1387,13 +1406,19 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           try {
           while (startNotices.length) { const n = startNotices.shift()!; entry.recorder.push(n); yield n; }
           // MIND holds the user's connected MCP servers (when it does): make this turn's view of them current before the model is called (cached for seconds; never waits long).
-          if (overrides.mcpConnect?.enabled()) { try { await overrides.mcpConnect.prepare(ownerKey, 5000); } catch { /* the last good read stands */ } }
           // Read the user's connected apps before the model is called, so this turn's prompt names them (cached; a failed read is remembered and said plainly).
-          if (!botRec && appsOn()) { try { await connectedApps.refresh(false, o?.signal); } catch { /* the prompt says the read failed */ } }
+          // The MIND account's model is part of the default: read the (cached) account state first so a new thread starts on it.
+          // All of these run at once and the turn waits at most PREP_BUDGET_MS for them (live on the sandbox Dec 9 2026 they took 8 s in a row,
+          // with nothing on screen): a read that is not back in time finishes in the background and the last good state stands for this turn.
+          const prepStart = Date.now();
+          await Promise.all([
+            agendaRead,
+            overrides.mcpConnect?.enabled() ? within(overrides.mcpConnect.prepare(ownerKey, 5000), PREP_BUDGET_MS) : undefined,
+            !botRec && appsOn() ? within(connectedApps.refresh(false, o?.signal), PREP_BUDGET_MS) : undefined,
+            mindBilled && credits ? within(credits.get(billingKey()), PREP_BUDGET_MS) : undefined,
+          ]);
           // A bot's thread runs on the bot's model, read fresh every turn (set or cleared in Bot settings, no reopen needed).
           // Main and other bots' sessions are never touched here.
-          // The MIND account's model is part of the default: read the (cached) account state first so a new thread starts on it.
-          if (mindBilled && credits) { try { await credits.get(billingKey()); } catch { /* the last known state stands */ } }
           if (botId) inner.setModel?.(resolveTurnModel({ botModel: botStore?.get(botId)?.model, sessionModel: curModel, userDefault: userDefault() }));
           else if (mindBilled) { const m = resolveTurnModel({ sessionModel: curModel, userDefault: userDefault() }); if (m) inner.setModel?.(m); }
           // "/loop <goal>" from any surface: the transcript keeps what the user typed; the model gets the instruction to run the loop tool.
@@ -1402,8 +1427,45 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           if (craftTurn && !loopTool) { const n: AgentEvent = { type: "notice", level: "info", text: "Craft mode is not available in this chat, so this went as a normal message." }; entry.recorder.push(n); yield n; }
           const modelMsg = craftTurn && loopTool ? expandCraftMessage(msg, { canBuild: canBuild && !hosted }) : loopTool && o?.origin !== "bot" ? expandLoopCommand(msg) : msg;
           const ctx = o?.origin !== "bot" && typeof o?.context === "string" ? o.context.trim() : "";
-          for await (const ev of inner.send(messageWithContext(messageWithQuote(messageWithPhotos(modelMsg, photos), o?.quote), ctx), o)) {
+          // The orchestrator: an aside box this turn drains as it goes; the first tool call of a human turn with no words yet gets a quick acknowledgement.
+          const box: SideBox = { q: [], closed: false };
+          entry.side = box;
+          const humanTurn = o?.origin !== "bot" && o?.interactive === true && entry.surface !== "routine" && !entry.peer;
+          let sawWords = false, ackFired = false;
+          // One quick acknowledgement per human turn, written by the cheap model beside the main loop: when no words have reached the user
+          // OPEN_ACK_MS after the message (a long first model round: ~9 s on a 30k-token prompt, sandbox Dec 9 2026), or ACK_AFTER_MS after
+          // the first tool starts, whichever comes first. A quick answer, or an aside already shown (a steer reply), needs none.
+          const ackAllowed = () => humanTurn && !sawWords && !ackFired && !box.closed && !(userCap?.exceeded() || costCap?.exceeded());
+          const fireAck = () => {
+            if (!ackAllowed()) return;
+            ackFired = true;
+            void writeAside({ provider, model: cfg.models.cheap, botName: botNameOf(entry), events: entry.recorder.events(), kind: "ack", signal: o?.signal, timeoutMs: 6_000 }).then((r) => {
+              if (!r) return;
+              if (r.usage) { costCap?.add(r.usage.costUsd); userCap?.add(r.usage.costUsd); }
+              if (!box.closed && !sawWords) { box.q.push({ type: "aside", text: r.text }); box.wake?.(); }
+            });
+          };
+          const openAck = humanTurn ? setTimeout(fireAck, OPEN_ACK_MS) : undefined;
+          openAck?.unref?.();
+          let toolAckArmed = false;
+          // A slow start is logged with where the time went (pre-turn reads vs the first model round), so the next one is found in the logs.
+          const loopStart = Date.now();
+          let firstSeen = false;
+          for await (const ev of mergeSide(inner.send(messageWithContext(messageWithQuote(messageWithPhotos(modelMsg, photos), o?.quote), ctx), o), box)) {
             entry.recorder.push(ev);
+            if (!firstSeen && ev.type !== "route" && ev.type !== "notice") {
+              firstSeen = true;
+              const total = Date.now() - run.startedAt;
+              if (total > 3_000) process.stderr.write(`[daebot] slow start ${total}ms (session ${id.slice(0, 8)}): pre-turn reads ${loopStart - prepStart}ms, first ${ev.type} ${Date.now() - loopStart}ms after the loop started\n`);
+            }
+            if ((ev.type === "text" && ev.delta.trim()) || ev.type === "aside") sawWords = true;
+            if (ev.type === "done" && openAck) clearTimeout(openAck);
+            if (ev.type === "toolStart" && !toolAckArmed && ackAllowed()) {
+              toolAckArmed = true;
+              // Only when the work is still running after ACK_AFTER_MS: a quick lookup answers by itself and needs no "on it".
+              const t = setTimeout(fireAck, ACK_AFTER_MS);
+              t.unref?.();
+            }
             if (tap) { const rows = tap.feed(ev); if (rows.length) auditLog!.append(rows); }
             if (ev.type === "route") turnDecision = ev.decision; // the row for the route log is written when the proof arrives
             if (ev.type === "usage") { turnTokensIn += ev.usage.promptTokens || 0; turnTokensOut += ev.usage.completionTokens || 0; }
@@ -1424,6 +1486,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           }
           entry.updatedAt = Date.now();
           } finally {
+            if (entry.side) { entry.side.closed = true; entry.side = undefined; }
             if (tap) { const rows = tap.end(); if (rows.length) auditLog!.append(rows); }
             if (run.status === "running") { run.status = "error"; run.updatedAt = Date.now(); persist(id); }
           }
@@ -1450,6 +1513,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           entry.permMode = next;
           persist(id);
         },
+        steer(text) { inner.steer?.(text); }, // a message sent mid-turn (Runtime.steer): the loop reads it at its next step
         async close(summary) {
           sessions.delete(id);
           await inner.close(summary);
@@ -1742,6 +1806,25 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       })().finally(() => briefInflight.delete(k));
       briefInflight.set(k, p);
       return p;
+    },
+    steer(id, text) {
+      const e = sessions.get(id);
+      const box = e?.side;
+      const t = typeof text === "string" ? text.trim().slice(0, 20_000) : "";
+      if (!e || !box || box.closed || !t || !e.session.steer) return { ok: false };
+      box.q.push({ type: "steer", text: t, id: newMessageId() }); box.wake?.(); // saved and sent to every open window by the turn's own stream
+      e.session.steer(t);
+      const capped = !!(userCap?.exceeded() || costCap?.exceeded());
+      if (!capped) {
+        void writeAside({ provider, model: cfg.models.cheap, botName: botNameOf(e), events: e.recorder.events(), kind: "reply", message: t }).then((r) => {
+          if (!r) return;
+          if (r.usage) { costCap?.add(r.usage.costUsd); userCap?.add(r.usage.costUsd); }
+          const ev: AgentEvent = { type: "aside", text: r.text };
+          if (!box.closed) { box.q.push(ev); box.wake?.(); }
+          else { e.recorder.push(ev); persist(id); } // the turn ended meanwhile: the answer is still kept with the chat
+        });
+      }
+      return { ok: true };
     },
     async spokenReply(id, text, signal) {
       const e = sessions.get(id);

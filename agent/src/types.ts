@@ -339,6 +339,11 @@ export type AgentEvent =
   // The draft just streamed (the text since the last tool/gate/confirm boundary) was withheld by a gate.
   // Clients replace that assistant block with a "rewriting: <reason>" note; the regenerated text streams after it.
   | { type: "retract"; reason: string }
+  // The chat's orchestrator: a quick natural-language line from a fast model while the main turn works (an acknowledgement when work
+  // starts, or an instant answer to a message sent mid-turn). Shown and spoken right away; the main turn's answer still follows.
+  | { type: "aside"; text: string }
+  // A message the user sent while the turn was running (it steers the turn). Saved in the transcript as a user message (steer: true).
+  | { type: "steer"; text: string; id: string }
   // A loop's live scorecard (Craft mode and /loop): a full snapshot, emitted while the loop tool runs. The transcript keeps the newest per loop id.
   | ToolProgressEvent
   | { type: "done"; finalText: string };
@@ -351,7 +356,7 @@ export interface PhotoRef { id: string; name: string; width: number; height: num
 
 // A persisted transcript item: live AgentEvents plus the user's own messages (which are never live events).
 // id = stable message id (menu: reactions, unread, reply). rid = the run (request) that produced it. quote = the message a user reply answers.
-export type HistoryEvent = (AgentEvent & { id?: string; rid?: string }) | { type: "user"; text: string; photos?: PhotoRef[]; id?: string; rid?: string; quote?: MessageQuote };
+export type HistoryEvent = (AgentEvent & { id?: string; rid?: string }) | { type: "user"; text: string; photos?: PhotoRef[]; id?: string; rid?: string; quote?: MessageQuote; /** Sent while a turn was running (it steered that turn). */ steer?: boolean };
 
 /** The earlier message a reply answers: shown above the user's bubble; the model receives the text as "Replying to: ...". */
 export interface MessageQuote { id?: string; text: string }
@@ -374,6 +379,8 @@ export interface AgentSession {
   send(userMessage: string, opts?: { /** Private framing (agent API `context`): the model reads it before the message; the transcript keeps only the message. */ context?: string; signal?: AbortSignal; origin?: "user" | "bot"; peerReceipt?: string; /** v7.5: see ToolContext.lane (bot-origin turns only). */ lane?: "autopilot"; interactive?: boolean; photos?: PhotoRef[]; quote?: MessageQuote; capabilities?: string[]; device?: DeviceBridge; /** A delegating agent's tier for this piece (a handoff card): the router's floor for this turn. */ routeHint?: ModelTier }): AsyncIterable<AgentEvent>;
   /** Model for the next turn (per-session model). undefined = the configured default. */
   setModel?(model: string | undefined): void;
+  /** A message the user sent while a turn is running: the turn reads it at its next round boundary (no abort, no queue). */
+  steer?(text: string): void;
   /** Saves a notice into this session's history (shown now and on every reload), outside a turn. */
   note?(level: "info" | "warn", text: string): void;
   /** This chat's permission mode for the next call onward. undefined = the account default. The caller has already checked bypass against the waiver. */
@@ -445,6 +452,8 @@ export interface Runtime {
   /** What to SAY for an answer on a voice call: a fast model rewrites the written answer for the ear (voice/speech.ts). `text` defaults to the
    *  latest assistant answer of the session. Always returns words (the deterministic fallback when the writer is slow, fails or the cap is hit). */
   spokenReply?(id: string, text?: string, signal?: AbortSignal): Promise<{ text: string; rewritten: boolean }>;
+  /** A message sent while this chat's turn runs: saved, handed to the running turn, and answered at once by the orchestrator (an aside). ok false: no turn running here. */
+  steer?(id: string, text: string): { ok: boolean };
   /** What a new chat (and a voice call) opens with: the user's first name, one or two lines of what needs them, three starters (home/brief.ts).
    *  bot: a bot slug ("main" or absent = the main Daebot). today: the user's local date. Cached 10 minutes per bot; fresh skips the cache. Never throws. */
   openingBrief?(o: { bot?: string; today?: string; fresh?: boolean; cachedOnly?: boolean }): Promise<import("./home/brief.ts").OpeningBrief | undefined>;

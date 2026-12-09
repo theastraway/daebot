@@ -34,8 +34,8 @@ export class HistoryRecorder {
   }
   /** The run (request) the next items belong to; stamped on user and text items as `rid`. */
   setRun(id: string | undefined): void { this.runId = id; }
-  user(text: string, photos?: PhotoRef[], quote?: MessageQuote): void {
-    this.items.push({ type: "user", text, id: newMessageId(), ...(this.runId ? { rid: this.runId } : {}), ...(photos?.length ? { photos } : {}), ...(quote ? { quote } : {}) });
+  user(text: string, photos?: PhotoRef[], quote?: MessageQuote, extra?: { steer?: boolean }): void {
+    this.items.push({ type: "user", text, id: newMessageId(), ...(this.runId ? { rid: this.runId } : {}), ...(photos?.length ? { photos } : {}), ...(quote ? { quote } : {}), ...(extra?.steer ? { steer: true } : {}) });
     this.trim();
   }
   push(ev: AgentEvent): void {
@@ -49,6 +49,11 @@ export class HistoryRecorder {
       const last = this.items[this.items.length - 1];
       if (last && last.type === "text") last.delta += ev.delta;
       else this.items.push({ type: "text", delta: ev.delta, id: newMessageId(), ...(this.runId ? { rid: this.runId } : {}) });
+      return;
+    }
+    if (ev.type === "steer") {
+      this.items.push({ type: "user", text: ev.text, id: ev.id, steer: true, ...(this.runId ? { rid: this.runId } : {}) });
+      this.trim();
       return;
     }
     if (ev.type === "loop") {

@@ -74,7 +74,7 @@ export interface HubOptions {
 interface UserSlot { runtime: Runtime; key: string; refreshing?: Promise<boolean> }
 
 /** Runtime members forwarded as they are (functions bound to the user's own runtime). */
-export const FORWARDED_TOO = ["mediaOutput", "workflows", "lessons", "voteLesson", "archiveSession", "studioBrain", "studioGoals", "studioGoalsWire", "studioGoalsMerge", "mindUsername"] as const;
+export const FORWARDED_TOO = ["mediaOutput", "workflows", "lessons", "voteLesson", "archiveSession", "studioBrain", "studioGoals", "studioGoalsWire", "studioGoalsMerge", "mindUsername", "steer"] as const;
 /** Runtime members a hosted user's runtime deliberately does not expose (they act on the machine Daebot runs on). */
 export const LOCAL_ONLY = ["runDesktopTool", "refreshLocal"] as const;
 

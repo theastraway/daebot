@@ -3,7 +3,7 @@
 import { createHash } from "node:crypto";
 import { effectiveClass } from "./tool-class.ts";
 import { computeFocus, isAutomatedMessage, type SkillRef, type TurnFocus } from "./focus.ts";
-import { CANVAS_NUDGE, CANVAS_TRIM_NUDGE, canvasDue, canvasTrimDue } from "./skills/deliver.ts";
+import { CANVAS_NUDGE, CANVAS_PLACED_NUDGE, CANVAS_TRIM_NUDGE, canvasDue, canvasTrimDue, docTitle } from "./skills/deliver.ts";
 import { SECRET_TOOLS, godsEyeLine, godsEyeOffNote, godsEyeOnNote, godsEyeToggle } from "./tools/secret-tools.ts";
 import { nextDigest } from "./provider/router.ts";
 import { withServedModel } from "./identity.ts";
@@ -135,6 +135,9 @@ export interface SessionDeps {
 
 /** How many identical tool calls in a row (same tool, same args) before the model is told to change approach. */
 export const REPEAT_CALL_LIMIT = 8;
+export const FAIL_SAME_NUDGE = 3;
+export const FAIL_SAME_BLOCK = 5;
+export const PENDING_REPLIES_WAIT_MS = 1500;
 
 /** The 5-minute reminder the model sees at a round boundary. It is context only: the user sees the model's own one-line reply, never this text. */
 export function checkInReminder(minutes: number): string {
@@ -293,6 +296,15 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
   const servedFor = new Map<string, string>();
   let lastEffort: Effort | undefined;
   let failedByTool = new Map<string, number>();
+  // Same tool failing the same way again and again (canvas_show "content is empty" x26, Dec 9 2026): a corrective nudge at
+  // FAIL_SAME_NUDGE, and at FAIL_SAME_BLOCK the tool is off for the rest of the turn (the model must change approach or answer).
+  let failSigs = new Map<string, number>();
+  let blockedToolsThisTurn = new Set<string>();
+  // Messages the user sent while this turn was running (the chat's orchestrator layer, POST /sessions/:id/steer).
+  // Each one reaches the model at the next round boundary as a new user message, so the work bends without being stopped.
+  const steerInbox: string[] = [];
+  const lateReplies: string[] = []; // MIND replies that arrived after a turn stopped waiting for them
+  const takeSteer = (): Message[] => steerInbox.splice(0).map((t) => ({ role: "user" as const, content: `[New message from the user while you were working. Read it now: adjust the work to it, and answer it in your reply.]\n${t}` }));
   const BUILD_TOOLS = new Set(["bash", "write_file", "edit_file", "github__push_files", "github__create_or_update_file", "github__create_pull_request"]);
   // A tool that needs a client capability is offered (and runs) only on a turn whose client listed it.
   const hasCap = (t: Pick<Tool, "requires">): boolean => !t.requires || turnCaps.includes(t.requires);
@@ -352,7 +364,13 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     if (origin !== "bot") { try { kernel.onUserMessage?.(state, userMessage); } catch { /* gate bug must not kill the turn */ } }
 
     let replies: string[] = [];
-    try { replies = await sync.pendingReplies(); } catch { /* sync is best effort */ }
+    // Bounded: a slow MIND never holds the user's turn (replies not read in time are read at the next turn).
+    try {
+      let late = false;
+      const pr = sync.pendingReplies().then((r) => { if (late) lateReplies.push(...r); return r; }); // read after the wait: kept for the next turn
+      replies = await Promise.race([pr, new Promise<string[]>((r) => { const t = setTimeout(() => { late = true; r([]); }, PENDING_REPLIES_WAIT_MS); (t as { unref?: () => void }).unref?.(); })]);
+    } catch { /* sync is best effort */ }
+    if (lateReplies.length) replies = [...lateReplies.splice(0), ...replies];
     for (const r of replies) yield { type: "notice", level: "info", text: `MIND reply from Anthony: ${r}` };
     const content = replies.length
       ? `[MIND replies from Anthony while you were away]\n${replies.map((r) => `- ${r}`).join("\n")}\n\n${userMessage}`
@@ -388,7 +406,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     let nextCheckIn = checkInStart + checkInMs;
     let checkInNote: Message | undefined;
     const dropCheckIn = () => { if (checkInNote) { const i = messages.indexOf(checkInNote); if (i >= 0) messages.splice(i, 1); checkInNote = undefined; } };
-    lastCallSig = ""; sameCallCount = 0; loopNudges = []; failedByTool = new Map();
+    lastCallSig = ""; sameCallCount = 0; loopNudges = []; failedByTool = new Map(); failSigs = new Map(); blockedToolsThisTurn = new Set();
 
     let finalText: string | undefined;
     let pendingNarration = "";
@@ -408,6 +426,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     try {
       for (let round = 0; cfg.maxToolRoundsPerTurn === undefined || round < cfg.maxToolRoundsPerTurn; round++) {
         if (signal?.aborted) throw abortErr();
+        for (const m of takeSteer()) messages.push(m);
 
         // ---- check-in: a long turn gets a reminder every checkInMs, at a round boundary, as hidden context.
         dropCheckIn();
@@ -521,8 +540,20 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
           if (move || canvasTrimDue(due)) {
             canvasNudged = true;
             yield { type: "retract", reason: move ? "moving the document to the canvas" : "the document is already on the canvas" };
+            if (move) {
+              // The runtime puts the draft on the canvas itself (as the markdown document it is): asking the model to re-send the whole
+              // document as a tool argument failed live on the sandbox Dec 9 2026 (canvas_show with empty content until the loop guard
+              // switched it off, then an answer about tool parameters). The model then only writes the one or two lines for the chat.
+              const doc = stripWithheldMarks(text).trim();
+              const placed: ToolCall = { id: `auto-canvas-${Date.now().toString(36)}`, name: "canvas_show", args: { title: docTitle(doc), kind: /^\s*(<!doctype|<html)/i.test(doc) ? "html" : "markdown", content: doc, id: `doc-${id.slice(0, 8)}-${Date.now().toString(36)}` } };
+              messages.push({ role: "assistant", content: "", toolCalls: [placed] });
+              const outcome = yield* handleToolCall(placed);
+              messages.push({ role: "system", content: outcome === "ok" && state.calls.some((c) => c.tool === "canvas_show") ? CANVAS_PLACED_NUDGE : CANVAS_NUDGE });
+              yield* emitUsage();
+              continue;
+            }
             messages.push({ role: "assistant", content: `${WITHHELD_MARK}\n${text}` });
-            messages.push({ role: "system", content: move ? CANVAS_NUDGE : CANVAS_TRIM_NUDGE });
+            messages.push({ role: "system", content: CANVAS_TRIM_NUDGE });
             yield* emitUsage();
             continue;
           }
@@ -533,6 +564,13 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         const answerVerdicts = safe(() => kernel.preAnswer(state, text), [] as GateVerdict[]);
         for (const n of answerVerdicts) if (isShadowNote(n)) yield { type: "gate", verdict: n, enforced: false };
         const verdict = answerVerdicts.find((v) => v.action !== "allow");
+        // The user wrote again while this draft was being written: the draft stands as said, and one more round answers the new message.
+        if (!verdict && steerInbox.length && !answerNow) {
+          messages.push({ role: "assistant", content: stripWithheldMarks(text) });
+          if (text.trim()) yield { type: "text", delta: "\n\n" };
+          yield* emitUsage();
+          continue;
+        }
         if (!verdict) { finalText = stripWithheldMarks(text); yield* emitUsage(); break; }
         if (enforced()) {
           if (answerChain?.gate !== verdict.gate) { answerChain = { gate: verdict.gate, records: new Set(), shipped: false }; answerChains.push(answerChain); if (answerChains.length > 500) answerChains.splice(0, answerChains.length - 500); }
@@ -884,11 +922,23 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
       failedByTool.set(tool.spec.name, n);
       if (n === 2) loopNudges.push(`[Advisor: ${tool.spec.name} has now failed twice this turn. Before trying a third time, ask the advisor tool once: state what you are trying to do, what you tried, and the exact error. Follow its advice or tell the user what is blocking you.]`);
     }
+    if (!result.ok) {
+      const fsig = `${tool.spec.name}|${String(result.output).replace(/\s+/g, " ").replace(/\d+/g, "#").slice(0, 160)}`;
+      const k = (failSigs.get(fsig) ?? 0) + 1;
+      failSigs.set(fsig, k);
+      const err = String(result.output).replace(/\s+/g, " ").slice(0, 200);
+      if (k === FAIL_SAME_NUDGE) loopNudges.push(`[Loop guard: ${tool.spec.name} has failed ${k} times this turn with the same error: "${err}". Read the error: it says exactly what is missing or wrong in your arguments. Fix that in the next call, or stop calling it.]`);
+      if (k >= FAIL_SAME_BLOCK && !blockedToolsThisTurn.has(tool.spec.name)) {
+        blockedToolsThisTurn.add(tool.spec.name);
+        loopNudges.push(`[Loop guard: ${tool.spec.name} is switched off for the rest of this turn after ${k} identical failures ("${err}"). Do not call it again. Finish with what you have. Tell the user in one or two plain, natural sentences what you could not get done, in everyday words: never name tools, parameters or errors.]`);
+      }
+    }
     return "ok";
   }
 
   let currentSignal: AbortSignal | undefined;
   async function execute(tool: Tool, args: Record<string, unknown>, progress?: (ev: ToolProgressEvent) => void, notice?: (text: string) => void): Promise<ToolResult> {
+    if (blockedToolsThisTurn.has(tool.spec.name)) return { ok: false, output: `${tool.spec.name} is switched off for the rest of this turn after repeated identical failures. Do not call it again; answer the user.` };
     try {
       const r = await raceAbort(tool.run(args, { cwd, signal: currentSignal, sessionId: id, origin: turnOrigin, capabilities: turnCaps, device: turnDevice, decisions: turnDecisions, calls: state.calls, ...(turnPeerReceipt ? { peerReceipt: turnPeerReceipt } : {}), ...(turnLane ? { lane: turnLane } : {}), ...(progress ? { progress } : {}), ...(notice ? { notice } : {}) }), currentSignal);
       return r && typeof r.output === "string" ? r : { ok: false, output: "tool returned an invalid result" };
@@ -906,6 +956,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
       return runTurn(userMessage, opts?.signal, opts?.origin === "bot" ? "bot" : "user", opts?.interactive === true, Array.isArray(opts?.capabilities) ? opts.capabilities : [], opts?.device, typeof opts?.peerReceipt === "string" ? opts.peerReceipt : undefined, opts?.routeHint, opts?.lane === "autopilot" ? "autopilot" : undefined);
     },
     setModel(m) { model = m && m.trim() ? m.trim() : undefined; },
+    steer(text) { const t = typeof text === "string" ? text.trim() : ""; if (t) steerInbox.push(t.slice(0, 20_000)); },
     violations() {
       const all = safe(() => kernel.violations(), [] as Violation[]).filter((v) => v.sessionId === id);
       const inChain = (v: Violation) => answerChains.find((c) => c.records.has(v));

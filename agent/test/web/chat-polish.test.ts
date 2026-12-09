@@ -4,11 +4,15 @@ import { readFileSync } from "node:fs";
 
 const read = (f: string) => readFileSync(new URL(`../../${f}`, import.meta.url), "utf8");
 
-test("a retracted draft becomes a short 'Rewriting' note; the gate card after it carries the reason, so it is not printed twice", () => {
+test("a retracted draft stays in its bubble, dimmed, and the rewrite streams into it; the gate card behind it is not printed", () => {
   const app = read("web/app.js");
-  assert.match(app, /const REWRITING_NOTE = "Rewriting the draft…";/);
-  assert.equal((app.match(/text: REWRITING_NOTE/g) || []).length, 2, "live stream and history replay both use it");
-  assert.doesNotMatch(app, /`rewriting: \$\{ev\.reason\}`/);
+  assert.doesNotMatch(app, /REWRITING_NOTE/);
+  assert.match(app, /asst\.revising = true; asst\.streaming = true; paintAssistant\(asst\);/);
+  assert.match(app, /if \(asst && asst\.revising\) \{ asst\.text = ""; asst\.revising = false; tr\.revising = null; \}/);
+  assert.match(app, /if \(tr\.revising && tr\.revising === asst\) return asst;/);
+  assert.match(app, /case "retract": \{ \/\/ the withheld draft never shows in a saved chat/);
+  assert.match(app, /if \(!afterRetract\) items\.push\(\{ kind: "gate"/);
+  assert.match(read("web/style.css"), /\.msg-asst\.revising \{ opacity: \.45;/);
   // The premise: every enforced retract in the runtime is followed by a gate event with the same verdict.
   const loop = read("src/loop.ts");
   for (const m of loop.matchAll(/yield \{ type: "retract", reason: (\w+)\.reason \};\s*\n\s*yield \{ type: "gate", verdict: (\w+),/g)) assert.equal(m[1], m[2]);

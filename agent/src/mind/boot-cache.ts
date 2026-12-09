@@ -8,6 +8,8 @@ export interface BootResult { ok: boolean; context: string; error?: string; degr
 
 export const BOOT_TTL_MS = 10 * 60 * 1000;
 export const DEGRADED_BOOT_TTL_MS = 60 * 1000;
+/** How old a healthy boot may be and still open a chat at once while a fresh one loads behind it. */
+export const STALE_SERVE_MS = 6 * 60 * 60 * 1000;
 
 export class BootCache {
   private entries = new Map<string, { at: number; ttl: number; boot: BootResult }>();
@@ -30,13 +32,17 @@ export class BootCache {
     const hit = this.entries.get(k);
     if (hit && this.now() - hit.at < hit.ttl) return hit.boot;
     const running = this.inflight.get(k);
-    if (running) return running;
+    // Stale but recent and healthy: answer with it now and refresh behind it, so reopening a chat never waits on mind_context
+    // (it took 18 s on Dec 9 2026). A degraded boot is never served stale.
+    const stale = hit && !hit.boot.degraded && this.now() - hit.at < STALE_SERVE_MS ? hit.boot : undefined;
+    if (running) return stale ?? running;
     const p = (async () => {
       const boot = await load();
       if (boot.ok) this.entries.set(k, { at: this.now(), ttl: boot.degraded ? this.degradedTtlMs : this.ttlMs, boot });
       return boot;
     })().finally(() => { this.inflight.delete(k); });
     this.inflight.set(k, p);
+    if (stale) { p.catch(() => undefined); return stale; }
     return p;
   }
 

@@ -920,7 +920,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       })
     : undefined;
   const wsConns = new Set<WsConnection>();
-  const SESSION_ROUTE = /^\/sessions\/([^/]+)(?:\/(send|abort|violations|history|events|suggest|suggest-feedback|device-result|lessons))?$/;
+  const SESSION_ROUTE = /^\/sessions\/([^/]+)(?:\/(send|steer|abort|violations|history|events|suggest|suggest-feedback|device-result|lessons))?$/;
   const MSG_ROUTE = /^\/sessions\/([^/]+)\/messages\/([^/]+)\/(react|feedback|report)$/;
   const PHOTO_ROUTE = /^\/sessions\/([^/]+)\/photos\/([^/]+)$/;
   const VIDEO_ROUTE = /^\/sessions\/([^/]+)\/videos\/([^/]+)(?:\/(\d{1,2}))?$/;
@@ -2133,8 +2133,13 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     void (async () => {
       try {
         if (me) {
-          const note = await enforceModel(me, id).catch(() => undefined);
+          // The plan check reads MIND (plan, model access): bounded so a slow read never holds the reply. If it lands later its change
+          // (a model the plan no longer covers) still applies, from the next turn, and its notice still shows.
+          const t0 = Date.now();
+          const check = enforceModel(me, id).catch(() => undefined);
+          const note = await Promise.race([check, new Promise<undefined>((r) => { const t = setTimeout(() => r(undefined), 1_500); t.unref?.(); })]);
           if (note) run.publish({ type: "notice", level: "warn", text: note });
+          else if (Date.now() - t0 >= 1_500) void check.then((n) => { if (n) run.publish({ type: "notice", level: "warn", text: n }); });
         }
         await manager.turn(id, text, (ev) => {
           run.publish(ev);
@@ -3768,7 +3773,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       let payload: unknown = { events, meta, ...(viewer ? { shared: { role: viewer.grant.role, owner: viewer.grant.ownerUsername, ownerLabel: viewer.grant.ownerLabel, you: viewer.p.username } } : {}) };
       if (run) {
         let cut = events.length;
-        for (let i = events.length - 1; i >= 0; i--) if (events[i].type === "user") { cut = i; break; }
+        for (let i = events.length - 1; i >= 0; i--) if (events[i].type === "user" && !(events[i] as { steer?: boolean }).steer) { cut = i; break; }
         // A turn that runs on another device: its user message is in the saved transcript only once that device has synced. Until then nothing is cut.
         if (run.external && cut < events.length && (events[cut] as { text?: string }).text !== run.userText) cut = events.length;
         payload = { events: events.slice(0, cut), run: { id: run.id, status: "running", startedAt: run.startedAt }, meta, ...(viewer ? { shared: { role: viewer.grant.role, owner: viewer.grant.ownerUsername, ownerLabel: viewer.grant.ownerLabel, you: viewer.p.username } } : {}) };
@@ -3906,6 +3911,18 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (!key || !rating) return sendJson(res, 400, { error: "key and rating (up|down) are required" });
       const ok = await (rt.voteLesson?.(id, key, rating === "up") ?? false);
       return ok ? sendJson(res, 200, { ok: true }) : sendJson(res, 404, { error: "no such lesson in this chat" });
+    }
+    if (action === "steer") {
+      // A message sent while this chat's turn runs: the turn takes it at its next step (no abort, no queue) and the orchestrator answers at once.
+      // ok false: no turn is running here (or it runs in MIND Cloud / on another device): the client sends it as a normal message instead.
+      if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+      if (viewer) return sendJson(res, 200, { ok: false });
+      const b = await readJson(req);
+      const text = (optStr(b.text, 20_000) ?? "").trim();
+      if (!text) return sendJson(res, 400, { error: "text required" });
+      const rt = manager.runtimeOf(me.id);
+      const r = ls?.busy && runs.active(id) && rt.steer ? rt.steer(id, text) : { ok: false };
+      return sendJson(res, 200, r);
     }
     if (action === "abort") {
       if (method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
