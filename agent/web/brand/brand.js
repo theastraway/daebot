@@ -66,6 +66,7 @@ const dock = document.createElement("div");
 dock.className = "bot-dock";
 dock.setAttribute("aria-hidden", "true");
 const bot = document.createElement("m-bot");
+bot.className = "mind-glitch mind-glitch-trigger"; // the brand's red/blue split; scratches once on hover (style.css)
 bot.setAttribute("playful", "");
 dock.append(bot);
 if (main) main.append(dock);
@@ -74,7 +75,7 @@ function heroize() {
   const empty = thread && thread.querySelector(".empty");
   if (empty && !empty.querySelector("m-bot")) {
     const hero = document.createElement("m-bot");
-    hero.className = "hero-bot"; hero.setAttribute("intro", ""); hero.setAttribute("playful", "");
+    hero.className = "hero-bot mind-glitch mind-glitch-trigger"; hero.setAttribute("intro", ""); hero.setAttribute("playful", "");
     if (document.body.dataset.botAccent) hero.setAttribute("accent", document.body.dataset.botAccent); // a bot thread: its own LED colour
     empty.prepend(hero);
   }
