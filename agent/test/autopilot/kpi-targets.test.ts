@@ -62,7 +62,7 @@ test("2 visits against a 1,000 target is OFF target, and the snapshot no longer 
   const by = Object.fromEntries(snap.values.map((v) => [v.key, v]));
   assert.equal(by.feed_visits.ok, false);
   assert.equal(by.feed_visits.behindBy, "998 short");
-  assert.equal(by.feed_visits.target, "1,000 cumulative (then judge conversion)");
+  assert.equal(by.feed_visits.target, "1,000 cumulative", "remarks in parentheses stay in the goals document");
   assert.equal(by.feed_visits.goal, "Unique visits to `/`");
   assert.equal(statusOf(by.feed_visits), "behind (998 short)");
   // calculator use rate: 0 of 2 visits = 0% against >= 25%: behind by 25 points
@@ -89,14 +89,14 @@ test("2 visits against a 1,000 target is OFF target, and the snapshot no longer 
   assert.ok(pri, "a KPI behind target gives a priority");
   assert.equal(pri!.key, "kpi:feed_visits", "top of the funnel first");
   assert.equal(pri!.role, "cmo");
-  assert.match(pri!.line, /^Goal "Unique visits to `\/`" is behind by 998 short \(measured 2, target 1,000 cumulative/);
-  assert.match(pri!.task, /^Grow home page visits toward the goal \(2 vs 1,000 cumulative/);
+  assert.match(pri!.line, /^Goal "Unique visits to `\/`" is behind by 998 short \(measured 2, target 1,000 cumulative\), so today/);
+  assert.match(pri!.task, /^Grow home page visits toward the goal \(2 vs 1,000 cumulative\): one no-spend move/);
 
   const doc = snapshotDoc(snap, "2026-12-10 17:00", checks, pri, []);
-  assert.match(doc, /\| Home page visits, last 7 days \| 2 \| 1,000 cumulative \(then judge conversion\) \| behind \(998 short\) \|/);
+  assert.match(doc, /\| Home page visits, last 7 days \| 2 \| 1,000 cumulative \| behind \(998 short\) \|/);
   assert.match(doc, /\| Calculator users, last 7 days \| 0 = 0% of 2 home page visits \| ≥ 25% \| behind \(25 points short\) \|/);
   assert.ok(!doc.includes("Every measured KPI is on target"));
-  assert.match(kpiBrief(snap, pri), /Home page visits, last 7 days: 2; target 1,000 cumulative \(then judge conversion\); BEHIND by 998 short/);
+  assert.match(kpiBrief(snap, pri), /Home page visits, last 7 days: 2; target 1,000 cumulative; BEHIND by 998 short/);
 });
 
 test("a feed at or above its target is on target; rates are judged on the numbers", () => {

@@ -450,7 +450,8 @@ export function applyGoalTargets(snap: KpiSnapshot, goalsText: string): KpiSnaps
     if (matchRow(row) !== "source") continue;
     const t = parseTarget(row.target);
     if (!t) continue;
-    const target = row.target.replace(/\|/g, "/").trim().slice(0, 80);
+    // The target in words, without the row's remarks in parentheses ("1,000 cumulative (then judge conversion)" -> "1,000 cumulative").
+    const target = (row.target.replace(/\|/g, "/").split(/\s+\(/)[0] || row.target).trim().slice(0, 60);
     const rate = rateParts(row, t);
     if (rate) {
       const n = feedForText(rate.num, values);
