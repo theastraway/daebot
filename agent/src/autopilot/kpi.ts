@@ -96,6 +96,8 @@ export interface KpiValue {
   ok?: boolean;           // meets the bar (undefined when it could not be read)
   behindBy?: string;      // how far off the bar, in words
   source: string;         // where it was read
+  goal?: string;          // the goals-document KPI row a feed KPI answers (applyGoalTargets)
+  judged?: boolean;       // false: a feed KPI with no numeric target (or a rate with a 0 denominator), so neither on target nor behind
 }
 
 export interface KpiSnapshot { at: number; company: string; values: KpiValue[]; errors: string[] }
@@ -103,7 +105,7 @@ export interface KpiSnapshot { at: number; company: string; values: KpiValue[]; 
 /** The bars the built-in KPIs are held to (the goals document may add its own targets; those are compared row by row). */
 export const BARS = { deliverables7d: 5, grade: 8, decisions: 5, commits7d: 1 } as const;
 /** Order of importance when two KPIs are behind: a site that is down beats everything. */
-const SEVERITY: Record<string, number> = { site: 100, health: 90, grade: 70, decisions: 60, deliverables: 50, commits: 40, flags: 30 };
+const SEVERITY: Record<string, number> = { site: 100, health: 90, feed: 80, grade: 70, decisions: 60, deliverables: 50, commits: 40, flags: 30 };
 /** At most this many KPIs per snapshot (the to-do: 3 to 5). */
 export const KPI_MAX = 5;
 const KPI_ORDER = ["site", "health", "feed", "flags", "commits", "deliverables", "grade", "decisions"];
@@ -325,23 +327,34 @@ export interface GoalRow { kpi: string; current: string; target: string }
 
 const cells = (line: string): string[] => line.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
 
-/** The goal KPIs of a "Company goals" document: the rows of its KPI table, or the "Measure:" line of each numbered goal. */
+/**
+ * The goal KPIs of a "Company goals" document: the rows of its KPI table, or the "Measure:" line of each numbered goal. When the document
+ * has several tables with a KPI column (a goals table "Goal | KPI | Target | Date" and a "Weekly KPIs" table "KPI | Current value |
+ * Target"), the one with a current-value column is the KPI table: its rows are what a cycle can measure. Dec 10 2026: Wick & Edge's goals
+ * table came first, so its weekly targets (1,000 visits, 25% calculator use, 5% signups) were never read.
+ */
 export function goalRows(text: string): GoalRow[] {
-  const rows: GoalRow[] = [];
   const lines = text.split("\n");
+  const tables: { rows: GoalRow[]; current: boolean }[] = [];
   for (let i = 0; i < lines.length; i++) {
     const h = cells(lines[i]).map((c) => c.toLowerCase());
     if (!lines[i].trim().startsWith("|") || !h.some((c) => /^kpi\b/.test(c))) continue;
+    const rows: GoalRow[] = [];
     const ki = h.findIndex((c) => /^kpi\b/.test(c));
     const ci = h.findIndex((c) => /current/.test(c));
     const ti = h.findIndex((c) => /target/.test(c));
-    for (let j = i + 1; j < lines.length && lines[j].trim().startsWith("|"); j++) {
+    let j = i + 1;
+    for (; j < lines.length && lines[j].trim().startsWith("|"); j++) {
       const c = cells(lines[j]);
       if (c.every((x) => /^:?-{2,}:?$/.test(x) || !x)) continue;
       if (c[ki]) rows.push({ kpi: c[ki].slice(0, 160), current: ci >= 0 ? (c[ci] ?? "").slice(0, 200) : "", target: ti >= 0 ? (c[ti] ?? "").slice(0, 200) : "" });
     }
-    if (rows.length) return rows.slice(0, 12);
+    if (rows.length) tables.push({ rows, current: ci >= 0 });
+    i = j - 1;
   }
+  const pick = tables.find((t) => t.current) ?? tables[0];
+  if (pick) return pick.rows.slice(0, 12);
+  const rows: GoalRow[] = [];
   // No table: "## 1. <goal>" headings with a "Measure:" line.
   let goal = "";
   for (const l of lines) {
@@ -361,7 +374,7 @@ export function matchRow(row: GoalRow): string | "source" | undefined {
   if (/decision/.test(t)) return "decisions";
   if (/commit|merge|release|deploy|shipp?ed\b/.test(t)) return "commits";
   if (/deliverable/.test(t)) return "deliverables";
-  if (/sign-?ups?|accounts? created|new accounts|subscriber|revenue|\bvisits?\b|traffic|donation|paying|paid|leads?\b|followers?|orders?|customers?|\busers?\b|\bmrr\b|cac\b|pilot|views|conversion/.test(t)) return "source";
+  if (/sign-?ups?|waitlist|accounts? created|new accounts|subscriber|revenue|\bvisits?\b|traffic|donation|paying|paid|leads?\b|followers?|orders?|customers?|\busers?\b|\bmrr\b|cac\b|pilot|views|conversion/.test(t)) return "source";
   return undefined;
 }
 
@@ -382,6 +395,90 @@ export function feedFor(row: GoalRow, values: KpiValue[]): KpiValue | undefined 
   return undefined;
 }
 
+/** A feed KPI that answers the row's topic in a piece of text (the numerator or the denominator of a rate). */
+function feedForText(text: string, values: KpiValue[], skip?: string): KpiValue | undefined {
+  const t = text.toLowerCase();
+  const feeds = values.filter((v) => isFeedKey(v.key) && v.value !== null && v.key !== skip);
+  for (const [rowRe, keyRe] of FEED_TOPICS) if (rowRe.test(t)) { const f = feeds.find((v) => keyRe.test(v.key)); if (f) return f; }
+  return undefined;
+}
+
+// ------------------------------------------------------------------------------------------------ targets
+export interface Target { op: ">=" | "<="; value: number; pct: boolean }
+
+/**
+ * The number a goal row's target holds, when it starts with one: "1,000 cumulative" (at least 1000), "≥ 25%", "≤2 by Feb 27", "10 by
+ * 2027-03-31", "$0 while free-only stands" (a zero target means none: at most 0). A target that does not start with a number ("baseline
+ * by Jan 15", "UNKNOWN - owner to set", "All 17 resolved") has none: the KPI is measured but not judged.
+ */
+export function parseTarget(text: string): Target | undefined {
+  const m = /^\s*(≥|>=|≤|=<|<=|at least|at most|min(?:imum)?|max(?:imum)?|under|below|up to|over|above|more than|fewer than|less than|<|>)?\s*(?:[$€£]\s*)?([0-9][0-9,]*(?:\.[0-9]+)?)\s*([km])?\b\s*(%)?/i.exec(text);
+  if (!m) return undefined;
+  let value = Number(m[2].replace(/,/g, ""));
+  if (!Number.isFinite(value)) return undefined;
+  if (m[3]) value *= m[3].toLowerCase() === "k" ? 1_000 : 1_000_000;
+  const cmp = (m[1] ?? "").toLowerCase();
+  const rest = text.slice(m[0].length).toLowerCase();
+  const atMost = /^(≤|=<|<=|at most|max|maximum|under|below|up to|fewer than|less than|<)$/.test(cmp) || (!cmp && /^\s*(or (fewer|less|under)|max\b|at most)/.test(rest)) || (!cmp && value === 0);
+  return { op: atMost ? "<=" : ">=", value, pct: !!m[4] };
+}
+
+const num = (n: number): string => (Math.round(n * 10) / 10).toLocaleString("en-US");
+
+/** A rate row ("Calculator use rate (% of visits)", "Signup rate (% of calculator users)"): its numerator and denominator text. */
+function rateParts(row: GoalRow, t: Target): { num: string; den: string } | undefined {
+  const k = row.kpi;
+  const of = /%\s*of\s+([^)]+)/i.exec(k) ?? /\brate\b[^%]*?\bof\s+([^)]+)/i.exec(k);
+  if (!of || !(t.pct || /\brate\b|%/.test(k))) return undefined;
+  const head = k.slice(0, of.index).replace(/\(\s*$/, "").replace(/\brate\b/i, "").trim();
+  return head ? { num: head, den: of[1].trim() } : undefined;
+}
+
+/**
+ * Holds each business KPI from a feed to its target in the goals document's KPI table, so a snapshot can say "behind" (Dec 10 2026: Wick &
+ * Edge's snapshot said "every measured KPI is on target" at 2 visits against a 1,000 goal, because feed KPIs had no target).
+ * - A count row ("Unique visits to /", target "1,000 cumulative") judges the matching feed KPI against the number.
+ * - A rate row ("Calculator use rate (% of visits)", target "≥ 25%") judges the numerator feed as a percentage of the denominator feed; with
+ *   a denominator of 0 the rate cannot be judged yet and says so.
+ * - A feed KPI no row gives a numeric target to stays measured, with "no target in the goals document".
+ * Returns a new snapshot; the feed values carry the goal row they answer (goal), the target in words and ok/behindBy.
+ */
+export function applyGoalTargets(snap: KpiSnapshot, goalsText: string): KpiSnapshot {
+  const values = snap.values.map((v) => ({ ...v }));
+  const judged = new Set<string>();
+  for (const row of goalRows(goalsText)) {
+    if (matchRow(row) !== "source") continue;
+    const t = parseTarget(row.target);
+    if (!t) continue;
+    const target = row.target.replace(/\|/g, "/").trim().slice(0, 80);
+    const rate = rateParts(row, t);
+    if (rate) {
+      const n = feedForText(rate.num, values);
+      const d = n && feedForText(rate.den, values, n.key);
+      if (!n || !d || judged.has(n.key)) continue;
+      judged.add(n.key);
+      const goal = row.kpi;
+      if (!d.value) {
+        Object.assign(n, { goal, target: `${target} of ${d.label.replace(/,? last \d+ days?$/i, "").toLowerCase()}`, ok: undefined, behindBy: undefined, display: `${n.display} (rate not judged yet: ${d.value === 0 ? "0" : "no"} ${d.label.toLowerCase()})`, judged: false });
+        continue;
+      }
+      const pct = Math.round((n.value! / d.value) * 1000) / 10;
+      const ok = t.op === ">=" ? pct >= t.value : pct <= t.value;
+      const gap = Math.round(Math.abs(t.value - pct) * 10) / 10;
+      Object.assign(n, { goal, target, ok, behindBy: ok ? undefined : `${gap} point${gap === 1 ? "" : "s"} ${t.op === ">=" ? "short" : "over"}`, display: `${n.display} = ${num(pct)}% of ${num(d.value)} ${d.label.replace(/,? last \d+ days?$/i, "").toLowerCase()}`, judged: true });
+      continue;
+    }
+    const f = feedForText(row.kpi, values);
+    if (!f || judged.has(f.key)) continue;
+    judged.add(f.key);
+    const ok = t.op === ">=" ? f.value! >= t.value : f.value! <= t.value;
+    const gap = Math.abs(t.value - f.value!);
+    Object.assign(f, { goal: row.kpi, target, ok, behindBy: ok ? undefined : `${num(gap)} ${t.op === ">=" ? "short" : "over"}`, judged: true });
+  }
+  for (const v of values) if (isFeedKey(v.key) && v.value !== null && !judged.has(v.key)) Object.assign(v, { target: "no target in the goals document", ok: undefined, behindBy: undefined, judged: false });
+  return { ...snap, values };
+}
+
 export interface GoalCheck { row: GoalRow; kpi?: KpiValue; needsSource: boolean; line: string }
 
 /** Every goal row set against what was measured. */
@@ -391,7 +488,7 @@ export function compareGoals(snap: KpiSnapshot, goalsText: string): GoalCheck[] 
     const m = matchRow(row);
     let k = m && m !== "source" ? byKey.get(m) : undefined;
     if (!k && m === "health") k = byKey.get("site");
-    if (!k && m === "source") k = feedFor(row, snap.values);
+    if (!k && m === "source") k = snap.values.find((v) => v.goal === row.kpi) ?? feedFor(row, snap.values);
     if (k && k.value !== null) {
       const state = k.ok === undefined ? "measured" : k.ok ? "on track" : `BEHIND${k.behindBy ? ` by ${k.behindBy}` : ""}`;
       return { row, kpi: k, needsSource: false, line: `${row.kpi}: measured ${k.display} (${k.source}); goal target ${row.target || k.target}; ${state}` };
@@ -411,15 +508,18 @@ const TASK: Record<string, (v: KpiValue) => { task: string; done: string; role: 
   decisions: (v) => ({ task: `Cut owner decisions waiting from ${v.value} to ${BARS.decisions}: one-page memos with a recommended pick for the top 3`, done: "Three one-page decision memos in the company MIND, each with options, a recommended pick and why; anything the team can decide in policy closed.", role: "ceo" }),
   deliverables: (v) => ({ task: `Unblock the board: finish the oldest blocked item so this week reaches ${BARS.deliverables7d} shipped deliverables (now ${v.value})`, done: "The oldest blocked board item finished as a deliverable, or its blocker written down with the exact next step.", role: "coo" }),
   commits: () => ({ task: "Write the next shippable product change as a spec the engineers can build this week (no commits in 7 days)", done: "A spec in the company MIND: the change, why it moves a goal, acceptance checks.", role: "cto" }),
+  // A business KPI from the company's own site (visits, signups, paid accounts) behind its goal target: growth work, internal drafts only.
+  feed: (v) => ({ task: `Grow ${v.label.replace(/,? last \d+ days?$/i, "").toLowerCase()} toward the goal (${v.display.split(" (")[0]} vs ${v.target}): one no-spend move this week, drafted for owner approval`, done: `A one-page plan in the company MIND for ${v.label.toLowerCase()}: the measured number and target from the KPI snapshot, why it is behind, the ONE no-spend channel or page change to try this week, every outward piece drafted and queued for owner approval (nothing sent), and the number expected at next week's snapshot.`, role: "cmo" }),
   flags: (v) => ({ task: `Review which feature flags to turn on next toward the goals (${v.display})`, done: "A flag plan in the company MIND: each off flag, what it unlocks, what must be true first.", role: "cto" }),
 };
 
 /** Today's KPI priority: the most important KPI that is behind; else a goal with no data source (build a baseline); else none. */
 export function priorityOf(snap: KpiSnapshot, checks: GoalCheck[]): KpiPriority | undefined {
-  const behind = snap.values.filter((v) => v.ok === false && TASK[v.key]).sort((a, b) => (SEVERITY[b.key] ?? 0) - (SEVERITY[a.key] ?? 0));
+  const kind = (k: string): string => (isFeedKey(k) ? "feed" : k);
+  const behind = snap.values.filter((v) => v.ok === false && TASK[kind(v.key)]).sort((a, b) => (SEVERITY[kind(b.key)] ?? 0) - (SEVERITY[kind(a.key)] ?? 0));
   const v = behind[0];
   if (v) {
-    const t = TASK[v.key](v);
+    const t = TASK[kind(v.key)](v);
     const goal = checks.find((c) => c.kpi?.key === v.key);
     return { key: `kpi:${v.key}`, line: `${goal ? `Goal "${goal.row.kpi}"` : v.label} is behind${v.behindBy ? ` by ${v.behindBy}` : ""} (measured ${v.display}, target ${v.target}), so today's priority is: ${t.task}.`, ...t };
   }
@@ -438,6 +538,22 @@ export function priorityOf(snap: KpiSnapshot, checks: GoalCheck[]): KpiPriority 
 }
 
 // ------------------------------------------------------------------------------------------------ text
+/** The status cell of one KPI: on target, behind (by how much), not judged (no numeric target), measured, or not read. */
+export function statusOf(v: KpiValue): string {
+  if (v.ok === true) return "on target";
+  if (v.ok === false) return `behind${v.behindBy ? ` (${v.behindBy})` : ""}`;
+  if (v.value === null) return "not read";
+  return v.judged === false ? "not judged (no numeric target)" : "measured";
+}
+
+/** With no KPI behind: say so, and never claim "on target" for a KPI that has no target to be on. */
+export function noPriorityLine(snap: KpiSnapshot): string {
+  const open = snap.values.filter((v) => v.ok === undefined && v.value !== null && v.judged === false);
+  return open.length
+    ? `No measured KPI is behind its target. Not judged (no numeric target in the goals document): ${open.map((v) => v.label).join(", ")}; plan from the goals as usual and propose targets for these to the owner.`
+    : "Every measured KPI is on target; plan from the goals as usual.";
+}
+
 export function snapshotDoc(snap: KpiSnapshot, stamp: string, checks: GoalCheck[], pri: KpiPriority | undefined, missing: string[], prev?: { at: number; values: { key: string; value: number | null }[] }): string {
   const was = new Map((prev?.values ?? []).map((v) => [v.key, v.value]));
   const delta = (v: KpiValue) => { const p = was.get(v.key); return typeof p === "number" && typeof v.value === "number" && p !== v.value ? ` (was ${p})` : ""; };
@@ -447,9 +563,9 @@ export function snapshotDoc(snap: KpiSnapshot, stamp: string, checks: GoalCheck[
     "## KPIs",
     "| KPI | Value | Target | Status | Source |",
     "|---|---|---|---|---|",
-    ...snap.values.map((v) => `| ${v.label} | ${v.display.replace(/\|/g, "/")}${delta(v)} | ${v.target} | ${v.ok === undefined ? (v.value === null ? "not read" : "measured") : v.ok ? "on target" : `behind${v.behindBy ? ` (${v.behindBy})` : ""}`} | ${v.source.replace(/\|/g, "/")} |`),
+    ...snap.values.map((v) => `| ${v.label} | ${v.display.replace(/\|/g, "/")}${delta(v)} | ${v.target.replace(/\|/g, "/")} | ${statusOf(v)} | ${v.source.replace(/\|/g, "/")} |`),
     `## Goals vs reality (Company goals document)\n${checks.length ? checks.map((c) => `- ${c.line}`).join("\n") : "- The goals document has no KPI table or Measure lines to compare."}`,
-    `## Today's priority\n${pri ? pri.line : "Every measured KPI is on target; plan from the goals as usual."}`,
+    `## Today's priority\n${pri ? pri.line : noPriorityLine(snap)}`,
     missing.length ? `## Not measurable yet\nNo read-only source for: ${missing.join(", ")}. One setup ask is in the owner's daily digest.` : "",
     snap.errors.length ? `## Read notes\n${snap.errors.slice(0, 8).map((e) => `- ${e}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
@@ -459,8 +575,8 @@ export function snapshotDoc(snap: KpiSnapshot, stamp: string, checks: GoalCheck[
 export function kpiBrief(snap: KpiSnapshot, pri: KpiPriority | undefined, docId?: string): string {
   return [
     `KPI snapshot${docId ? ` (MIND document ${docId})` : ""}, read this cycle:`,
-    ...snap.values.map((v) => `- ${v.label}: ${v.display}; target ${v.target}${v.ok === false ? `; BEHIND${v.behindBy ? ` by ${v.behindBy}` : ""}` : ""}`),
-    pri ? `Today's KPI priority: ${pri.line}` : "Every measured KPI is on target.",
+    ...snap.values.map((v) => `- ${v.label}: ${v.display}; target ${v.target}${v.ok === false ? `; BEHIND${v.behindBy ? ` by ${v.behindBy}` : ""}` : v.ok === true ? "; on target" : ""}`),
+    pri ? `Today's KPI priority: ${pri.line}` : noPriorityLine(snap),
   ].join("\n");
 }
 
