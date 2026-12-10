@@ -32,6 +32,8 @@ export interface ToolSpec {
 }
 
 export interface Usage { promptTokens: number; completionTokens: number; costUsd: number }
+/** How full a chat's context window is (see the usage event). */
+export interface ContextFill { used: number; window: number; compactAt: number }
 
 export type StreamEvent =
   | { type: "text"; delta: string }
@@ -327,7 +329,9 @@ export type AgentEvent =
   // A bot_talk call just happened in this turn: shown as a small "Messaged <agent>" card with the message and (when it answered) the reply.
   // `exchangeId` opens the read-only two-sided transcript of that pair of agents (GET /exchanges/:id).
   | { type: "exchange"; exchangeId: string; from: ExchangeParty; to: ExchangeParty; message: string; reply?: { text: string; ok: boolean }; at: number }
-  | { type: "usage"; usage: Usage; totalCostUsd: number; model?: string } // model = the model that produced this call
+  // model = the model that produced this call. context: on the chat's own model calls (and after a compaction), how full this chat's
+  // context window is: `used` prompt tokens of `window`, and the share (`compactAt`) at which older turns are compacted. The composer's meter reads it.
+  | { type: "usage"; usage: Usage; totalCostUsd: number; model?: string; context?: ContextFill }
   // The model's inner voice for the block being produced: shown dimmed and collapsible ahead of the answer, kept in the transcript, never sent back to the model.
   | { type: "thinking"; delta: string }
   // The router's decision for this turn (shadow: applied=false). One per user turn, before the first model call.
