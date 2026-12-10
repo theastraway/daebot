@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { cleanSources, compareGoals, feedFor, feedSecretFor, measure, missingOf, priorityOf, snapshotDoc, KPI_MAX } from "../../src/autopilot/kpi.ts";
 import type { KpiDeps } from "../../src/autopilot/kpi.ts";
+import { feedSecretOf } from "../../src/gateway/autopilot.ts";
 
 const NOW = Date.parse("2026-12-10T13:00:30Z");
 const SECRET = "wek_0123456789abcdef0123456789abcdef";
@@ -98,4 +99,11 @@ test("goals: a visits/signups goal row is answered by the feed, so it no longer 
   const pri = priorityOf(onTarget, compareGoals(onTarget, goals));
   assert.match(pri?.line ?? "", /Goal "Revenue"/);
   assert.equal(feedFor({ kpi: "Paying customers", current: "", target: "" }, snap.values), undefined);
+});
+
+test("the gateway looks the secret up by the company's MIND username, not the internal u_ owner id (Dec 10 live 401)", () => {
+  const d = { kpiFeedSecrets: ENV, username: (o: string) => (o === "u_wick" ? "WickAndEdge" : o === "u_kobe" ? "KobeAI" : "?") };
+  assert.equal(feedSecretOf(d, "u_wick", "https://initech.com/api/kpi"), SECRET);
+  assert.equal(feedSecretOf(d, "u_kobe", "https://initech.com/api/kpi"), undefined);
+  assert.equal(feedSecretOf(d, "u_wick", "https://evil.example/api/kpi"), undefined);
 });

@@ -67,6 +67,14 @@ export interface AutopilotDeps {
 
 const parse = (t: string): unknown => { try { return JSON.parse(t); } catch { return t; } };
 
+/**
+ * A KPI feed's bearer secret for one owner: AUTOPILOT_KPI_FEED_SECRETS is keyed by the company's MIND username (the owner itself is an
+ * internal u_ id) and the feed's exact host. Never in the company config.
+ */
+export function feedSecretOf(d: Pick<AutopilotDeps, "username" | "kpiFeedSecrets">, owner: string, url: string): string | undefined {
+  return feedSecretFor(d.kpiFeedSecrets ?? process.env.AUTOPILOT_KPI_FEED_SECRETS, d.username(owner), url);
+}
+
 export function createAutopilot(d: AutopilotDeps) {
   const now = d.now ?? Date.now;
   const tz = d.tz ?? "America/New_York";
@@ -126,8 +134,8 @@ export function createAutopilot(d: AutopilotDeps) {
       turnTimeoutMs: d.turnTimeoutMs, gate: d.gate ?? true,
       kpi: d.kpi ?? true, fetchImpl: d.fetchImpl,
       mindRest: d.mindRest ? (method, path, body, sig) => d.mindRest!(owner, method, path, body, sig) : undefined,
-      // KPI feed secrets: gateway env only, bound to this owner and the feed's exact host (never in the company config).
-      feedSecret: (url) => feedSecretFor(d.kpiFeedSecrets ?? process.env.AUTOPILOT_KPI_FEED_SECRETS, owner, url),
+      // KPI feed secrets: gateway env only, keyed by the company's MIND username (owner is an internal u_ id) and the feed's exact host.
+      feedSecret: (url) => feedSecretOf(d, owner, url),
       group: groupOf(owner),
       routines: laneRoutines(owner),
       instructions: d.instructions?.(owner),
