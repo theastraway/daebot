@@ -61,6 +61,8 @@ export interface CycleDeps {
   mindRest?: KpiDeps["mindRest"];
   /** DNS for the KPI step's public-host check (tests pass a fake). */
   resolve?: KpiDeps["resolve"];
+  /** The bearer secret for one of this company's KPI feeds (bound to the owner and the feed's host; gateway env). */
+  feedSecret?: KpiDeps["feedSecret"];
   /** v4: the owner group (one setup ask per topic across the owner's companies). Absent: setup asks are deduped per company only. */
   group?: GroupCtx;
   /** v5: the company bots' routines (the execution lane adds internal routines and checks that they ran). Absent: routine steps are not executed. */
@@ -929,7 +931,7 @@ export class Cycle {
     const timer = setTimeout(stop, KPI_STEP_MS);
     let snap;
     try {
-      snap = await measure({ fetch: this.d.fetchImpl ?? ((...a) => fetch(...a)), mindRest: this.d.mindRest, resolve: this.d.resolve, now: this.d.now }, this.d.company, src, board, ac.signal);
+      snap = await measure({ fetch: this.d.fetchImpl ?? ((...a) => fetch(...a)), mindRest: this.d.mindRest, resolve: this.d.resolve, feedSecret: this.d.feedSecret, now: this.d.now }, this.d.company, src, board, ac.signal);
     } finally { clearTimeout(timer); signal.removeEventListener("abort", stop); }
     const checks = compareGoals(snap, this.company.goals);
     const pri = priorityOf(snap, checks);
