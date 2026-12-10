@@ -177,7 +177,8 @@ export function createFakeRuntime(opts: { speed?: number; extras?: () => StudioE
           }
           const cost = 0.0042 + userMsgs * 0.0017;
           total += cost;
-          yield { type: "usage", usage: { promptTokens: 1840 + userMsgs * 220, completionTokens: 312, costUsd: cost }, totalCostUsd: total, model: "qwen/qwen3.8-flash" };
+          const prompt = 1840 + userMsgs * 220 + 24_000; // the dev fake reports a context fill too, so the composer's auto-compact meter shows
+          yield { type: "usage", usage: { promptTokens: prompt, completionTokens: 312, costUsd: cost }, totalCostUsd: total, model: "qwen/qwen3.8-flash", context: { used: prompt, window: 128_000, compactAt: 0.6 } };
           yield { type: "done", finalText: final };
         } catch (e) {
           if (signal?.aborted) return;

@@ -12,7 +12,7 @@ import type { TurnDigest } from "./provider/router.ts";
 import type { LearnHooks } from "./learn/types.ts";
 import type {
   AgentEvent, AgentSession, CallRecord, Config, DecisionReceipt, GateVerdict, Kernel, Message, Provider,
-  DeviceBridge, SessionState, SessionSync, StreamEvent, Tool, ToolCall, ToolResult, TurnState, Usage, Violation, Effort, RouteDecision, TurnProof, ModelTier, ToolProgressEvent } from "./types.ts";
+  DeviceBridge, SessionState, SessionSync, StreamEvent, Tool, ToolCall, ToolResult, TurnState, Usage, ContextFill, Violation, Effort, RouteDecision, TurnProof, ModelTier, ToolProgressEvent } from "./types.ts";
 import { clipToolOutputs, compactMessages, estimateTokens, needsCompaction } from "./compact.ts";
 import { HANDOFF_FALLBACK } from "./kernel/coder-safety.ts";
 import { describeCall, factsOf } from "./permissions/rules.ts";
@@ -480,7 +480,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         if (signal?.aborted) throw abortErr();
 
         const emitUsage = function* (): Generator<AgentEvent> {
-          if (usage) { totalCost += usage.costUsd; yield { type: "usage", usage, totalCostUsd: totalCost, model: servedBy }; }
+          if (usage) { totalCost += usage.costUsd; yield { type: "usage", usage, totalCostUsd: totalCost, model: servedBy, ...(usage.promptTokens > 0 ? { context: contextFill(usage.promptTokens) } : {}) }; }
         };
 
         if (answerNow && toolCalls.length) toolCalls.length = 0; // offered no tools: a call it invents anyway is dropped, the text is the answer
@@ -691,6 +691,11 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     yield { type: "done", finalText: finalText ?? "" };
   }
 
+  /** This chat's context fill, for the composer's auto-compact meter. */
+  function contextFill(used: number): ContextFill {
+    return { used: Math.max(0, Math.round(used)), window: cfg.contextWindow ?? 128_000, compactAt: cfg.compactAt ?? (deps.focus === true ? 0.4 : 0.6) };
+  }
+
   // Context compaction: past compactAt x contextWindow, older turns become one summary note (cheap model).
   async function* maybeCompact(signal?: AbortSignal): AsyncGenerator<AgentEvent> {
     const window = cfg.contextWindow ?? 128_000;
@@ -705,7 +710,10 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
       messages.splice(0, messages.length, ...r.messages);
       yield { type: "notice", level: "info", text: `Compacted ${r.compacted} earlier messages into a summary to keep the chat within the context window${r.mechanical ? " (summary model unavailable; used a plain digest)" : ""}.` };
       if (r.card) yield { type: "handoff", card: r.card };
-      if (r.usage) { totalCost += r.usage.costUsd; yield { type: "usage", usage: r.usage, totalCostUsd: totalCost, model: cfg.models.cheap }; }
+      // After the compaction the chat is smaller: the meter drops to what is left (an estimate until the next model call reports its own count).
+      const fill = contextFill(estimateTokens(messages));
+      if (r.usage) { totalCost += r.usage.costUsd; yield { type: "usage", usage: r.usage, totalCostUsd: totalCost, model: cfg.models.cheap, context: fill }; }
+      else yield { type: "usage", usage: { promptTokens: 0, completionTokens: 0, costUsd: 0 }, totalCostUsd: totalCost, context: fill };
     }
     // The verbatim tail can itself be too big (huge tool outputs): clip old ones rather than fail the request.
     if (estimateTokens(messages) > window * 0.85) clipToolOutputs(messages);

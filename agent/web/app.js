@@ -55,6 +55,7 @@ import { initVoiceMenu } from "/voicemenu.js";
 import { initMainInstructions } from "/maininstr.js";
 import { initStudio } from "/studio.js";
 import { argSummary } from "/toolargs.js";
+import { initCtxMeter } from "/ctxmeter.js";
 import { CHAT_PLACEHOLDER, CRAFT_CAP, CRAFT_PLACEHOLDER, buildScorecard, craftOn, initCraftSwitch, moveCraft } from "/craft.js";
 initScrollbars(); // scrollbars stay hidden until the user scrolls
 
@@ -81,6 +82,7 @@ const store = {
 let account; // the sidebar bar + account menu (account.js), assigned below once the helpers it needs exist
 let chatMode; // the per-chat permission control above the composer
 let craftSwitch; // Chat | Craft next to it (web/craft.js)
+let ctxMeter; // the auto-compact meter to the right of Chat | Craft (web/ctxmeter.js)
 const craftStore = (() => { try { return localStorage; } catch { return null; } })(); // null in a locked-down webview: Craft is then never remembered
 let token = store.get("sessionStorage", "mc_token") || "";
 {
@@ -645,7 +647,7 @@ function itemsFromHistory(events) {
         if (old) old.loop = ev.loop; else items.push({ kind: "loop", loop: ev.loop });
         break;
       }
-      case "usage": usage.in += ev.usage.promptTokens; usage.out += ev.usage.completionTokens; usage.cost = ev.totalCostUsd; if (ev.model) model = ev.model; break;
+      case "usage": usage.in += ev.usage.promptTokens; usage.out += ev.usage.completionTokens; usage.cost = ev.totalCostUsd; if (ev.model) model = ev.model; if (ev.context) usage.ctx = ev.context; break;
       case "done": asst = null; break; // a later assistant post (the voice agent writing into this chat) is its own message
       default: break;
     }
@@ -888,6 +890,7 @@ function renderHeader() {
   els.usage.hidden = !(u.in || u.out || u.cost);
   els.usageTokens.textContent = `${fmtTok(u.in)} in / ${fmtTok(u.out)} out`;
   els.usageCost.textContent = fmtCost(u.cost);
+  ctxMeter?.set(u.ctx || null);
   const tm = transcript(tkey()).model || state.model; els.usage.title = tm ? `Model: ${tm}` : "";
   models.setServed(transcript(tkey()).model || "");
   models.setPinned(bot && bot.model ? bot.model : ""); // a bot thread whose bot has its own model: the badge shows it, locked
@@ -1672,6 +1675,7 @@ function onEvent(id, ev, asst, toolByReceipt) {
     }
     case "usage":
       tr.usage.in += ev.usage.promptTokens; tr.usage.out += ev.usage.completionTokens; tr.usage.cost = ev.totalCostUsd;
+      if (ev.context) tr.usage.ctx = ev.context;
       if (ev.model) tr.model = ev.model;
       models.answered(id, id === state.currentId ? ev.model : "");
       if (id === tkey()) renderHeader();
@@ -2002,6 +2006,7 @@ craftSwitch = initCraftSwitch({
   h, mount: document.getElementById("mode-row"), storage: craftStore, getKey: () => tkey(),
   onChange: (on) => { els.input.placeholder = on ? CRAFT_PLACEHOLDER : CHAT_PLACEHOLDER; els.input.focus(); },
 });
+ctxMeter = initCtxMeter({ mount: document.getElementById("mode-row") });
 chatMode = initChatMode({
   json, h, icon, notify,
   ids: { btn: "mode-btn", label: "mode-label", menu: "mode-menu" },
