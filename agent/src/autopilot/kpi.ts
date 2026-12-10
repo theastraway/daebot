@@ -127,7 +127,7 @@ export interface KpiDeps {
 }
 
 /**
- * The feed secret for one owner and one URL from AUTOPILOT_KPI_FEED_SECRETS (JSON {"<owner>": {"<host>": "<secret>"}}). Exact host match,
+ * The feed secret for one company and one URL from AUTOPILOT_KPI_FEED_SECRETS (JSON {"<MIND username>": {"<host>": "<secret>"}}). Exact host match,
  * https only, owner matched case-insensitively: a company can never get another company's secret, nor send one to a host it chose.
  */
 export function feedSecretFor(raw: string | undefined, owner: string, url: string): string | undefined {
