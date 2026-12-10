@@ -7,6 +7,9 @@
 //   - public pages of the company's own sites (GET only, https only, public hosts only, short timeouts): up, health JSON, feature flags
 //   - GitHub through the company's own MIND GitHub connection (MIND's MCP gateway, owner's key); only the read tools in GH_READ_TOOLS
 //   - the company's own MIND board: deliverables shipped, quality grade, owner decisions waiting
+//   - KPI feeds: the company's own site exposes GET <feed> -> {"kpis":[{"key","label","value"}]} (aggregate counts such as visits,
+//     signups, revenue). A feed may need a bearer secret; it lives in the gateway env AUTOPILOT_KPI_FEED_SECRETS, bound to one owner AND
+//     one host, and is never in the company config, a snapshot, a prompt or a log.
 // Nothing here writes to a source. The only writes are to the company's own MIND (the snapshot document) by the cycle.
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
@@ -22,6 +25,8 @@ export interface KpiSources {
   health?: KpiUrl[];
   /** A public JSON config whose top-level booleans are feature flags ("N of M flags on"). */
   flags?: KpiUrl[];
+  /** KPI feeds on the company's own sites: GET JSON {"kpis":[{"key","label","value"}]}; business numbers (visits, signups, revenue). */
+  feeds?: KpiUrl[];
   /** GitHub repos ("owner/name") read through the company's MIND GitHub connection. */
   repos?: string[];
   /** Business numbers the goals need that no read-only source covers yet, named for the setup ask (e.g. "signups", "revenue"). */
@@ -31,6 +36,9 @@ export interface KpiSources {
 const LABEL_MAX = 60;
 const MAX_URLS = 4;
 const MAX_REPOS = 4;
+const MAX_FEEDS = 2;
+/** At most this many KPIs from one feed. */
+export const FEED_KPIS_MAX = 3;
 const REPO_RE = /^[A-Za-z0-9_.-]{1,100}\/[A-Za-z0-9_.-]{1,100}$/;
 
 /** A URL the KPI step may GET: https, default port, a public DNS name (never an IP literal, localhost or an internal name). */
@@ -66,8 +74,9 @@ export function cleanSources(raw: unknown): KpiSources {
     return { label, url };
   }).filter((x): x is KpiUrl => !!x).slice(0, MAX_URLS);
   const out: KpiSources = {};
-  const sites = urls(r.sites), health = urls(r.health), flags = urls(r.flags);
+  const sites = urls(r.sites), health = urls(r.health), flags = urls(r.flags), feeds = urls(r.feeds).slice(0, MAX_FEEDS);
   if (sites.length) out.sites = sites;
+  if (feeds.length) out.feeds = feeds;
   if (health.length) out.health = health;
   if (flags.length) out.flags = flags;
   const repos = (Array.isArray(r.repos) ? r.repos : []).filter((x): x is string => typeof x === "string" && REPO_RE.test(x) && !x.split("/").some((seg) => /^\.+$/.test(seg))).slice(0, MAX_REPOS);
@@ -79,7 +88,7 @@ export function cleanSources(raw: unknown): KpiSources {
 
 // ------------------------------------------------------------------------------------------------ values
 export interface KpiValue {
-  key: string;            // stable id: site, health, flags, commits, deliverables, grade, decisions
+  key: string;            // stable id: site, health, flags, commits, deliverables, grade, decisions, or feed_<key> from a KPI feed
   label: string;
   value: number | null;   // null = could not be read this cycle
   display: string;        // what the snapshot shows
@@ -97,7 +106,9 @@ export const BARS = { deliverables7d: 5, grade: 8, decisions: 5, commits7d: 1 } 
 const SEVERITY: Record<string, number> = { site: 100, health: 90, grade: 70, decisions: 60, deliverables: 50, commits: 40, flags: 30 };
 /** At most this many KPIs per snapshot (the to-do: 3 to 5). */
 export const KPI_MAX = 5;
-const KPI_ORDER = ["site", "health", "flags", "commits", "deliverables", "grade", "decisions"];
+const KPI_ORDER = ["site", "health", "feed", "flags", "commits", "deliverables", "grade", "decisions"];
+const orderOf = (key: string): number => KPI_ORDER.indexOf(key.startsWith("feed_") ? "feed" : key);
+export const isFeedKey = (key: string): boolean => key.startsWith("feed_");
 const DAY = 86_400_000;
 
 /** The read-only GitHub MCP tools the KPI step may call. Anything else (create, merge, write, delete) is refused before any request. */
@@ -111,11 +122,30 @@ export interface KpiDeps {
   /** MIND REST with the OWNER's key (the company account), e.g. GET /mcp/servers. Absent = no GitHub reads. */
   mindRest?: (method: "GET" | "POST", path: string, body?: unknown, signal?: AbortSignal) => Promise<unknown>;
   now: () => number;
+  /** The bearer secret for a KPI feed URL, bound to this company's owner and that exact host (gateway env). Absent: feeds are read unauthenticated. */
+  feedSecret?: (url: string) => string | undefined;
+}
+
+/**
+ * The feed secret for one owner and one URL from AUTOPILOT_KPI_FEED_SECRETS (JSON {"<owner>": {"<host>": "<secret>"}}). Exact host match,
+ * https only, owner matched case-insensitively: a company can never get another company's secret, nor send one to a host it chose.
+ */
+export function feedSecretFor(raw: string | undefined, owner: string, url: string): string | undefined {
+  if (!raw) return undefined;
+  const u = safeUrl(url);
+  if (!u) return undefined;
+  let j: unknown;
+  try { j = JSON.parse(raw); } catch { return undefined; }
+  if (!j || typeof j !== "object") return undefined;
+  const entry = Object.entries(j as Record<string, unknown>).find(([k]) => k.toLowerCase() === owner.toLowerCase())?.[1];
+  if (!entry || typeof entry !== "object") return undefined;
+  const v = (entry as Record<string, unknown>)[new URL(u).hostname.toLowerCase()];
+  return typeof v === "string" && v.length >= 16 ? v : undefined;
 }
 
 const defaultResolve = async (host: string): Promise<string[]> => (await lookup(host, { all: true })).map((a) => a.address);
 
-async function publicGet(d: KpiDeps, url: string, signal: AbortSignal): Promise<{ status: number; ms: number; body: string }> {
+async function publicGet(d: KpiDeps, url: string, signal: AbortSignal, bearer?: string): Promise<{ status: number; ms: number; body: string }> {
   const u = safeUrl(url);
   if (!u) throw new Error("not a public https URL");
   const addrs = await (d.resolve ?? defaultResolve)(new URL(u).hostname);
@@ -127,7 +157,7 @@ async function publicGet(d: KpiDeps, url: string, signal: AbortSignal): Promise<
   const timer = setTimeout(stop, 10_000);
   try {
     // redirect "manual": a 3xx counts as up and is never followed (a redirect cannot lead the step to another host).
-    const res = await d.fetch(u, { method: "GET", redirect: "manual", signal: ac.signal, headers: { "User-Agent": "daebot-autopilot-kpi/1 (read-only)", Accept: "application/json, text/html;q=0.8" } });
+    const res = await d.fetch(u, { method: "GET", redirect: "manual", signal: ac.signal, headers: { "User-Agent": "daebot-autopilot-kpi/1 (read-only)", Accept: "application/json, text/html;q=0.8", ...(bearer ? { Authorization: `Bearer ${bearer}` } : {}) } });
     const body = (await res.text().catch(() => "")).slice(0, 20_000);
     return { status: res.status, ms: d.now() - t0, body };
   } finally { clearTimeout(timer); signal.removeEventListener("abort", stop); }
@@ -168,6 +198,28 @@ async function readFlags(d: KpiDeps, list: KpiUrl[], signal: AbortSignal, errors
     const on = bools.filter(([, v]) => v === true).map(([k]) => k);
     return { key: "flags", label: "Feature flags on", value: on.length, display: `${on.length} of ${bools.length} on${on.length ? ` (${on.join(", ")})` : ""}`, target: "per the goals document", source: s.url };
   } catch (e) { errors.push(`flags ${s.label}: ${(e as Error).message}`); return { key: "flags", label: "Feature flags on", value: null, display: "could not be read", target: "per the goals document", source: s.url }; }
+}
+
+/** Business KPIs from the company's own feeds (aggregate counts). A feed that fails is a read note, never an exception. */
+async function readFeeds(d: KpiDeps, list: KpiUrl[], signal: AbortSignal, errors: string[]): Promise<KpiValue[]> {
+  const out: KpiValue[] = [];
+  for (const f of list) {
+    try {
+      const secret = d.feedSecret?.(f.url);
+      const r = await publicGet(d, f.url, signal, secret);
+      if (r.status === 401 || r.status === 403) throw new Error(`HTTP ${r.status} (${secret ? "the feed secret was refused" : "the feed needs a secret; none is set for this company and host"})`);
+      if (r.status < 200 || r.status >= 300) throw new Error(`HTTP ${r.status}`);
+      const j = JSON.parse(r.body) as { kpis?: unknown; window?: unknown };
+      const win = typeof j.window === "string" && /^[0-9]{1,3}d$/.test(j.window) ? j.window : "";
+      const rows = (Array.isArray(j.kpis) ? j.kpis : []).filter((x): x is { key: string; label?: unknown; value: number } => !!x && typeof x === "object" && typeof (x as { key?: unknown }).key === "string" && /^[a-z0-9_]{1,40}$/i.test((x as { key: string }).key) && typeof (x as { value?: unknown }).value === "number" && Number.isFinite((x as { value: number }).value));
+      if (!rows.length) throw new Error("no KPIs in the feed");
+      for (const x of rows.slice(0, FEED_KPIS_MAX)) {
+        const label = (typeof x.label === "string" && x.label.trim() ? x.label.trim() : `${x.key.replace(/_/g, " ")}${win ? `, last ${win}` : ""}`).replace(/[|\n]/g, " ").slice(0, LABEL_MAX + 20);
+        out.push({ key: `feed_${x.key.toLowerCase()}`, label, value: x.value, display: String(x.value), target: "per the goals document", source: `${f.label} KPI feed (read-only)` });
+      }
+    } catch (e) { errors.push(`feed ${f.label}: ${(e as Error).message}`.slice(0, 200)); }
+  }
+  return out;
 }
 
 /** The text payload of a MIND MCP gateway tool call ({ok, is_error, text}). */
@@ -257,12 +309,14 @@ export async function measure(d: KpiDeps, company: string, src: KpiSources, boar
     readCommits(d, src.repos ?? [], signal, errors),
   ]);
   const ext = settled.map((s) => (s.status === "fulfilled" ? s.value : (errors.push(String((s.reason as Error)?.message ?? s.reason)), undefined))).filter((x): x is KpiValue => !!x);
-  const all = [...ext, ...boardKpis(board, d.now())];
+  const feeds = await readFeeds(d, src.feeds ?? [], signal, errors).catch(() => [] as KpiValue[]);
+  const all = [...ext, ...feeds, ...boardKpis(board, d.now())];
   // At most KPI_MAX: drop what could not be read first, then board KPIs on target, then other KPIs on target; a KPI that is behind stays.
-  const values = all.sort((a, b) => KPI_ORDER.indexOf(a.key) - KPI_ORDER.indexOf(b.key));
+  const values = all.sort((a, b) => orderOf(a.key) - orderOf(b.key));
   const dropLast = (pred: (v: KpiValue) => boolean): boolean => { for (let i = values.length - 1; i >= 0; i--) if (pred(values[i])) { values.splice(i, 1); return true; } return false; };
   const fromBoard = new Set(["deliverables", "grade", "decisions"]);
-  while (values.length > KPI_MAX) if (!dropLast((v) => v.value === null) && !dropLast((v) => fromBoard.has(v.key) && v.ok !== false) && !dropLast((v) => v.ok !== false)) values.pop();
+  // A business number from a feed is what the goals are about: it is kept over any internal KPI that is on target.
+  while (values.length > KPI_MAX) if (!dropLast((v) => v.value === null) && !dropLast((v) => fromBoard.has(v.key) && v.ok !== false) && !dropLast((v) => v.ok !== false && !isFeedKey(v.key)) && !dropLast((v) => v.ok !== false)) values.pop();
   return { at: d.now(), company, values, errors };
 }
 
@@ -311,6 +365,23 @@ export function matchRow(row: GoalRow): string | "source" | undefined {
   return undefined;
 }
 
+/** The feed KPI a business goal row is about (visits, signups, revenue...), by the words of the row and of the feed KPI. */
+const FEED_TOPICS: [RegExp, RegExp][] = [
+  [/\bvisits?\b|traffic|visitors?|page ?views?|views/, /visit|traffic|view/],
+  [/sign-?ups?|waitlist|accounts? created|new accounts/, /signup|sign_up|waitlist|account/],
+  [/calculator/, /calculator/],
+  [/revenue|mrr|paying|paid|orders?|sales/, /revenue|mrr|paying|paid|order|sales/],
+  [/subscribers?|followers?/, /subscriber|follower/],
+  [/leads?\b/, /lead/],
+  [/downloads?/, /download/],
+];
+export function feedFor(row: GoalRow, values: KpiValue[]): KpiValue | undefined {
+  const t = row.kpi.toLowerCase();
+  const feeds = values.filter((v) => isFeedKey(v.key) && v.value !== null);
+  for (const [rowRe, keyRe] of FEED_TOPICS) if (rowRe.test(t)) { const f = feeds.find((v) => keyRe.test(v.key)); if (f) return f; }
+  return undefined;
+}
+
 export interface GoalCheck { row: GoalRow; kpi?: KpiValue; needsSource: boolean; line: string }
 
 /** Every goal row set against what was measured. */
@@ -320,6 +391,7 @@ export function compareGoals(snap: KpiSnapshot, goalsText: string): GoalCheck[] 
     const m = matchRow(row);
     let k = m && m !== "source" ? byKey.get(m) : undefined;
     if (!k && m === "health") k = byKey.get("site");
+    if (!k && m === "source") k = feedFor(row, snap.values);
     if (k && k.value !== null) {
       const state = k.ok === undefined ? "measured" : k.ok ? "on track" : `BEHIND${k.behindBy ? ` by ${k.behindBy}` : ""}`;
       return { row, kpi: k, needsSource: false, line: `${row.kpi}: measured ${k.display} (${k.source}); goal target ${row.target || k.target}; ${state}` };

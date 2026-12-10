@@ -20,7 +20,7 @@ import type { AutopilotMode, BotLite, CycleReport } from "../autopilot/core.ts";
 import { LANE_ROUTINE_PREFIX, queueApprovalTodo, runCycle } from "../autopilot/cycle.ts";
 import type { InstructionsAccess, LaneRoutine, RoutineAccess } from "../autopilot/cycle.ts";
 import { AutopilotStore } from "../autopilot/store.ts";
-import { cleanSources } from "../autopilot/kpi.ts";
+import { cleanSources, feedSecretFor } from "../autopilot/kpi.ts";
 import { OwnerGroups, cleanGroup } from "../autopilot/owner.ts";
 import type { GroupCtx } from "../autopilot/cycle.ts";
 import { classifyApproval, setupTopic } from "../autopilot/core.ts";
@@ -61,6 +61,8 @@ export interface AutopilotDeps {
   /** Measure step: real KPIs each cycle, read-only (default on). */
   kpi?: boolean;
   fetchImpl?: typeof fetch;
+  /** AUTOPILOT_KPI_FEED_SECRETS (JSON {"<owner>": {"<host>": "<secret>"}}); tests pass their own. Default: the process env. */
+  kpiFeedSecrets?: string;
 }
 
 const parse = (t: string): unknown => { try { return JSON.parse(t); } catch { return t; } };
@@ -124,6 +126,8 @@ export function createAutopilot(d: AutopilotDeps) {
       turnTimeoutMs: d.turnTimeoutMs, gate: d.gate ?? true,
       kpi: d.kpi ?? true, fetchImpl: d.fetchImpl,
       mindRest: d.mindRest ? (method, path, body, sig) => d.mindRest!(owner, method, path, body, sig) : undefined,
+      // KPI feed secrets: gateway env only, bound to this owner and the feed's exact host (never in the company config).
+      feedSecret: (url) => feedSecretFor(d.kpiFeedSecrets ?? process.env.AUTOPILOT_KPI_FEED_SECRETS, owner, url),
       group: groupOf(owner),
       routines: laneRoutines(owner),
       instructions: d.instructions?.(owner),
