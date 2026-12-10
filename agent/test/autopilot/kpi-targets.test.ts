@@ -73,12 +73,14 @@ test("2 visits against a 1,000 target is OFF target, and the snapshot no longer 
   assert.equal(by.feed_signups.ok, undefined);
   assert.equal(by.feed_signups.judged, false);
   assert.match(by.feed_signups.display, /rate not judged yet: 0 calculator users/);
-  assert.equal(statusOf(by.feed_signups), "not judged (no numeric target)");
+  assert.equal(statusOf(by.feed_signups), "not judged yet (no data for the rate)");
+  assert.equal(by.feed_signups.display, "0 (rate not judged yet: 0 calculator users)");
   // the original snapshot is not mutated
   assert.equal(WICK_LIVE.values[1].ok, undefined);
 
   const checks = compareGoals(snap, WICK_GOALS);
   assert.match(checks[0].line, /^Unique visits to `\/`: measured 2 .*; BEHIND by 998 short$/);
+  assert.match(checks[2].line, /goal target ≥ 5%; not judged yet \(no data for the rate\)$/);
   assert.match(checks[1].line, /^Calculator use rate \(% of visits\): measured 0 = 0% of 2 .*BEHIND by 25 points short$/);
   assert.equal(checks[1].kpi?.key, "feed_calculator_users", "the rate row is answered by the numerator, not by visits");
   assert.equal(checks[2].kpi?.key, "feed_signups");
@@ -119,7 +121,7 @@ test("a feed KPI with no numeric target is measured, never called on target; an 
   const onlyFree = hook.split("\n").slice(0, 3).join("\n");
   const none = applyGoalTargets(snapOf([feed("free_accounts", "Free accounts created, last 7 days", 4)]), onlyFree);
   assert.equal(priorityOf(none, compareGoals(none, onlyFree)), undefined, "nothing behind and no goal without a source");
-  assert.match(noPriorityLine(none), /^No measured KPI is behind its target\. Not judged \(no numeric target in the goals document\): Free accounts created, last 7 days/);
+  assert.match(noPriorityLine(none), /^No measured KPI is behind its target\. Not judged yet \(no numeric target in the goals document, or no data for a rate\): Free accounts created, last 7 days/);
   assert.match(snapshotDoc(none, "x", [], undefined, []), /not judged \(no numeric target\)/);
   // internal KPIs only, all on target: the old line still holds
   assert.equal(noPriorityLine(snapOf([site])), "Every measured KPI is on target; plan from the goals as usual.");

@@ -459,7 +459,7 @@ export function applyGoalTargets(snap: KpiSnapshot, goalsText: string): KpiSnaps
       judged.add(n.key);
       const goal = row.kpi;
       if (!d.value) {
-        Object.assign(n, { goal, target: `${target} of ${d.label.replace(/,? last \d+ days?$/i, "").toLowerCase()}`, ok: undefined, behindBy: undefined, display: `${n.display} (rate not judged yet: ${d.value === 0 ? "0" : "no"} ${d.label.toLowerCase()})`, judged: false });
+        Object.assign(n, { goal, target: `${target} of ${d.label.replace(/,? last \d+ days?$/i, "").toLowerCase()}`, ok: undefined, behindBy: undefined, display: `${n.display} (rate not judged yet: ${d.value === 0 ? "0" : "no"} ${d.label.replace(/,? last \d+ days?$/i, "").toLowerCase()})`, judged: false });
         continue;
       }
       const pct = Math.round((n.value! / d.value) * 1000) / 10;
@@ -490,7 +490,7 @@ export function compareGoals(snap: KpiSnapshot, goalsText: string): GoalCheck[] 
     if (!k && m === "health") k = byKey.get("site");
     if (!k && m === "source") k = snap.values.find((v) => v.goal === row.kpi) ?? feedFor(row, snap.values);
     if (k && k.value !== null) {
-      const state = k.ok === undefined ? "measured" : k.ok ? "on track" : `BEHIND${k.behindBy ? ` by ${k.behindBy}` : ""}`;
+      const state = k.ok === undefined ? (k.judged === false ? statusOf(k) : "measured") : k.ok ? "on track" : `BEHIND${k.behindBy ? ` by ${k.behindBy}` : ""}`;
       return { row, kpi: k, needsSource: false, line: `${row.kpi}: measured ${k.display} (${k.source}); goal target ${row.target || k.target}; ${state}` };
     }
     if (m === "source") return { row, needsSource: true, line: `${row.kpi}: no read-only data source yet (goals doc says current ${row.current || "UNKNOWN"}, target ${row.target || "not set"})` };
@@ -543,14 +543,15 @@ export function statusOf(v: KpiValue): string {
   if (v.ok === true) return "on target";
   if (v.ok === false) return `behind${v.behindBy ? ` (${v.behindBy})` : ""}`;
   if (v.value === null) return "not read";
-  return v.judged === false ? "not judged (no numeric target)" : "measured";
+  if (v.judged === false) return v.target === "no target in the goals document" ? "not judged (no numeric target)" : "not judged yet (no data for the rate)";
+  return "measured";
 }
 
 /** With no KPI behind: say so, and never claim "on target" for a KPI that has no target to be on. */
 export function noPriorityLine(snap: KpiSnapshot): string {
   const open = snap.values.filter((v) => v.ok === undefined && v.value !== null && v.judged === false);
   return open.length
-    ? `No measured KPI is behind its target. Not judged (no numeric target in the goals document): ${open.map((v) => v.label).join(", ")}; plan from the goals as usual and propose targets for these to the owner.`
+    ? `No measured KPI is behind its target. Not judged yet (no numeric target in the goals document, or no data for a rate): ${open.map((v) => v.label).join(", ")}; plan from the goals as usual and propose targets for these to the owner.`
     : "Every measured KPI is on target; plan from the goals as usual.";
 }
 
