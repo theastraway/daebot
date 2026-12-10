@@ -47,18 +47,30 @@ export function initCanvas({ $, h, json, renderMarkdown }) {
   if (!pane || !toggle) return null;
   const st = { session: "", list: [], cur: "", sig: "" };
   const bar = h("div", "cv-bar");
-  const picks = h("div", "cv-picks"); picks.setAttribute("role", "tablist"); picks.setAttribute("aria-label", "Canvases in this chat");
+  // Which canvas: its title as plain text, and a quiet dropdown when the chat has more than one (no chips).
+  const picks = h("label", "cv-picks");
+  const pickSel = document.createElement("select"); pickSel.className = "cv-select"; pickSel.setAttribute("aria-label", "Canvases in this chat");
+  const pickTitle = h("span", "cv-title", "");
+  picks.append(pickTitle, pickSel);
+  pickSel.addEventListener("change", () => { st.cur = pickSel.value; paint(); });
   const acts = h("div", "cv-acts");
-  const full = h("button", "btn-quiet cv-act", "Open full page"); full.type = "button";
-  const copy = h("button", "btn-quiet cv-act", "Copy source"); copy.type = "button";
-  const save = h("button", "btn-quiet cv-act", "Download"); save.type = "button";
+  // Text for the two that act on your MIND and the web; icons (with their names on hover) for the everyday three.
+  const iconBtn = (label, ico) => {
+    const b = h("button", "cv-ibtn"); b.type = "button"; b.title = label; b.setAttribute("aria-label", label);
+    const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg"); svg.setAttribute("class", "ic"); svg.setAttribute("aria-hidden", "true");
+    const u = document.createElementNS("http://www.w3.org/2000/svg", "use"); u.setAttribute("href", `#${ico}`); svg.append(u); b.append(svg);
+    return b;
+  };
+  const full = iconBtn("Open full page", "i-external");
+  const save = iconBtn("Download", "i-download");
+  const copy = iconBtn("Copy source", "i-copy");
   // Into the user's own MIND (a page becomes a MIND document, an app a MIND repo), and Publish: a link anyone with it can open, made only here, after a confirm.
-  const keep = h("button", "btn-quiet cv-act", "Save to MIND"); keep.type = "button";
-  const pub = h("button", "btn-quiet cv-act", "Publish…"); pub.type = "button"; pub.title = "Make a link to this page that anyone with it can open";
-  acts.append(keep, pub, full, save, copy);
+  const keep = h("button", "cv-tbtn cv-keep", "Save to MIND"); keep.type = "button";
+  const pub = h("button", "cv-tbtn", "Publish"); pub.type = "button"; pub.title = "Make a link to this page that anyone with it can open";
+  acts.append(keep, pub, h("i", "cv-sep"), full, save, copy);
   const out = h("p", "cv-out"); out.hidden = true;
   const meta = h("p", "cv-meta", "");
-  bar.append(meta, picks, acts);
+  bar.append(picks, meta, acts);
   const stage = h("div", "cv-stage");
   pane.append(bar, out, stage);
   const saved = new Map(); // canvas id:version -> what Save to MIND made, so Publish reuses it
@@ -101,7 +113,7 @@ export function initCanvas({ $, h, json, renderMarkdown }) {
     const my = ++gen;
     stage.replaceChildren();
     if (!c) { stage.append(h("p", "cv-empty", "Nothing on the canvas yet. Ask Daebot to build or show you something: a page, a chart, a one-pager.")); meta.textContent = ""; return; }
-    meta.textContent = st.list.length > 1 ? "" : `${c.kind === "markdown" ? "Document" : c.kind === "svg" ? "Drawing" : c.kind === "app" ? `App · ${c.files.length} files` : "Page"}${c.version > 1 ? ` · v${c.version}` : ""}`;
+    meta.textContent = `${c.kind === "markdown" ? "Document" : c.kind === "svg" ? "Drawing" : c.kind === "app" ? `App · ${c.files.length} files` : "Page"}${c.version > 1 ? ` · v${c.version}` : ""}`;
     say([]);
     full.hidden = c.kind === "markdown";
     if (c.kind === "markdown") { const doc = h("article", "cv-doc md"); doc.append(renderMarkdown(c.content)); stage.append(doc); return; }
@@ -118,14 +130,14 @@ export function initCanvas({ $, h, json, renderMarkdown }) {
     } catch (e) { if (my === gen) stage.replaceChildren(h("p", "cv-empty", `The canvas could not be shown: ${(e && e.message) || "error"}.`)); }
   }
   function paint() {
-    picks.replaceChildren();
-    for (const c of st.list) {
-      const b = h("button", "cv-pick", c.title); b.type = "button"; b.setAttribute("role", "tab");
-      b.setAttribute("aria-selected", String(c === current())); b.title = c.title;
-      b.addEventListener("click", () => { st.cur = c.id; paint(); });
-      picks.append(b);
-    }
-    picks.hidden = st.list.length < 2;
+    const cur = current();
+    pickSel.replaceChildren();
+    for (const c of st.list) { const o = document.createElement("option"); o.value = c.id; o.textContent = c.title; o.selected = c === cur; pickSel.append(o); }
+    pickTitle.textContent = cur ? cur.title : "";
+    picks.title = cur ? cur.title : "";
+    picks.classList.toggle("is-multi", st.list.length > 1);
+    pickSel.hidden = st.list.length < 2; pickTitle.hidden = !pickSel.hidden;
+    picks.hidden = !cur;
     void paintStage();
   }
   full.addEventListener("click", async () => { const c = current(); if (!c) return; try { window.open(await frameUrl(c), "_blank", "noopener"); } catch { /* the stage shows errors */ } });
@@ -136,7 +148,7 @@ export function initCanvas({ $, h, json, renderMarkdown }) {
     const a = document.createElement("a"); a.href = url; a.download = f.name; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   });
-  copy.addEventListener("click", async () => { const c = current(); if (!c) return; try { await writeClipboard(canvasSource(c)); copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy source"; }, 1400); } catch { copy.textContent = "Copy failed"; } });
+  copy.addEventListener("click", async () => { const c = current(); if (!c) return; try { await writeClipboard(canvasSource(c)); copy.classList.add("is-done"); copy.title = "Copied"; setTimeout(() => { copy.classList.remove("is-done"); copy.title = "Copy source"; }, 1400); } catch { say([document.createTextNode("Could not copy the source.")], true); } });
 
   return {
     /** Shows one canvas (by its id or title) in the Workspace. */

@@ -2184,6 +2184,16 @@ button.oc-chip { cursor: pointer; border: 0; }
 .craft-opt[aria-checked="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--line-strong); }
 .craft-switch.is-craft .craft-opt[aria-checked="true"] { color: var(--led-ink); box-shadow: 0 0 0 1px var(--led-deep); }
 .craft-opt:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+/* The auto-compact meter, right of Chat | Craft: a small ring + the share used before Daebot summarises older turns (web/ctxmeter.js). */
+.ctx-meter { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 6px; border-radius: 7px; color: var(--ink-3); font: 600 11.5px var(--mono); font-variant-numeric: tabular-nums; cursor: default; user-select: none; transition: color .2s ease; }
+.ctx-meter:hover, .ctx-meter:focus-visible { color: var(--ink-2); }
+.ctx-meter:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.ctx-ring { width: 15px; height: 15px; transform: rotate(-90deg); flex: none; }
+.ctx-track { fill: none; stroke: var(--line-strong); stroke-width: 1.75; }
+.ctx-arc { fill: none; stroke: var(--ink-2); stroke-width: 1.75; stroke-linecap: round; transition: stroke-dashoffset .5s cubic-bezier(.2,.7,.2,1), stroke .2s ease; }
+.ctx-meter.is-empty .ctx-arc { stroke: transparent; }
+.ctx-meter.is-high { color: var(--warn); } .ctx-meter.is-high .ctx-arc { stroke: var(--warn); }
+.ctx-meter.is-full { color: var(--accent); } .ctx-meter.is-full .ctx-arc { stroke: var(--accent); }
 
 .craft-card { display: flex; flex-direction: column; gap: 10px; padding: 14px 16px; border-radius: 14px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); font: 500 13px/1.45 var(--sans); color: var(--ink); max-width: 100%; box-sizing: border-box; }
 .craft-card.running { border-color: color-mix(in srgb, var(--ok) 45%, var(--line)); }
@@ -2222,6 +2232,7 @@ button.oc-chip { cursor: pointer; border: 0; }
 @media (prefers-reduced-motion: reduce) {
   .craft-seg.now { animation: none; background: color-mix(in srgb, var(--ok) 30%, var(--surface-2)); }
   .craft-opt { transition: none; }
+  .ctx-arc, .ctx-meter { transition: none; }
 }
 @media (max-width: 520px) {
   .craft-card { padding: 12px; }
@@ -3130,18 +3141,20 @@ html.ws-open.browser-open .scroll, html.ws-open.browser-open .composer-wrap { ma
 .ws-title { margin: 0; font: 650 15px var(--sans); flex: none; }
 /* The docked panel is narrow next to the chat: the tabs name it, so the title gives its room to them. */
 @media (max-width: 1800px) { .ws-title { display: none; } }
-.ws-tabs { display: flex; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; scroll-padding-inline: 28px; }
+.ws-tabs { display: flex; align-items: stretch; align-self: stretch; margin: -8px 0; gap: 2px; flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; scroll-padding-inline: 28px; }
 /* Edge fades are masks: only the alpha of the gradient matters, so plain black is not a theme colour. */
 .ws-tabs.fade-r { -webkit-mask-image: linear-gradient(to right, black calc(100% - 32px), transparent); mask-image: linear-gradient(to right, black calc(100% - 32px), transparent); }
 .ws-tabs.fade-l { -webkit-mask-image: linear-gradient(to left, black calc(100% - 32px), transparent); mask-image: linear-gradient(to left, black calc(100% - 32px), transparent); }
 .ws-tabs.fade-l.fade-r { -webkit-mask-image: linear-gradient(to right, transparent, black 32px, black calc(100% - 32px), transparent); mask-image: linear-gradient(to right, transparent, black 32px, black calc(100% - 32px), transparent); }
 .ws-tabs::-webkit-scrollbar { display: none; }
-.ws-tab { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; border: 0; border-radius: 999px; background: none; color: var(--ink-2); font: 600 13px var(--sans); cursor: pointer; white-space: nowrap; }
-.ws-tab:hover { background: var(--surface-2); color: var(--ink); }
-.ws-tab[aria-selected="true"] { background: var(--ink); color: var(--bg); }
+.ws-tab { position: relative; flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 9px; border: 0; border-radius: 0; background: none; color: var(--ink-3); font: 600 13px var(--sans); cursor: pointer; white-space: nowrap; transition: color .15s ease; }
+.ws-tab::after { content: ""; position: absolute; left: 9px; right: 9px; bottom: 0; height: 2px; border-radius: 2px 2px 0 0; background: var(--ink); transform: scaleX(0); transition: transform .18s ease; }
+.ws-tab:hover { color: var(--ink); }
+.ws-tab[aria-selected="true"] { color: var(--ink); }
+.ws-tab[aria-selected="true"]::after { transform: scaleX(1); }
 .ws-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.ws-tab-n { min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--warn-soft); color: var(--warn); font: 700 11px/18px var(--mono); text-align: center; }
-.ws-tab[aria-selected="true"] .ws-tab-n { background: var(--led-deep); color: var(--plate); }
+.ws-tab-n { color: var(--ink-3); font: 600 11px var(--mono); font-variant-numeric: tabular-nums; }
+.ws-tab[aria-selected="true"] .ws-tab-n { color: var(--ink-2); }
 .ws-live { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ok) 25%, transparent); }
 .ws-x { flex: none; }
 .ws-body { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; }
@@ -3163,16 +3176,27 @@ html.ws-open.browser-open .scroll, html.ws-open.browser-open .composer-wrap { ma
 /* ---- The canvas (web/canvas.js): what Daebot built and showed, in the Workspace; and its card in the chat ---- */
 .canvas-pane { display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
 .canvas-pane[hidden] { display: none; }
-.cv-bar { display: flex; align-items: center; gap: 8px; padding: 10px 14px 6px; flex: none; flex-wrap: wrap; }
-.cv-bar .cv-acts { flex-wrap: wrap; }
-.cv-picks { display: flex; gap: 6px; flex: 1; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.cv-bar { display: flex; align-items: center; gap: 10px; padding: 10px 14px 8px 18px; flex: none; min-width: 0; }
+.cv-picks { display: flex; align-items: center; min-width: 0; flex: 0 1 auto; color: var(--ink); font: 650 14px var(--sans); }
 .cv-picks[hidden] { display: none; }
-.cv-pick { flex: none; max-width: 220px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-height: 32px; padding: 0 12px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--ink-2); font: 600 12.5px var(--sans); cursor: pointer; }
-.cv-pick[aria-selected="true"] { border-color: var(--ink); color: var(--ink); }
-.cv-acts { display: flex; gap: 6px; margin-left: auto; flex: none; }
-.cv-act { font-size: 12.5px; }
-.cv-act[hidden] { display: none; }
-.cv-meta { margin: 0 0 0 4px; flex: none; color: var(--ink-3); font: 600 11.5px var(--sans); letter-spacing: .04em; text-transform: uppercase; }
+.cv-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cv-title[hidden], .cv-select[hidden] { display: none; }
+.cv-select { min-width: 0; max-width: 100%; padding: 2px 22px 2px 0; border: 0; background: transparent url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M3 4.5l3 3 3-3' fill='none' stroke='%23857c6e' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 4px center / 12px; color: inherit; font: inherit; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; -webkit-appearance: none; appearance: none; }
+.cv-select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 4px; }
+.cv-acts { display: flex; align-items: center; gap: 2px; margin-left: auto; flex: none; }
+.cv-tbtn { min-height: 30px; padding: 0 9px; border: 0; border-radius: 7px; background: none; color: var(--ink-2); font: 600 12.5px var(--sans); white-space: nowrap; cursor: pointer; transition: background-color .15s ease, color .15s ease; }
+.cv-tbtn:hover { background: var(--surface-2); color: var(--ink); }
+.cv-keep { color: var(--ink); }
+.cv-tbtn:disabled { opacity: .55; cursor: default; }
+.cv-sep { width: 1px; height: 16px; margin: 0 6px; background: var(--line-strong); }
+.cv-ibtn { display: inline-grid; place-items: center; width: 30px; height: 30px; padding: 0; border: 0; border-radius: 7px; background: none; color: var(--ink-3); cursor: pointer; transition: background-color .15s ease, color .15s ease; }
+.cv-ibtn .ic { width: 17px; height: 17px; }
+.cv-ibtn:hover { background: var(--surface-2); color: var(--ink); }
+.cv-ibtn.is-done { color: var(--ok); }
+.cv-ibtn[hidden] { display: none; }
+.cv-tbtn:focus-visible, .cv-ibtn:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.cv-meta { margin: 0; flex: none; color: var(--ink-3); font: 600 10.5px var(--sans); letter-spacing: .06em; text-transform: uppercase; }
+.cv-meta:empty { display: none; }
 .cv-stage { position: relative; flex: 1; min-height: 0; margin: 0 12px 12px; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: var(--bg); }
 .cv-frame { display: block; width: 100%; height: 100%; border: 0; background: var(--bg); }
 .cv-doc { height: 100%; overflow-y: auto; padding: 20px 24px; box-sizing: border-box; }
@@ -3192,11 +3216,11 @@ html.ws-open.browser-open .scroll, html.ws-open.browser-open .composer-wrap { ma
 .cc-kind { color: var(--ink-3); font: 600 11px var(--sans); letter-spacing: .05em; text-transform: uppercase; }
 .cc-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font: 650 14.5px var(--sans); }
 .cc-open { flex: none; }
-.ws-tab-canvas::before { content: ""; width: 7px; height: 7px; border-radius: 2px; background: var(--led-deep); }
+
 .cv-out { margin: 0 14px 8px; color: var(--ink-2); font-size: 13px; overflow-wrap: anywhere; }
 .cv-out.warn { color: var(--accent); }
 .cv-out[hidden] { display: none; }
-@media (max-width: 760px) { .cv-acts .cv-act:last-child { display: none; } .cv-stage { margin: 0 8px 8px; } .cv-bar { flex-wrap: wrap; } .cv-acts { flex-wrap: wrap; margin-left: 0; } .cv-acts .cv-act:nth-child(3), .cv-acts .cv-act:nth-child(4) { display: none; } }
+@media (max-width: 760px) { .cv-stage { margin: 0 8px 8px; } .cv-bar { padding-left: 12px; } .cv-meta { display: none; } }
 
 /* ---- The user's own MIND apps in the Workspace (web/mindwork.js): Maps, Docs, Code ---- */
 .mw-pane { display: flex; flex-direction: column; min-height: 0; background: var(--surface); }
@@ -3343,9 +3367,9 @@ a.ws-link { cursor: pointer; }
 @media (max-width: 760px) { .voice-menu { position: fixed; top: calc(56px + env(safe-area-inset-top)); left: 8px; right: 8px; min-width: 0; } }
 
 /* ---- Workspace: Safety as a quiet status in the head, not a tab ---- */
-.ws-status { display: inline-flex; align-items: center; gap: 7px; margin-left: auto; padding: 5px 11px; border: 1px solid var(--line); border-radius: 999px; background: none; color: var(--ink-2); font: 600 12.5px var(--sans); white-space: nowrap; cursor: pointer; }
-.ws-status:hover, .ws-status[aria-pressed="true"] { background: var(--surface-2); color: var(--ink); }
-.ws-status-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.ws-status { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; padding: 4px 6px; border: 0; border-radius: 6px; background: none; color: var(--ink-3); font: 600 12px var(--sans); white-space: nowrap; cursor: pointer; transition: color .15s ease; }
+.ws-status:hover, .ws-status[aria-pressed="true"] { color: var(--ink); }
+.ws-status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
 .ws-status-dot.warn { background: var(--led-deep); }
 .ws-status + .ws-x { margin-left: 4px; }
 /* Studio on a phone: one header row. The tools sit in the title row (studio.js moves them), the bar under it is empty and goes, and

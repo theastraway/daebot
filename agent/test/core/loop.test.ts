@@ -321,3 +321,14 @@ test("Safety count: one unverified answer is one finding; distinct answers and o
   assert.equal(v.length, 3, "a second unverified answer is a second finding");
   assert.equal(v.filter((x) => (x.detail as any)?.shippedUnverified).length, 2);
 });
+
+test("usage events from the chat's own model carry its context fill for the auto-compact meter", async () => {
+  const { session } = make({ rounds: [{ text: "hi" }], cfg: { contextWindow: 100_000, compactAt: 0.5 } as any });
+  const ev = await collect(session.send("hello"));
+  const u = ev.find((e) => e.type === "usage") as any;
+  assert.ok(u, "a usage event");
+  assert.ok(u.context, "with a context fill");
+  assert.equal(u.context.window, 100_000);
+  assert.equal(u.context.compactAt, 0.5);
+  assert.equal(u.context.used, u.usage.promptTokens);
+});
