@@ -31,7 +31,7 @@ export interface AutopilotData {
   scorecardWeek?: string;
   scorecardDocId?: string;
   /** the last KPI snapshot: when, its MIND document, the values (for the "was" column) */
-  kpiLast?: { at: number; docId?: string; values: { key: string; value: number | null }[]; priority?: string };
+  kpiLast?: { at: number; docId?: string; values: { key: string; value: number | null; ok?: boolean; target?: string }[]; priority?: string };
   /** the board card that tells the owner the autopilot is paused for credits (closed when credits are back) */
   creditCardId?: string;
 }

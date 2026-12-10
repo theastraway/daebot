@@ -25,7 +25,7 @@ import { THEME_LABEL, digestDoc, digestEntries, packetText, parsePicks, partialA
 import type { PacketChild, Theme, Triage } from "./decisions.ts";
 import { anchorRegrade, changedLines, correctable, correctionPrompt, gradeNote, formatReminderPrompt, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt, type PendingStep } from "./quality.ts";
 import type { Grade } from "./quality.ts";
-import { compareGoals, ghRead, githubServer, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc, toolText } from "./kpi.ts";
+import { applyGoalTargets, compareGoals, ghRead, githubServer, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc, toolText } from "./kpi.ts";
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
 import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
 import type { Snap } from "./scorecard.ts";
@@ -933,6 +933,8 @@ export class Cycle {
     try {
       snap = await measure({ fetch: this.d.fetchImpl ?? ((...a) => fetch(...a)), mindRest: this.d.mindRest, resolve: this.d.resolve, feedSecret: this.d.feedSecret, now: this.d.now }, this.d.company, src, board, ac.signal);
     } finally { clearTimeout(timer); signal.removeEventListener("abort", stop); }
+    // Business KPIs from feeds are held to the goals document's targets before anything reads them (snapshot, priority, plan brief).
+    snap = applyGoalTargets(snap, this.company.goals);
     const checks = compareGoals(snap, this.company.goals);
     const pri = priorityOf(snap, checks);
     const missing = missingOf(src, checks);
@@ -949,7 +951,7 @@ export class Cycle {
       if (!docId && !docErr) docErr = "MIND returned no document id";
     }
     if (!docId) r.kpiDocError = docErr || "not saved";
-    st.set({ kpiLast: { at: snap.at, docId, values: snap.values.map((v) => ({ key: v.key, value: v.value })), priority: pri?.line } });
+    st.set({ kpiLast: { at: snap.at, docId, values: snap.values.map((v) => ({ key: v.key, value: v.value, ...(v.ok !== undefined ? { ok: v.ok } : {}), ...(v.target ? { target: v.target } : {}) })), priority: pri?.line } });
     r.kpiDocId = docId;
     r.kpiCount = snap.values.length;
     r.kpiPriority = pri?.line;
