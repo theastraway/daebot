@@ -14,6 +14,8 @@ export type TodoStatus = "open" | "in_progress" | "blocked" | "done";
 /** The autopilot's own fields, kept in a to-do's `spec.autopilot`. */
 export interface AutoSpec {
   kind?: "work" | "approval";
+  /** Dec 12 2026: this item already filed its missing input (OWNER INPUT NEEDED) as an owner ask; it files no second one */
+  inputAsked?: boolean;
   role?: string;
   done?: string;            // definition of done
   value?: number;           // 1-5, business value the CEO gave it
@@ -196,14 +198,18 @@ export function scoreItem(i: BoardItem): number {
  * Highest score first; ties go to the older item. At most one item per bot when the caller passes `botOf` (two items for the same bot
  * in one cycle would queue behind each other in one thread).
  */
-export function selectNext(items: BoardItem[], k: number, botOf?: (i: BoardItem) => string | undefined): BoardItem[] {
+export function selectNext(items: BoardItem[], k: number, botOf?: (i: BoardItem) => string | undefined, must: string[] = []): BoardItem[] {
   // v6.1: an owner decision on the board is never delegated (the cycle turns it into an approval for the owner).
   const pool = items.filter((i) => isOpenWork(i) && !isOwnerAskItem(i) && clampInt(i.auto.attempts, 0, 99, 0) < MAX_ATTEMPTS);
   const phase = (i: BoardItem): number => clampInt(i.auto.phase, 0, 99, 0);
   pool.sort((a, b) => scoreItem(b) - scoreItem(a) || phase(a) - phase(b) || (a.createdAt ?? 0) - (b.createdAt ?? 0) || a.id.localeCompare(b.id));
+  // Dec 12 2026 hard rule: today's KPI priority card (the measure step's `must`) is delegated first in this cycle, whatever its score,
+  // and its bot is reserved for it. On Dec 11 four teams' KPI cards sat on the board while the cycle delegated other work.
+  const first = must.map((id) => pool.find((i) => i.id === id)).filter((i): i is BoardItem => !!i);
+  const ordered = [...first, ...pool.filter((i) => !first.includes(i))];
   const out: BoardItem[] = [];
   const used = new Set<string>();
-  for (const i of pool) {
+  for (const i of ordered) {
     if (out.length >= k) break;
     const b = botOf?.(i);
     if (b) { if (used.has(b)) continue; used.add(b); }
@@ -514,6 +520,37 @@ export function doneFor(i: { title: string; auto: { done?: string } }): string |
   return i.auto.done;
 }
 
+/**
+ * Dec 12 2026: a missing input the bot cannot get is never a stop. EarthMind's CMO answered "blocked: missing confirmed community
+ * partners" on its visits KPI three cycles running and produced nothing; the partners can only be confirmed by people, later.
+ */
+export const BLOCKED_INPUT_RULE = "A missing input you cannot get in this turn (a confirmed partner or contact, a number nobody has measured, an owner's answer, an account) is NEVER a reason to stop. Do the no-spend work that is possible with what exists now: a draft outreach list marked UNCONFIRMED, the content, the SEO or page fixes, the template the input will drop into. Answer RESULT: partial (or done), and name the missing input on its own line as OWNER INPUT NEEDED: <exactly what, from whom>. The autopilot files that line as one ask for the owner. RESULT: blocked only when nothing at all can be drafted.";
+
+/** The OWNER INPUT NEEDED lines of a bot reply (BLOCKED_INPUT_RULE): each is one missing input for the owner, deduped, at most 3. */
+export function ownerInputs(text: string): string[] {
+  const out: string[] = [];
+  for (const m of (text ?? "").matchAll(/^[\s>*#-]*\**OWNER INPUT NEEDED\**\s*:\s*\**\s*(.+?)\s*$/gim)) {
+    const v = line(m[1].replace(/\*+$/, ""), 240);
+    if (v && !/^(none|n\/a|nothing)\b/i.test(v) && !out.some((x) => x.toLowerCase() === v.toLowerCase())) out.push(v);
+  }
+  return out.slice(0, 3);
+}
+
+/**
+ * The one fallback turn after a bot answered RESULT: blocked on a delegated item (Dec 12 2026): the same item, with the reason it gave,
+ * and the order to do the no-spend work that is possible without the missing input. The input itself goes to the owner as an ask.
+ */
+export function blockedFallbackPrompt(task: string, why: string): string {
+  return [
+    task,
+    "",
+    `You answered RESULT: blocked on this item: "${safeText(why, 300)}".`,
+    "That input cannot be had in this cycle, and waiting on it moves nothing. Do the work that IS possible now, with what exists, at no cost: for example a draft outreach or partner list marked UNCONFIRMED (names and why each fits, no contact made), the content or page copy, the SEO or on-page fixes, the template the missing input will drop into. Deliver it in full in the ```markdown block as before.",
+    "Then name the missing input on its own line: OWNER INPUT NEEDED: <exactly what, from whom>. The autopilot files it as one ask for the owner; you do not wait for it.",
+    "Answer RESULT: partial (or done). RESULT: blocked is accepted only if not even a draft is possible, with the reason.",
+  ].join("\n");
+}
+
 export const RULES = [
   "Rules for this work (they are not optional):",
   "- Internal work only: research, analysis, plans, drafts, content, checklists, organizing knowledge. You may read the company MIND with mind_query mind:\"main\" and the web with web_search / web_fetch.",
@@ -525,6 +562,7 @@ export const RULES = [
   "- Fact-check legal and tax numbers: every figure with legal, tax or regulatory meaning (state taxes, filing and annual-report fees, penalties, deadlines, statutory limits) must be checked in this turn against a primary source, the government agency's or the statute's own page (for example a .gov site), with that URL written right next to the figure. If you cannot reach a primary source, write UNVERIFIED next to the figure. Never quote such a figure from memory or from a blog.",
   "- Write the deliverable COMPLETE: every section the definition of done asks for, in full; a deliverable cut off midway fails the grader. When it would run long, keep each section tight instead of stopping. Code inside it (SVG, CSS, JSON) goes in its own fence that names its language (```svg, ```css), never a bare ``` fence. Counts and names that describe your own document (\"five variants\", file names) must match what the document actually contains.",
   "- Do not call routine or bot tools on this turn (the platform refuses them here). Routine work is applied by the autopilot from your EXECUTE blocks in this same cycle: kind routine adds a new internal routine; kind routine_change changes an EXISTING routine on the company's bots (routine: its id or exact name; body: its new full prompt; schedule: a new cron; enabled: off to pause it). So for an item about a routine, write what you change and why in the deliverable, then emit the routine_change block: it is applied now, not left to the owner, and never reported as blocked. The same for an addition to a company bot's own instructions (daebot.md): do not call bot_manage append_instructions (refused on this turn); emit kind instructions (bot: its slug; body: only the text to append, internal). The CEO's and any autopilot or Heartbeat bot's instructions are locked and stay an owner step. If the item's definition of done (written before the execution lane existed) says a routine or bot-instructions change is an owner step, or that bots cannot change their own instructions on an autopilot turn, that line is outdated: emit the EXECUTE block. Never write that a routine, a bot's instructions, a to-do or a document was changed, appended, created, paused or disabled unless this reply ends in the EXECUTE block that does it: text in a code block is not applied.",
+  `- ${BLOCKED_INPUT_RULE}`,
   "- Stay on this item. Use at most about 6 tool calls; do not re-check the site, deploys or health unless this item is about them. Finish within 5 minutes.",
 ].join("\n");
 
@@ -723,21 +761,34 @@ export const isRework = (i: BoardItem): boolean => i.auto.kpi === "kpi:grade";
  * - a held card out of attempts: no longer counts once it is older than `everyMs`, so a fresh card is planned.
  */
 export function kpiCardFor(board: BoardItem[], key: string, now: number, everyMs: number): { item: BoardItem; action: "keep" | "reopen" } | undefined {
+  // Dec 12 2026 (the KPI must-delegate rule): "keep" now only means a card the cycle can delegate (open or in progress, attempts left) or
+  // one already worked in the last interval (done, or prepared and waiting on the owner's approval). Before, three more kinds were "kept"
+  // and never delegated again: a card out of attempts still in progress (Kobe AI, AstraHQ on Dec 11), a card its bot blocked on an input
+  // (EarthMind's "confirmed community partners"), and a spent held card inside the interval. Now a blocked card with attempts left is
+  // reopened, and a spent card makes way for a fresh one.
   const cards = board.filter((i) => !isApproval(i) && i.auto.kpi === key);
-  const held = (i: BoardItem) => i.status === "blocked" && !!i.auto.grade && i.auto.grade.passed === false;
+  const left = (i: BoardItem) => clampInt(i.auto.attempts, 0, 99, 0) < MAX_ATTEMPTS;
   const fresh = (i: BoardItem) => now - (i.createdAt ?? 0) < everyMs;
-  const keep = cards.find((i) => i.status === "open" || i.status === "in_progress" || (i.status === "done" && fresh(i)) || (i.status === "blocked" && !held(i)));
-  if (keep) return { item: keep, action: "keep" };
-  const retry = cards.find((i) => held(i) && clampInt(i.auto.attempts, 0, 99, 0) < MAX_ATTEMPTS);
+  const live = cards.find((i) => (i.status === "open" || i.status === "in_progress") && left(i));
+  if (live) return { item: live, action: "keep" };
+  const worked = cards.find((i) => fresh(i) && (i.status === "done" || (i.status === "blocked" && i.auto.grade?.passed === true)));
+  if (worked) return { item: worked, action: "keep" };
+  const retry = cards.find((i) => i.status === "blocked" && left(i) && i.auto.grade?.passed !== true);
   if (retry) return { item: retry, action: "reopen" };
-  const spent = cards.find((i) => held(i) && fresh(i));
-  return spent ? { item: spent, action: "keep" } : undefined;
+  return undefined;
+}
+
+/** KPI cards for this KPI that are out of attempts but still look like open work: closed (blocked) when a fresh card replaces them. */
+export function spentKpiCards(board: BoardItem[], key: string): BoardItem[] {
+  return board.filter((i) => !isApproval(i) && i.auto.kpi === key && (i.status === "open" || i.status === "in_progress") && clampInt(i.auto.attempts, 0, 99, 0) >= MAX_ATTEMPTS);
 }
 
 /** The "last attempt" line a reopened held KPI card carries into its author's next prompt: the grade, every finding and the held draft. */
 export function heldRetryLine(i: BoardItem): string {
   const g = i.auto.grade;
   const why = (g?.reasons ?? []).slice(0, 6).join("; ");
+  // A card its bot blocked (no grade: it never produced a deliverable) comes back with the blocked-input rule, not a grade.
+  if (!g) return `blocked last time: ${(i.auto.last ?? "no reason given").replace(/^blocked:\s*/i, "").slice(0, 240)}. The KPI is still behind, so it is back. Do not stop on the missing input: do the no-spend work possible with what exists (a draft list marked UNCONFIRMED, the content, the SEO or page fix) and name the input as OWNER INPUT NEEDED: <what, from whom>.`.slice(0, 600);
   return `held by the quality gate at ${g?.score ?? "?"}/10${i.auto.draftDoc ? ` (held draft: MIND document ${i.auto.draftDoc})` : ""}. The KPI is still behind, so it is back for a revision. Fix every finding: correct it with its source, remove it, or mark it UNKNOWN; label any forecast ESTIMATE: ${why}`.slice(0, 600);
 }
 
@@ -786,7 +837,11 @@ export interface CycleItemReport { todoId: string; title: string; bot: string; s
   /** a rework item: the title of the deliverable it reworked (the grade is that deliverable's, not a separate one) */
   rework?: string;
   /** v5: steps the execution lane carried out for this deliverable in this cycle */
-  executed?: number }
+  executed?: number;
+  /** Dec 12 2026: the bot answered blocked, and the fallback turn produced the no-spend work possible without the missing input */
+  fallback?: boolean;
+  /** Dec 12 2026: missing inputs (OWNER INPUT NEEDED) filed as owner asks */
+  ownerInputs?: number }
 
 // ------------------------------------------------------------------------------------------------ fact-check
 export const FACT_CHECK_PREFIX = "Fact-check: ";
@@ -867,6 +922,8 @@ export interface CycleReport {
   kpiCount?: number;
   kpiPriority?: string;
   kpiItem?: string;
+  /** Dec 12 2026: the KPI priority card this cycle had to delegate (the must-delegate rule), and whether it was delegated */
+  kpiCard?: string; kpiDelegated?: boolean;
   summary: string;
   logId?: string;
   reportDocId?: string;
@@ -922,10 +979,10 @@ export function summarize(r: CycleReport): string {
 }
 
 export function cycleLog(company: string, r: CycleReport): string {
-  const rows = r.items.map((i) => `- ${i.rework ? `Rework of "${i.rework}"` : i.title} -> ${i.bot}: ${i.status.toUpperCase()}${typeof i.grade === "number" ? ` (grade ${i.grade}/10${i.gradeErrors ? `, ${i.gradeErrors} factual error${i.gradeErrors === 1 ? "" : "s"}` : ""}${i.gradeUnverified ? `, ${i.gradeUnverified} unverified` : ""}${i.revised ? ", revised once" : ""}${i.held ? ", HELD: not shipped" : ""})` : ""}. ${i.summary}${i.docId ? ` (deliverable doc ${i.docId})` : ""}`);
+  const rows = r.items.map((i) => `- ${i.rework ? `Rework of "${i.rework}"` : i.title} -> ${i.bot}: ${i.status.toUpperCase()}${typeof i.grade === "number" ? ` (grade ${i.grade}/10${i.gradeErrors ? `, ${i.gradeErrors} factual error${i.gradeErrors === 1 ? "" : "s"}` : ""}${i.gradeUnverified ? `, ${i.gradeUnverified} unverified` : ""}${i.revised ? ", revised once" : ""}${i.held ? ", HELD: not shipped" : ""})` : ""}. ${i.summary}${i.fallback ? " (it first answered blocked on a missing input; the fallback turn did the no-spend work possible now)" : ""}${i.ownerInputs ? ` (${i.ownerInputs} missing input${i.ownerInputs === 1 ? "" : "s"} filed as an owner ask)` : ""}${i.docId ? ` (deliverable doc ${i.docId})` : ""}`);
   return [
     `${company} company autopilot ran cycle ${r.key}. ${summarize(r)}.`,
-    r.kpiDocId || r.kpiPriority ? `Measure step: KPI snapshot${r.kpiDocId ? ` MIND document ${r.kpiDocId}` : ""}${r.kpiDocError ? ` (snapshot document not saved: ${r.kpiDocError})` : ""}. ${r.kpiPriority ?? "Every measured KPI is on target."}${r.kpiItem ? ` Planned for it: ${r.kpiItem}.` : ""}` : "",
+    r.kpiDocId || r.kpiPriority ? `Measure step: KPI snapshot${r.kpiDocId ? ` MIND document ${r.kpiDocId}` : ""}${r.kpiDocError ? ` (snapshot document not saved: ${r.kpiDocError})` : ""}. ${r.kpiPriority ?? "Every measured KPI is on target."}${r.kpiItem ? ` Planned for it: ${r.kpiItem}.` : ""}${r.kpiCard ? (r.kpiDelegated ? " The KPI item was delegated in this cycle." : " The KPI item was NOT delegated in this cycle.") : ""}` : "",
     r.created.length ? `New board items: ${r.created.join("; ")}.` : "",
     rows.length ? `Delegated work:\n${rows.join("\n")}` : "",
     r.items.some((i) => i.rework) ? "Rework items: a \"rework the lowest-graded deliverable\" item is not a deliverable of its own. Its work is the reworked deliverable, graded under that deliverable's title (the new grade replaces the old one on the board, so it counts once in the weekly average, failures included). A rework that needs the owner's input is blocked with the reason and never shipped." : "",
