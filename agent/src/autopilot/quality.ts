@@ -496,6 +496,8 @@ export function forecastConflicts(body: string): [Forecast, Forecast][] {
  */
 export interface Measured { value: number; target?: number; label?: string }
 
+const GAP_WORD_RE = /\b(?:gap|short(?:fall)?|remaining|left|to go|needed|away|behind|below|deficit)\b/i;
+
 export function gapAsCurrent(body: string, m: Measured): FactIssue[] {
   if (!Number.isFinite(m.value) || m.target === undefined || !Number.isFinite(m.target)) return [];
   const gap = Math.abs(m.target - m.value);
@@ -507,6 +509,10 @@ export function gapAsCurrent(body: string, m: Measured): FactIssue[] {
     if (!r) continue;
     const n = Number(r[2].replace(/,/g, ""));
     if (n !== gap || n === m.value) continue;
+    // "current gap: 989 short" names the gap correctly (Hook & Half, Dec 11 17:00 ET forced cycle, held draft c9105baf).
+    const between = line.slice(r.index, r.index + r[0].length - r[2].length);
+    const after = line.slice(r.index + r[0].length, r.index + r[0].length + 16);
+    if (GAP_WORD_RE.test(between) || /^\s*(?:\w+\s+)?(?:short|to go|left|remaining|away|needed|missing|behind|below)\b/i.test(after)) continue;
     out.push({ claim: line.slice(0, 200), correct: `the measure step read ${m.value}${m.label ? ` ${m.label}` : ""} against a target of ${m.target}; ${gap} is the gap, not the current figure`, source: "KPI snapshot (MEASURED FACTS)" });
     if (out.length >= 2) break;
   }
@@ -545,6 +551,24 @@ export function restatesClaim(e: FactIssue): boolean {
   return a.length >= 6 && a === b;
 }
 
+/**
+ * Dec 11 2026 (Hook & Half forced cycle, held draft c9105baf): the grader marked as "unverified" (a) the KPI snapshot document the card
+ * told the bot to cite, which the citation check found in the company MIND, and (b) the draft's own honest line that no traffic-source
+ * data exists. Neither is an unsourced claim; both blocked a plan whose numbers were right.
+ */
+export function citesKnownRecord(claim: string, known: string[]): boolean {
+  const c = String(claim ?? "").toLowerCase();
+  if (!known.some((id) => c.includes(id.slice(0, 8).toLowerCase()))) return false;
+  // Only a finding about the citation itself: once ids are stripped, no figure is left that could be the unsourced claim.
+  return !/\d/.test(c.replace(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}){0,3}(?:-[0-9a-f]{12})?\b/g, ""));
+}
+
+export function statesAbsence(claim: string): boolean {
+  const c = String(claim ?? "").trim();
+  return /^(?:there (?:is|are) )?no\b[^\n]{0,100}?\b(?:data|metrics?|records?|figures?|numbers?)\b[^\n]{0,80}?\b(?:exists?|available|in (?:the )?(?:records|MIND)|recorded|measured|tracked)\b/i.test(c)
+    || /\b(?:data|metrics?|records?)\b[^.]{0,40}\b(?:do(?:es)? not|don't|doesn't) exist\b/i.test(c);
+}
+
 export function enforceGate(g: Grade, o: { body: string; citations?: CitationCheck; measured?: Measured }): Grade {
   const out: Grade = { ...g, errors: [...g.errors], unverified: [...g.unverified], reasons: [...g.reasons] };
   const same = out.errors.filter(restatesClaim);
@@ -566,6 +590,12 @@ export function enforceGate(g: Grade, o: { body: string; citations?: CitationChe
     if (out.errors.some((x) => norm(x.claim) === norm(e.claim))) continue;
     out.errors.push(e);
     out.score = Math.min(out.score, 6);
+  }
+  const known = [...(o.citations?.found ?? []), ...(o.citations?.filed ?? [])].filter((x) => /^[0-9a-f]{8}/i.test(x));
+  const noise = out.unverified.filter((u) => citesKnownRecord(u.claim, known) || statesAbsence(u.claim));
+  if (noise.length) {
+    out.unverified = out.unverified.filter((u) => !noise.includes(u));
+    for (const u of noise) out.reasons.push(`Ignored an "unverified" finding that only ${statesAbsence(u.claim) ? "says a record does not exist" : "cites a record the company MIND holds"}: "${u.claim}".`.slice(0, 300));
   }
   const missing = o.citations?.missing ?? [];
   for (const m of missing) {
