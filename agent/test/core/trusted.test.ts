@@ -211,6 +211,25 @@ test("loop, reply_existing_thread on: replies on the existing thread, logs it, r
   assert.ok(!kinds(ev).includes("confirm"));
 });
 
+test("loop, reply_existing_thread on: a send with no recipients is fixable, and the fixed call goes through", async () => {
+  const mail = mailTool();
+  const { session, provider } = headless([
+    { calls: [call("e1", "mind_mail", { action: "send", reply_to_message_id: "m1" })] },
+    { calls: [call("e2", "mind_mail", reply(["ann@client.com"]))] },
+    { text: "Replied." },
+  ], [mail], policy(["reply_existing_thread"]));
+  await collect(session.send("reply on the thread"));
+  assert.equal(mail.calls.length, 1);
+  const refusal = JSON.stringify(provider.requests[1] ?? "");
+  assert.match(refusal, /names no recipients/);
+  assert.match(refusal, /Fix the call/);
+  assert.doesNotMatch(refusal, /Do not retry/);
+  const noBody = await decideTrusted(policy(["reply_existing_thread"]), tool("mind_mail"), reply(["ann@client.com"], { body_text: "" }), "/w", deps());
+  assert.equal(noBody?.allow, false);
+  assert.equal(noBody?.fixable, true);
+  assert.match(noBody!.reason, /no body_text/);
+});
+
 test("loop, policy present: another gate's block is never lifted by a trusted class", async () => {
   const mail = mailTool();
   const k = new FakeKernel();

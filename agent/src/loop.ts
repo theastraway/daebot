@@ -804,7 +804,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         const why = t ? `${t.reason}.` : `${v!.reason.replace(/ Reply 'send it'.*$/, "")} This unattended run has no one to give that go, and it is not one of the owner's trusted actions.`;
         if (t) safe(() => deps.trusted!.log?.({ sessionId: id, tool: tool.spec.name, decision: t }), undefined);
         blockedThisTurn.push({ tool: tool.spec.name, gate: "trusted" });
-        messages.push(toolMsg(call, `not executed: ${why} Do not retry it. Keep working: save a draft for the owner instead (mind_mail save_draft for an email), or leave the change in your answer for the owner to approve.`));
+        messages.push(toolMsg(call, t?.fixable ? `not executed: ${why} Fix the call (fill in every required field) and call it again; if it still cannot run, save a draft for the owner instead.` : `not executed: ${why} Do not retry it. Keep working: save a draft for the owner instead (mind_mail save_draft for an email), or leave the change in your answer for the owner to approve.`));
         yield { type: "gate", verdict: { gate: "trusted", action: "block", reason: why }, enforced: true, tool: tool.spec.name, args };
         return "ok";
       }
