@@ -1,4 +1,4 @@
-// Company autopilot, KPI targets (Dec 10 2026): Wick & Edge's snapshot said "every measured KPI is on target" at 2 visits against a 1,000
+// Company autopilot, KPI targets (Dec 10 2026): Bright Harbor's snapshot said "every measured KPI is on target" at 2 visits against a 1,000
 // goal. Feed KPIs had no target, and the goals document's weekly KPI table (the one with a current-value column) was never read because a
 // "Goal | KPI | Target | Date" table came first. These tests hold feed KPIs to the goals document's targets.
 import { test } from "node:test";
@@ -8,14 +8,14 @@ import type { KpiSnapshot, KpiValue } from "../../src/autopilot/kpi.ts";
 
 const NOW = Date.parse("2026-12-10T22:00:00Z");
 
-// The shape of Wick & Edge's real "Company goals" document (MIND ef6aa118), trimmed.
+// The shape of Bright Harbor's real "Company goals" document (MIND ef6aa118), trimmed.
 const WICK_GOALS = `# Company goals
 
 ## Goals for the next 90 days (to 2027-02-27)
 
 | Goal | KPI | Target | Date |
 |------|-----|--------|------|
-| G1 — Decision unblock | Number of Andrew decisions resolved (of ~17 in the go-live packet) | All 17 resolved | 2026-12-31 |
+| G1 — Decision unblock | Number of Sam decisions resolved (of ~17 in the go-live packet) | All 17 resolved | 2026-12-31 |
 | G5 — Stage-0 launch gates judged | Visits ≥ 1,000 on \`/\` AND calculator use rate ≥ 25% AND signup rate ≥ 5% of calculator users | All three met or not-met adjudicated | 2027-02-27 |
 
 ## Weekly KPIs
@@ -41,7 +41,7 @@ test("goalRows prefers the weekly KPI table (it has a current-value column) over
   assert.equal(rows[0].target, "1,000 cumulative (then judge conversion)");
   assert.equal(rows.length, 5);
   // a document with only a goals table still reads it
-  assert.equal(goalRows(WICK_GOALS.split("## Weekly KPIs")[0])[0].kpi, "Number of Andrew decisions resolved (of ~17 in the go-live packet)");
+  assert.equal(goalRows(WICK_GOALS.split("## Weekly KPIs")[0])[0].kpi, "Number of Sam decisions resolved (of ~17 in the go-live packet)");
 });
 
 test("parseTarget reads the number a target starts with, and nothing from a target that does not", () => {
