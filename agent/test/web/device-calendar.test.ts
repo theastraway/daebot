@@ -159,7 +159,7 @@ test("fitResult: an oversized answer drops notes first, then the tail, so it fit
 
 test("app.js: sends the capability only when the device has the bridge, and hands device_call events to the dispatcher on both stream paths", () => {
   const app = web("app.js");
-  assert.match(app, /import \{ calendarCapabilities, createDeviceCalls \} from "\/device-calendar\.js";/);
+  assert.match(app, /import \{ calendarCapabilities, createDeviceCalls, deviceCalendar \} from "\/device-calendar\.js";/);
   assert.match(app, /device-result/);
   assert.match(app, /const capabilities = \[\.\.\.calendarCapabilities\(\)\]/); // plus "spoken" when the answer will be read aloud
   assert.match(app, /\.\.\.\(capabilities\.length \? \{ capabilities \} : \{\}\)/);

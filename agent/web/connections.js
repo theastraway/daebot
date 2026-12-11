@@ -114,6 +114,8 @@ export function initConnections({ json, h, notify, isHosted, onPick, currentMode
   const fld = (label, el) => { const l = h("label", "cap-f"); l.append(h("span", "fld-label", label), el); return l; };
   const input = (type, placeholder, extra = {}) => { const i = h("input", "fld"); i.type = type; i.placeholder = placeholder; i.autocomplete = extra.autocomplete || "off"; i.spellcheck = false; if (extra.value !== undefined) i.value = extra.value; if (extra.label) i.setAttribute("aria-label", extra.label); return i; };
   const status = () => { const s = h("span", "inline-state"); s.setAttribute("role", "status"); s.setAttribute("aria-live", "polite"); return s; };
+  // A form painted into the modal stops when the modal closes; one painted elsewhere (the first-run setup) stops when its host leaves the page.
+  const stale = (host) => (modal && modal.contains(host) ? !isOpen : host.isConnected === false);
   const errText = (e) => (e && e.message && e.message !== "unauthorized" ? e.message : "Something went wrong.");
 
   // ---- Your AI (LLM connectors)
@@ -123,7 +125,7 @@ export function initConnections({ json, h, notify, isHosted, onPick, currentMode
     host.replaceChildren(fine("Loading…"));
     let st;
     try { st = await json("/byo-llm"); } catch (e) { host.replaceChildren(fine(`Could not load: ${errText(e)}`)); return; }
-    if (my !== gens.llm || !isOpen) return;
+    if (my !== gens.llm || stale(host)) return;
     const providers = Array.isArray(st.providers) && st.providers.length ? st.providers : FALLBACK_PROVIDERS;
     const line = h("p", "cap-line", llmLine(st, providers));
     if (!st.feature_enabled) { host.replaceChildren(line); return; }
@@ -155,7 +157,7 @@ export function initConnections({ json, h, notify, isHosted, onPick, currentMode
     });
     test.addEventListener("click", async () => {
       busy(true); state.textContent = "Testing…";
-      try { const t = await json("/byo-llm/test", { method: "POST", body: "{}" }); state.textContent = t.ok ? `Key accepted. ${t.reason || ""}`.trim() : `Key not accepted. ${t.reason || ""}`.trim(); }
+      try { const t = await json("/byo-llm/test", { method: "POST", body: "{}" }); const why = t.reason && !/^key (not )?accepted\.?$/i.test(String(t.reason).trim()) ? ` ${t.reason}` : ""; state.textContent = t.ok ? `Key accepted.${why}` : `Key not accepted.${why}`; }
       catch (e) { state.textContent = errText(e); }
       busy(false);
     });
@@ -239,7 +241,7 @@ export function initConnections({ json, h, notify, isHosted, onPick, currentMode
     host.replaceChildren(fine("Loading…"));
     let p;
     try { p = await json("/bridges"); } catch (e) { host.replaceChildren(fine(`Could not load: ${errText(e)}`)); return; }
-    if (my !== gens.db || !isOpen) return;
+    if (my !== gens.db || stale(host)) return;
     const line = h("p", "cap-line", dbLine(p));
     if (p.signed_out || !p.feature_available) { host.replaceChildren(line); return; }
     const db = p.db || {};
@@ -368,5 +370,7 @@ export function initConnections({ json, h, notify, isHosted, onPick, currentMode
   if (modal) modal.addEventListener("mousedown", (e) => { if (e.target === modal) setOpen(false); });
   document.addEventListener("keydown", (e) => { if (isOpen && e.key === "Escape") { e.preventDefault(); setOpen(false); } });
   void isHosted;
-  return { open: () => setOpen(true), close: () => setOpen(false) };
+  // mount(kind, host): paints one form ("llm" = Your AI, "db" = Your database) into any element, e.g. the first-run setup (onboarding.js).
+  const mount = (kind, host) => (kind === "llm" ? mountLlm(host) : kind === "db" ? mountDb(host) : undefined);
+  return { open: () => setOpen(true), close: () => setOpen(false), mount };
 }

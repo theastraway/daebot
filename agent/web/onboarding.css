@@ -1,0 +1,71 @@
+/* First-run setup (onboarding.js): full screen over the app, one step at a time. Colours come from style.css, so light and dark both work. */
+.ob { position: fixed; inset: 0; z-index: 900; display: flex; flex-direction: column; background: var(--bg); color: var(--ink);
+  padding: max(12px, env(safe-area-inset-top)) 0 max(14px, env(safe-area-inset-bottom)); }
+.ob-top { display: grid; grid-template-columns: 44px 1fr 64px; align-items: center; padding: 0 14px; min-height: 44px; }
+.ob-back { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 22px; line-height: 1; cursor: pointer; }
+.ob-back.off { visibility: hidden; }
+.ob-dots { display: flex; justify-content: center; gap: 6px; }
+.ob-dot { display: block; width: 18px; height: 4px; border-radius: 2px; background: var(--line-strong); }
+.ob-dot.past { background: var(--ink-3); }
+.ob-dot.on { background: var(--ink); width: 26px; }
+.ob-skip { justify-self: end; background: none; border: 0; color: var(--ink-3); font: inherit; font-size: 14px; cursor: pointer; padding: 8px; }
+.ob-body { flex: 1; overflow-y: auto; -webkit-overflow-scrolling: touch; padding: 18px 22px 12px; }
+.ob-step { max-width: 460px; margin: 0 auto; }
+.ob-title { font-family: "Bricolage Grotesque", var(--sans); font-weight: 700; font-size: 30px; line-height: 1.12; letter-spacing: -0.01em; text-align: center; margin: 18px 0 10px; }
+.ob-sub { color: var(--ink-2); text-align: center; font-size: 15px; line-height: 1.45; margin: 0 auto 22px; max-width: 380px; }
+.ob-pane { display: flex; flex-direction: column; gap: 10px; }
+.ob-foot { display: flex; flex-direction: column; gap: 8px; padding: 10px 22px 0; max-width: 504px; width: 100%; margin: 0 auto; box-sizing: border-box; }
+.ob-primary, .ob-secondary { width: 100%; min-height: 50px; border-radius: 26px; font: inherit; font-size: 16px; font-weight: 600; cursor: pointer; }
+.ob-primary { background: var(--ink); color: var(--bg); border: 0; }
+.ob-secondary { background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); }
+.ob-secondary[hidden] { display: none; }
+
+/* welcome: the Daebot head over finished-work chips */
+.ob-hero { display: block; width: 132px; height: 132px; object-fit: contain; margin: 0 auto 18px; filter: drop-shadow(0 12px 22px rgba(20,18,17,.22)); }
+.ob-chips { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 8px; }
+.ob-chip { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 22px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 14px; }
+.ob-chip-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
+.ob-chip.wait { border-color: var(--brand-blue); }
+.ob-chip.wait .ob-chip-dot { background: var(--brand-blue); }
+
+/* found */
+.ob-found { display: flex; flex-direction: column; gap: 10px; }
+.ob-found.loading { opacity: .6; }
+.ob-found-row { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); }
+.ob-found-txt { flex: 1; min-width: 0; }
+.ob-found-title { font-weight: 600; font-size: 15px; }
+.ob-found-detail { color: var(--ink-2); font-size: 14px; margin-top: 2px; line-height: 1.4; }
+.ob-found-mark { color: var(--ok); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.ob-found-row.ok .ob-found-mark::before { content: "✓ "; }
+
+/* choices (memory, AI) */
+.ob-choices { display: flex; flex-direction: column; gap: 10px; }
+.ob-choice { display: flex; gap: 12px; align-items: flex-start; padding: 16px; border-radius: 16px; background: var(--surface); border: 1.5px solid var(--line); cursor: pointer; }
+.ob-choice.on { border-color: var(--brand-blue); background: var(--brand-blue-soft); }
+.ob-radio { margin-top: 3px; accent-color: var(--brand-blue); width: 18px; height: 18px; flex: none; }
+.ob-choice-txt { display: flex; flex-direction: column; gap: 3px; }
+.ob-choice-title { font-weight: 600; font-size: 16px; }
+.ob-choice-detail { color: var(--ink-2); font-size: 14px; line-height: 1.4; }
+.ob-form { padding: 14px 16px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); }
+.ob-form[hidden] { display: none; }
+
+/* data accordion */
+.ob-acc { border: 1px solid var(--line); border-radius: 16px; background: var(--surface); overflow: hidden; }
+.ob-acc-row + .ob-acc-row { border-top: 1px solid var(--line); }
+.ob-acc-sum { list-style: none; padding: 14px 16px; font-weight: 600; font-size: 15px; cursor: pointer; display: flex; justify-content: space-between; }
+.ob-acc-sum::-webkit-details-marker { display: none; }
+.ob-acc-sum::after { content: "+"; color: var(--ink-3); }
+.ob-acc-row[open] .ob-acc-sum::after { content: "−"; }
+.ob-acc-body { margin: 0; padding: 0 16px 14px; color: var(--ink-2); font-size: 14px; line-height: 1.45; }
+
+/* apps */
+.ob-cap { color: var(--ink-3); font-size: 13px; text-align: center; margin: 6px 0 2px; }
+.ob-have { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.ob-have-chip { padding: 7px 12px; border-radius: 18px; background: var(--surface); border: 1px solid var(--line); font-size: 14px; }
+.ob-app { display: flex; align-items: center; gap: 12px; padding: 14px 16px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); }
+.ob-app-txt { flex: 1; min-width: 0; }
+.ob-app-name { font-weight: 600; font-size: 15px; }
+.ob-app-blurb, .ob-app-say { color: var(--ink-2); font-size: 13px; margin-top: 2px; line-height: 1.4; }
+.ob-app-say:empty { display: none; }
+.ob-app-btn { flex: none; min-height: 36px; padding: 0 16px; border-radius: 18px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.ob-app-btn:disabled { opacity: .5; }

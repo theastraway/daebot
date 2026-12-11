@@ -41,7 +41,8 @@ import { initGift } from "/gift.js";
 import { initSearch } from "/search.js";
 import { initPhotos, normQueue, packQueue, queueLabel, SAYS as PHOTO_SAYS } from "/photos.js";
 import { createVideoBox } from "/videos.js";
-import { calendarCapabilities, createDeviceCalls } from "/device-calendar.js";
+import { calendarCapabilities, createDeviceCalls, deviceCalendar } from "/device-calendar.js";
+import { createOnboarding, shouldOnboard } from "/onboarding.js";
 import { initMessageMenu, copyText, writeClipboard } from "/msgmenu.js";
 import { initToolRoll } from "/toolroll.js";
 import { initTerminalPane } from "/terminal-pane.js";
@@ -2310,6 +2311,28 @@ async function boot() {
   simPane.sync();
   browserPane.sync();
   syncCurrent(); // a reply still running on the server is picked up and keeps streaming
+  maybeOnboard();
+}
+
+// First-run setup (onboarding.js): once per MIND account on this device in the iPhone app, or any browser with ?welcome=1.
+// It ends in a fresh chat that runs one request over the user's MIND and connected apps.
+function maybeOnboard() {
+  const iosApp = document.documentElement.classList.contains("ios-app");
+  let storage = null; try { storage = localStorage; } catch { /* storage off */ }
+  if (!state.hosted || !shouldOnboard({ username: state.who, iosApp, search: location.search, storage })) return;
+  createOnboarding({
+    h, json, storage, username: state.who,
+    connectApp: (e, ctl) => apps.mind.handlers.onConnect(e, ctl),
+    mountForm: (kind, host) => connections.mount(kind, host),
+    calendar: iosApp ? deviceCalendar() : null,
+    onFinish: (prompt) => {
+      try { if (/[?&]welcome=/.test(location.search)) history.replaceState(null, "", location.pathname); } catch { /* keep the url */ }
+      if (!prompt) return;
+      newSession();
+      startFromOpening(prompt);
+      if (iosApp) setTimeout(() => els.input.blur(), 0); // the first answer stays in view; no keyboard over it
+    },
+  }).open();
 }
 boot().then(startPresence);
 setInterval(ping, 10000);
