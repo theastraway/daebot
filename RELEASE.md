@@ -88,6 +88,7 @@ Every release also publishes the standalone `daebot` command that `curl -fsSL ht
 ```
 cd agent && node scripts/release-cli.mjs --upload
 ```
+On a Mac where codesign must not search the login keychain (the M5 operator guard), unlock the kit keychain with `security unlock-keychain -p` and set `DAEBOT_SIGN_KEYCHAIN=<kit keychain path>` plus `DAEBOT_SIGN_HASH=<sha1>`; the script then signs with `--keychain`.
 It builds all six targets (Mac arm64/x64, Linux x64/arm64, Windows x64/arm64) into `agent/dist/cli/<version>/`, signs the two Mac binaries
 (Developer ID, hardened runtime, `scripts/cli-entitlements.plist`) and notarizes them (a bare binary cannot be stapled; Gatekeeper checks the
 ticket online), writes `manifest.json` (sha256 + size per file), uploads to `/var/www/evie/download/daebot/cli/<version>/`, checks every sha256
