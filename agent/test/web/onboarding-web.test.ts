@@ -177,6 +177,7 @@ test("wiring: app.js opens it after boot; connections exposes mount; index.html 
   assert.match(app, /import \{ createOnboarding, shouldOnboard \} from "\/onboarding\.js";/);
   assert.match(app, /maybeOnboard\(\);\n\}/);
   assert.match(app, /mountForm: \(kind, host\) => connections\.mount\(kind, host\)/);
+  assert.match(app, /if \(iosApp\) setTimeout\(\(\) => els\.input\.blur\(\), 0\);/);
   assert.match(web("connections.js"), /return \{ open: \(\) => setOpen\(true\), close: \(\) => setOpen\(false\), mount \};/);
   const html = web("index.html");
   assert.ok(html.indexOf("/onboarding.css") > 0 && html.indexOf("/onboarding.css") < html.indexOf("/touch.css"));

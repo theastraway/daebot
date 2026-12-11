@@ -2330,6 +2330,7 @@ function maybeOnboard() {
       if (!prompt) return;
       newSession();
       startFromOpening(prompt);
+      if (iosApp) setTimeout(() => els.input.blur(), 0); // the first answer stays in view; no keyboard over it
     },
   }).open();
 }
