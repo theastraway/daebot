@@ -181,5 +181,8 @@ test("wiring: app.js opens it after boot; connections exposes mount; index.html 
   const html = web("index.html");
   assert.ok(html.indexOf("/onboarding.css") > 0 && html.indexOf("/onboarding.css") < html.indexOf("/touch.css"));
   assert.doesNotMatch(web("onboarding.js"), /innerHTML|insertAdjacentHTML/);
+  // style.css has [hidden] { display: none !important }: the Back button must keep its grid column on step 1, so it is hidden by visibility.
+  assert.match(web("onboarding.css"), /\.ob-back\.off \{ visibility: hidden; \}/);
+  assert.doesNotMatch(web("onboarding.js"), /back\.hidden/);
   assert.doesNotMatch(web("onboarding.js"), /Claude|Anthropic's|Duet/);
 });
