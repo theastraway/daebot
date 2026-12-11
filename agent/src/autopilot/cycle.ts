@@ -21,10 +21,10 @@ import type { AutopilotMode, Approval, AutoSpec, BoardItem, BotLite, CycleItemRe
 import type { AutopilotStore } from "./store.ts";
 import { CREDIT_MARK } from "./store.ts";
 import type { OwnerGroups } from "./owner.ts";
-import { THEME_LABEL, digestDoc, digestEntries, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, triage } from "./decisions.ts";
+import { THEME_LABEL, digestDoc, digestEntries, kpiOfApproval, kpiRecommend, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, triage } from "./decisions.ts";
 import type { PacketChild, Theme, Triage } from "./decisions.ts";
-import { anchorRegrade, changedLines, correctable, correctionPrompt, gradeNote, formatReminderPrompt, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt, type PendingStep } from "./quality.ts";
-import type { Grade } from "./quality.ts";
+import { anchorRegrade, changedLines, checkCitations, citedSources, correctable, correctionPrompt, enforceGate, gradeNote, formatReminderPrompt, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt, type PendingStep } from "./quality.ts";
+import type { CitationCheck, DocRef, Grade } from "./quality.ts";
 import { applyGoalTargets, compareGoals, ghRead, githubServer, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc, toolText } from "./kpi.ts";
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
 import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
@@ -197,6 +197,9 @@ const threadFor = (title: string): string => `Autopilot: ${title}`.replace(/\s+/
 /** MIND titles: no slash, parentheses or em dash. */
 export const cleanTitle = (s: string): string => s.replace(/[\\/()—–[\]]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 150);
 
+/** How many pages (100 each) of the company's documents the grader's citation check reads per cycle. */
+const DOC_INDEX_PAGES = 40;
+
 function listOf(j: unknown, ...keys: string[]): unknown[] {
   if (Array.isArray(j)) return j;
   if (j && typeof j === "object") for (const k of keys) { const v = (j as Record<string, unknown>)[k]; if (Array.isArray(v)) return v; }
@@ -223,6 +226,8 @@ export class Cycle {
   private titles = new Set<string>();
   /** The measure step's brief for the planning CEO (empty when the step is off or failed). */
   private kpiText = "";
+  /** Dec 11 2026: the company's document ids and titles, read once per cycle for the grader's citation check (quality.ts checkCitations). */
+  private docIndex?: Promise<DocRef[] | undefined>;
   /** v5: steps executed this cycle (EXEC_PER_CYCLE) and routines added (ROUTINES_PER_CYCLE). */
   private execCount = 0;
   private routinesAdded = 0;
@@ -679,7 +684,9 @@ export class Cycle {
       for (const k of kids) {
         if (keep.some((x) => sameDecision({ action: x.action, to: x.to, draft: x.draft }, { action: k.action, to: k.to, draft: k.draft }))) { out++; continue; }
         const t = triageOf(k.action, k.to, k.why, k.draft);
-        if (t.kind === "owner") { keep.push(k); continue; }
+        // Dec 11 2026: a step a KPI card asked for leaves the packet and becomes the KPI's own decision (the pending loop below).
+        const kpiStep = t.kind === "owner" && !!byId.get(k.id) && !!kpiOfApproval(byId.get(k.id)!, byId);
+        if (t.kind === "owner" && !kpiStep) { keep.push(k); continue; }
         if (t.kind === "noop" || t.kind === "meta" || t.kind === "expired") { out++; continue; }
         const src = byId.get(k.id);
         if (!src) { keep.push(k); continue; }   // the step's own to-do is not on the board: it stays with the owner (the safe side)
@@ -727,6 +734,21 @@ export class Cycle {
         this.report.ceoDecided = (this.report.ceoDecided ?? 0) + 1;
         changed++;
         continue;
+      }
+      if (t.kind === "owner") {
+        // Dec 11 2026: an approval a KPI card asked for is never merged into a theme packet ("Other decisions - 57 items" hid Wick's
+        // KPI move from the owner): it stays its own decision, theme "kpi", which the digest ranks first.
+        const kpi = kpiOfApproval(a, byId);
+        if (kpi) {
+          if (a.auto.theme !== "kpi") {
+            const auto = { ...a.auto, theme: "kpi", recommend: a.auto.recommend ?? kpiRecommend(kpi, action) };
+            await this.d.mind("todos", { action: "update", todo_id: a.id, spec: { ...a.spec, autopilot: auto } }, signal).catch(() => undefined);
+            a.auto = auto;
+            this.report.kpiApprovals = (this.report.kpiApprovals ?? 0) + 1;
+            changed++;
+          }
+          continue;
+        }
       }
       if (t.kind === "setup") {
         const k = `setup:${t.topic}`;
@@ -795,7 +817,7 @@ export class Cycle {
    */
   private async ownerPackets(board: BoardItem[], signal: AbortSignal): Promise<boolean> {
     const g = this.d.group!;
-    const open = board.filter((i) => isApproval(i) && i.status !== "done" && !i.auto.decided && !i.auto.dismissed && !i.auto.handled && !!i.auto.theme && i.auto.theme !== "setup");
+    const open = board.filter((i) => isApproval(i) && i.status !== "done" && !i.auto.decided && !i.auto.dismissed && !i.auto.handled && !!i.auto.theme && i.auto.theme !== "setup" && i.auto.theme !== "kpi");
     const openIds = new Set(open.map((i) => i.id));
     let changed = false;
     const stepsOf = (i: BoardItem) => (i.auto.packet && Array.isArray(i.auto.children) ? i.auto.children : [{ action: i.auto.action ?? i.title.replace(APPROVAL_PREFIX, ""), to: i.auto.to }]).map((c) => ({ action: c.action, to: c.to || undefined }));
@@ -1262,6 +1284,47 @@ export class Cycle {
     return o;
   }
 
+  /** The company's documents (id + title), read once per cycle. Undefined when the read failed: the check is then skipped, never guessed. */
+  private documents(signal: AbortSignal): Promise<DocRef[] | undefined> {
+    this.docIndex ??= (async () => {
+      const out: DocRef[] = [];
+      for (let page = 1; page <= DOC_INDEX_PAGES; page++) {
+        let j: unknown;
+        try { j = await this.d.mind("documents", { action: "list", page, page_size: 100 }, signal); } catch { return page === 1 ? undefined : out; }
+        const docs = listOf(j, "documents") as Record<string, unknown>[];
+        for (const x of docs) out.push({ id: String(x.id ?? x.document_id ?? ""), title: String(x.title ?? "") });
+        if (docs.length < 100) break;
+      }
+      return out;
+    })();
+    return this.docIndex;
+  }
+
+  /**
+   * Dec 11 2026: looks up every MIND path and document id the deliverable cites (quality.ts citedSources / checkCitations). Records the
+   * autopilot filed itself are exempt: this item and its draft, the KPI snapshot, digest and scorecard documents, and any cited id that
+   * is one of the company's own autopilot to-dos. Undefined when the deliverable cites nothing or the documents could not be read.
+   */
+  private async citationCheck(i: BoardItem, body: string, signal: AbortSignal): Promise<CitationCheck | undefined> {
+    const cited = citedSources(body);
+    if (!cited.paths.length && !cited.ids.length) return undefined;
+    const docs = await this.documents(signal);
+    if (!docs) return undefined;
+    const st = this.d.store.data;
+    const filed = new Set<string>([i.id, i.auto.draftDoc, i.auto.reworkOf, st.kpiLast?.docId, st.digestDocId, st.scorecardDocId].filter((x): x is string => !!x));
+    for (const m of (i.description ?? "").matchAll(/MIND document ([\w-]{8,})/g)) filed.add(m[1]);
+    const first = checkCitations(cited, docs, filed);
+    // A cited id that is not a document may be one of the company's own autopilot to-dos (a card, an approval): those are filed too.
+    for (const id of first.missing.filter((x) => /^[0-9a-f-]{8,36}$/.test(x)).slice(0, 6)) {
+      try {
+        const j = await this.d.mind("todos", { action: "get", todo_id: id }, signal) as Record<string, unknown>;
+        const t = (j?.todo ?? j) as Record<string, unknown>;
+        if (t && String(t.project_id ?? "") && [this.projectId, this.launchId].includes(String(t.project_id))) filed.add(id);
+      } catch { /* not a to-do of this company */ }
+    }
+    return checkCitations(cited, docs, filed);
+  }
+
   /** The measure step's numbers for a KPI item's grader: this cycle's snapshot and the line the item was planned from (quality.ts measuredSection). */
   private measuredFacts(i: BoardItem): string | undefined {
     if (!i.auto.kpi || !this.kpiText) return undefined;
@@ -1275,12 +1338,18 @@ export class Cycle {
     const ceo = findCeo(this.d.bots());
     if (!ceo) return undefined;
     // v6: the re-grade is anchored to the first grade (quality.ts regradeSection / anchorRegrade); the bar itself is unchanged.
-    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: doneFor(i), body, flags, pending, facts: this.measuredFacts(i), ...(prev ? { previous: { grade: prev.grade, changed: changedLines(prev.before, body) } } : {}) });
+    const citations = await this.citationCheck(i, body, signal);
+    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: doneFor(i), body, flags, pending, facts: this.measuredFacts(i), citations, ...(prev ? { previous: { grade: prev.grade, changed: changedLines(prev.before, body) } } : {}) });
+    // Dec 11 2026: whatever the grader wrote, a cited source the company MIND lacks is unverified and contradicting forecasts fail Consistent.
     const anchor = (g: Grade | undefined): Grade | undefined => {
-      if (!g || !prev) return g;
-      const a = anchorRegrade(g, prev.grade, prev.before, body);
-      if (a.setAside.length) why.setAside = a.setAside.length;
-      return a.grade;
+      if (!g) return g;
+      let out = g;
+      if (prev) {
+        const a = anchorRegrade(g, prev.grade, prev.before, body);
+        if (a.setAside.length) why.setAside = a.setAside.length;
+        out = a.grade;
+      }
+      return enforceGate(out, { body, citations });
     };
     const thread = threadFor(`grade ${attempt} ${i.title}`);
     const out = await this.timedTurn(ceo.id, thread, prompt, signal, this.d.gradeTimeoutMs ?? GRADE_TURN_MS);

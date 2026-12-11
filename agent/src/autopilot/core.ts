@@ -846,6 +846,8 @@ export interface CycleReport {
   tidied?: number;
   /** v3 decision load: decided by the CEO itself, merged into a theme decision, owner decisions and setup asks left after the cycle */
   ceoDecided?: number;
+  /** Dec 11 2026: approvals a KPI card asked for, kept as their own decision (not merged into a theme packet) this cycle. */
+  kpiApprovals?: number;
   merged?: number;
   /** v3.4: packet steps re-triaged out of their packet this cycle (stale, internal, setup or a repeat) */
   retriaged?: number;
