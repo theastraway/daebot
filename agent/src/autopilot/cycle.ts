@@ -14,7 +14,7 @@
 import {
   APPROVAL_PREFIX, AUTO_TAG, BOARD_LIMIT, GOALS_TITLE, classifyApproval, normTitle, sameWork, setupTopic, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
   FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
-  isApproval, isOpenWork, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
+  heldRetryLine, isApproval, isOpenWork, kpiCardFor, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
   continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch, REPLY_FORMAT, isOwnerAskItem, MAX_ATTEMPTS,
 } from "./core.ts";
 import type { AutopilotMode, Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
@@ -984,8 +984,19 @@ export class Cycle {
   /** One board item for today's KPI priority, unless one is still open or was made in the last 20 hours. */
   private async planForKpi(pri: KpiPriority, board: BoardItem[], docId: string | undefined, signal: AbortSignal): Promise<boolean> {
     const now = this.d.now();
-    const have = board.find((i) => !isApproval(i) && i.auto.kpi === pri.key && (i.status !== "done" || now - (i.createdAt ?? 0) < KPI_ITEM_EVERY_MS));
-    if (have) { this.report.kpiItem = `${have.title} (already on the board)`; return false; }
+    const have = kpiCardFor(board, pri.key, now, KPI_ITEM_EVERY_MS);
+    if (have?.action === "keep") { this.report.kpiItem = `${have.item.title} (already on the board)`; return false; }
+    if (have?.action === "reopen") {
+      const i = have.item;
+      const last = heldRetryLine(i);
+      const ok = await this.d.mind("todos", { action: "update", todo_id: i.id, status: "in_progress", notes: `Reopened by the measure step: the KPI is still behind (${pri.line.slice(0, 300)}). The held draft goes back to its author with the grader's findings.`.slice(0, 2000), spec: { ...i.spec, autopilot: { ...i.auto, last } } }, signal).then(() => true, () => false);
+      if (!ok) { this.report.kpiItem = `${i.title} (already on the board; reopening it failed)`; return false; }
+      await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Reopened for a revision: ${pri.line}${docId ? ` KPI snapshot: MIND document ${docId}.` : ""}`.slice(0, 4000) }, signal).catch(() => undefined);
+      i.status = "in_progress";
+      i.auto = { ...i.auto, last };
+      this.report.kpiItem = `${i.title} (held by the quality gate; reopened for a revision)`;
+      return true;
+    }
     const spec: AutoSpec = { kind: "work", role: pri.role, done: pri.done, value: 5, effort: 2, outward: false, attempts: 0, cycle: this.report.key, kpi: pri.key };
     const description = [
       `KPI: ${pri.line}`,
@@ -1251,12 +1262,20 @@ export class Cycle {
     return o;
   }
 
+  /** The measure step's numbers for a KPI item's grader: this cycle's snapshot and the line the item was planned from (quality.ts measuredSection). */
+  private measuredFacts(i: BoardItem): string | undefined {
+    if (!i.auto.kpi || !this.kpiText) return undefined;
+    const planned = /^KPI: .+$/m.exec(i.description ?? "")?.[0];
+    const doc = /^KPI snapshot: MIND document [\w-]+\.?$/m.exec(i.description ?? "")?.[0];
+    return [`This cycle: ${this.kpiText}`, planned ? `When the item was planned: ${planned}${doc ? ` (${doc})` : ""}` : ""].filter(Boolean).join("\n");
+  }
+
   /** One grader turn (the CEO bot, its own thread per item). A reply without a verdict is retried once. */
   private async grade(i: BoardItem, body: string, flags: string[], signal: AbortSignal, attempt = 1, why: { error?: string; setAside?: number; graderError?: boolean; raw?: string } = {}, prev?: { grade: Grade; before: string }, pending: PendingStep[] = []): Promise<Grade | undefined> {
     const ceo = findCeo(this.d.bots());
     if (!ceo) return undefined;
     // v6: the re-grade is anchored to the first grade (quality.ts regradeSection / anchorRegrade); the bar itself is unchanged.
-    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: doneFor(i), body, flags, pending, ...(prev ? { previous: { grade: prev.grade, changed: changedLines(prev.before, body) } } : {}) });
+    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: doneFor(i), body, flags, pending, facts: this.measuredFacts(i), ...(prev ? { previous: { grade: prev.grade, changed: changedLines(prev.before, body) } } : {}) });
     const anchor = (g: Grade | undefined): Grade | undefined => {
       if (!g || !prev) return g;
       const a = anchorRegrade(g, prev.grade, prev.before, body);

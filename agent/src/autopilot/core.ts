@@ -714,6 +714,33 @@ export function stitch(partial: string, more: string): string {
 /** A "rework the lowest-graded deliverable" item (planned by the measure step for the grade KPI). */
 export const isRework = (i: BoardItem): boolean => i.auto.kpi === "kpi:grade";
 
+/**
+ * Dec 11 2026: what the measure step does with today's KPI priority when a card for it is already on the board. A KPI card the quality gate
+ * held went to "blocked" for good, and while it sat there no new card was planned, so the behind-target KPI was never worked again (two company
+ * teams, Dec 10 18:00 ET: "already on the board" every cycle after). Now:
+ * - an open or in-progress card, a card done in the last `everyMs`, or one blocked for any reason but the gate (an owner step): keep it;
+ * - a card the gate held with attempts left: reopen it, so the author revises it with the grader's findings next;
+ * - a held card out of attempts: no longer counts once it is older than `everyMs`, so a fresh card is planned.
+ */
+export function kpiCardFor(board: BoardItem[], key: string, now: number, everyMs: number): { item: BoardItem; action: "keep" | "reopen" } | undefined {
+  const cards = board.filter((i) => !isApproval(i) && i.auto.kpi === key);
+  const held = (i: BoardItem) => i.status === "blocked" && !!i.auto.grade && i.auto.grade.passed === false;
+  const fresh = (i: BoardItem) => now - (i.createdAt ?? 0) < everyMs;
+  const keep = cards.find((i) => i.status === "open" || i.status === "in_progress" || (i.status === "done" && fresh(i)) || (i.status === "blocked" && !held(i)));
+  if (keep) return { item: keep, action: "keep" };
+  const retry = cards.find((i) => held(i) && clampInt(i.auto.attempts, 0, 99, 0) < MAX_ATTEMPTS);
+  if (retry) return { item: retry, action: "reopen" };
+  const spent = cards.find((i) => held(i) && fresh(i));
+  return spent ? { item: spent, action: "keep" } : undefined;
+}
+
+/** The "last attempt" line a reopened held KPI card carries into its author's next prompt: the grade, every finding and the held draft. */
+export function heldRetryLine(i: BoardItem): string {
+  const g = i.auto.grade;
+  const why = (g?.reasons ?? []).slice(0, 6).join("; ");
+  return `held by the quality gate at ${g?.score ?? "?"}/10${i.auto.draftDoc ? ` (held draft: MIND document ${i.auto.draftDoc})` : ""}. The KPI is still behind, so it is back for a revision. Fix every finding: correct it with its source, remove it, or mark it UNKNOWN; label any forecast ESTIMATE: ${why}`.slice(0, 600);
+}
+
 const WEEK_MS = 7 * 24 * 60 * 60_000;
 /**
  * The deliverable a rework item reworks: the lowest-graded item of the last 7 days that failed the gate, is not itself a rework item,

@@ -27,7 +27,7 @@ export const RUBRIC = [
   "Rubric (score 0-10, one decimal; 8 is the bar to ship):",
   "- Accurate (hard gate): every claim with a number, date, price, fee, statute, product tier or proper name is right. Check each one: the company MIND first (mind_query mind:\"main\"), then the web (web_search / web_fetch, primary sources: the vendor's own pricing page, the government's own page).",
   "  - errors: a claim you found WRONG against a source (say what the source says).",
-  "  - unverified: a claim the deliverable states AS FACT, that the owner would rely on, which you tried to check and could neither confirm nor refute. NOT unverified: a claim the author marked UNKNOWN or UNVERIFIED (an honest gap; judge it under Complete), a claim whose value you confirmed yourself even if its citation is weak, the author's description of its own process or of internal records you cannot open, and wording or citation-style quibbles. Put those in reasons if they cost points.",
+  "  - unverified: a claim the deliverable states AS FACT, that the owner would rely on, which you tried to check and could neither confirm nor refute. NOT unverified: a claim the author marked UNKNOWN or UNVERIFIED (an honest gap; judge it under Complete), a claim whose value you confirmed yourself even if its citation is weak, the author's description of its own process or of internal records you cannot open, a forecast or expected number the definition of done asks for when it is labeled as an estimate (judge its basis under Useful), and wording or citation-style quibbles. Put those in reasons if they cost points.",
   "- Complete: it is the whole deliverable the definition of done asks for, not a description of it, not cut off, no placeholder sections.",
   "  If the definition of done needs output a text bot cannot make (images, accounts, sign-ups, payments), judge the full text deliverable that stands in for it (brief, prompts, spec, checklist) plus an honest hand-off of the rest; that alone is not 'only describes the work'.",
   "- Specific: it uses this company's own facts (its products, prices, customers, records), not generic advice.",
@@ -160,7 +160,21 @@ export function claimsSection(body: string, pending: PendingStep[] = []): string
   return lines.join("\n");
 }
 
-export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[]; previous?: { grade: Grade; changed: string }; pending?: PendingStep[] }): string {
+/**
+ * Dec 11 2026: the measure step's own numbers, given to the grader as checked facts. A KPI plan quoted the snapshot ("2 unique visits,
+ * target 1,000 cumulative") and the grader, searching the company MIND, found an older doc or no 7-day figure and called the plan's
+ * headline number a factual error, so every KPI growth plan was held (two company teams, Dec 10 18:00 and Dec 11 08:00 ET).
+ */
+export function measuredSection(facts: string): string {
+  return [
+    "MEASURED FACTS. The autopilot's read-only measure step read these numbers this cycle from the company's own data source (the KPI snapshot). They are checked: a claim that matches them (or matches the earlier snapshot the item was planned from, cited by its MIND document) is NOT a factual error and NOT unverified. Do not 'correct' them from older MIND records. A count is over the window its label names (for example the last 7 days); a target is the goals document's figure as written.",
+    `<<<MEASURED
+${facts.replace(/```/g, "'''").slice(0, 2500)}
+MEASURED>>>`,
+  ].join("\n");
+}
+
+export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[]; previous?: { grade: Grade; changed: string }; pending?: PendingStep[]; facts?: string }): string {
   const body = o.body.length > BODY_MAX ? `${o.body.slice(0, BODY_MAX)}\n\n[GRADER NOTE: the quality gate cut this copy at ${BODY_MAX} characters to fit your turn; the author's deliverable continues. Do not count this cut as "cut off" or incomplete; grade what you can read.]` : o.body;
   return [
     `[Company autopilot, quality gate] You are the independent grader for ${o.company}. Nobody is watching this thread. Grade the deliverable below before it may ship. You did not write it; do not rewrite it.`,
@@ -168,6 +182,7 @@ export function gradePrompt(o: { company: string; title: string; done?: string; 
     o.done ? `Definition of done: ${o.done}` : "",
     o.flags?.length ? `Lines already flagged (a legal or tax figure without a primary source):\n${o.flags.map((f) => `- ${f}`).join("\n")}` : "",
     RUBRIC,
+    o.facts?.trim() ? measuredSection(o.facts.trim()) : "",
     o.pending?.length ? pendingSection(o.pending) : "",
     o.pending?.length ? prFileSection(o.pending) : "",
     claimsSection(o.body, o.pending),
