@@ -529,7 +529,7 @@ export function feedHonesty(v: KpiValue): string {
   return [
     `The KPI snapshot holds the ONLY measured numbers for this goal: ${v.label}: ${v.display.split(" (")[0]}; target ${v.target}${v.behindBy ? `; gap ${v.behindBy}` : ""}. Quote them exactly so.`,
     win && cum ? `The feed counts only the ${win}; no cumulative total is measured. Never call the ${win} count a cumulative total, and never restate the target as a ${win} target.` : "",
-    "No traffic-source split, device mix, search ranking, bounce rate, group size, past A/B test or engagement rate exists in the company records unless you open the MIND document that holds it in this turn and cite it. Do not state any other percentage, ratio, ranking, count or test result as fact. Write why it is behind as reasoning from the snapshot and the live site (say it is reasoning), and give the expected number as ONE figure labeled ESTIMATE with its arithmetic from the snapshot numbers.",
+    "No traffic-source split, device mix, search ranking, bounce rate, group size, past A/B test or engagement rate exists in the company records unless you open the MIND document that holds it in this turn and cite it. Do not state any other percentage, ratio, ranking, count or test result as fact. Write why it is behind as reasoning from the snapshot and the live site (say it is reasoning), and give the expected number as ONE figure labeled ESTIMATE whose basis is arithmetic on the snapshot numbers only (for example: this week's count plus the visits the one move can plausibly add, said as an assumption). Never cite past results, benchmarks, checklists or percentages as the basis.",
   ].filter(Boolean).join(" ");
 }
 
