@@ -24,7 +24,7 @@ import type { OwnerGroups } from "./owner.ts";
 import { THEME_LABEL, digestDoc, digestEntries, kpiOfApproval, kpiRecommend, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, triage } from "./decisions.ts";
 import type { PacketChild, Theme, Triage } from "./decisions.ts";
 import { anchorRegrade, changedLines, checkCitations, citedSources, correctable, correctionPrompt, enforceGate, gradeNote, formatReminderPrompt, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt, type PendingStep } from "./quality.ts";
-import type { CitationCheck, DocRef, Grade } from "./quality.ts";
+import type { CitationCheck, DocRef, Grade, Measured } from "./quality.ts";
 import { applyGoalTargets, compareGoals, ghRead, githubServer, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc, toolText } from "./kpi.ts";
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
 import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
@@ -1325,6 +1325,15 @@ export class Cycle {
     return checkCitations(cited, docs, filed);
   }
 
+  /** Dec 11 2026: the KPI card's measured value and numeric target from the last snapshot (quality.ts gapAsCurrent). */
+  private measuredValue(i: BoardItem): Measured | undefined {
+    const key = i.auto.kpi?.replace(/^kpi:/, "");
+    const v = key ? this.d.store.data.kpiLast?.values?.find((x) => x.key === key) : undefined;
+    if (!v || typeof v.value !== "number" || v.ok !== false) return undefined;
+    const t = /(\d[\d,]*(?:\.\d+)?)/.exec(v.target ?? "")?.[1];
+    return t ? { value: v.value, target: Number(t.replace(/,/g, "")) } : undefined;
+  }
+
   /** The measure step's numbers for a KPI item's grader: this cycle's snapshot and the line the item was planned from (quality.ts measuredSection). */
   private measuredFacts(i: BoardItem): string | undefined {
     if (!i.auto.kpi || !this.kpiText) return undefined;
@@ -1349,7 +1358,7 @@ export class Cycle {
         if (a.setAside.length) why.setAside = a.setAside.length;
         out = a.grade;
       }
-      return enforceGate(out, { body, citations });
+      return enforceGate(out, { body, citations, measured: this.measuredValue(i) });
     };
     const thread = threadFor(`grade ${attempt} ${i.title}`);
     const out = await this.timedTurn(ceo.id, thread, prompt, signal, this.d.gradeTimeoutMs ?? GRADE_TURN_MS);

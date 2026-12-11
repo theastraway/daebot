@@ -1,5 +1,5 @@
 // Company autopilot, the MEASURE step: every cycle reads 3 to 5 real KPIs for the company, READ-ONLY, files a dated KPI snapshot in the
-// company MIND, compares it with the "Company goals" document and hands the plan step one priority ("goal X is behind by Y, so today's
+// company MIND, compares it with the "Company goals" document and hands the plan step one priority ("goal X is behind: measured Y against Z, so today's
 // priority is Z"). A business source the company cannot read yet (signups, revenue, traffic) becomes ONE setup ask in the owner's digest,
 // never a blocker.
 //
@@ -531,7 +531,7 @@ export function priorityOf(snap: KpiSnapshot, checks: GoalCheck[]): KpiPriority 
   if (v) {
     const t = TASK[kind(v.key)](v);
     const goal = checks.find((c) => c.kpi?.key === v.key);
-    return { key: `kpi:${v.key}`, line: `${goal ? `Goal "${goal.row.kpi}"` : v.label} is behind${v.behindBy ? ` by ${v.behindBy}` : ""} (measured ${v.display}, target ${v.target}), so today's priority is: ${t.task}.`, ...t };
+    return { key: `kpi:${v.key}`, line: `${goal ? `Goal "${goal.row.kpi}"` : v.label} is behind: measured ${v.display} against a target of ${v.target}${v.behindBy ? ` (gap: ${v.behindBy})` : ""}, so today's priority is: ${t.task}.`, ...t };
   }
   const gap = checks.find((c) => c.needsSource);
   if (gap) {

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { checkCitations, citationsSection, citedSources, enforceGate, forecastConflicts, forecastsOf, gradePrompt, passes, RUBRIC } from "../../src/autopilot/quality.ts";
+import { checkCitations, citationsSection, citedSources, enforceGate, forecastConflicts, forecastsOf, gapAsCurrent, gradePrompt, passes, RUBRIC } from "../../src/autopilot/quality.ts";
 import type { Grade } from "../../src/autopilot/quality.ts";
 import { digestDoc, digestEntries, kpiOfApproval } from "../../src/autopilot/decisions.ts";
 import { runCycle } from "../../src/autopilot/cycle.ts";
@@ -206,4 +206,28 @@ test("tidy pass: a KPI card's approval leaves the 'Other decisions' packet and s
   const board = [...f.todos.values()].map((x) => ({ id: x.todo_id, title: x.title, status: x.status, createdAt: Date.parse(x.created_at), auto: x.spec?.autopilot ?? {}, spec: x.spec ?? {} })) as BoardItem[];
   const top = digestEntries(board, Date.parse("2026-12-11T21:05:00Z")).filter((e) => e.theme !== "setup").slice(0, 5);
   assert.equal(top[0].id, kpiAsk, "first in the owner's top 5");
+});
+
+// ---------------------------------------------------------------- the follow-up forced cycle (held draft cc376a96, Dec 11 2026)
+const HELD2 = `### Key Facts from KPI Snapshot (\`f40f96d2-e58a-45e8-962c-b39d2bfc41e6\`)
+- **Current Visits:** 998 (last 7 days)
+- **Target:** 1,000 cumulative
+- **Gap:** 2 visits needed to close
+- Share draft social calendar (\`docs/social/November_2026_Plan.draft\`) with the Content Writer.`;
+
+test("gapAsCurrent: the gap given as the current figure is a factual error; the true figure and other numbers are not", () => {
+  const e = gapAsCurrent(HELD2, { value: 2, target: 1000 });
+  assert.equal(e.length, 1);
+  assert.match(e[0].claim, /Current Visits: 998/);
+  assert.match(e[0].correct!, /read 2 against a target of 1000; 998 is the gap/);
+  const g = enforceGate({ score: 8, errors: [], unverified: [], reasons: [] }, { body: HELD2, measured: { value: 2, target: 1000 } });
+  assert.equal(g.score, 6);
+  assert.equal(passes(g), false);
+  assert.deepEqual(gapAsCurrent("- **Current:** 2 unique visits to / (target: 1,000 cumulative)", { value: 2, target: 1000 }), []);
+  assert.deepEqual(gapAsCurrent("Currently 998 people follow the brand.", { value: 2 }), [], "no target known: nothing to compare");
+});
+
+test("citedSources: a .draft file path is a cited source too", () => {
+  assert.deepEqual(citedSources(HELD2).paths, ["docs/social/November_2026_Plan.draft"]);
+  assert.deepEqual(checkCitations(citedSources(HELD2), DOCS).missing, ["docs/social/November_2026_Plan.draft"]);
 });
