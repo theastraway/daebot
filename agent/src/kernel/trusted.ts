@@ -122,7 +122,7 @@ export interface TrustedDeps {
   ownGithubOwners(): Promise<string[]>;
 }
 
-export interface TrustedDecision { cls: TrustedClass; allow: boolean; title: string; reason: string }
+export interface TrustedDecision { cls: TrustedClass; allow: boolean; title: string; reason: string; /** The call itself is incomplete (no recipients, no repo): the model may fix it and call again. */ fixable?: boolean }
 
 const EMAIL_IN = /<?([^\s<>@,;"]+@[^\s<>@,;"]+\.[^\s<>@,;"]+)>?\s*$/;
 export function bareAddress(v: unknown): string {
@@ -208,7 +208,9 @@ export async function decideTrusted(policy: TrustedPolicy, tool: Pick<Tool, "spe
     const title = `email reply to ${all.join(", ") || "(nobody)"}: ${String(args.subject ?? "").slice(0, 80)}`;
     if (!policy.on.has("reply_existing_thread")) return off(title);
     const refuse = (why: string): TrustedDecision => ({ cls: t.cls, allow: false, title, reason: why });
-    if (!all.length || all.some((a) => !a)) return refuse("every recipient must be a plain email address");
+    if (!all.length || all.some((a) => !a)) return { ...refuse(all.length ? "every recipient must be a plain email address" : "the send names no recipients (to)"), fixable: true };
+    const missing = ["subject", "body_text"].filter((k) => typeof args[k] !== "string" || !(args[k] as string).trim());
+    if (missing.length) return { ...refuse(`the send has no ${missing.join(" and no ")}`), fixable: true };
     const replyTo = typeof args.reply_to_message_id === "string" ? args.reply_to_message_id.trim() : "";
     if (!replyTo) return refuse("this is a new email, not a reply on an existing thread; a trusted send only replies (save a draft for a new email)");
     const msg = await deps.mailMessage(replyTo).catch(() => undefined);
@@ -232,7 +234,7 @@ export async function decideTrusted(policy: TrustedPolicy, tool: Pick<Tool, "spe
     const repo = typeof t.repo === "string" ? t.repo.trim().toLowerCase() : "";
     const title = `GitHub ${tool.mcp?.tool ?? tool.spec.name} on ${owner}/${repo}`;
     if (!policy.on.has("repo_push_own")) return off(title);
-    if (!OWNER_RE.test(owner) || !/^[a-z0-9._-]{1,100}$/.test(repo)) return { cls: t.cls, allow: false, title, reason: "the call does not name a concrete owner/repo" };
+    if (!OWNER_RE.test(owner) || !/^[a-z0-9._-]{1,100}$/.test(repo)) return { cls: t.cls, allow: false, title, reason: "the call does not name a concrete owner/repo", fixable: true };
     const mine = await owners();
     return mine.includes(owner) ? { cls: t.cls, allow: true, title, reason: `${owner} is one of the owner's own GitHub accounts` } : { cls: t.cls, allow: false, title, reason: `${owner}/${repo} is not in a repository the owner owns (${mine.join(", ") || "no owned GitHub accounts found"})` };
   }
