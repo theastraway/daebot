@@ -90,7 +90,9 @@ test("2 visits against a 1,000 target is OFF target, and the snapshot no longer 
   assert.equal(pri!.key, "kpi:feed_visits", "top of the funnel first");
   assert.equal(pri!.role, "cmo");
   assert.match(pri!.line, /^Goal "Unique visits to `\/`" is behind by 998 short \(measured 2, target 1,000 cumulative\), so today/);
-  assert.match(pri!.task, /^Grow home page visits toward the goal \(2 vs 1,000 cumulative\): one no-spend move/);
+  assert.match(pri!.task, /^Grow home page visits toward the goal \(2 in the last 7 days vs a target of 1,000 cumulative\): one no-spend move/);
+  assert.match(pri!.done, /exactly as the KPI snapshot states them/);
+  assert.match(pri!.done, /labeled ESTIMATE with its basis/);
 
   const doc = snapshotDoc(snap, "2026-12-10 17:00", checks, pri, []);
   assert.match(doc, /\| Home page visits, last 7 days \| 2 \| 1,000 cumulative \| behind \(998 short\) \|/);

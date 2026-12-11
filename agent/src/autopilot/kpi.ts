@@ -510,9 +510,18 @@ const TASK: Record<string, (v: KpiValue) => { task: string; done: string; role: 
   deliverables: (v) => ({ task: `Unblock the board: finish the oldest blocked item so this week reaches ${BARS.deliverables7d} shipped deliverables (now ${v.value})`, done: "The oldest blocked board item finished as a deliverable, or its blocker written down with the exact next step.", role: "coo" }),
   commits: () => ({ task: "Write the next shippable product change as a spec the engineers can build this week (no commits in 7 days)", done: "A spec in the company MIND: the change, why it moves a goal, acceptance checks.", role: "cto" }),
   // A business KPI from the company's own site (visits, signups, paid accounts) behind its goal target: growth work, internal drafts only.
-  feed: (v) => ({ task: `Grow ${v.label.replace(/,? last \d+ days?$/i, "").toLowerCase()} toward the goal (${v.display.split(" (")[0]} vs ${v.target}): one no-spend move this week, drafted for owner approval`, done: `A one-page plan in the company MIND for ${v.label.toLowerCase()}: the measured number and target from the KPI snapshot, why it is behind, the ONE no-spend channel or page change to try this week, every outward piece drafted and queued for owner approval (nothing sent), and the number expected at next week's snapshot.`, role: "cmo" }),
+  // Dec 11 2026: the measured number is a count over the feed's window ("last 7 days") while a goal target may be cumulative ("1,000
+  // cumulative"); the title said "2 vs 1,000 cumulative", and graders marked the plan's own numbers as factual errors. The window is now
+  // spelled out, the plan quotes the snapshot as written, and the forecast the plan must give is labeled an estimate.
+  feed: (v) => ({ task: `Grow ${v.label.replace(/,? last \d+ days?$/i, "").toLowerCase()} toward the goal (${v.display.split(" (")[0]}${windowOf(v.label) ? ` in the ${windowOf(v.label)}` : ""} vs a target of ${v.target}): one no-spend move this week, drafted for owner approval`, done: `A one-page plan in the company MIND for ${v.label.toLowerCase()}: the measured number and target exactly as the KPI snapshot states them (cite the snapshot document), why it is behind, the ONE no-spend channel or page change to try this week, every outward piece drafted and queued for owner approval (nothing sent), and the number expected at next week's snapshot, labeled ESTIMATE with its basis.`, role: "cmo" }),
   flags: (v) => ({ task: `Review which feature flags to turn on next toward the goals (${v.display})`, done: "A flag plan in the company MIND: each off flag, what it unlocks, what must be true first.", role: "cto" }),
 };
+
+/** The measuring window a feed label names ("Home page visits, last 7 days" -> "last 7 days"), or "" when it names none. */
+export function windowOf(label: string): string {
+  const m = /last (\d+) (days?)$/i.exec(label.trim());
+  return m ? `last ${m[1]} ${m[2].toLowerCase()}` : "";
+}
 
 /** Today's KPI priority: the most important KPI that is behind; else a goal with no data source (build a baseline); else none. */
 export function priorityOf(snap: KpiSnapshot, checks: GoalCheck[]): KpiPriority | undefined {
