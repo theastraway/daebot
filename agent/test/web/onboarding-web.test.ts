@@ -50,6 +50,11 @@ test("foundRows: account and plan, apps (capped), the brief line; empty states s
   assert.match(e[1].detail, /None yet/);
 });
 
+test("foundSub: honest for a brand-new MIND", () => {
+  assert.match(o.foundSub(o.foundRows({ me: { username: "a" } })), /Yours is new/);
+  assert.match(o.foundSub(o.foundRows({ me: { username: "a" }, apps: ["Google"] })), /already knows your work/);
+});
+
 test("memoryState / aiState read the existing bridge and BYO answers", () => {
   assert.equal(o.memoryState({ db: { mode: "cloud" } }).mode, "cloud");
   assert.deepEqual(o.memoryState({ db: { mode: "own", configured: true, host: "db.acme.io", database: "mind" } }), { mode: "own", line: "Connected: db.acme.io/mind." });
@@ -123,7 +128,10 @@ test("createOnboarding: seven steps, both bring-your-own forms mount on pick, St
   ownAi.checked = true; ownAi.on.change(); assert.deepEqual(mounted, ["db", "llm"]);
   primary().on.click(); await tick(); assert.equal(ob.step(), "data");
   assert.equal(find(body, (x) => x.className === "ob-acc").kids.length, 4);
+  const secondary = () => find(body, (x) => x.className === "ob-secondary");
+  assert.equal(secondary().hidden, true, "no second button outside the apps step");
   primary().on.click(); await tick(); await tick(); assert.equal(ob.step(), "apps");
+  assert.equal(secondary().hidden, false); assert.equal(secondary().textContent, "Not now");
   assert.ok(find(body, (x) => x.textContent === "Google ✓"));
   assert.ok(find(body, (x) => x.textContent === "GitHub"), "GitHub offered to connect");
   primary().on.click(); await tick(); assert.equal(ob.step(), "ready"); assert.equal(primary().textContent, "Start");
@@ -132,6 +140,27 @@ test("createOnboarding: seven steps, both bring-your-own forms mount on pick, St
   assert.match(finished, /connected apps \(Google\)/);
   assert.equal(s.getItem("daebot:onboarded:alice") !== null, true);
   assert.equal(calls.filter((u) => u === "/auth/me").length, 1, "each source is fetched once");
+});
+
+test("apps: Connect says what happens next; coming back to the app reloads the connected apps", async () => {
+  const { h, find, body } = fakeDoc();
+  const listeners: any = {};
+  const doc: any = { body, hidden: false, addEventListener: (e: string, f: any) => { listeners[e] = f; }, removeEventListener: (e: string) => { delete listeners[e]; } };
+  let n = 0; let connected = false;
+  const json = async (u: string) => { if (u === "/apps/integrations") { n++; return { providers: [{ provider: "google", name: "Google", connected }] }; } return {}; };
+  const ob = o.createOnboarding({ h, json, storage: mem(), username: "c", doc, connectApp: async () => {}, mountForm() {}, calendar: null, onFinish() {} });
+  ob.open(); ob.go(5);
+  const tick = () => new Promise((r) => setTimeout(r, 0));
+  await tick(); await tick();
+  const btn = find(body, (x) => x.className === "ob-app-btn");
+  await btn.on.click();
+  assert.match(find(body, (x) => x.className === "ob-app-say").textContent, /Finish Google sign-in, then come back here/);
+  connected = true; const before = n;
+  listeners.visibilitychange(); await tick(); await tick();
+  assert.equal(n, before + 1, "apps read again");
+  assert.ok(find(body, (x) => x.textContent === "Google ✓"));
+  find(body, (x) => x.className === "ob-skip").on.click();
+  assert.equal(listeners.visibilitychange, undefined, "listener removed on close");
 });
 
 test("Skip closes without a prompt and still marks the account done", () => {

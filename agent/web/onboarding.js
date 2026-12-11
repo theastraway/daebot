@@ -63,6 +63,12 @@ export function foundRows({ me, apps, brief } = {}) {
   return rows;
 }
 
+/** The found step's subtitle: a MIND with apps or a brief already knows the work; a new one says where Daebot starts. */
+export function foundSub(rows) {
+  const known = Array.isArray(rows) && rows.slice(1).some((r) => r && r.ok);
+  return known ? "Daebot starts from your MIND, so it already knows your work." : "Daebot starts from your MIND. Yours is new, so it starts here and learns as you go.";
+}
+
 /** One line for the memory step's MIND Cloud card, from GET /bridges. */
 export function memoryState(bridges) {
   if (!bridges || bridges.signed_out) return { mode: "cloud", line: "" };
@@ -143,6 +149,8 @@ export function createOnboarding(o) {
 
   const paint = {
     welcome(box) {
+      const hero = el("img", "ob-hero"); hero.src = "/brand/daebot-head.webp"; hero.alt = ""; hero.setAttribute("aria-hidden", "true");
+      box.append(hero);
       const stack = el("div", "ob-chips");
       WELCOME_CHIPS.forEach((t, i) => { const c = el("div", `ob-chip${i === 0 ? " wait" : " done"}`); c.append(el("span", "ob-chip-dot"), el("span", "ob-chip-txt", t)); stack.append(c); });
       box.append(stack);
@@ -162,8 +170,9 @@ export function createOnboarding(o) {
       };
       fill();
       list.classList.add("loading");
+      const subEl = box.parentElement && box.parentElement.querySelector ? box.parentElement.querySelector(".ob-sub") : null;
       await Promise.all([load("me", "/auth/me"), load("integrations", "/apps/integrations"), load("brief", "/home/brief?bot=main")]);
-      if (list.isConnected !== false) { list.classList.remove("loading"); fill(); }
+      if (list.isConnected !== false) { list.classList.remove("loading"); fill(); if (subEl) subEl.textContent = foundSub(foundRows({ me: data.me, apps: connectedApps(data.integrations), brief: data.brief })); }
     },
     async memory(box) {
       const b = await load("bridges", "/bridges");
@@ -173,7 +182,7 @@ export function createOnboarding(o) {
       const pick = (v) => { data.memory = v; loads.memoryPicked = true; group.querySelectorAll?.(".ob-choice").forEach((c) => c.classList.toggle("on", c.querySelector("input").value === v)); form.hidden = v !== "own"; if (v === "own" && !form.childElementCount) mountForm("db", form); };
       const group = el("div", "ob-choices"); group.setAttribute("role", "radiogroup");
       group.append(
-        choice("ob-memory", "cloud", "MIND Cloud", "Recommended. Encrypted, backed up, and the same MIND on every device. Nothing to set up.", data.memory === "cloud", pick),
+        choice("ob-memory", "cloud", "MIND Cloud", "Recommended. Backed up, and the same MIND on every device. Nothing to set up.", data.memory === "cloud", pick),
         choice("ob-memory", "own", "Your own database", st.mode === "own" ? st.line : "Keep your MIND data on your own Postgres server. MIND for Mac can also keep everything on your Mac.", data.memory === "own", pick),
       );
       box.append(group, form);
@@ -210,7 +219,11 @@ export function createOnboarding(o) {
         const row = el("div", "ob-app");
         const t = el("div", "ob-app-txt"); t.append(el("div", "ob-app-name", p.name), el("div", "ob-app-blurb", (p.blurb || "").slice(0, 90)));
         const say = el("div", "ob-app-say"); say.setAttribute("role", "status");
-        const b = btn("ob-app-btn", "Connect", () => connectApp({ id: p.provider, name: p.name, auth: p.auth, provider: p.provider }, { busy: (on) => { b.disabled = on; }, say: (txt) => { say.textContent = txt; } }));
+        const b = btn("ob-app-btn", "Connect", async () => {
+          let failed = false;
+          await connectApp({ id: p.provider, name: p.name, auth: p.auth, provider: p.provider }, { busy: (on) => { b.disabled = on; }, say: (txt) => { failed = true; say.textContent = txt; } });
+          if (!failed) say.textContent = `Finish ${p.name} sign-in, then come back here. It shows as connected when you do.`;
+        });
         t.append(say); row.append(t, b); box.append(row);
       }
       if (!have.length && !more.length) box.append(el("p", "ob-cap", "Apps could not be loaded right now. You can connect them later from Apps in the sidebar."));
@@ -241,8 +254,8 @@ export function createOnboarding(o) {
     body.replaceChildren(box);
     body.scrollTop = 0;
     primary.textContent = name === "ready" ? "Start" : name === "welcome" ? "Get started" : "Next";
-    secondary.hidden = !(name === "apps" || name === "memory" || name === "ai");
-    secondary.textContent = name === "apps" ? "Not now" : "Use MIND Cloud";
+    secondary.hidden = name !== "apps";
+    secondary.textContent = "Not now";
     void paint[name](pane);
   }
 
@@ -250,8 +263,12 @@ export function createOnboarding(o) {
     markOnboarded(storage, username);
     if (root) root.remove();
     root = null;
+    if (doc.removeEventListener) doc.removeEventListener("visibilitychange", onVisible);
     onFinish && onFinish(withPrompt ? firstPrompt({ apps: connectedApps(data.integrations) }) : null);
   }
+
+  // Back from a connect tab or Safari: read the apps again so a new connection shows up with its check.
+  const onVisible = () => { if (root && !doc.hidden && STEPS[step] === "apps") { delete loads.integrations; render(); } };
 
   function next() { if (step >= STEPS.length - 1) return finish(true); step++; render(); }
 
@@ -267,12 +284,12 @@ export function createOnboarding(o) {
       body = el("div", "ob-body");
       const foot = el("div", "ob-foot");
       primary = btn("ob-primary", "Next", next);
-      secondary = btn("ob-secondary", "Not now", () => { const n = STEPS[step]; if (n === "memory") { data.memory = "cloud"; } if (n === "ai") { data.ai = "cloud"; } next(); });
+      secondary = btn("ob-secondary", "Not now", next);
       foot.append(primary, secondary);
       root.append(top, body, foot);
       doc.body.append(root);
+      if (doc.addEventListener) doc.addEventListener("visibilitychange", onVisible);
       render();
-      primary.focus && primary.focus();
     },
     step: () => STEPS[step],
     go(i) { step = Math.max(0, Math.min(STEPS.length - 1, i)); if (root) render(); },

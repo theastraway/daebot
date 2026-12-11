@@ -157,7 +157,7 @@ export function initConnections({ json, h, notify, isHosted, onPick, currentMode
     });
     test.addEventListener("click", async () => {
       busy(true); state.textContent = "Testing…";
-      try { const t = await json("/byo-llm/test", { method: "POST", body: "{}" }); state.textContent = t.ok ? `Key accepted. ${t.reason || ""}`.trim() : `Key not accepted. ${t.reason || ""}`.trim(); }
+      try { const t = await json("/byo-llm/test", { method: "POST", body: "{}" }); const why = t.reason && !/^key (not )?accepted\.?$/i.test(String(t.reason).trim()) ? ` ${t.reason}` : ""; state.textContent = t.ok ? `Key accepted.${why}` : `Key not accepted.${why}`; }
       catch (e) { state.textContent = errText(e); }
       busy(false);
     });
