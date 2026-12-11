@@ -43,6 +43,7 @@ import { daeBase } from "./bots/dae.ts";
 import { TierBudget, frontierBudgetUsd, routeTurn, routerMode } from "./provider/router.ts";
 import { createOllamaProvider, detectOllama, localEnabled, pickLocalModel, preferredLocal, withLocal } from "./provider/local.ts";
 import { createAdvisorTool } from "./tools/advisor.ts";
+import { headlessTrusted } from "./kernel/trusted-runtime.ts";
 import { createCodeMapTool } from "./codemap/tool.ts";
 import { MIND_PROTOCOL_PROMPT, createKgTool } from "./mind/kg.ts";
 import { BUILD_TOOLS, HELPER_TOOLS, createDelegateTool, helperMessage, helperSafeTools } from "./agents/delegate.ts";
@@ -1240,6 +1241,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         // Bots take their orders from their owner's rules too; a bot's turns are never interactive, so they keep the typed confirmation.
         permissions,
         permMode: () => curPerm,
+        // Headless runs (daebot run, MiniMe) with an owner trusted-actions policy (DAEBOT_TRUSTED_FILE / MINIME_TRUSTED). No policy = unchanged.
+        ...(opts.surface === "headless" && !botRec ? (() => { const t = headlessTrusted(overrides.env ?? process.env, clientForMind("main")); return t ? { trusted: t } : {}; })() : {}),
         // A peer-requested outward action that needs the user: a red "awaiting decision" item on the task board, both decision receipts linked.
         peerAwaiting: (it) => {
           const e = sessions.get(id);
