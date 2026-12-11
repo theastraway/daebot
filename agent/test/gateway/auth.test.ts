@@ -91,6 +91,17 @@ test("seal/open: round trip, wrong key, tamper, truncation and cross-record swap
   assert.throws(() => deriveDataKey("short"), SealError);
 });
 
+test("seal/open: the GCM tag is pinned to 16 bytes, so a blob re-packed with a short tag never opens", () => {
+  const key = deriveDataKey(rnd() + rnd());
+  const raw = Buffer.from(seal(key, { a: 1 }, "u_one").slice(3), "base64url");
+  const iv = raw.subarray(0, 12), tag = raw.subarray(12, 28), ct = raw.subarray(28);
+  for (const n of [4, 8, 12]) {
+    const forged = "v1." + Buffer.concat([iv, tag.subarray(0, n), ct]).toString("base64url");
+    assert.throws(() => open(key, forged, "u_one"), SealError, `tag of ${n} bytes`);
+  }
+  assert.deepEqual(open(key, "v1." + raw.toString("base64url"), "u_one"), { a: 1 });
+});
+
 test("UserStore: credentials are encrypted on disk, survive a restart, and a bad key or tamper is detected", () => {
   const dir = mkdtempSync(join(tmpdir(), "daebot-store-"));
   const secret = rnd() + rnd();
