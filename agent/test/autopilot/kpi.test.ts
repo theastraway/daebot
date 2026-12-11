@@ -184,7 +184,7 @@ test("priority: a down site beats everything; else a goal with no source gets a 
   ]);
   const p = priorityOf(down, compareGoals(down, HOOK_GOALS))!;
   assert.equal(p.key, "kpi:site");
-  assert.match(p.line, /^Goal "\/api\/health \+ smoke checks passing" is behind by 1 down: initech.com .*so today's priority is: Diagnose why a public site is down/);
+  assert.match(p.line, /^Goal "\/api\/health \+ smoke checks passing" is behind: measured .* \(gap: 1 down: initech.com\), so today's priority is: Diagnose why a public site is down/);
   const fine = snap([{ key: "site", label: "Public site up", value: 1, display: "1 of 1 up", target: "all 1 up", ok: true, source: "x" }]);
   const checks = compareGoals(fine, HOOK_GOALS);
   const b = priorityOf(fine, checks)!;
@@ -264,7 +264,7 @@ test("a cycle with the measure step on: snapshot filed, one KPI priority item de
   // the KPI item: made for the failing health check, cites the snapshot, delegated this cycle ahead of the older items
   const kpiItem = [...f.todos.values()].find((t) => t.spec?.autopilot?.kpi === "kpi:health")!;
   assert.ok(kpiItem, "a KPI priority item is on the board");
-  assert.match(kpiItem.description, /^KPI: Goal "\/api\/health \+ smoke checks passing" is behind by 1 failing/);
+  assert.match(kpiItem.description, /^KPI: Goal "\/api\/health \+ smoke checks passing" is behind: measured .*\(gap: 1 failing\)/);
   assert.match(kpiItem.description, new RegExp(`KPI snapshot: MIND document ${snapDoc![0]}`));
   assert.equal(r.items.length, 1);
   assert.equal(r.items[0].todoId, kpiItem.todo_id);
