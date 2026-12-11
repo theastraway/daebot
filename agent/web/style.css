@@ -2179,10 +2179,14 @@ button.oc-chip { cursor: pointer; border: 0; }
 
 /* ---- Craft mode (web/craft.js): the Chat | Craft switch beside the permission control, and the live scorecard in the thread ---- */
 /* Chat theme tokens only, so light and dark both follow :root; the rail reads like the Live room's loop card (studio.js). */
-.craft-switch { display: inline-flex; padding: 2px; gap: 2px; border-radius: 999px; background: var(--surface-2); box-shadow: inset 0 0 0 1px var(--line); }
-.craft-opt { border: 0; padding: 4px 12px; min-height: 28px; border-radius: 999px; background: none; color: var(--ink-3); font: 600 12.5px var(--sans); cursor: pointer; transition: background-color .15s ease, color .15s ease; }
-.craft-opt[aria-checked="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 0 0 1px var(--line-strong); }
-.craft-switch.is-craft .craft-opt[aria-checked="true"] { color: var(--led-ink); box-shadow: 0 0 0 1px var(--led-deep); }
+.craft-switch { display: inline-flex; align-items: stretch; gap: 2px; }
+.craft-opt { position: relative; border: 0; border-radius: 0; padding: 0 7px; min-height: 28px; background: none; color: var(--ink-3); font: 600 12.5px var(--sans); cursor: pointer; transition: color .15s ease; }
+.craft-opt::after { content: ""; position: absolute; left: 7px; right: 7px; bottom: 2px; height: 2px; border-radius: 2px; background: var(--ink); transform: scaleX(0); transition: transform .18s ease, background-color .15s ease; }
+.craft-opt:hover { color: var(--ink); }
+.craft-opt[aria-checked="true"] { color: var(--ink); }
+.craft-opt[aria-checked="true"]::after { transform: scaleX(1); }
+.craft-switch.is-craft .craft-opt[aria-checked="true"] { color: var(--led-ink); }
+.craft-switch.is-craft .craft-opt[aria-checked="true"]::after { background: var(--led-deep); }
 .craft-opt:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 /* The auto-compact meter, right of Chat | Craft: a small ring + the share used before Daebot summarises older turns (web/ctxmeter.js). */
 .ctx-meter { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 6px; border-radius: 7px; color: var(--ink-3); font: 600 11.5px var(--mono); font-variant-numeric: tabular-nums; cursor: default; user-select: none; transition: color .2s ease; }
@@ -2231,7 +2235,7 @@ button.oc-chip { cursor: pointer; border: 0; }
 @keyframes craft-scan { from { background-position: 200% 0; } to { background-position: -200% 0; } }
 @media (prefers-reduced-motion: reduce) {
   .craft-seg.now { animation: none; background: color-mix(in srgb, var(--ok) 30%, var(--surface-2)); }
-  .craft-opt { transition: none; }
+  .craft-opt, .craft-opt::after { transition: none; }
   .ctx-arc, .ctx-meter { transition: none; }
 }
 @media (max-width: 520px) {
