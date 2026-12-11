@@ -154,27 +154,55 @@ export function partialApproval(comments: string[]): number[] | undefined {
   return undefined;
 }
 
-// ------------------------------------------------------------------------------------------------ the digest
-export interface DigestEntry { id: string; title: string; theme: Theme | "setup" | "single"; items: number; recommend: Recommendation; ageHours: number; score: number }
+// ------------------------------------------------------------------------------------------------ KPI approvals (Dec 11 2026)
+/**
+ * Dec 11 2026: Wick's KPI growth plan asked for one outward approval ("Submit revised plan to the owner"). The tidy pass merged it into
+ * "Other decisions - 57 items", so the owner never saw the one decision that moves the behind-target KPI. An approval asked by a KPI
+ * card (its source card carries auto.kpi) now stays a decision of its own, theme "kpi", and ranks above every theme in the digest, so
+ * it is in the owner's top 5. The quality-rework key ("kpi:grade") is not a business KPI and is left to the usual themes.
+ */
+export const KPI_THEME_LABEL = "KPI priority";
+/** Above any other entry's best score (legal 5 + 6 steps x 0.3 + 72h / 24 = 9.8), so a KPI approval is always in the top 5. */
+const KPI_WEIGHT = 10;
 
-/** Rank of an open owner decision: theme weight, how many steps it carries, and how long it has waited. */
-export function digestScore(theme: Theme | "setup" | "single", items: number, ageHours: number): number {
-  const w = theme === "setup" ? 3 : theme === "single" ? 2.5 : THEME_WEIGHT[theme];
+/** The KPI key an approval moves: its own auto.kpi, else the auto.kpi of the card that asked for it (auto.source). */
+export function kpiOfApproval(a: BoardItem, byId: Map<string, BoardItem>): string | undefined {
+  const k = a.auto.kpi ?? (a.auto.source ? byId.get(a.auto.source)?.auto.kpi : undefined);
+  return k && k !== "kpi:grade" ? k : undefined;
+}
+
+/** The recommendation on a KPI approval: approve unless it spends or signs, since it is today's KPI priority. */
+export function kpiRecommend(kpi: string, action: string): Recommendation {
+  const k = kpi.replace(/^(kpi|baseline):/, "");
+  return { pick: "decide", why: `today's KPI priority (${k}): the one step the team needs from you to move the behind-target number. Nothing is sent until you approve it here.${SPEND.test(action) ? " It may cost money: check the draft." : ""}`, by: "rule" };
+}
+
+// ------------------------------------------------------------------------------------------------ the digest
+export type DigestTheme = Theme | "setup" | "single" | "kpi";
+export interface DigestEntry { id: string; title: string; theme: DigestTheme; items: number; recommend: Recommendation; ageHours: number; score: number }
+
+/** Rank of an open owner decision: theme weight, how many steps it carries, and how long it has waited. A KPI approval outranks all. */
+export function digestScore(theme: DigestTheme, items: number, ageHours: number): number {
+  const w = theme === "kpi" ? KPI_WEIGHT : theme === "setup" ? 3 : theme === "single" ? 2.5 : THEME_WEIGHT[theme];
   return w + Math.min(items, 6) * 0.3 + Math.min(ageHours, 72) / 24;
 }
 
 /** The open owner decisions on a board (approval items still waiting), each as a digest entry, best first. */
 export function digestEntries(board: BoardItem[], now: number): DigestEntry[] {
   const out: DigestEntry[] = [];
+  const byId = new Map(board.map((i) => [i.id, i]));
   for (const i of board) {
     if (!isApproval(i) || i.status === "done" || i.auto.decided || i.auto.dismissed || i.auto.handled) continue;
     // v4: a decision covered by the owner-wide decision of its theme (another company's board) is counted there, with its steps.
     if (i.auto.coveredBy) continue;
-    const theme = (i.auto.theme as Theme | "setup" | undefined) ?? "single";
+    // Dec 11 2026: a single approval a KPI card asked for is the KPI's own decision, whatever theme it was given before.
+    const kpi = !i.auto.packet && i.auto.theme !== "setup" ? kpiOfApproval(i, byId) : undefined;
+    const theme: DigestTheme = kpi ? "kpi" : (i.auto.theme as DigestTheme | undefined) ?? "single";
     const items = (Array.isArray(i.auto.children) ? i.auto.children.length : 1) + (i.auto.ownerWide?.steps ?? 0);
     const ageHours = Math.max(0, (now - (i.createdAt ?? now)) / 3_600_000);
-    const rec = (i.auto.recommend as Recommendation | undefined) ?? { pick: "decide" as const, why: i.auto.why ?? "" };
-    out.push({ id: i.id, title: i.title.replace(APPROVAL_PREFIX, ""), theme, items, recommend: rec, ageHours, score: digestScore(theme, items, ageHours) });
+    const rec = (i.auto.recommend as Recommendation | undefined) ?? (kpi ? kpiRecommend(kpi, i.auto.action ?? i.title) : { pick: "decide" as const, why: i.auto.why ?? "" });
+    const title = i.title.replace(APPROVAL_PREFIX, "");
+    out.push({ id: i.id, title: kpi ? `${KPI_THEME_LABEL}: ${title}` : title, theme, items, recommend: rec, ageHours, score: digestScore(theme, items, ageHours) });
   }
   return out.sort((a, b) => b.score - a.score || b.ageHours - a.ageHours);
 }
