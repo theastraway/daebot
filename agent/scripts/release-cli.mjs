@@ -9,7 +9,7 @@
 //   --targets a,b  only these (bun-darwin-arm64, bun-darwin-x64, bun-linux-x64, bun-linux-arm64, bun-windows-x64, bun-windows-arm64)
 //
 // Mac signing: Developer ID + hardened runtime + the JIT entitlements in scripts/cli-entitlements.plist, identity DAEBOT_SIGN_HASH (sha1) or
-// the "Developer ID Application" certificate in the keychain. Notarization: APPLE_API_KEY (.p8 path) + APPLE_API_KEY_ID + APPLE_API_ISSUER
+// the "Developer ID Application" certificate in the keychain; DAEBOT_SIGN_KEYCHAIN=<kit keychain path> adds --keychain. Notarization: APPLE_API_KEY (.p8 path) + APPLE_API_KEY_ID + APPLE_API_ISSUER
 // (the release kit env.sh). A bare Mach-O cannot be stapled; Gatekeeper checks its notarization ticket online.
 // Upload: DAEBOT_RELEASE_HOST (user@host) + DAEBOT_SSH_KEY, into /var/www/evie/download/daebot/cli/ (public https://download.m-i-n-d.ai/download/daebot/cli/).
 //
@@ -44,9 +44,16 @@ function run(cmd, args, opts = {}) {
   return r.stdout ?? "";
 }
 
+/** codesign arguments for one Mac binary. DAEBOT_SIGN_KEYCHAIN (a kit keychain path, unlocked beforehand) pins where the identity
+ *  is looked up, so codesign never searches a locked keychain that would raise a password dialog. */
+export function signArgs(file, env = process.env) {
+  const identity = env.DAEBOT_SIGN_HASH || "Developer ID Application: ANTHONY JOSEPH CONTI (VJ44THJ238)";
+  const keychain = env.DAEBOT_SIGN_KEYCHAIN ? ["--keychain", env.DAEBOT_SIGN_KEYCHAIN] : [];
+  return ["--force", "--options", "runtime", "--timestamp", ...keychain, "--entitlements", join(root, "scripts", "cli-entitlements.plist"), "--identifier", "live.daebot.cli", "--sign", identity, file];
+}
+
 function signMac(file) {
-  const identity = process.env.DAEBOT_SIGN_HASH || "Developer ID Application: ANTHONY JOSEPH CONTI (VJ44THJ238)";
-  run("codesign", ["--force", "--options", "runtime", "--timestamp", "--entitlements", join(root, "scripts", "cli-entitlements.plist"), "--identifier", "live.daebot.cli", "--sign", identity, file]);
+  run("codesign", signArgs(file));
   run("codesign", ["--verify", "--strict", "--verbose=2", file]);
 }
 
