@@ -17,6 +17,7 @@ import { clipToolOutputs, compactMessages, estimateTokens, needsCompaction } fro
 import { HANDOFF_FALLBACK } from "./kernel/coder-safety.ts";
 import { describeCall, factsOf } from "./permissions/rules.ts";
 import type { CallFacts } from "./permissions/rules.ts";
+import type { TrustedDecision } from "./kernel/trusted.ts";
 import type { PermissionService, SessionPermMode } from "./permissions/index.ts";
 
 /** Tools whose results show the screen or other apps' text. */
@@ -131,6 +132,13 @@ export interface SessionDeps {
   peerAwaiting?: (item: PeerAwaiting) => void;
   /** Wall clock in ms (tests inject a fake one). Default Date.now. */
   now?: () => number;
+  /** Headless runs only (kernel/trusted.ts): the owner's trusted-actions policy. Absent = the loop behaves exactly as before. With it, an
+   *  outward call inside a trusted class runs without a typed go (and is logged), and any other call that needs a go is refused for that one
+   *  call so the unattended run carries on and drafts instead of stopping. */
+  trusted?: {
+    decide(tool: Tool, args: Record<string, unknown>, cwd: string): Promise<TrustedDecision | undefined>;
+    log?(entry: { sessionId: string; tool: string; decision: TrustedDecision }): void;
+  };
 }
 
 /** How many identical tool calls in a row (same tool, same args) before the model is told to change approach. */
@@ -776,7 +784,31 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     }
     const verdicts = safe(() => kernel.preTool(state, call, tool), [] as GateVerdict[]);
     for (const n of verdicts) if (isShadowNote(n)) yield { type: "gate", verdict: n, enforced: false };
-    const v = verdicts.find((x) => x.action !== "allow");
+    let v = verdicts.find((x) => x.action !== "allow");
+    // Trusted actions (headless runs with an owner policy only). Another gate's refusal is never lifted; only the danger gate's typed go is.
+    let trustedOk = false;
+    if (deps.trusted && enforced() && (!v || v.gate === "danger")) {
+      const t = await deps.trusted.decide(tool, args, cwd).catch(() => undefined as TrustedDecision | undefined);
+      const sig = callSignature(call);
+      const dropPending = () => { state.confirmations = state.confirmations.filter((c) => !(c.forCallSignature === sig && c.grantedAtUserMsg === undefined)); };
+      // A trusted class only ever stands in for the go on an outward call: never on an irreversible one (a delete, a destructive command).
+      if (t?.allow && v && effectiveClass(tool, args) !== "outward") t.allow = false, t.reason = "this call is irreversible, which no trusted action covers";
+      if (t?.allow) {
+        if (v) dropPending();
+        v = undefined;
+        trustedOk = true;
+        safe(() => deps.trusted!.log?.({ sessionId: id, tool: tool.spec.name, decision: t }), undefined);
+        yield { type: "notice", level: "info", text: `trusted action (${t.cls}): ${t.title}. ${t.reason}.` };
+      } else if (t || v) {
+        if (v) dropPending();
+        const why = t ? `${t.reason}.` : `${v!.reason.replace(/ Reply 'send it'.*$/, "")} This unattended run has no one to give that go, and it is not one of the owner's trusted actions.`;
+        if (t) safe(() => deps.trusted!.log?.({ sessionId: id, tool: tool.spec.name, decision: t }), undefined);
+        blockedThisTurn.push({ tool: tool.spec.name, gate: "trusted" });
+        messages.push(toolMsg(call, t?.fixable ? `not executed: ${why} Fix the call (fill in every required field) and call it again; if it still cannot run, save a draft for the owner instead.` : `not executed: ${why} Do not retry it. Keep working: save a draft for the owner instead (mind_mail save_draft for an email), or leave the change in your answer for the owner to approve.`));
+        yield { type: "gate", verdict: { gate: "trusted", action: "block", reason: why }, enforced: true, tool: tool.spec.name, args };
+        return "ok";
+      }
+    }
     // A card (or a saved allow rule) can stand in for the typed "send it" on the danger gate, and only there: every other gate still refuses.
     const dangerAsk = !!v && v.gate === "danger" && v.action === "needs-confirmation" && enforced();
     let permitted = false;
@@ -785,7 +817,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     const bypass = chatMode === "bypass";
     // A call the user already denied in this chat stays denied, bypass or not.
     const deniedBefore = (state.deniedCalls ?? []).includes(callSignature(call));
-    if (perms && facts && enforced() && (dangerAsk || (!v && perms.needsPrompt(facts, chatMode)) || (bypass && deniedBefore))) {
+    if (perms && facts && enforced() && !trustedOk && (dangerAsk || (!v && perms.needsPrompt(facts, chatMode)) || (bypass && deniedBefore))) {
       const sig = callSignature(call);
       const dropPending = () => { state.confirmations = state.confirmations.filter((c) => !(c.forCallSignature === sig && c.grantedAtUserMsg === undefined)); };
       if (bypass && dangerAsk && !deniedBefore) {
