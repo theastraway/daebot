@@ -3,7 +3,7 @@
   padding: max(12px, env(safe-area-inset-top)) 0 max(14px, env(safe-area-inset-bottom)); }
 .ob-top { display: grid; grid-template-columns: 44px 1fr 64px; align-items: center; padding: 0 14px; min-height: 44px; }
 .ob-back { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 22px; line-height: 1; cursor: pointer; }
-.ob-back[hidden] { visibility: hidden; display: block; }
+.ob-back.off { visibility: hidden; }
 .ob-dots { display: flex; justify-content: center; gap: 6px; }
 .ob-dot { display: block; width: 18px; height: 4px; border-radius: 2px; background: var(--line-strong); }
 .ob-dot.past { background: var(--ink-3); }

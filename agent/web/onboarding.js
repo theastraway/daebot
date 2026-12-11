@@ -246,7 +246,8 @@ export function createOnboarding(o) {
     const name = STEPS[step];
     root.dataset.step = name;
     dots.replaceChildren(...STEPS.map((_, i) => el("span", `ob-dot${i === step ? " on" : i < step ? " past" : ""}`)));
-    back.hidden = step === 0;
+    back.classList.toggle("off", step === 0); // keeps its grid column (a [hidden] button would collapse it and squeeze the dots)
+    back.disabled = step === 0;
     const c = COPY[name];
     const box = el("div", "ob-step");
     box.append(el("h1", "ob-title", c.title), el("p", "ob-sub", c.sub));
