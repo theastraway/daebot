@@ -283,7 +283,9 @@ export function parseGrade(text: string): Grade | undefined {
  */
 export function parsePlainGrade(text: string): Grade | undefined {
   const t = (text ?? "").replace(/[*_`]+/g, "");
-  const sm = /\b(?:score|grade|rating)\b\s*[:=\-]?\s*(\d{1,2}(?:\.\d+)?)\s*(?:\/\s*10\b|out of 10\b)?/i.exec(t);
+  // Dec 11 2026 (Hook & Half, forced cycle 17:34 ET): a grade block whose JSON no repair could read ("reasons": ["a"], ["b"]) carried a
+  // plain "score": 6.0. The quote after the label is allowed now; a passing score still needs both counts, so this can only read a hold.
+  const sm = /\b(?:score|grade|rating)\b"?\s*[:=\-]?\s*(\d{1,2}(?:\.\d+)?)\s*(?:\/\s*10\b|out of 10\b)?/i.exec(t);
   if (!sm) return undefined;
   const score = Number(sm[1]);
   if (!Number.isFinite(score) || score > 10) return undefined;
@@ -298,7 +300,9 @@ export function parsePlainGrade(text: string): Grade | undefined {
   if (rounded >= GRADE_MIN && (errN === undefined || unvN === undefined)) return undefined;
   const bullets = t.split("\n").map((l) => l.trim()).filter((l) => /^([-•]|\d+[.)])\s+/.test(l)).map((l) => l.replace(/^([-•]|\d+[.)])\s+/, "").slice(0, 300)).filter(Boolean);
   const listed = (n: number | undefined, what: string): FactIssue[] => Array.from({ length: Math.min(12, n ?? 0) }, (_, k) => ({ claim: `${what} ${k + 1} (named in the grader's plain-text reply)` }));
-  const g: Grade = { score: rounded, errors: listed(errN, "factual error"), unverified: listed(unvN, "unverified claim"), reasons: [...bullets.slice(0, 9), "the grader wrote its verdict as plain text; read from it"].slice(0, 10) };
+  // The claims a broken JSON block names are the author's to-fix list on the send-back.
+  const claims = [...(text ?? "").matchAll(/"claim"\s*:\s*"((?:[^"\\]|\\.){4,300}?)"/g)].map((m) => `named by the grader: ${m[1]}`);
+  const g: Grade = { score: rounded, errors: listed(errN, "factual error"), unverified: listed(unvN, "unverified claim"), reasons: [...claims.slice(0, 5), ...bullets.slice(0, 9), "the grader wrote its verdict as plain text; read from it"].slice(0, 10) };
   if (g.errors.length && g.score > 6) g.score = 6;
   return g;
 }

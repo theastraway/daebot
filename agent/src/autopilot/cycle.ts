@@ -205,6 +205,21 @@ function listOf(j: unknown, ...keys: string[]): unknown[] {
   if (j && typeof j === "object") for (const k of keys) { const v = (j as Record<string, unknown>)[k]; if (Array.isArray(v)) return v; }
   return [];
 }
+/** A KPI card's description with the feed data-honesty brief added, or undefined when it has it already (or there is none). */
+export function withHonesty(description: string | undefined, honesty: string | undefined): string | undefined {
+  if (!honesty) return undefined;
+  const d = description ?? "";
+  if (d.includes("holds the ONLY measured numbers")) {
+    // An older brief is swapped for today's (its numbers move every cycle).
+    const at = d.indexOf("The KPI snapshot holds the ONLY measured numbers");
+    if (at < 0) return undefined;
+    const end = d.indexOf("\n\n", at);
+    const next = `${d.slice(0, at)}${honesty}${end >= 0 ? d.slice(end) : ""}`.slice(0, 5000);
+    return next === d ? undefined : next;
+  }
+  return `${d}\n\n${honesty}`.slice(0, 5000);
+}
+
 function idOf(j: unknown): string | undefined {
   if (typeof j === "string") { const m = /\b(?:saved (?:document|entry) )?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,})\b/i.exec(j); return m?.[1]; }
   const r = j as Record<string, unknown> | null;
@@ -1011,12 +1026,16 @@ export class Cycle {
   /** One board item for today's KPI priority, unless one is still open or was made in the last 20 hours. */
   private async planForKpi(pri: KpiPriority, board: BoardItem[], docId: string | undefined, signal: AbortSignal): Promise<boolean> {
     const now = this.d.now();
+    let changed = false;
     const have = kpiCardFor(board, pri.key, now, KPI_ITEM_EVERY_MS);
     if (have?.action === "keep") {
       const live = have.item.status === "open" || have.item.status === "in_progress";
       if (live) this.kpiMust = have.item.id;
+      // A live card planned before the data-honesty brief existed gets it now (EarthMind, forced cycle Dec 11 17:35 ET).
+      const add = live ? withHonesty(have.item.description, pri.honesty) : undefined;
+      if (add && await this.d.mind("todos", { action: "update", todo_id: have.item.id, description: add }, signal).then(() => true, () => false)) { have.item.description = add; changed = true; }
       this.report.kpiItem = `${have.item.title} (${live ? "already on the board" : have.item.status === "done" ? "already worked in the last 20 hours" : "prepared; waiting on the owner's approval"})`;
-      return false;
+      return changed;
     }
     if (have?.action === "reopen") {
       const i = have.item;
@@ -1024,7 +1043,7 @@ export class Cycle {
       const gated = !!i.auto.grade;
       // A card planned before the data-honesty brief existed gets it on reopen (Hook's forced cycle Dec 11 17:25 ET: the reopened card
       // had no brief and was held at 6/10 again).
-      const desc = pri.honesty && !(i.description ?? "").includes(pri.honesty.slice(0, 40)) ? `${i.description ?? ""}\n\n${pri.honesty}`.slice(0, 5000) : undefined;
+      const desc = withHonesty(i.description, pri.honesty);
       const ok = await this.d.mind("todos", { action: "update", todo_id: i.id, status: "in_progress", ...(desc ? { description: desc } : {}), notes: `Reopened by the measure step: the KPI is still behind (${pri.line.slice(0, 300)}). ${gated ? "The held draft goes back to its author with the grader's findings." : "Its bot was blocked on an input; it now does the no-spend work possible without it and files the input as an owner ask."}`.slice(0, 2000), spec: { ...i.spec, autopilot: { ...i.auto, last } } }, signal).then(() => true, () => false);
       if (!ok) { this.report.kpiItem = `${i.title} (already on the board; reopening it failed)`; return false; }
       await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Reopened for a revision: ${pri.line}${docId ? ` KPI snapshot: MIND document ${docId}.` : ""}`.slice(0, 4000) }, signal).catch(() => undefined);
