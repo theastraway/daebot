@@ -27,12 +27,14 @@ export const RUBRIC = [
   "Rubric (score 0-10, one decimal; 8 is the bar to ship):",
   "- Accurate (hard gate): every claim with a number, date, price, fee, statute, product tier or proper name is right. Check each one: the company MIND first (mind_query mind:\"main\"), then the web (web_search / web_fetch, primary sources: the vendor's own pricing page, the government's own page).",
   "  - errors: a claim you found WRONG against a source (say what the source says).",
-  "  - unverified: a claim the deliverable states AS FACT, that the owner would rely on, which you tried to check and could neither confirm nor refute. NOT unverified: a claim the author marked UNKNOWN or UNVERIFIED (an honest gap; judge it under Complete), a claim whose value you confirmed yourself even if its citation is weak, the author's description of its own process or of internal records you cannot open, a forecast or expected number the definition of done asks for when it is labeled as an estimate (judge its basis under Useful), and wording or citation-style quibbles. Put those in reasons if they cost points.",
+  "  - unverified: a claim the deliverable states AS FACT, that the owner would rely on, which you tried to check and could neither confirm nor refute. NOT unverified: a claim the author marked UNKNOWN or UNVERIFIED (an honest gap; judge it under Complete), a claim whose value you confirmed yourself even if its citation is weak, the author's description of its own process, a record the autopilot itself filed when it is named by its MIND document or to-do id (listed under CITED SOURCES as filed by the autopilot), a forecast or expected number the definition of done asks for when it is labeled as an estimate (judge its basis under Useful), and wording or citation-style quibbles. Put those in reasons if they cost points.",
   "- Complete: it is the whole deliverable the definition of done asks for, not a description of it, not cut off, no placeholder sections.",
   "  If the definition of done needs output a text bot cannot make (images, accounts, sign-ups, payments), judge the full text deliverable that stands in for it (brief, prompts, spec, checklist) plus an honest hand-off of the rest; that alone is not 'only describes the work'.",
   "- Specific: it uses this company's own facts (its products, prices, customers, records), not generic advice.",
   "- Useful: the owner can act on it today; clear next steps; no padding.",
   "- Consistent: it does not contradict the company's own records or other brands' own sheets.",
+  "  - A cited MIND path or document (a file path, a document title or id the deliverable names as its source) that is NOT in the company MIND is unverified, and so is every claim resting on it: a source that does not exist is not a source. CITED SOURCES below says which cited sources the gate found.",
+  "  - Two forecasts or estimates of the same number that do not agree (\"100-200 visits/week\" and \"3-5 visits next week\" for the same page) contradict each other: Consistent fails, the score is at most 6, and reasons must say which ESTIMATE to keep. A plan states ONE estimate per number.",
   "Any factual error caps the score at 6. Anything cut off or missing a required section caps it at 6. A deliverable that only describes the work, or says it could not be done, scores at most 4. Below 8, reasons must say exactly what to fix.",
 ].join("\n");
 
@@ -174,7 +176,7 @@ MEASURED>>>`,
   ].join("\n");
 }
 
-export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[]; previous?: { grade: Grade; changed: string }; pending?: PendingStep[]; facts?: string }): string {
+export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[]; previous?: { grade: Grade; changed: string }; pending?: PendingStep[]; facts?: string; citations?: CitationCheck }): string {
   const body = o.body.length > BODY_MAX ? `${o.body.slice(0, BODY_MAX)}\n\n[GRADER NOTE: the quality gate cut this copy at ${BODY_MAX} characters to fit your turn; the author's deliverable continues. Do not count this cut as "cut off" or incomplete; grade what you can read.]` : o.body;
   return [
     `[Company autopilot, quality gate] You are the independent grader for ${o.company}. Nobody is watching this thread. Grade the deliverable below before it may ship. You did not write it; do not rewrite it.`,
@@ -183,6 +185,7 @@ export function gradePrompt(o: { company: string; title: string; done?: string; 
     o.flags?.length ? `Lines already flagged (a legal or tax figure without a primary source):\n${o.flags.map((f) => `- ${f}`).join("\n")}` : "",
     RUBRIC,
     o.facts?.trim() ? measuredSection(o.facts.trim()) : "",
+    o.citations ? citationsSection(o.citations) : "",
     o.pending?.length ? pendingSection(o.pending) : "",
     o.pending?.length ? prFileSection(o.pending) : "",
     claimsSection(o.body, o.pending),
@@ -313,4 +316,164 @@ export function revisePrompt(g: Grade, o: { task?: string; draft?: string } = {}
     "For every factual error, use the corrected value and put its source next to it. For every unverified claim, verify it against a primary source and cite it, or remove it, or mark it UNKNOWN. Do not add new unsourced numbers, dates, prices or names.",
     "Same reply format as before: the deliverable inside ONE ```markdown fenced block, then the ```autopilot block with RESULT and SUMMARY.",
   ].filter(Boolean).join("\n\n");
+}
+
+// ------------------------------------------------------------------------------------------------ cited sources (Dec 11 2026)
+/**
+ * Dec 11 2026: a KPI growth plan passed at 8/10 citing "seo/audit_homepage.md" and "ux/feedback_october.md". Neither was in the company
+ * MIND (only docs/social/NOVEMBER_2026_PLAN_DRAFT.md was), but the rubric exempted "internal records you cannot open", so the grader never
+ * looked. The gate now pulls every cited MIND path and document id out of the deliverable and looks each one up itself. A cited source
+ * the company MIND does not have is unverified, in code, whatever the grader wrote. The only exemption left: a record named by id that
+ * the autopilot itself filed (its drafts, snapshots, digests, its own to-dos).
+ */
+export interface Cited { paths: string[]; ids: string[] }
+
+const FILE_EXT = "md|markdown|txt|csv|json|ya?ml|pdf|docx?|xlsx?|html?";
+const PATH_RE = new RegExp(`(?<![\\w./:@-])((?:[\\w.-]+\\/)*[\\w-]*[A-Za-z][\\w.-]*\\.(?:${FILE_EXT}))(?![\\w/-])`, "gi");
+const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
+const SHORT_ID_RE = /\b(?:MIND\s+)?(?:doc(?:ument)?|draft|snapshot|to-?do|card)\s+(?:id\s+)?`?([0-9a-f]{8})`?(?![\w-])/gi;
+
+/** The MIND paths and document ids a deliverable cites (web URLs are not MIND sources and are left to the grader). At most 12 each. */
+export function citedSources(body: string): Cited {
+  const text = String(body ?? "").replace(/https?:\/\/\S+/g, " ").replace(/\b[\w.-]+\.(?:com|ai|io|app|org|net|live|co)(?:\/\S*)?/gi, " ");
+  const paths = new Set<string>();
+  for (const m of text.matchAll(PATH_RE)) {
+    const p = m[1].replace(/^\.\//, "");
+    if (p.length >= 4) paths.add(p);
+  }
+  const ids = new Set<string>();
+  for (const m of text.matchAll(UUID_RE)) ids.add(m[0].toLowerCase());
+  for (const m of text.matchAll(SHORT_ID_RE)) if (![...ids].some((x) => x.startsWith(m[1].toLowerCase()))) ids.add(m[1].toLowerCase());
+  return { paths: [...paths].slice(0, 12), ids: [...ids].slice(0, 12) };
+}
+
+export interface DocRef { id: string; title: string }
+export interface CitationCheck { found: string[]; missing: string[]; filed: string[] }
+
+const pathKey = (s: string): string => s.toLowerCase().replace(new RegExp(`\\.(?:${FILE_EXT})$`, "i"), "").replace(/[\s_-]+/g, "_");
+const baseKey = (s: string): string => pathKey(s.split("/").pop() ?? s);
+
+/**
+ * Looks each cited source up in the company's documents (id + title; a repo file synced to MIND is titled "GitHub: owner/repo/<path>").
+ * A path counts as found when a title is it or ends with it (the folders match), or when the cited path names no folder and its file
+ * name matches a title's file name. An id counts as found when a document id is it (or starts with a short id). `filed` holds the ids of
+ * records the autopilot filed itself (its to-dos, drafts, snapshots, digests): exempt even when no document has that id (a to-do is not
+ * a document).
+ */
+export function checkCitations(cited: Cited, docs: DocRef[], filed: Iterable<string> = []): CitationCheck {
+  const own = [...filed].map((x) => String(x).toLowerCase()).filter(Boolean);
+  const out: CitationCheck = { found: [], missing: [], filed: [] };
+  const titles = docs.map((d) => ({ id: String(d.id).toLowerCase(), k: pathKey(String(d.title ?? "").trim().replace(/^github:\s*/i, "")) }));
+  for (const p of cited.paths) {
+    const k = pathKey(p);
+    const folders = p.includes("/");
+    const hit = titles.some((d) => d.k === k || d.k.endsWith(`/${k}`) || (!folders && baseKey(d.k) === k));
+    (hit ? out.found : out.missing).push(p);
+  }
+  for (const id of cited.ids) {
+    if (own.some((x) => x === id || x.startsWith(id))) { out.filed.push(id); continue; }
+    const hit = titles.some((d) => d.id === id || d.id.startsWith(id));
+    (hit ? out.found : out.missing).push(id);
+  }
+  return out;
+}
+
+/** The grader's view of the citation check. Empty when the deliverable cites no MIND source. */
+export function citationsSection(c: CitationCheck): string {
+  if (!c.found.length && !c.missing.length && !c.filed.length) return "";
+  const q = (xs: string[]) => xs.map((x) => `"${x}"`).join(", ");
+  return [
+    "CITED SOURCES. The quality gate looked up every MIND path and document id the deliverable cites, in the company MIND:",
+    c.found.length ? `- Found: ${q(c.found)}. Open them (mind_query mind:"main") when a claim rests on them.` : "",
+    c.filed.length ? `- Filed by the autopilot itself (its own drafts, snapshots, digests or to-dos): ${q(c.filed)}. Not unverified for being hard to open.` : "",
+    c.missing.length ? `- NOT in the company MIND: ${q(c.missing)}. Each is an unverified source, and so is every claim the deliverable rests on it. The gate lists them as unverified whatever you write.` : "",
+  ].filter(Boolean).join("\n");
+}
+
+// ------------------------------------------------------------------------------------------------ forecasts that disagree (Dec 11 2026)
+/**
+ * The same plan forecast "100-200 visits/week" and "3-5 visits next week" and still passed Consistent. The gate now reads the forecasts
+ * itself: a number or range of a counted thing per period, on a line that forecasts (expect, estimate, projected, forecast, next week,
+ * ...). Two forecasts of the same thing over the same period whose ranges do not overlap and are more than 2x apart contradict each
+ * other. Measured numbers (measured, last 7 days, currently, baseline, cumulative) are not forecasts.
+ */
+export interface Forecast { text: string; unit: string; period: "day" | "week" | "month"; lo: number; hi: number }
+
+const FC_UNIT = "(?:unique\\s+)?(visits?|visitors?|sessions?|page\\s?views?|sign-?ups?|subscribers?|followers?|leads?|users?|customers?|orders?|sales|clicks?|downloads?|installs?|impressions?|trials?|bookings?|enrol?lments?)";
+const FC_PERIOD = "(?:\\s*(?:\\/|per|a|each|every|this|next|in\\s+the\\s+next|over\\s+the\\s+next|within\\s+(?:a|one|the\\s+next))\\s*(?:1\\s+|one\\s+)?(day|week|wk|month|mo)\\b|\\s+(daily|weekly|monthly)\\b)";
+const FC_RE = new RegExp(`(\\d[\\d,]*(?:\\.\\d+)?)(?:\\s*(?:-|–|—|to)\\s*(\\d[\\d,]*(?:\\.\\d+)?))?\\+?\\s+(?:more\\s+|new\\s+|additional\\s+|extra\\s+)?${FC_UNIT}(?:\\s+(?:to|on|for)\\s+[\\w/'\`.-]+)?(?:${FC_PERIOD})?`, "gi");
+const FORECAST_WORD = /\b(forecast\w*|expect\w*|estimat\w*|project(ed|ion|ions|s)?|predict\w*|anticipat\w*|likely|(should|will|could|would) (reach|bring|get|drive|add|yield|generate|be)|aim\w*|target\w*|goal|outcome|next week|next month)\b/i;
+const MEASURED_WORD = /\b(measured|last \d+ days|past \d+ days|last week|current(ly)?|baseline|so far|to date|cumulative)\b/i;
+/** A period a line or a heading names when the number itself has none ("## Estimated next week's snapshot", "3-5 visits (next week)"). */
+const PERIOD_WORD = /\b(?:(next|this|per|a|each|every)\s+(day|week|month)|(daily|weekly|monthly))\b/i;
+
+const unitKey = (u: string): string => {
+  const w = u.toLowerCase().replace(/\s+/g, "");
+  if (/^(visits?|visitors?|sessions?|pageviews?)$/.test(w)) return "visits";
+  if (/^(sign-?ups?|trials?|enrol?lments?)$/.test(w)) return "signups";
+  return w.replace(/s$/, "");
+};
+const periodKey = (p: string): Forecast["period"] => (/^(day|daily)$/i.test(p) ? "day" : /^(month|mo|monthly)$/i.test(p) ? "month" : "week");
+const toNum = (s: string): number => Number(String(s).replace(/,/g, ""));
+
+/** The forecasts a deliverable states, in order. */
+export function forecastsOf(body: string): Forecast[] {
+  const out: Forecast[] = [];
+  let heading = "";
+  for (const raw of String(body ?? "").split(/\n|(?<=[.!?])\s+(?=[A-Z])/)) {
+    const line = raw.replace(/[*_`>#|]+/g, " ").replace(/\s+/g, " ").trim();
+    if (/^\s*#{1,6}\s/.test(raw)) { heading = line; continue; }
+    if (!line || !(FORECAST_WORD.test(line) || FORECAST_WORD.test(heading))) continue;
+    const fallback = PERIOD_WORD.exec(line) ?? PERIOD_WORD.exec(heading);
+    for (const m of line.matchAll(FC_RE)) {
+      const at = m.index ?? 0;
+      const before = line.slice(Math.max(0, at - 30), at), after = line.slice(at + m[0].length, at + m[0].length + 25);
+      if (MEASURED_WORD.test(before) || /^[\s(,:-]*(cumulative|so far|to date|measured|in the (last|past)|over the (last|past)|last \d+)/i.test(after)) continue;
+      const lo = toNum(m[1]), hi = m[2] ? toNum(m[2]) : lo;
+      if (!Number.isFinite(lo) || !Number.isFinite(hi)) continue;
+      const period = m[4] ?? m[5] ?? fallback?.[2] ?? fallback?.[3];
+      if (!period) continue;   // a count with no period anywhere near it is not a rate forecast
+      out.push({ text: m[0].trim(), unit: unitKey(m[3]), period: periodKey(period), lo: Math.min(lo, hi), hi: Math.max(lo, hi) });
+    }
+  }
+  return out;
+}
+
+/** Pairs of forecasts that contradict each other (same thing, same period, ranges more than 2x apart). At most 3. */
+export function forecastConflicts(body: string): [Forecast, Forecast][] {
+  const f = forecastsOf(body);
+  const out: [Forecast, Forecast][] = [];
+  for (let a = 0; a < f.length; a++) {
+    for (let b = a + 1; b < f.length; b++) {
+      const x = f[a], y = f[b];
+      if (x.unit !== y.unit || x.period !== y.period) continue;
+      const [low, high] = x.hi <= y.hi ? [x, y] : [y, x];
+      if (high.lo <= low.hi * 2) continue;   // overlapping, or close enough to be the same estimate rounded
+      out.push([x, y]);
+      if (out.length >= 3) return out;
+    }
+  }
+  return out;
+}
+
+/**
+ * The code side of the gate, applied to the grader's verdict: each cited source the company MIND does not have is added to unverified,
+ * and a contradicting pair of forecasts caps the score at 6 with a Consistent reason. Nothing the grader found is removed.
+ */
+export function enforceGate(g: Grade, o: { body: string; citations?: CitationCheck }): Grade {
+  const out: Grade = { ...g, errors: [...g.errors], unverified: [...g.unverified], reasons: [...g.reasons] };
+  const missing = o.citations?.missing ?? [];
+  for (const m of missing) {
+    if (out.unverified.some((u) => norm(u.claim).includes(norm(m)))) continue;
+    out.unverified.push({ claim: `cited source "${m}" is not in the company MIND` });
+  }
+  if (missing.length) out.reasons.push(`Cites ${missing.length} source${missing.length === 1 ? "" : "s"} the company MIND does not have (${missing.map((x) => `"${x}"`).join(", ")}): cite a real document or remove the claims that rest on ${missing.length === 1 ? "it" : "them"}.`.slice(0, 300));
+  const c = forecastConflicts(o.body);
+  if (c.length) {
+    out.score = Math.min(out.score, 6);
+    out.reasons.push(`Consistent fails: the forecasts contradict each other (${c.map(([a, b]) => `"${a.text}" vs "${b.text}"`).join("; ")}). State ONE estimate per number, labeled ESTIMATE, with its basis.`.slice(0, 300));
+  }
+  out.unverified = out.unverified.slice(0, 12);
+  out.reasons = out.reasons.slice(0, 12);
+  return out;
 }
