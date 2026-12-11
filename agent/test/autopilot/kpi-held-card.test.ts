@@ -27,20 +27,23 @@ test("a KPI card the gate held, with attempts left, is reopened instead of block
   assert.equal(got?.item.id, "held-1");
 });
 
-test("an open, in-progress or owner-blocked KPI card is kept; a recent done card is kept; an old done card is not", () => {
+test("an open or in-progress KPI card is kept; a recent done card is kept; an old done card is not", () => {
   for (const st of ["open", "in_progress"] as const) assert.equal(kpiCardFor([card("x", st, {})], KEY, NOW, EVERY)?.action, "keep");
-  // blocked for a reason other than the gate (an owner step) stays as it is: reopening it would only repeat the ask
-  assert.equal(kpiCardFor([card("o", "blocked", { attempts: 1, last: "blocked: NEEDS OWNER: partner list" })], KEY, NOW, EVERY)?.action, "keep");
+  // Dec 12 2026 (kpi-must-delegate.test.ts): a card its bot blocked on an input is reopened (it does the no-spend work possible and
+  // files the input as an owner ask). Before, it was "kept" and the KPI was never worked again (EarthMind, Dec 10-11).
+  assert.equal(kpiCardFor([card("o", "blocked", { attempts: 1, last: "blocked: NEEDS OWNER: partner list" })], KEY, NOW, EVERY)?.action, "reopen");
   assert.equal(kpiCardFor([card("d", "done", {}, 5)], KEY, NOW, EVERY)?.action, "keep");
   assert.equal(kpiCardFor([card("d", "done", {}, 30)], KEY, NOW, EVERY), undefined);
   // a passed grade on a blocked card is not a gate hold
-  assert.equal(kpiCardFor([card("p", "blocked", { attempts: 1, grade: { ...heldGrade, passed: true } })], KEY, NOW, EVERY)?.action, "keep");
+  // (inside the interval: it is prepared and waiting on the owner; after it, a new move is planned for the still-behind KPI)
+  assert.equal(kpiCardFor([card("p", "blocked", { attempts: 1, grade: { ...heldGrade, passed: true } }, 5)], KEY, NOW, EVERY)?.action, "keep");
 });
 
 test("a held card out of attempts stops counting after the planning interval, so a fresh card is planned", () => {
   const spent = card("s", "blocked", { attempts: MAX_ATTEMPTS, grade: heldGrade }, 30);
   assert.equal(kpiCardFor([spent], KEY, NOW, EVERY), undefined);
-  assert.equal(kpiCardFor([{ ...spent, createdAt: NOW - 2 * H }], KEY, NOW, EVERY)?.action, "keep", "not replanned within the interval");
+  // Dec 12 2026 must-delegate rule: a spent card no longer blocks the KPI for the rest of the interval; a fresh card is planned now.
+  assert.equal(kpiCardFor([{ ...spent, createdAt: NOW - 2 * H }], KEY, NOW, EVERY), undefined, "replanned at once: the KPI must be worked this cycle");
 });
 
 test("only cards for this KPI count, and an open card wins over a held one", () => {
