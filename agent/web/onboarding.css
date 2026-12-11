@@ -5,7 +5,7 @@
 .ob-back { width: 36px; height: 36px; border-radius: 50%; border: 1px solid var(--line); background: var(--surface); color: var(--ink); font-size: 22px; line-height: 1; cursor: pointer; }
 .ob-back[hidden] { visibility: hidden; display: block; }
 .ob-dots { display: flex; justify-content: center; gap: 6px; }
-.ob-dot { width: 18px; height: 4px; border-radius: 2px; background: var(--line-strong); }
+.ob-dot { display: block; width: 18px; height: 4px; border-radius: 2px; background: var(--line-strong); }
 .ob-dot.past { background: var(--ink-3); }
 .ob-dot.on { background: var(--ink); width: 26px; }
 .ob-skip { justify-self: end; background: none; border: 0; color: var(--ink-3); font: inherit; font-size: 14px; cursor: pointer; padding: 8px; }
@@ -20,7 +20,8 @@
 .ob-secondary { background: var(--surface); color: var(--ink); border: 1px solid var(--line-strong); }
 .ob-secondary[hidden] { display: none; }
 
-/* welcome: finished-work chips */
+/* welcome: the Daebot head over finished-work chips */
+.ob-hero { display: block; width: 132px; height: 132px; object-fit: contain; margin: 0 auto 18px; filter: drop-shadow(0 12px 22px rgba(20,18,17,.22)); }
 .ob-chips { display: flex; flex-direction: column; align-items: center; gap: 10px; margin-top: 8px; }
 .ob-chip { display: inline-flex; align-items: center; gap: 8px; padding: 10px 16px; border-radius: 22px; background: var(--surface); border: 1px solid var(--line); box-shadow: var(--shadow); font-size: 14px; }
 .ob-chip-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--ok); }
