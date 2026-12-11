@@ -16,7 +16,7 @@ import { AutopilotStore } from "../../src/autopilot/store.ts";
 import { BLOCKED_INPUT_RULE, MAX_ATTEMPTS, RULES, blockedFallbackPrompt, heldRetryLine, kpiCardFor, ownerInputs, selectNext, spentKpiCards } from "../../src/autopilot/core.ts";
 import type { AutoSpec, BoardItem, BotLite } from "../../src/autopilot/core.ts";
 import { feedHonesty, priorityOf } from "../../src/autopilot/kpi.ts";
-import { enforceGate, parseGrade, passes, restatesClaim } from "../../src/autopilot/quality.ts";
+import { citesKnownRecord, enforceGate, gapAsCurrent, parseGrade, passes, restatesClaim, statesAbsence } from "../../src/autopilot/quality.ts";
 import type { KpiSnapshot } from "../../src/autopilot/kpi.ts";
 
 const H = 60 * 60_000;
@@ -255,5 +255,35 @@ test("a grader 'error' whose correction restates the claim (plus a source) is dr
   assert.equal(passes(g), true);
   const g2 = enforceGate({ score: 6, rawScore: 8.5, errors: [same, real], unverified: [], reasons: [] }, { body: "plan" });
   assert.equal(g2.errors.length, 1);
+  assert.equal(passes(g2), false);
+});
+
+// ---------------------------------------------------------------- Hook & Half Dec 11 17:00 ET forced cycle (held draft c9105baf)
+test("gate: 'current gap: 989 short' is not the gap read as the current figure; the real inversion is still caught", () => {
+  const m = { value: 11, target: 1000, label: "in the last 7 days" };
+  const ok = "**Objective**: Grow 11 new visitors (first landing) in the last 7 days toward the goal of 1,000 cumulative visitors (current gap: 989 short).";
+  assert.deepEqual(gapAsCurrent(ok, m), []);
+  assert.deepEqual(gapAsCurrent("Currently 989 short of the goal.", m), []);
+  assert.equal(gapAsCurrent("Current visits: 989 ... 11 visits needed to close", m).length, 1);
+  assert.equal(gapAsCurrent("Measured: 989 new visitors this week", m).length, 1);
+});
+
+test("gate: an 'unverified' finding that only cites a record the company MIND holds, or only says data does not exist, is dropped", () => {
+  const snap = "42307fa5-8bde-4c9c-bc70-5cf478fb1a09";
+  const cite = { claim: `the AUTOPilot itself filed [MIND doc ${snap}] when it is named by its MIND document` };
+  const absent = { claim: "no traffic-source data (search, referrals, social, etc.) or content performance metrics exist in records to diagnose the gap" };
+  const real = { claim: `a 15x lift in visits per doc ${snap}` };
+  assert.equal(citesKnownRecord(cite.claim, [snap]), true);
+  assert.equal(citesKnownRecord(real.claim, [snap]), false, "a figure riding on a real citation is still a claim");
+  assert.equal(citesKnownRecord(cite.claim, []), false);
+  assert.equal(statesAbsence(absent.claim), true);
+  assert.equal(statesAbsence("Pinterest drives 40% of traffic"), false);
+  const body = "**Objective**: Grow 11 new visitors in the last 7 days toward the goal of 1,000 cumulative (current gap: 989 short).";
+  const g = enforceGate({ score: 8, errors: [], unverified: [cite, absent], reasons: [] }, { body, citations: { found: [snap], missing: [], filed: [] }, measured: { value: 11, target: 1000 } });
+  assert.equal(g.errors.length, 0);
+  assert.equal(g.unverified.length, 0);
+  assert.equal(passes(g), true);
+  const g2 = enforceGate({ score: 8, errors: [], unverified: [cite, real], reasons: [] }, { body, citations: { found: [snap], missing: [], filed: [] } });
+  assert.deepEqual(g2.unverified, [real]);
   assert.equal(passes(g2), false);
 });
