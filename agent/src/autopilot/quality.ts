@@ -533,8 +533,26 @@ export function invertsMeasured(e: FactIssue, m: Measured): boolean {
  * The code side of the gate, applied to the grader's verdict: each cited source the company MIND does not have is added to unverified,
  * and a contradicting pair of forecasts caps the score at 6 with a Consistent reason. Nothing the grader found is removed.
  */
+/**
+ * Dec 11 2026 (Hook & Half, forced cycle 17:44 ET): the grader listed "1,000 cumulative (gap: 989 short)" as a factual error with the
+ * correction "1,000 cumulative (gap: 989 short) (MIND document ...)": the same words plus a source. A correction that restates the claim
+ * confirms it; it is not an error.
+ */
+export function restatesClaim(e: FactIssue): boolean {
+  if (!e.correct) return false;
+  const strip = (t: string) => norm(t.replace(/\((?:[^()]*\b(?:MIND|document|doc|source|#c)\b[^()]*)\)/gi, " ").replace(/MIND✓\s*#?\S+/g, " "));
+  const a = strip(e.claim), b = strip(e.correct);
+  return a.length >= 6 && a === b;
+}
+
 export function enforceGate(g: Grade, o: { body: string; citations?: CitationCheck; measured?: Measured }): Grade {
   const out: Grade = { ...g, errors: [...g.errors], unverified: [...g.unverified], reasons: [...g.reasons] };
+  const same = out.errors.filter(restatesClaim);
+  if (same.length) {
+    out.errors = out.errors.filter((e) => !same.includes(e));
+    for (const e of same) out.reasons.push(`Ignored a grader "error" whose correction restates the claim: "${e.claim}".`.slice(0, 300));
+    if (!out.errors.length && out.rawScore !== undefined) out.score = out.rawScore;
+  }
   if (o.measured) {
     const bad = out.errors.filter((e) => invertsMeasured(e, o.measured!));
     if (bad.length) {
