@@ -16,7 +16,7 @@ import { AutopilotStore } from "../../src/autopilot/store.ts";
 import { BLOCKED_INPUT_RULE, MAX_ATTEMPTS, RULES, blockedFallbackPrompt, heldRetryLine, kpiCardFor, ownerInputs, selectNext, spentKpiCards } from "../../src/autopilot/core.ts";
 import type { AutoSpec, BoardItem, BotLite } from "../../src/autopilot/core.ts";
 import { feedHonesty, priorityOf } from "../../src/autopilot/kpi.ts";
-import { parseGrade, passes } from "../../src/autopilot/quality.ts";
+import { enforceGate, parseGrade, passes, restatesClaim } from "../../src/autopilot/quality.ts";
 import type { KpiSnapshot } from "../../src/autopilot/kpi.ts";
 
 const H = 60 * 60_000;
@@ -87,7 +87,8 @@ test("a feed KPI card states the only measured numbers, the window, and forbids 
   assert.match(h, /counts only the last 7 days; no cumulative total is measured/);
   assert.match(h, /never restate the target as a last 7 days target/);
   assert.match(h, /No traffic-source split, device mix, search ranking/);
-  assert.match(h, /ONE figure labeled ESTIMATE/);
+  assert.match(h, /ESTIMATE: at least 11 \(this week's count; any lift from this move is unmeasured until next week's snapshot\)/);
+  assert.match(h, /never name a file or document you did not open/);
   const snap = { at: T0, values: [v] } as unknown as KpiSnapshot;
   assert.equal(priorityOf(snap, [])?.honesty, h, "the priority carries it to the card");
   const plain = feedHonesty({ ...v, target: "≥ 5%" } as any);
@@ -226,8 +227,7 @@ test("withHonesty: a card without the brief gets it; an older brief is swapped f
   assert.ok(swapped.includes(h2) && !swapped.includes(h), "today's numbers replace yesterday's");
   assert.match(swapped, /Definition of done: a plan$/);
   assert.equal(withHonesty(old, undefined), undefined);
-  assert.match(h, /basis is arithmetic on the snapshot numbers only/);
-  assert.match(h, /Never cite past results, benchmarks, checklists or percentages as the basis/);
+  assert.match(h, /Add no conversion rate, multiplier or lift percentage/);
 });
 
 test("a grade block no JSON repair can read still yields its failing score and the claims it names; a passing score is never read that way", () => {
@@ -240,4 +240,20 @@ test("a grade block no JSON repair can read still yields its failing score and t
   assert.ok(g.reasons.some((r) => /historical page optimization results/.test(r)), "the named claims reach the author");
   const pass = raw.replace('"score": 6.0', '"score": 9.0');
   assert.equal(parseGrade(pass), undefined, "a passing score with unreadable counts is still no verdict");
+});
+
+test("a grader 'error' whose correction restates the claim (plus a source) is dropped; a real correction stays", () => {
+  // Hook & Half, forced cycle Dec 11 17:44 ET
+  const same = { claim: "1,000 cumulative (gap: 989 short)", correct: "1,000 cumulative (gap: 989 short) (MIND✓ #c44d8d5b-de83) (MIND document c44d8d5b-de83-4fd4-9cc8-f4416ace91db)" };
+  const real = { claim: "Current Visits: 998", correct: "the snapshot read 2; 998 is the gap" };
+  assert.equal(restatesClaim(same), true);
+  assert.equal(restatesClaim(real), false);
+  assert.equal(restatesClaim({ claim: "x", correct: "x" }), false, "too short to judge");
+  const g = enforceGate({ score: 6, rawScore: 8.5, errors: [same], unverified: [], reasons: [] }, { body: "plan" });
+  assert.equal(g.errors.length, 0);
+  assert.equal(g.score, 8.5, "the cap came only from the dropped error");
+  assert.equal(passes(g), true);
+  const g2 = enforceGate({ score: 6, rawScore: 8.5, errors: [same, real], unverified: [], reasons: [] }, { body: "plan" });
+  assert.equal(g2.errors.length, 1);
+  assert.equal(passes(g2), false);
 });
