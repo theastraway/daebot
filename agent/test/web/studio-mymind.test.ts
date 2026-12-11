@@ -140,5 +140,5 @@ test("the room is DOM-only, reads /studio/mymind and /studio/brain, uses the acc
   assert.ok(!/setActive|accounts\.switch/.test(js), "never switches the desktop app's active account");
   const css = readFileSync(new URL("../../web/style.css", import.meta.url), "utf8");
   const room = css.slice(css.indexOf("the My MIND room"));
-  assert.ok(room.length > 1000 && room.includes(".mm-list:focus-within"));
+  assert.ok(room.length > 1000 && room.includes(".mmr-list:focus-within"));
 });

@@ -1581,7 +1581,7 @@ export function initStudio({ json, h, ago, app, els }) {
     const v = st.view;
     els.section.classList.toggle("pj-room", st.room === "projects");
     if (projects) projects.show(st.room === "projects" && st.open);
-    els.section.classList.toggle("mm-room", st.room === "mymind");
+    els.section.classList.toggle("mmr-room", st.room === "mymind");
     if (st.room !== "mymind" && mymind) mymind.show(false);
     if (st.room === "mymind") {
       floor.hidden = true; hud.hidden = true; zoomBox.hidden = true; teamStrip.hidden = true; roomBox.hidden = false; stage.classList.add("room"); stage.classList.remove("floor-phone");
