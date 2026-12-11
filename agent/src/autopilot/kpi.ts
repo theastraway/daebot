@@ -500,7 +500,7 @@ export function compareGoals(snap: KpiSnapshot, goalsText: string): GoalCheck[] 
 }
 
 // ------------------------------------------------------------------------------------------------ priority
-export interface KpiPriority { key: string; line: string; task: string; done: string; role: string }
+export interface KpiPriority { key: string; line: string; task: string; done: string; role: string; /** feed KPIs: the data-honesty brief the card carries (feedHonesty) */ honesty?: string }
 
 const TASK: Record<string, (v: KpiValue) => { task: string; done: string; role: string }> = {
   site: (v) => ({ task: `Diagnose why a public site is down (${v.behindBy ?? v.display}) and write the exact fix steps`, done: "A diagnosis note in the company MIND: what is down, the likely cause from the company's own deploy records, the exact fix steps and who does them.", role: "cto" }),
@@ -517,6 +517,22 @@ const TASK: Record<string, (v: KpiValue) => { task: string; done: string; role: 
   flags: (v) => ({ task: `Review which feature flags to turn on next toward the goals (${v.display})`, done: "A flag plan in the company MIND: each off flag, what it unlocks, what must be true first.", role: "cto" }),
 };
 
+/**
+ * Dec 12 2026 (Hook & Half, the 6/10 hold on Dec 11 08:00 ET): the CMO restated the target "1,000 cumulative" against a count the feed
+ * takes over the last 7 days, and the grader called it a factual error; the same plan, and every revision after it, invented its own
+ * analytics ("70% organic", "65% of visits on mobile", "a Jan 23 A/B test: +22%", "4.8k group members") with made-up MIND references, the
+ * unverified claims that held it at 7.5-8/10. The feed is the only analytics these companies have, so the card says so in plain words.
+ */
+export function feedHonesty(v: KpiValue): string {
+  const win = windowOf(v.label);
+  const cum = /\bcumulative\b/i.test(v.target ?? "");
+  return [
+    `The KPI snapshot holds the ONLY measured numbers for this goal: ${v.label}: ${v.display.split(" (")[0]}; target ${v.target}${v.behindBy ? `; gap ${v.behindBy}` : ""}. Quote them exactly so.`,
+    win && cum ? `The feed counts only the ${win}; no cumulative total is measured. Never call the ${win} count a cumulative total, and never restate the target as a ${win} target.` : "",
+    "No traffic-source split, device mix, search ranking, bounce rate, group size, past A/B test or engagement rate exists in the company records unless you open the MIND document that holds it in this turn and cite it. Do not state any other percentage, ratio, ranking, count or test result as fact. Write why it is behind as reasoning from the snapshot and the live site (say it is reasoning), and give the expected number as ONE figure labeled ESTIMATE with its arithmetic from the snapshot numbers.",
+  ].filter(Boolean).join(" ");
+}
+
 /** The measuring window a feed label names ("Home page visits, last 7 days" -> "last 7 days"), or "" when it names none. */
 export function windowOf(label: string): string {
   const m = /last (\d+) (days?)$/i.exec(label.trim());
@@ -531,7 +547,7 @@ export function priorityOf(snap: KpiSnapshot, checks: GoalCheck[]): KpiPriority 
   if (v) {
     const t = TASK[kind(v.key)](v);
     const goal = checks.find((c) => c.kpi?.key === v.key);
-    return { key: `kpi:${v.key}`, line: `${goal ? `Goal "${goal.row.kpi}"` : v.label} is behind: measured ${v.display} against a target of ${v.target}${v.behindBy ? ` (gap: ${v.behindBy})` : ""}, so today's priority is: ${t.task}.`, ...t };
+    return { key: `kpi:${v.key}`, line: `${goal ? `Goal "${goal.row.kpi}"` : v.label} is behind: measured ${v.display} against a target of ${v.target}${v.behindBy ? ` (gap: ${v.behindBy})` : ""}, so today's priority is: ${t.task}.`, ...t, ...(kind(v.key) === "feed" ? { honesty: feedHonesty(v) } : {}) };
   }
   const gap = checks.find((c) => c.needsSource);
   if (gap) {

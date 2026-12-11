@@ -14,7 +14,7 @@
 import {
   APPROVAL_PREFIX, AUTO_TAG, BOARD_LIMIT, GOALS_TITLE, classifyApproval, normTitle, sameWork, setupTopic, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
   FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
-  heldRetryLine, isApproval, isOpenWork, kpiCardFor, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
+  blockedFallbackPrompt, heldRetryLine, isApproval, ownerInputs, spentKpiCards, isOpenWork, kpiCardFor, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
   continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch, REPLY_FORMAT, isOwnerAskItem, MAX_ATTEMPTS,
 } from "./core.ts";
 import type { AutopilotMode, Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
@@ -238,6 +238,8 @@ export class Cycle {
   /** v7.4: board to-do id -> why its draft PR file was refused this cycle (the to-do goes back for revision) */
   private prRejected = new Map<string, string[]>();
   private todosAdded = 0;
+  /** Dec 12 2026: today's KPI priority card, which this cycle must delegate (set by the measure step). */
+  private kpiMust?: string;
   /** The first credit refusal (HTTP 402) any MIND call hit this cycle: the cycle then ends "blocked", not "done" or "error". */
   private creditHit = "";
   /** One credit read after a failed turn (memoized per cycle). */
@@ -310,9 +312,12 @@ export class Cycle {
       const k = Math.max(1, Math.min(6, this.d.perCycle ?? this.d.store.data.perCycle ?? 3));
       const pick = (i: BoardItem) => pickBot(i.auto.role ?? "", `${i.title} ${i.description ?? ""}`, bots);
       this.titles = new Set(board.map((i) => i.title.trim().toLowerCase()));
-      const chosen = selectNext(board, k, (i) => pick(i)?.id);
+      // Dec 12 2026 hard rule: a KPI that is behind gets its card delegated in this cycle, before any other work (selectNext `must`).
+      const must = this.kpiMust && board.some((i) => i.id === this.kpiMust) ? [this.kpiMust] : [];
+      const chosen = selectNext(board, k, (i) => (pick(i) ?? ceo).id, must);
+      if (must.length) { r.kpiCard = must[0]; r.kpiDelegated = chosen.some((i) => i.id === must[0]); }
       const busy = new Set(chosen.map((i) => i.id));
-      const results = await Promise.allSettled(chosen.map((i) => isRework(i) ? this.rework(i, board, bots, busy, signal) : this.work(i, pick(i)!, signal)));
+      const results = await Promise.allSettled(chosen.map((i) => isRework(i) ? this.rework(i, board, bots, busy, signal) : this.work(i, pick(i) ?? ceo, signal)));
       results.forEach((x, n) => { if (x.status === "rejected") r.items.push({ todoId: chosen[n].id, title: chosen[n].title, bot: pick(chosen[n])?.slug ?? "?", status: "error", summary: String((x.reason as Error)?.message ?? x.reason).slice(0, 200), approvals: 0 }); });
       // The steps this cycle's work queued join the theme decisions too, so the owner never sees a raw queue; then the daily digest.
       try {
@@ -1007,29 +1012,42 @@ export class Cycle {
   private async planForKpi(pri: KpiPriority, board: BoardItem[], docId: string | undefined, signal: AbortSignal): Promise<boolean> {
     const now = this.d.now();
     const have = kpiCardFor(board, pri.key, now, KPI_ITEM_EVERY_MS);
-    if (have?.action === "keep") { this.report.kpiItem = `${have.item.title} (already on the board)`; return false; }
+    if (have?.action === "keep") {
+      const live = have.item.status === "open" || have.item.status === "in_progress";
+      if (live) this.kpiMust = have.item.id;
+      this.report.kpiItem = `${have.item.title} (${live ? "already on the board" : have.item.status === "done" ? "already worked in the last 20 hours" : "prepared; waiting on the owner's approval"})`;
+      return false;
+    }
     if (have?.action === "reopen") {
       const i = have.item;
       const last = heldRetryLine(i);
-      const ok = await this.d.mind("todos", { action: "update", todo_id: i.id, status: "in_progress", notes: `Reopened by the measure step: the KPI is still behind (${pri.line.slice(0, 300)}). The held draft goes back to its author with the grader's findings.`.slice(0, 2000), spec: { ...i.spec, autopilot: { ...i.auto, last } } }, signal).then(() => true, () => false);
+      const gated = !!i.auto.grade;
+      const ok = await this.d.mind("todos", { action: "update", todo_id: i.id, status: "in_progress", notes: `Reopened by the measure step: the KPI is still behind (${pri.line.slice(0, 300)}). ${gated ? "The held draft goes back to its author with the grader's findings." : "Its bot was blocked on an input; it now does the no-spend work possible without it and files the input as an owner ask."}`.slice(0, 2000), spec: { ...i.spec, autopilot: { ...i.auto, last } } }, signal).then(() => true, () => false);
       if (!ok) { this.report.kpiItem = `${i.title} (already on the board; reopening it failed)`; return false; }
       await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Reopened for a revision: ${pri.line}${docId ? ` KPI snapshot: MIND document ${docId}.` : ""}`.slice(0, 4000) }, signal).catch(() => undefined);
       i.status = "in_progress";
       i.auto = { ...i.auto, last };
-      this.report.kpiItem = `${i.title} (held by the quality gate; reopened for a revision)`;
+      this.kpiMust = i.id;
+      this.report.kpiItem = `${i.title} (${gated ? "held by the quality gate; reopened for a revision" : "blocked on an input; reopened to do the work possible without it"})`;
       return true;
+    }
+    // Cards out of attempts that still read as open work are closed, so the fresh card is the one the board and the cycle work on.
+    for (const old of spentKpiCards(board, pri.key)) {
+      await this.d.mind("todos", { action: "update", todo_id: old.id, status: "blocked", notes: `Out of attempts (${old.auto.attempts ?? "?"} of ${MAX_ATTEMPTS}); replaced by a fresh card for the same KPI in cycle ${this.report.key}.` }, signal).catch(() => undefined);
     }
     const spec: AutoSpec = { kind: "work", role: pri.role, done: pri.done, value: 5, effort: 2, outward: false, attempts: 0, cycle: this.report.key, kpi: pri.key };
     const description = [
       `KPI: ${pri.line}`,
       docId ? `KPI snapshot: MIND document ${docId}.` : "",
       "Use only the company's own records (and the snapshot). Internal work: nothing is sent, posted or spent.",
+      pri.honesty ?? "",
       `Definition of done: ${pri.done}`,
       `Role: ${pri.role} · value 5/5 · effort 2/5`,
       `Planned by the measure step of the CEO autopilot, cycle ${this.report.key}.`,
     ].filter(Boolean).join("\n\n");
     const made = await this.d.mind("todos", { action: "create", project_id: this.projectId, title: cleanTitle(pri.task), description: description.slice(0, 5000), priority: "high", spec: { autopilot: spec } }, signal).catch(() => undefined);
     if (!idOf(made)) return false;
+    this.kpiMust = idOf(made);
     this.report.created.push(pri.task);
     this.report.kpiItem = cleanTitle(pri.task);
     return true;
@@ -1066,7 +1084,22 @@ export class Cycle {
     // A turn that failed because the company MIND is out of credits is not the item's fault: no attempt is counted for it.
     const noCredit = !out.ok && await this.outOfCredits(signal);
     let res: WorkResult = out.ok ? parseResult(out.finalText) : { status: "blocked", summary: noCredit ? `not run: the company MIND is ${CREDIT_MARK} (no attempt counted)` : `the turn failed: ${(out.error ?? "no reply").slice(0, 200)}`, body: "", approvals: [], kernelStopped: false };
-    const row: CycleItemReport = { todoId: i.id, title: i.title, bot: bot.slug, status: res.status, summary: res.summary, approvals: 0, ...(o.rework ? { rework: i.title } : {}) };
+    // Dec 12 2026: a bot that answered blocked (EarthMind's CMO: "missing confirmed community partners", three cycles running) gets ONE
+    // fallback turn in this cycle to do the no-spend work possible without the input; the missing input becomes an owner ask, not a stop.
+    const inputs: string[] = out.ok ? ownerInputs(out.finalText) : [];
+    let fellBack = false;
+    if (out.ok && res.status === "blocked" && !o.rework && !noCredit && !signal.aborted && !/^grader error|not run:/i.test(res.summary)) {
+      const why = res.summary && res.summary !== "no result" ? res.summary.replace(/^NEEDS OWNER:\s*/i, "").replace(/\s+/g, " ").trim().slice(0, 240) : "";
+      const fp = blockedFallbackPrompt(text, res.summary);
+      // Capped like a revision turn, so the cycle keeps its reserve for grading what the fallback produces.
+      const fb = await this.finishCut(bot.id, threadFor(i.title), fp, await this.timedTurn(bot.id, threadFor(i.title), fp, signal, this.revisionLimit(this.d.turnTimeoutMs ?? WORK_TURN_MS, 1)), signal, this.revisionLimit(CONTINUE_TURN_MS, 1));
+      const rf = fb.ok ? parseResult(fb.finalText) : undefined;
+      if (fb.ok) for (const x of ownerInputs(fb.finalText)) if (!inputs.some((y) => y.toLowerCase() === x.toLowerCase())) inputs.push(x);
+      if (rf && rf.status !== "blocked" && rf.body.length >= 300) { out = fb; res = rf; fellBack = true; }
+      // The blocked reason is the ask only when the bot named no OWNER INPUT NEEDED line (both name the same input otherwise).
+      if (!inputs.length && why) inputs.push(why);
+    }
+    const row: CycleItemReport = { todoId: i.id, title: i.title, bot: bot.slug, status: res.status, summary: res.summary, approvals: 0, ...(o.rework ? { rework: i.title } : {}), ...(fellBack ? { fallback: true } : {}) };
     // A rework the author says needs the owner (NEEDS OWNER: ...) is blocked with that reason: never graded, never shipped.
     const needsOwner = o.rework && res.status === "blocked" && /NEEDS OWNER/i.test(`${res.summary}\n${out.finalText}`) ? (/NEEDS OWNER:?\s*(.+)/i.exec(`${res.summary}\n${out.finalText}`)?.[1] ?? res.summary).trim().slice(0, 300) : "";
     // Deliverable review, fact-check: figures with legal or tax meaning need a primary source beside them.
@@ -1173,6 +1206,13 @@ export class Cycle {
     }
     // A held draft queues nothing: its outward steps would carry the unverified content to the owner.
     if (!held) for (const a of approvals) if (await this.queueApproval(i, bot, a, signal).catch(() => false)) row.approvals++;
+    // Dec 12 2026: each missing input the bot named (OWNER INPUT NEEDED, or the reason it was blocked) is one ask in the owner's queue,
+    // deduped by the approval key. Filed even when the draft is held: the input is missing either way. Nothing is sent to anyone.
+    // One ask per board item: the bot rewords the same missing input every cycle, and each new ask would count as one more owner decision.
+    if (!i.auto.inputAsked) for (const need of inputs.slice(0, 3)) {
+      const ask = { action: `Owner decides: provide the missing input for ${cleanTitle(i.title).slice(0, 70)}: ${need}`.slice(0, 240), to: "", draft: "", why: `${bot.name} needs this input to finish "${cleanTitle(i.title)}". ${res.status === "blocked" ? "Nothing could be drafted without it this cycle." : "It is not waiting on it: it did the no-spend work possible without it this cycle."}` };
+      if (await this.queueApproval(i, bot, ask, signal).catch(() => false)) row.ownerInputs = (row.ownerInputs ?? 0) + 1;
+    }
     if (!held && res.kernelStopped && !res.approvals.length) {
       if (await this.queueApproval(i, bot, { action: `Outward step held by the kernel in ${bot.name}'s thread`, to: "", draft: "", why: `${res.summary}. Open the thread "${threadFor(i.title)}" to see it and answer there.` }, signal).catch(() => false)) row.approvals++;
     }
@@ -1187,7 +1227,7 @@ export class Cycle {
       needsRevision: prWhy ? prWhy.slice(0, 300) : undefined,
       graderErrors: graderFailed ? (i.auto.graderErrors ?? 0) + 1 : 0,
       ...(graderFailed ? { ungraded: { cycle: r.key, why: (held || "no verdict").slice(0, 300), raw: (row.graderRaw ?? "").slice(-1500) } } : { ungraded: undefined }),
-      ...(draftDoc ? { draftDoc } : {}), ...(needsOwner ? { reworkBlocked: needsOwner } : {}), ...(recs.length ? { executed: [...(i.auto.executed ?? []), ...recs] } : {}),
+      ...(draftDoc ? { draftDoc } : {}), ...(needsOwner ? { reworkBlocked: needsOwner } : {}), ...(row.ownerInputs ? { inputAsked: true } : {}), ...(recs.length ? { executed: [...(i.auto.executed ?? []), ...recs] } : {}),
       ...(grade ? { grade: { score: grade.score, errors: grade.errors.length, unverified: grade.unverified.length, reasons: [...grade.errors.map((e) => `error: ${e.claim}${e.correct ? ` -> ${e.correct}` : ""}`), ...grade.unverified.map((u) => `unverified: ${u.claim}`), ...grade.reasons].slice(0, 12).map((x) => x.slice(0, 300)), attempt: row.revised ? 2 : 1, passed: passes(grade) } } : {}) };
     await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: spec } }, signal).catch(() => undefined);
     const note = `${AUTO_TAG} ${bot.name}: ${res.status.toUpperCase()}. ${res.summary}${grade ? `\n${gradeNote(grade)}${row.revised ? "\n(after one revision)" : ""}\n` : ""}${row.docId ? ` Deliverable: MIND document ${row.docId}.` : ""}${row.approvals ? ` ${row.approvals} step${row.approvals === 1 ? "" : "s"} queued for the owner's approval.` : ""}${flags.length ? ` Fact-check flag: ${flags.length} legal or tax figure${flags.length === 1 ? "" : "s"} without a primary source; a fact-check item is on the board.` : ""}${recs.length ? `\nExecuted now (internal, no approval needed):\n${recs.map((x) => `- ${x.kind}: ${x.title}${x.ref ? ` (${x.ref})` : ""}`).join("\n")}\nThe next cycle checks each outcome and writes it here.` : ""}`;
