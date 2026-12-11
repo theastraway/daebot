@@ -328,7 +328,7 @@ export function revisePrompt(g: Grade, o: { task?: string; draft?: string } = {}
  */
 export interface Cited { paths: string[]; ids: string[] }
 
-const FILE_EXT = "md|markdown|txt|csv|json|ya?ml|pdf|docx?|xlsx?|html?";
+const FILE_EXT = "md|markdown|txt|csv|json|ya?ml|pdf|docx?|xlsx?|html?|draft";
 const PATH_RE = new RegExp(`(?<![\\w./:@-])((?:[\\w.-]+\\/)*[\\w-]*[A-Za-z][\\w.-]*\\.(?:${FILE_EXT}))(?![\\w/-])`, "gi");
 const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const SHORT_ID_RE = /\b(?:MIND\s+)?(?:doc(?:ument)?|draft|snapshot|to-?do|card)\s+(?:id\s+)?`?([0-9a-f]{8})`?(?![\w-])/gi;
@@ -456,12 +456,43 @@ export function forecastConflicts(body: string): [Forecast, Forecast][] {
   return out;
 }
 
+// ------------------------------------------------------------------------------------------------ the gap read as the current figure (Dec 11 2026)
+/**
+ * A forced Wick & Edge cycle (Dec 11 2026, held draft cc376a96) rewrote "measured 2, target 1,000 cumulative, 998 short" as "Current Visits:
+ * 998 ... 2 visits needed to close" and the grader scored it with 0 factual errors. The KPI card's own measured value is known, so the gate
+ * checks it: a line that gives the gap as the current or measured figure is a factual error. Only that exact inversion is flagged (the
+ * number equals the gap and not the measured value), so other numbers on such a line are left to the grader.
+ */
+export interface Measured { value: number; target?: number; label?: string }
+
+export function gapAsCurrent(body: string, m: Measured): FactIssue[] {
+  if (!Number.isFinite(m.value) || m.target === undefined || !Number.isFinite(m.target)) return [];
+  const gap = Math.abs(m.target - m.value);
+  if (gap === m.value || gap === 0) return [];
+  const out: FactIssue[] = [];
+  for (const raw of String(body ?? "").split("\n")) {
+    const line = raw.replace(/[*_`>#|]+/g, " ").replace(/\s+/g, " ").trim();
+    const r = /\b(current(?:ly)?|measured|now at|so far|to date)\b[^0-9\n]{0,30}?(\d[\d,]*(?:\.\d+)?)/i.exec(line);
+    if (!r) continue;
+    const n = Number(r[2].replace(/,/g, ""));
+    if (n !== gap || n === m.value) continue;
+    out.push({ claim: line.slice(0, 200), correct: `the measure step read ${m.value}${m.label ? ` ${m.label}` : ""} against a target of ${m.target}; ${gap} is the gap, not the current figure`, source: "KPI snapshot (MEASURED FACTS)" });
+    if (out.length >= 2) break;
+  }
+  return out;
+}
+
 /**
  * The code side of the gate, applied to the grader's verdict: each cited source the company MIND does not have is added to unverified,
  * and a contradicting pair of forecasts caps the score at 6 with a Consistent reason. Nothing the grader found is removed.
  */
-export function enforceGate(g: Grade, o: { body: string; citations?: CitationCheck }): Grade {
+export function enforceGate(g: Grade, o: { body: string; citations?: CitationCheck; measured?: Measured }): Grade {
   const out: Grade = { ...g, errors: [...g.errors], unverified: [...g.unverified], reasons: [...g.reasons] };
+  for (const e of o.measured ? gapAsCurrent(o.body, o.measured) : []) {
+    if (out.errors.some((x) => norm(x.claim) === norm(e.claim))) continue;
+    out.errors.push(e);
+    out.score = Math.min(out.score, 6);
+  }
   const missing = o.citations?.missing ?? [];
   for (const m of missing) {
     if (out.unverified.some((u) => norm(u.claim).includes(norm(m)))) continue;
