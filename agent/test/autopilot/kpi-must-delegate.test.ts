@@ -202,3 +202,13 @@ test("cycle: a card its bot blocked on an input is reopened; the bot answers blo
   assert.equal(asks.length, 1, "exactly one owner ask for the input (the blocked reason and the OWNER INPUT line are the same input)");
   assert.notEqual(s.f.todos.get(s.card!)!.status, "blocked", "the card is not blocked: it produced the no-spend work");
 });
+
+test("the reopened held card's retry line says to delete flagged claims, not to write about them", () => {
+  // Hook & Half, forced cycle Dec 11 17:25 ET: the revision wrote "the 15% claim is unverified" and the grader counted it as an error.
+  const held = { score: 7.5, errors: 0, unverified: 1, passed: false, attempt: 2, reasons: ["unverified: Improved mobile UX expected to boost engagement by 15%"] };
+  const line = heldRetryLine(item("h", { kpi: "kpi:feed_visits", attempts: 1, grade: held }, { status: "blocked" }));
+  assert.match(line, /delete the claim/);
+  assert.match(line, /Do not write about a finding/);
+  assert.match(line, /label any forecast ESTIMATE/);
+  assert.ok(line.length <= 600);
+});

@@ -1022,11 +1022,15 @@ export class Cycle {
       const i = have.item;
       const last = heldRetryLine(i);
       const gated = !!i.auto.grade;
-      const ok = await this.d.mind("todos", { action: "update", todo_id: i.id, status: "in_progress", notes: `Reopened by the measure step: the KPI is still behind (${pri.line.slice(0, 300)}). ${gated ? "The held draft goes back to its author with the grader's findings." : "Its bot was blocked on an input; it now does the no-spend work possible without it and files the input as an owner ask."}`.slice(0, 2000), spec: { ...i.spec, autopilot: { ...i.auto, last } } }, signal).then(() => true, () => false);
+      // A card planned before the data-honesty brief existed gets it on reopen (Hook's forced cycle Dec 11 17:25 ET: the reopened card
+      // had no brief and was held at 6/10 again).
+      const desc = pri.honesty && !(i.description ?? "").includes(pri.honesty.slice(0, 40)) ? `${i.description ?? ""}\n\n${pri.honesty}`.slice(0, 5000) : undefined;
+      const ok = await this.d.mind("todos", { action: "update", todo_id: i.id, status: "in_progress", ...(desc ? { description: desc } : {}), notes: `Reopened by the measure step: the KPI is still behind (${pri.line.slice(0, 300)}). ${gated ? "The held draft goes back to its author with the grader's findings." : "Its bot was blocked on an input; it now does the no-spend work possible without it and files the input as an owner ask."}`.slice(0, 2000), spec: { ...i.spec, autopilot: { ...i.auto, last } } }, signal).then(() => true, () => false);
       if (!ok) { this.report.kpiItem = `${i.title} (already on the board; reopening it failed)`; return false; }
       await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Reopened for a revision: ${pri.line}${docId ? ` KPI snapshot: MIND document ${docId}.` : ""}`.slice(0, 4000) }, signal).catch(() => undefined);
       i.status = "in_progress";
       i.auto = { ...i.auto, last };
+      if (desc) i.description = desc;
       this.kpiMust = i.id;
       this.report.kpiItem = `${i.title} (${gated ? "held by the quality gate; reopened for a revision" : "blocked on an input; reopened to do the work possible without it"})`;
       return true;

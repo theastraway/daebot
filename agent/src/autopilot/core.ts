@@ -789,7 +789,7 @@ export function heldRetryLine(i: BoardItem): string {
   const why = (g?.reasons ?? []).slice(0, 6).join("; ");
   // A card its bot blocked (no grade: it never produced a deliverable) comes back with the blocked-input rule, not a grade.
   if (!g) return `blocked last time: ${(i.auto.last ?? "no reason given").replace(/^blocked:\s*/i, "").slice(0, 240)}. The KPI is still behind, so it is back. Do not stop on the missing input: do the no-spend work possible with what exists (a draft list marked UNCONFIRMED, the content, the SEO or page fix) and name the input as OWNER INPUT NEEDED: <what, from whom>.`.slice(0, 600);
-  return `held by the quality gate at ${g?.score ?? "?"}/10${i.auto.draftDoc ? ` (held draft: MIND document ${i.auto.draftDoc})` : ""}. The KPI is still behind, so it is back for a revision. Fix every finding: correct it with its source, remove it, or mark it UNKNOWN; label any forecast ESTIMATE: ${why}`.slice(0, 600);
+  return `held by the quality gate at ${g?.score ?? "?"}/10${i.auto.draftDoc ? ` (held draft: MIND document ${i.auto.draftDoc})` : ""}. The KPI is still behind, so it is back for a revision. Fix every finding: correct it with its source or delete the claim. Do not write about a finding or keep a claim marked unverified: leave it out. label any forecast ESTIMATE: ${why}`.slice(0, 600);
 }
 
 const WEEK_MS = 7 * 24 * 60 * 60_000;
