@@ -10,12 +10,13 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runCycle } from "../../src/autopilot/cycle.ts";
+import { runCycle, withHonesty } from "../../src/autopilot/cycle.ts";
 import type { TurnOut } from "../../src/autopilot/cycle.ts";
 import { AutopilotStore } from "../../src/autopilot/store.ts";
 import { BLOCKED_INPUT_RULE, MAX_ATTEMPTS, RULES, blockedFallbackPrompt, heldRetryLine, kpiCardFor, ownerInputs, selectNext, spentKpiCards } from "../../src/autopilot/core.ts";
 import type { AutoSpec, BoardItem, BotLite } from "../../src/autopilot/core.ts";
 import { feedHonesty, priorityOf } from "../../src/autopilot/kpi.ts";
+import { parseGrade, passes } from "../../src/autopilot/quality.ts";
 import type { KpiSnapshot } from "../../src/autopilot/kpi.ts";
 
 const H = 60 * 60_000;
@@ -211,4 +212,32 @@ test("the reopened held card's retry line says to delete flagged claims, not to 
   assert.match(line, /Do not write about a finding/);
   assert.match(line, /label any forecast ESTIMATE/);
   assert.ok(line.length <= 600);
+});
+
+test("withHonesty: a card without the brief gets it; an older brief is swapped for today's numbers; the same brief is left alone", () => {
+  const v = { key: "feed_visits", label: "Viewer visits, last 7 days", value: 8, display: "8", target: "1,000 cumulative", ok: false, behindBy: "992 short", source: "feed" };
+  const h = feedHonesty(v as any);
+  const old = "KPI: viewer visits behind\n\nUse only the company's own records.\n\nDefinition of done: a plan";
+  const once = withHonesty(old, h)!;
+  assert.ok(once.includes(h));
+  assert.equal(withHonesty(once, h), undefined, "nothing to change");
+  const h2 = feedHonesty({ ...v, value: 9, display: "9", behindBy: "991 short" } as any);
+  const swapped = withHonesty(`KPI: x\n\n${h}\n\nDefinition of done: a plan`, h2)!;
+  assert.ok(swapped.includes(h2) && !swapped.includes(h), "today's numbers replace yesterday's");
+  assert.match(swapped, /Definition of done: a plan$/);
+  assert.equal(withHonesty(old, undefined), undefined);
+  assert.match(h, /basis is arithmetic on the snapshot numbers only/);
+  assert.match(h, /Never cite past results, benchmarks, checklists or percentages as the basis/);
+});
+
+test("a grade block no JSON repair can read still yields its failing score and the claims it names; a passing score is never read that way", () => {
+  // Hook & Half, forced cycle Dec 11 17:34 ET, the grader's raw reply (reasons broken into two arrays)
+  const raw = '```grade\n{"score": 6.0, "errors": [], "unverified": [{"claim": "5-10% increase if implemented. Basis: historical page optimization results"}, {"claim": "Estimate: 15 new visitors assuming unverified 15% improvement"}], "reasons": ["Estimate claims 15 new visitors without clear evidence"], ["Estimate assumes unverified 15% improvement"]}]\n```';
+  const g = parseGrade(raw)!;
+  assert.ok(g, "a verdict is read");
+  assert.equal(g.score, 6);
+  assert.equal(passes(g), false);
+  assert.ok(g.reasons.some((r) => /historical page optimization results/.test(r)), "the named claims reach the author");
+  const pass = raw.replace('"score": 6.0', '"score": 9.0');
+  assert.equal(parseGrade(pass), undefined, "a passing score with unreadable counts is still no verdict");
 });
