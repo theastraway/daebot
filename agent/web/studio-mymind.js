@@ -182,29 +182,29 @@ export function createMyMindRoom(ctx) {
   const phoneW = () => st.w > 0 && st.w < 560;
   const reduced = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  const el = h("section", "mm-wrap"); el.setAttribute("aria-label", "My MIND");
-  const stage = h("div", "mm-stage");
-  const canvas = h("canvas", "mm-canvas"); canvas.setAttribute("role", "img");
-  const hud = h("div", "mm-hud");
-  const titleBox = h("div", "mm-title");
-  const title = h("h2", "mm-h", "My MIND");
-  const sub = h("p", "mm-sub", "Your MIND and every MIND you own");
+  const el = h("section", "mmr-wrap"); el.setAttribute("aria-label", "My MIND");
+  const stage = h("div", "mmr-stage");
+  const canvas = h("canvas", "mmr-canvas"); canvas.setAttribute("role", "img");
+  const hud = h("div", "mmr-hud");
+  const titleBox = h("div", "mmr-title");
+  const title = h("h2", "mmr-h", "My MIND");
+  const sub = h("p", "mmr-sub", "Your MIND and every MIND you own");
   titleBox.append(title, sub);
-  const kpis = h("div", "mm-kpis");
+  const kpis = h("div", "mmr-kpis");
   const kpi = (label) => { const b = h("div", "oc-kpi"); const v = h("b", "", "–"); b.append(v, h("span", "", label)); kpis.append(b); return { b, v }; };
   const kMinds = kpi("MINDs"), kDocs = kpi("documents"), kToday = kpi("updated today");
   hud.append(titleBox, kpis);
-  const zoomBox = h("div", "oc-zoom mm-zoom");
+  const zoomBox = h("div", "oc-zoom mmr-zoom");
   const zb = (txt, label, fn) => { const b = h("button", "oc-zbtn", txt); b.type = "button"; b.setAttribute("aria-label", label); b.addEventListener("click", fn); zoomBox.append(b); };
   zb("+", "Zoom in", () => zoomAt(1.2)); zb("−", "Zoom out", () => zoomAt(1 / 1.2)); zb("⌂", "Fit everything in view", () => { st.user = false; refit(); paint(); });
-  const note = h("p", "mm-note", ""); note.hidden = true; note.setAttribute("role", "status");
-  const empty = h("div", "mm-empty"); empty.hidden = true;
-  const tip = h("div", "mm-tip"); tip.hidden = true; tip.setAttribute("aria-hidden", "true");
-  const sheet = h("aside", "mm-sheet"); sheet.hidden = true; sheet.setAttribute("aria-label", "MIND details");
+  const note = h("p", "mmr-note", ""); note.hidden = true; note.setAttribute("role", "status");
+  const empty = h("div", "mmr-empty"); empty.hidden = true;
+  const tip = h("div", "mmr-tip"); tip.hidden = true; tip.setAttribute("aria-hidden", "true");
+  const sheet = h("aside", "mmr-sheet"); sheet.hidden = true; sheet.setAttribute("aria-label", "MIND details");
   // The keyboard and screen-reader way in: a list of the same MINDs. It stays out of sight until it holds focus, then shows as a panel.
-  const listBox = h("nav", "mm-list"); listBox.setAttribute("aria-label", "Your MINDs");
-  const list = h("ul", "mm-list-ul");
-  listBox.append(h("p", "mm-list-h", "Your MINDs"), list);
+  const listBox = h("nav", "mmr-list"); listBox.setAttribute("aria-label", "Your MINDs");
+  const list = h("ul", "mmr-list-ul");
+  listBox.append(h("p", "mmr-list-h", "Your MINDs"), list);
   stage.append(canvas, hud, zoomBox, note, empty, tip, sheet, listBox);
   el.append(stage);
 
@@ -255,7 +255,7 @@ export function createMyMindRoom(ctx) {
     note.hidden = !st.error; note.textContent = st.error;
     empty.hidden = tt.owned > 0;
     if (!tt.owned) {
-      const link = h("a", "mm-link", "Open MIND"); link.href = MIND_URL; link.target = "_blank"; link.rel = "noopener";
+      const link = h("a", "mmr-link", "Open MIND"); link.href = MIND_URL; link.target = "_blank"; link.rel = "noopener";
       empty.replaceChildren(h("strong", "", "Just your MIND for now"),
         h("p", "", d.hosted
           ? "When you make another MIND (for a client, a team or a project) it shows up here, wired to yours, with its own graph."
@@ -268,8 +268,8 @@ export function createMyMindRoom(ctx) {
     const now = Date.now();
     const row = (t, me) => {
       const li = h("li", "");
-      const b = h("button", "mm-list-btn"); b.type = "button";
-      b.append(h("span", "mm-sw"), h("span", "mm-list-l", t.label || t.username), h("span", "mm-list-m", [docsLine(t.documents), typeof t.lastAt === "number" ? ago(t.lastAt) : ""].filter(Boolean).join(" · ")));
+      const b = h("button", "mmr-list-btn"); b.type = "button";
+      b.append(h("span", "mmr-sw"), h("span", "mmr-list-l", t.label || t.username), h("span", "mmr-list-m", [docsLine(t.documents), typeof t.lastAt === "number" ? ago(t.lastAt) : ""].filter(Boolean).join(" · ")));
       b.firstChild.style.background = me ? "var(--o-led)" : palFor(t.username)[0];
       b.setAttribute("aria-label", `${me ? "Your MIND: " : ""}${mindSummary(t, ago, now)}`);
       b.addEventListener("click", () => openSheet(me ? "me" : t.username, true));
@@ -288,22 +288,22 @@ export function createMyMindRoom(ctx) {
     if (!t) return;
     st.pick = key;
     const pal = me ? null : palFor(t.username);
-    const head = h("div", "mm-sheet-head");
-    const sw = h("span", "mm-sheet-sw"); sw.style.background = pal ? `linear-gradient(135deg, ${pal[3]}, ${pal[0]})` : "linear-gradient(135deg, var(--o-led), var(--o-led-2))";
-    const id = h("div", "mm-sheet-id");
+    const head = h("div", "mmr-sheet-head");
+    const sw = h("span", "mmr-sheet-sw"); sw.style.background = pal ? `linear-gradient(135deg, ${pal[3]}, ${pal[0]})` : "linear-gradient(135deg, var(--o-led), var(--o-led-2))";
+    const id = h("div", "mmr-sheet-id");
     id.append(h("strong", "", t.label || t.username), h("span", "", `@${t.username}`));
-    const x = h("button", "mm-x", "×"); x.type = "button"; x.setAttribute("aria-label", "Close"); x.addEventListener("click", () => closeSheet(true));
+    const x = h("button", "mmr-x", "×"); x.type = "button"; x.setAttribute("aria-label", "Close"); x.addEventListener("click", () => closeSheet(true));
     head.append(sw, id, x);
-    const dl = h("dl", "mm-stats");
-    const stat = (k, v) => { const s = h("div", "mm-stat"); s.append(h("dt", "", k), h("dd", "", v)); dl.append(s); };
+    const dl = h("dl", "mmr-stats");
+    const stat = (k, v) => { const s = h("div", "mmr-stat"); s.append(h("dt", "", k), h("dd", "", v)); dl.append(s); };
     stat("Documents", typeof t.documents === "number" ? t.documents.toLocaleString("en-US") : "—");
     stat("Last update", typeof t.lastAt === "number" ? ago(t.lastAt) : "—");
     if (me && st.cloud) stat("Graph", `${st.cloud.total.toLocaleString("en-US")} nodes`);
     stat("Role", me ? "You" : "Owner");
-    const tags = h("div", "mm-tags");
-    if (t.active) tags.append(h("span", "mm-tag on", "Open in this Studio"));
-    if (isFresh(t.lastAt)) tags.append(h("span", "mm-tag fresh", "Updated today"));
-    const act = h("div", "mm-act");
+    const tags = h("div", "mmr-tags");
+    if (t.active) tags.append(h("span", "mmr-tag on", "Open in this Studio"));
+    if (isFresh(t.lastAt)) tags.append(h("span", "mmr-tag fresh", "Updated today"));
+    const act = h("div", "mmr-act");
     if (me) {
       if (ctx.openBrain) { const b = h("button", "sp-btn primary", "Explore your graph"); b.type = "button"; b.addEventListener("click", () => ctx.openBrain()); act.append(b); }
     } else if (!t.active) {
@@ -313,7 +313,7 @@ export function createMyMindRoom(ctx) {
     }
     const m = h("a", "sp-btn", "Open in MIND"); m.href = MIND_URL; m.target = "_blank"; m.rel = "noopener";
     act.append(m);
-    const hint = h("p", "mm-sheet-hint", me ? "Your own MIND: the graph floating over the core is its real knowledge graph." : t.active ? "This Studio is running as this MIND right now." : typeof t.documents === "number" ? "Its constellation grows with its documents. Open it in Studio to run its own bots." : "MIND has not reported its size yet, so its cluster is drawn small and without a number.");
+    const hint = h("p", "mmr-sheet-hint", me ? "Your own MIND: the graph floating over the core is its real knowledge graph." : t.active ? "This Studio is running as this MIND right now." : typeof t.documents === "number" ? "Its constellation grows with its documents. Open it in Studio to run its own bots." : "MIND has not reported its size yet, so its cluster is drawn small and without a number.");
     sheet.replaceChildren(head, tags, dl, act, hint);
     sheet.hidden = false;
     if (fromList) x.focus();
