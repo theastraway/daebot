@@ -330,7 +330,7 @@ const cells = (line: string): string[] => line.trim().replace(/^\||\|$/g, "").sp
 /**
  * The goal KPIs of a "Company goals" document: the rows of its KPI table, or the "Measure:" line of each numbered goal. When the document
  * has several tables with a KPI column (a goals table "Goal | KPI | Target | Date" and a "Weekly KPIs" table "KPI | Current value |
- * Target"), the one with a current-value column is the KPI table: its rows are what a cycle can measure. Dec 10 2026: Wick & Edge's goals
+ * Target"), the one with a current-value column is the KPI table: its rows are what a cycle can measure. Dec 10 2026: Bright Harbor's goals
  * table came first, so its weekly targets (1,000 visits, 25% calculator use, 5% signups) were never read.
  */
 export function goalRows(text: string): GoalRow[] {
