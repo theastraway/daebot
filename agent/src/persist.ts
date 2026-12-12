@@ -4,12 +4,8 @@
 // Cold sessions (no write for a while) are stored gzipped as <name>.json.gz (compactCold): every read takes either form, and the next
 // save writes plain JSON again. A 1 GB disk filled with transcripts on Dec 12 2026 (daebot.live ENOSPC outage); JSON gzips about 10x.
 import { mkdirSync, readFileSync, readdirSync, existsSync, statSync } from "node:fs";
-<<<<<<< HEAD
-import { rename, writeFile, mkdir, unlink, readFile, stat } from "node:fs/promises";
-=======
 import { rename, writeFile, mkdir, unlink, readFile, stat, open } from "node:fs/promises";
 import { tmpdir } from "node:os";
->>>>>>> fix/compact-inplace-bootstrap
 import { gunzipSync, gzip as gzipCb } from "node:zlib";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
@@ -107,12 +103,6 @@ export interface SessionStore {
   /** Called after a session was deleted from the store (id and the owner it had). Used by device sync to write a tombstone. */
   subscribeRemove?(fn: (id: string, owner: string | undefined) => void): () => void;
   /** Gzips every session with no write for `idleMs` (lossless; reads take both forms). Hosted servers run it hourly (data-usage.ts). */
-<<<<<<< HEAD
-  compactCold?(idleMs: number, o?: { now?: number }): Promise<CompactResult>;
-}
-
-export interface CompactResult { files: number; before: number; after: number; failed: number }
-=======
   compactCold?(idleMs: number, o?: { now?: number; inPlace?: boolean }): Promise<CompactResult>;
 }
 
@@ -134,7 +124,6 @@ async function gzipInPlace(file: string, raw: Buffer, gz: Buffer): Promise<void>
   await rename(file, file + ".gz");
   await unlink(backup).catch(() => {});
 }
->>>>>>> fix/compact-inplace-bootstrap
 
 const gzip = promisify(gzipCb);
 /** Plain JSON, or the gzipped form when the bytes start with the gzip magic. */
@@ -267,14 +256,6 @@ export function createFileStore(dir: string): SessionStore {
       scan();
       const now = o.now ?? Date.now();
       const out: CompactResult = { files: 0, before: 0, after: 0, failed: 0 };
-<<<<<<< HEAD
-      // Oldest first, through the session's own write queue, so a save and a compaction of the same session never interleave.
-      const cand: { id: string; at: number }[] = [];
-      for (const m of index.values()) {
-        try { const st = statSync(join(root, fileNameFor(m.id))); if (now - st.mtimeMs >= idleMs) cand.push({ id: m.id, at: st.mtimeMs }); } catch { /* already gzipped or gone */ }
-      }
-      cand.sort((a, b) => a.at - b.at);
-=======
       // Biggest first (frees the most space soonest), through the session's own write queue, so a save and a compaction of the same
       // session never interleave.
       const cand: { id: string; size: number }[] = [];
@@ -282,7 +263,6 @@ export function createFileStore(dir: string): SessionStore {
         try { const st = statSync(join(root, fileNameFor(m.id))); if (now - st.mtimeMs >= idleMs) cand.push({ id: m.id, size: st.size }); } catch { /* already gzipped or gone */ }
       }
       cand.sort((a, b) => b.size - a.size);
->>>>>>> fix/compact-inplace-bootstrap
       for (const { id } of cand) {
         const prev = queues.get(id) ?? Promise.resolve();
         const next = prev.catch(() => {}).then(async () => {
@@ -290,13 +270,6 @@ export function createFileStore(dir: string): SessionStore {
           const st = await stat(file).catch(() => undefined);
           if (!st || now - st.mtimeMs < idleMs) return; // written meanwhile: stays plain
           const raw = await readFile(file);
-<<<<<<< HEAD
-          const gz = await gzip(raw, { level: 6 });
-          if (!gunzipSync(gz).equals(raw)) throw new Error("gzip round trip mismatch");
-          const tmp = `${file}.gz.${process.pid}.tmp`;
-          try { await writeFile(tmp, gz, { mode: 0o600 }); await rename(tmp, file + ".gz"); } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
-          await unlink(file); // the verified .gz now holds the session
-=======
           // Already gzipped in place by an earlier run that stopped before the rename: finish it.
           if (raw[0] === 0x1f && raw[1] === 0x8b) { await rename(file, file + ".gz"); shared.delete(id); return; }
           const gz = await gzip(raw, { level: 6 });
@@ -312,7 +285,6 @@ export function createFileStore(dir: string): SessionStore {
           }
           if (inPlace) { await gzipInPlace(file, raw, gz); out.inPlace = (out.inPlace ?? 0) + 1; }
           else await unlink(file); // the verified .gz now holds the session
->>>>>>> fix/compact-inplace-bootstrap
           shared.delete(id);
           out.files++; out.before += raw.length; out.after += gz.length;
         }).catch(() => { out.failed++; });

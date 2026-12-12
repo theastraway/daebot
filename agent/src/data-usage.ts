@@ -88,11 +88,7 @@ export async function pruneStaleTmp(root: string, o: { minAgeMs?: number; now?: 
   return { removed, bytes };
 }
 
-<<<<<<< HEAD
-type Compact = (idleMs: number) => Promise<{ files: number; before: number; after: number; failed: number }>;
-=======
 type Compact = (idleMs: number) => Promise<{ files: number; before: number; after: number; failed: number; inPlace?: number }>;
->>>>>>> fix/compact-inplace-bootstrap
 const HOUR = 3600_000;
 /** How long a session must sit unwritten before it is gzipped: the fuller the disk, the sooner. */
 export function compactIdleFor(usedPct: number | undefined): number {
@@ -117,11 +113,7 @@ export function startDataUsageMonitor(root: string, o: { log?: (line: string) =>
         const pct = (await diskStats(root))?.usedPct;
         const idle = compactIdleFor(pct);
         const c = await o.compact(idle);
-<<<<<<< HEAD
-        if (c.files || c.failed || boot) log(`data-usage: gzipped ${c.files} sessions idle over ${Math.round(idle / HOUR)}h: ${mb(c.before)} -> ${mb(c.after)}${c.failed ? `, ${c.failed} failed` : ""}`);
-=======
         if (c.files || c.failed || boot) log(`data-usage: gzipped ${c.files} sessions idle over ${Math.round(idle / HOUR)}h: ${mb(c.before)} -> ${mb(c.after)}${c.inPlace ? ` (${c.inPlace} in place, disk was full)` : ""}${c.failed ? `, ${c.failed} failed` : ""}`);
->>>>>>> fix/compact-inplace-bootstrap
       }
       for (const l of usageLines(await scanUsage(root))) log(l);
     } catch (e) { log(`data-usage: scan failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`); }
