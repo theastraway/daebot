@@ -32,6 +32,29 @@ test("actionSig: the verb and its object; numbers, dates and wrappers do not mak
   assert.notEqual(actionSig("Send outreach to Bogleheads"), actionSig("Sign the Stripe merchant agreement"));
 });
 
+test("actionSig: owner-input asks have no shared action, so they never bundle (EarthMind Dec 12 'owner decides - 4 items')", () => {
+  const ask = (s: string) => kid("x", s);
+  // The four EarthMind steps that rode in one packet on Dec 12 after the split: four different answers.
+  const inputs = [
+    "Owner decides: provide the missing input for Review and approve Dec 9 morning brief: Confirmed contact for county officials",
+    "Owner decides: provide the missing input for Domain Registration Verification: CEO confirmation on domain registration status",
+    "Owner decides: provide the missing input for Domain Registration Verification: registrar selection",
+    "Owner decides: provide the missing input for Apply narrowed prompts to 8 broken routines",
+  ];
+  for (const s of inputs) assert.equal(actionSig(s), "", s);
+  assert.equal(packetOk(inputs.map(ask)), false);
+  assert.equal(actionSig("Set deploy date for EarthMind v0.3"), "");
+  assert.equal(packetOk([ask("Set deploy date for EarthMind v0.3"), ask("Set a deploy date and resolve blockers")]), false);
+  assert.equal(actionSig("Confirm eye.m-i-n-d.ai as the canonical Day 0 launch URL"), "");
+  assert.equal(actionSig("Which bank should hold the operating account?"), "");
+  assert.equal(actionSig("Use Mercury for the operating account?"), "");
+  // A wrapper that was the whole verb: the action is approving that thing, not "the".
+  assert.equal(actionSig("Review and approve the weekly growth blockages summary for the owner"), "approve weekly");
+  // Real one-tap actions are unchanged.
+  assert.equal(actionSig("Owner decides: archive the stale draft for the Nov 2 webinar"), "archive stale");
+  assert.equal(packetOk([ask("Post to LinkedIn: tip 7"), ask("Post to LinkedIn - Dec 11, post 1 of 2")]), true);
+});
+
 test("packetOk: one identical action on 2 to PACKET_MAX items, all listed; anything else is not one tap", () => {
   const archive = (n: number) => Array.from({ length: n }, (_, i) => kid(`a${i}`, `Archive stale draft ${i + 1}`));
   assert.equal(packetOk(archive(6)), true);
