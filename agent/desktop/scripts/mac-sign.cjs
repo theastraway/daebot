@@ -17,6 +17,9 @@ function hashFor(keychain, wanted) {
 
 async function macSign(opts) {
   const { signAsync } = await import('@electron/osx-sign')
+  // DAEBOT_SIGN_KEYCHAIN=<kit keychain path, unlocked beforehand>: sign out of that keychain only (codesign --keychain), never the
+  // login keychain, so no keychain dialog can appear. Same switch as scripts/release-cli.mjs. Use it with DAEBOT_SIGN_HASH.
+  if (!opts.keychain && process.env.DAEBOT_SIGN_KEYCHAIN) opts = { ...opts, keychain: process.env.DAEBOT_SIGN_KEYCHAIN }
   let identity = opts.identity
   const name = typeof identity === 'string' ? identity : identity && identity.name
   // DAEBOT_SIGN_HASH=<sha1> pins one certificate when a machine holds several with the same name.

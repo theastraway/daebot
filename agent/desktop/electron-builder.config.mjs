@@ -100,7 +100,9 @@ export default {
   // Coordinates are icon centres in window points, matching the artwork.
   dmg: {
     title: "Daebot",
-    sign,
+    // With a kit keychain (DAEBOT_SIGN_KEYCHAIN) electron-builder has no keychain file to pass codesign, so scripts/notarize-dmg.mjs
+    // signs the DMG itself (codesign --keychain, by DAEBOT_SIGN_HASH) before it notarizes it.
+    sign: sign && !process.env.DAEBOT_SIGN_KEYCHAIN,
     background: "build-resources/dmg/background.tiff",
     window: { x: 200, y: 120, width: 760, height: 480 },
     iconSize: 128,
