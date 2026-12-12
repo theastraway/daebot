@@ -357,6 +357,18 @@ export function initApps(ctx) {
   // The tab MIND bounces to after approval is a full Daebot page: hand the news to the first tab and close.
   {
     const u = new URL(location.href);
+    const pendingId = u.searchParams.get("confirm_connect");
+    if (pendingId) {
+      // MIND parked this grant until the signed-in user claims it (the account that approved is not the user's own verified email).
+      u.searchParams.delete("confirm_connect"); u.searchParams.delete("provider");
+      history.replaceState(null, "", u.pathname + (u.search || "") + u.hash);
+      json(`/apps/integrations/pending/${encodeURIComponent(pendingId.slice(0, 128))}/confirm`, { method: "POST", body: "{}" })
+        .then((r) => {
+          if (bc) { try { bc.postMessage({ type: "connected", provider: String(r.provider || "").slice(0, 40) }); } catch { /* best effort */ } try { window.close(); } catch { /* not a script-opened tab */ } }
+          setTimeout(() => { open(); say("Connected. Your apps are up to date."); }, 400);
+        })
+        .catch((e) => setTimeout(() => { open(); say(e && e.message ? e.message : "That app did not connect. Try again."); }, 400));
+    }
     const connected = u.searchParams.get("connected"), failed = u.searchParams.get("error");
     if (connected || failed) {
       u.searchParams.delete("connected"); u.searchParams.delete("error"); u.searchParams.delete("scopes_kept");
