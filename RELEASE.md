@@ -77,7 +77,10 @@ is not flipped never reaches an installed app), and registers each platform and 
 **Disk room.** Each release is about 1.2 GB on the droplet (48 GB disk). Before uploading, the script runs
 `agent/desktop/scripts/prune-downloads.sh --if-above 85`: above 85% used it copies every Daebot desktop file older than the newest
 5 versions to `~/Archive/daebot-releases` on this Mac, checks each copy's sha256 against the server, and only then removes it
-from the droplet. Files a live feed names, the Android apk and the `_backup-*` folders are never touched. Run it by hand with
+from the droplet. The CLI builds get the same treatment: `cli/<version>/` folders older than the newest 5 (about 640 MB
+each) go to `~/Archive/daebot-releases/cli/<version>/`, and the version `cli/latest.json` names always stays. Files a live feed
+names, the Android apk and the `_backup-*` folders are never touched. The M5 also runs it nightly at 04:30 ET with `--if-above 80`
+(launchd `com.ajc.droplet-prune`). Run it by hand with
 `--dry-run` to see the list. On the droplet, `/etc/cron.d/download-disk-guard` runs `droplet/download-disk-guard.sh` hourly and
 logs a MIND entry plus one high-priority to-do (at most once a day) when the disk is above 85%; its MIND key lives in
 `/etc/download-guard.env` (600).
