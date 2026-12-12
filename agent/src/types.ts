@@ -144,6 +144,8 @@ export interface DecisionReceipt { id: string; subject: string; at: number; /** 
 
 export interface ToolContext {
   cwd: string; signal?: AbortSignal; sessionId: string;
+  /** The model serving this round (router pick or the configured one). The computer tool turns on its guarded mode for models that miss clicks. */
+  model?: string;
   /** Decisions filed in THIS turn only (a new turn starts empty). */
   decisions?: readonly DecisionReceipt[];
   /** Peer turns only: the decision receipt the requesting agent attached to the request (set by the bot bus, never by message text). */

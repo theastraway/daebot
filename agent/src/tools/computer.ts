@@ -9,6 +9,8 @@ import { runMacExec, runMacSteps } from "./computer-mac.ts";
 import type { MacExec } from "./computer-mac.ts";
 import { buildPlan, nativeInputEnabled, nativeUnavailable, runNativePlan } from "./input-native.ts";
 import type { NativeRunner } from "./input-native.ts";
+import { guardCheck, guardCommit, guardNote, guardedModel, newGuardState, readOnlyEnv } from "./computer-guard.ts";
+import type { GuardState } from "./computer-guard.ts";
 export type { ScriptRunner } from "./ps.ts";
 
 // Screen control for desktop apps with no API (EstimatorPro is the first). Windows: actions run in daebot-input.exe (input-native.ts),
@@ -241,6 +243,10 @@ const STEP_PROPS = {
   keys: { type: "string" },
   amount: { type: "number" },
   seconds: { type: "number" },
+  target: { type: "string", description: "Guarded mode: what you mean to click or hover, as it reads on screen. verify: what you are verifying." },
+  recheck: { type: "boolean", description: "Guarded mode: true on a save/commit click after a verified hover on the same spot." },
+  ok: { type: "boolean", description: "verify: true when the latest screenshot shows exactly the intended cell or control focused or under the pointer." },
+  seen: { type: "string", description: "verify: what is actually focused or selected in the latest screenshot." },
   screenshot: { type: "boolean", description: "In a batch: true takes a screenshot right after this step (default only after the last)." },
 } as const;
 
@@ -299,6 +305,7 @@ export function createComputerTool(run?: ScriptRunner, feed: ScreenFeed = screen
   const mac = platform === "darwin";
   const settleMs = opts.settleMs ?? SETTLE_MS;
   const ownPid = "desktopPid" in opts ? opts.desktopPid : desktopPid();
+  const guards = new Map<string, GuardState>();
   return {
     class: "write",
     receipt: "surface",
@@ -313,6 +320,7 @@ export function createComputerTool(run?: ScriptRunner, feed: ScreenFeed = screen
         "BATCH: send many actions in ONE call with actions:[{action,...},...] (up to 20). They run back to back in one process with one screenshot at the end; add screenshot:true to a step to also see the screen after it, or screenshot:false at the top level to get no screenshot. Do not call once per mouse move. " +
         "A single action returns a fresh screenshot of the primary display. x/y are pixels in the LATEST screenshot (top-left is 0,0). Start with action=screenshot, then batch what you can see. " +
         "When the user has Let Daebot watch my screen ON, a screenshot is the latest frame of the live feed (instant, no PowerShell), actions return the live frame taken after the screen settles, and a batch returns only its final frame; the `screen` tool also has wait_for_change and clip. " +
+        "GUARDED MODE (Qwen models, or DAEBOT_COMPUTER_GUARD=1; every result says so): x/y are 0-1000 of the latest screenshot (0,0 top-left, 1000,1000 bottom-right), not pixels. Every click needs target. A click is the last input of its call. After each click, look at its screenshot and call {action:\"verify\", target, ok, seen} alone before typing or any other input. Save/commit controls (Next >, Save, OK, Finish...): hover with move + target, verify, then click the same x,y with recheck:true. Two failed verifies lock input for the session: stop and leave the work untouched. read_only:true (or DAEBOT_COMPUTER_READONLY=1) blocks typing and commit clicks. " +
         "Actions: screenshot | click | double_click | right_click | move | drag (x,y -> to_x,to_y) | type (text) | " +
         (mac ? 'key (keys, e.g. "enter", "tab", "cmd+s", "cmd+shift+4") | scroll (amount, negative = down, optional x,y) | wait (seconds, max 10). On a Mac: cmd is the Command key; the terminal ban covers Terminal, iTerm, Warp, Ghostty, kitty, Alacritty and WezTerm.' : 'key (keys, e.g. "enter", "tab", "ctrl+s", "alt+f4") | scroll (amount, negative = down, optional x,y) | wait (seconds, max 10).'),
       parameters: {
@@ -322,10 +330,33 @@ export function createComputerTool(run?: ScriptRunner, feed: ScreenFeed = screen
           actions: { type: "array", maxItems: MAX_BATCH, items: { type: "object", properties: STEP_PROPS, required: ["action"] }, description: "A batch: run these in order in one call." },
           screen_required: { type: "boolean", description: "true only when the user asked to watch this on screen or no background tool can do it. Never lifts the terminal ban." },
           dry_run: { type: "boolean", description: "true: describe the input actions without doing them (a screenshot is still taken)." },
+          read_only: { type: "boolean", description: "Guarded mode: true makes this session read-only from now on (no typing, no save/commit clicks)." },
         },
       },
     },
     async run(args, ctx): Promise<ToolResult> {
+      const env = opts.env ?? process.env;
+      if (!guardedModel(ctx.model, env)) return exec(args, ctx);
+      // Guarded mode (computer-guard.ts): check the call, map 0-1000 to screenshot pixels, run it, then record what needs a verify.
+      const st = guards.get(ctx.sessionId) ?? newGuardState();
+      guards.set(ctx.sessionId, st);
+      if (guards.size > 200) guards.delete(guards.keys().next().value as string);
+      const rawSteps = (Array.isArray(args.actions) ? (args.actions as Record<string, unknown>[]) : [args]).filter((x) => x && typeof x === "object").map((a) => ({ action: String(a.action ?? ""), args: a }));
+      if (!rawSteps.length) return fail("computer: actions is empty");
+      const dryRun = args.dry_run === true || computerDryRun(env);
+      const g = guardCheck(st, rawSteps, { readOnly: args.read_only === true || readOnlyEnv(env), dryRun, noFinalShot: Array.isArray(args.actions) && args.screenshot === false });
+      if (!g.ok) return fail(g.error);
+      if (g.verifyOnly !== undefined) return { ok: true, output: `${g.verifyOnly} ${guardNote(st)}` };
+      const mapped = Array.isArray(args.actions) ? { ...args, actions: g.steps.map((x) => x.args) } : { ...args, ...g.steps[0].args };
+      const r = await exec(mapped, ctx);
+      if (!r.ok) return r;
+      const m = r.meta as { width?: number; height?: number } | undefined;
+      guardCommit(st, rawSteps, m?.width && m?.height ? { width: m.width, height: m.height } : undefined, dryRun);
+      return { ...r, output: `${r.output.replace(/Use coordinates in this (screenshot|frame)\./, "")} ${guardNote(st)}`.replace(/\s+/g, " ").trim() };
+    },
+  };
+
+  async function exec(args: Record<string, unknown>, ctx: Parameters<Tool["run"]>[1]): Promise<ToolResult> {
       const raw: Record<string, unknown>[] = Array.isArray(args.actions) ? (args.actions as Record<string, unknown>[]) : [args];
       const batch = Array.isArray(args.actions);
       if (!raw.length) return fail("computer: actions is empty");
@@ -359,6 +390,14 @@ export function createComputerTool(run?: ScriptRunner, feed: ScreenFeed = screen
           images: r.shots.map((x) => `data:image/jpeg;base64,${x.jpegBase64}`),
           meta: { ...(last ? { width: last.width, height: last.height } : {}), platform: "darwin", dryRun },
         };
+      }
+      // Windows dry run: nothing is clicked or typed. Only the screenshot runs, and the reply lists what would have happened.
+      if ((args.dry_run === true || computerDryRun(opts.env)) && steps.some((x) => x.action !== "screenshot" && x.action !== "wait")) {
+        const would = steps.filter((x) => x.action !== "screenshot" && x.action !== "wait").map((x) => `DRY RUN ${describeStep(x.action, x.args)}`).join("; ");
+        if (!wantFinal) return { ok: true, output: `Would do: ${would}. Dry run: nothing was clicked or typed. No screenshot was taken.`, meta: { dryRun: true } };
+        const shot = await exec({ action: "screenshot" }, ctx);
+        if (!shot.ok) return shot;
+        return { ...shot, output: `Would do: ${would}. Dry run: nothing was clicked or typed. ${shot.output}`, meta: { ...(shot.meta ?? {}), dryRun: true } };
       }
       // Live feed on (and fresh): the user turned on "Let Daebot watch my screen", so the picture comes from the feed, not from a PowerShell
       // screenshot. A batch returns only its final frame. Feed off or stale: everything below is exactly the old path.
@@ -427,6 +466,5 @@ export function createComputerTool(run?: ScriptRunner, feed: ScreenFeed = screen
         images: shots.map((x) => `data:image/jpeg;base64,${x.jpegBase64}`),
         meta: last ? { width: last.width, height: last.height } : undefined,
       };
-    },
-  };
+  }
 }
