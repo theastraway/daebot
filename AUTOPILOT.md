@@ -1,0 +1,59 @@
+# Autopilot architecture: a revenue loop per company, one approval inbox per owner
+
+This file is the reusable spec. It applies to the 8 Astra companies on daebot.live now. MIND and Astra AI reuse it as the template for their own company loops. Code: `agent/src/autopilot/`. Tests: `agent/test/autopilot/`. Design decision and per-company diagnosis (Dec 12 2026): MIND doc "Astra Autopilot revenue loop diagnosis design and approval policy Dec 12 2026".
+
+## 1. The unit: one company, one MIND, one KPI
+
+- Each company is a Daebot account with its own MIND key and its own MIND (board project, goals doc, KPI snapshots, fact sheet).
+- The company has ONE weekly revenue KPI. A company with no money path yet uses a "first conversion" KPI instead: signup, early-access request, demo booked or donation.
+- The "Company goals" doc holds the KPI and its target. The channel fact sheet (tags `autopilot`, `channels`, `fact-sheet`) holds what is actually live: site, offer, checkout, social accounts, KPI feeds. Bots read both before planning, so they never ask for a channel that already exists.
+
+## 2. The loop (CEO cycle, 08 / 12 / 16 local)
+
+| Step | Module | What it does | Ships to |
+|---|---|---|---|
+| Measure | `kpi.ts` | Reads 3-5 KPIs read-only and files a dated snapshot. A source the company cannot read becomes one setup ask, never a blocker. | Company MIND |
+| Plan | `core.ts`, `cycle.ts` | Picks at most 3 board items that move the behind-target KPI and hands each one to a bot by role. | Company board |
+| Build | `execute.ts`, `prfile.ts` | Carries out safe steps, such as opening a draft PR that contains the real file. | Company repo (draft PR) |
+| Check | `quality.ts` | A deliverable ships only at a grade of 8/10 or better, with no factual error and no unverified claim. | Board |
+| Decide | `decisions.ts` | The CEO decides reversible, zero-cost items itself. Everything else becomes an owner decision. | Digest |
+| Approve | `batch.ts` | One daily batch per owner across all their companies (section 3). | Owner's MIND, LIFE "Needs you" |
+| Publish | Evie (Blotato) | Publishes approved posts, one tracked link per post. | Social accounts |
+| Learn | `scorecard.ts` | The Monday scorecard reports each KPI week over week. A routine whose output did not ship in 7 days is cut. | Company MIND |
+
+Rule: **ship or cut**. A routine stays only if its output reached a surface (PR, post, page, sent draft) and the KPI it targets moved, or it is still inside its first 7 days.
+
+## 3. Approvals: one inbox per owner (v8)
+
+- Config: `AUTOPILOT_OWNER_BATCH = {"<inbox username>": {"groups": [...owner groups], "projectId": "<project in the inbox MIND>", "hour": 9, "max": 25}}`.
+- Every 5 minutes (`autopilotResume` in `gateway/index.ts`), `ownerBatch()` does two things:
+  1. It applies answered decisions from the current batch to each company (`recordDecision`, open approvals only). When every decision is answered, it completes the batch to-do.
+  2. Once per local day at or after `hour`, it reads the open decisions of every company in the inbox's groups and dedupes them across companies (same action, same size). It caps the list at `max` and groups it by company. It then writes ONE to-do with one `decide` comment (Approve / Reject) per decision. Yesterday's unfinished batch is completed as superseded; its open items come back in today's.
+- State: `DATA_DIR/autopilot/_owner-batch.json`. The comment id of each decision maps to the company approvals it covers.
+- Self-healing (v8.1): a batch whose links were lost is replaced once. A batch that could not link any decision is closed, so a tick never loops.
+- Approve hands the item back to the company team. Nothing is sent, posted, bought or signed until the owner's final "send it".
+
+## 4. Auto-approve policy (opt-in per company)
+
+| Class | Example | Default |
+|---|---|---|
+| A. Internal | research, drafts, MIND notes, KPI reads | CEO decides (already in `decisions.ts`) |
+| B. Reversible own-site copy behind a PR | headline, CTA text (no pricing, legal or claims text) | off until the owner opts in |
+| C. Scheduling an already-approved post into a free slot | Evie calendar | off until the owner opts in |
+| Never | new public post content, email to outsiders, spending, pricing, legal or medical claims, betting advice | always the owner |
+
+Auto-posting stays off unless the owner explicitly opts in, company by company.
+
+## 5. Connectors per company
+
+Each company lists its connectors in its fact sheet: social (Blotato key and account ids), inbox, payments (Stripe, Zeffy), analytics, repo, and site. When a connector needs a login, it becomes one setup ask in the owner batch (owner groups in `owner.ts` keep one ask per topic). The bot never asks again per company.
+
+## 6. Reusing it for MIND and Astra AI
+
+1. Create the company account and give it its own MIND key. Set its owner group (`PUT /autopilot/config {ownerGroup}`).
+2. Write the goals doc (one KPI and its target) and the channel fact sheet.
+3. Add the owner's inbox to `AUTOPILOT_OWNER_BATCH` (or add the group to an existing inbox).
+4. Connect the KPI feed. Without it the loop cannot learn, so it comes first.
+5. Watch the first week's scorecard. Cut every routine that did not ship.
+
+Changes to this loop follow `SANDBOX.md`: sandbox first, then main.
