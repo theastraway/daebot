@@ -28,9 +28,55 @@ export class HistoryRecorder {
   private items: HistoryEvent[];
   private cap: number;
   private runId?: string;
-  constructor(initial: HistoryEvent[] = [], cap = 1500) {
+  private spill?: (evs: HistoryEvent[]) => void;
+  /**
+   * `spill` receives the events the hard cap pushes out (the session's archive), instead of them being lost. Without one they are
+   * dropped, as before (sessions that are never saved).
+   */
+  constructor(initial: HistoryEvent[] = [], cap = 1500, spill?: (evs: HistoryEvent[]) => void) {
     this.items = withMessageIds(initial);
     this.cap = cap;
+    this.spill = spill;
+  }
+  /** Sets the archive sink for events the hard cap pushes out (see the constructor). */
+  setSpill(fn: ((evs: HistoryEvent[]) => void) | undefined): void { this.spill = fn; }
+  /** Puts spilled events back at the front when the archive could not take them, so nothing is lost. */
+  restoreFront(evs: HistoryEvent[]): void { if (evs.length) this.items.unshift(...evs); }
+  get length(): number { return this.items.length; }
+  /**
+   * The oldest events to move out of the hot transcript so what stays is at most `target.events` events and about `target.bytes`
+   * of JSON. Nothing happens below `limit` (events or bytes), so archive segments come in useful chunks rather than one event at a
+   * time. The cut moves forward to the start of a turn (a user message) when one is near, so a turn is not split. [] = nothing to do.
+   */
+  overflow(limit: { events: number; bytes: number }, target: { events: number; bytes: number }): HistoryEvent[] {
+    const n = this.items.length;
+    if (n <= 1) return [];
+    const sizes = this.items.map((e) => JSON.stringify(e, (k, v) => (k === "images" ? undefined : v)).length + 1);
+    let bytes = sizes.reduce((a, b) => a + b, 0);
+    if (n <= limit.events && bytes <= limit.bytes) return [];
+    let cut = 0;
+    while (cut < n - 1 && (n - cut > target.events || bytes > target.bytes)) { bytes -= sizes[cut]; cut++; }
+    // Prefer to start the hot part on a turn boundary: look ahead a little for the next (non-steer) user message.
+    for (let i = cut, stop = Math.min(n - 1, cut + 40); i <= stop; i++) {
+      const e = this.items[i] as { type: string; steer?: boolean };
+      if (e.type === "user" && !e.steer) { cut = i; break; }
+    }
+    return cut > 0 ? this.items.slice(0, cut) : [];
+  }
+  /** Drops `evs` from the front of the transcript once they are archived (only while they are still the front, by identity). */
+  dropArchived(evs: HistoryEvent[]): number {
+    // By identity, front to back. A loop card replaced in place by a newer snapshot meanwhile is kept hot (its newer state is
+    // only here); everything else in the archived range goes. Stops at the first event that is neither.
+    const keep: HistoryEvent[] = [];
+    let k = 0, dropped = 0;
+    for (; k < evs.length && k < this.items.length; k++) {
+      const cur = this.items[k], was = evs[k];
+      if (cur === was) { dropped++; continue; }
+      if (cur.type === "loop" && was.type === "loop" && (cur as { loop: { id: string } }).loop.id === (was as { loop: { id: string } }).loop.id) { keep.push(cur); continue; }
+      break;
+    }
+    if (dropped) this.items.splice(0, k, ...keep);
+    return dropped;
   }
   /** The run (request) the next items belong to; stamped on user and text items as `rid`. */
   setRun(id: string | undefined): void { this.runId = id; }
@@ -71,7 +117,10 @@ export class HistoryRecorder {
   }
   events(): HistoryEvent[] { return this.items.slice(); }
   private trim(): void {
-    if (this.items.length > this.cap) this.items.splice(0, this.items.length - this.cap);
+    if (this.items.length > this.cap) {
+      const out = this.items.splice(0, this.items.length - this.cap);
+      if (this.spill) { try { this.spill(out); } catch { /* the archive is best effort here; the hot cap still holds */ } }
+    }
   }
 }
 

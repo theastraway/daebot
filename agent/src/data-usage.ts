@@ -88,6 +88,49 @@ export async function pruneStaleTmp(root: string, o: { minAgeMs?: number; now?: 
   return { removed, bytes };
 }
 
+/** DATA_DIR fill as last measured, for /health. alarm = over ALARM_PCT used (cleared again below ALARM_CLEAR_PCT). */
+export interface DiskStatus { usedPct: number; usedMB: number; freeMB: number; totalMB: number; alarm: boolean; alarmPct: number; at: string; alarmSince?: string }
+export const ALARM_PCT = 70;
+export const ALARM_CLEAR_PCT = 65;
+const ALARM_REPEAT_MS = 24 * 3600_000;
+let lastStatus: DiskStatus | undefined;
+/** The last disk status the monitor recorded (undefined until it has run once, and on servers that do not run it). */
+export function diskStatus(): DiskStatus | undefined { return lastStatus; }
+
+export interface DiskAlarm { usedPct: number; usedMB: number; freeMB: number; totalMB: number; root: string; first: boolean }
+/**
+ * Tracks the alarm state for one disk reading: raises it above ALARM_PCT, clears it below ALARM_CLEAR_PCT (so a disk sitting at the
+ * line does not flap), and says when to notify: on the first crossing, then at most once a day while it stays high.
+ */
+export function createDiskAlarm(o: { alarmPct?: number; clearPct?: number; repeatMs?: number } = {}) {
+  const alarmPct = o.alarmPct ?? ALARM_PCT, clearPct = o.clearPct ?? ALARM_CLEAR_PCT, repeatMs = o.repeatMs ?? ALARM_REPEAT_MS;
+  let on = false, since = 0, lastNotified = 0;
+  return {
+    /** Updates the state from one reading. notify = send an alarm now (first = it just crossed the line). */
+    observe(usedPct: number, now = Date.now()): { alarm: boolean; notify: boolean; first: boolean; since?: number } {
+      if (!on && usedPct > alarmPct) { on = true; since = now; lastNotified = now; return { alarm: true, notify: true, first: true, since }; }
+      if (on && usedPct < clearPct) { on = false; since = 0; return { alarm: false, notify: false, first: false }; }
+      if (on && now - lastNotified >= repeatMs) { lastNotified = now; return { alarm: true, notify: true, first: false, since }; }
+      return { alarm: on, notify: false, first: false, ...(on ? { since } : {}) };
+    },
+    /** The notification could not be delivered (MIND unreachable): try again after `retryMs`, not a day later. */
+    failed(now = Date.now(), retryMs = 15 * 60_000): void { if (on) lastNotified = now - repeatMs + retryMs; },
+  };
+}
+
+/** Text of the MIND entry for a disk alarm (operator-facing; no email or message is sent). */
+export function alarmEntry(a: DiskAlarm, top: UsageEntry[] = [], label = "daebot.live"): { title: string; content: string } {
+  const day = new Date().toISOString().slice(0, 10);
+  const lines = [
+    `${label} DATA_DIR ${a.root} is ${a.usedPct}% full (${mb(a.usedMB * 1048576)} used of ${mb(a.totalMB * 1048576)}, ${mb(a.freeMB * 1048576)} free), over the ${ALARM_PCT}% alarm line${a.first ? "" : " (still high; repeated daily)"}.`,
+    `Measured ${new Date().toISOString()} by the data-usage monitor (agent/src/data-usage.ts). /health shows the same reading under "disk".`,
+    `At 100% sign-ins fail with ENOSPC (outage Dec 12 2026, entry f6c06283). Busy threads keep only their newest transcript hot and archive the rest gzipped; cold sessions are gzipped hourly.`,
+    ...(top.length ? ["Biggest paths now:", ...top.slice(0, 10).map((e) => `- ${mb(e.bytes)} ${e.path}${e.dir ? `/ (${e.files} files)` : ""}`)] : []),
+    `Next step: check what grew (the data-usage log lines in Render), then free space without deleting chats, or decide on a disk resize (that is a spend decision for Anthony).`,
+  ];
+  return { title: `${label} disk ${a.usedPct}% full - alarm over ${ALARM_PCT}% on ${day}`, content: lines.join("\n") };
+}
+
 type Compact = (idleMs: number) => Promise<{ files: number; before: number; after: number; failed: number; inPlace?: number }>;
 const HOUR = 3600_000;
 /** How long a session must sit unwritten before it is gzipped: the fuller the disk, the sooner. */
@@ -101,8 +144,24 @@ export function compactIdleFor(usedPct: number | undefined): number {
  * compaction and report again every `everyMs` (default 1 hour). This is the cap on DATA_DIR: transcripts are the only thing that grows
  * without a limit, and gzip keeps them about a tenth of their size. Never throws.
  */
-export function startDataUsageMonitor(root: string, o: { log?: (line: string) => void; everyMs?: number; delayMs?: number; compact?: Compact } = {}): () => void {
+export function startDataUsageMonitor(root: string, o: { log?: (line: string) => void; everyMs?: number; delayMs?: number; compact?: Compact; checkEveryMs?: number; onAlarm?: (a: DiskAlarm, top: UsageEntry[]) => Promise<unknown> | void } = {}): () => void {
   const log = o.log ?? ((l: string) => console.error(l));
+  const alarm = createDiskAlarm();
+  /** A cheap statfs reading: updates /health's "disk" and raises the >70% alarm (log line + onAlarm, i.e. a MIND entry). */
+  const check = async (top?: UsageEntry[]): Promise<void> => {
+    const d = await diskStats(root);
+    if (!d) return;
+    const now = Date.now();
+    const st = alarm.observe(d.usedPct, now);
+    const MB = (b: number) => Math.round((b / 1048576) * 10) / 10;
+    lastStatus = { usedPct: d.usedPct, usedMB: MB(d.used), freeMB: MB(d.free), totalMB: MB(d.total), alarm: st.alarm, alarmPct: ALARM_PCT, at: new Date(now).toISOString(), ...(st.since ? { alarmSince: new Date(st.since).toISOString() } : {}) };
+    if (!st.notify) return;
+    log(`data-usage: ALARM ${root} is ${d.usedPct}% full (over ${ALARM_PCT}%), ${mb(d.free)} free`);
+    if (o.onAlarm) {
+      try { await o.onAlarm({ usedPct: d.usedPct, usedMB: MB(d.used), freeMB: MB(d.free), totalMB: MB(d.total), root, first: st.first }, top ?? (await scanUsage(root, { top: 10 })).top); log("data-usage: alarm logged to MIND"); }
+      catch (e) { alarm.failed(); log(`data-usage: could not log the alarm to MIND (retry in 15 min): ${String((e as Error)?.message ?? e).slice(0, 160)}`); }
+    }
+  };
   const run = async (boot: boolean): Promise<void> => {
     try {
       if (boot) {
@@ -115,11 +174,15 @@ export function startDataUsageMonitor(root: string, o: { log?: (line: string) =>
         const c = await o.compact(idle);
         if (c.files || c.failed || boot) log(`data-usage: gzipped ${c.files} sessions idle over ${Math.round(idle / HOUR)}h: ${mb(c.before)} -> ${mb(c.after)}${c.inPlace ? ` (${c.inPlace} in place, disk was full)` : ""}${c.failed ? `, ${c.failed} failed` : ""}`);
       }
-      for (const l of usageLines(await scanUsage(root))) log(l);
+      const report = await scanUsage(root);
+      for (const l of usageLines(report)) log(l);
+      await check(report.top);
     } catch (e) { log(`data-usage: scan failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`); }
   };
   const first = setTimeout(() => void run(true), o.delayMs ?? 3000);
   const timer = setInterval(() => void run(false), o.everyMs ?? 3600_000);
-  first.unref?.(); timer.unref?.();
-  return () => { clearTimeout(first); clearInterval(timer); };
+  // Between the hourly scans, a statfs every 5 minutes keeps /health current and catches a fast fill.
+  const quick = setInterval(() => void check().catch(() => {}), o.checkEveryMs ?? 5 * 60_000);
+  first.unref?.(); timer.unref?.(); quick.unref?.();
+  return () => { clearTimeout(first); clearInterval(timer); clearInterval(quick); };
 }
