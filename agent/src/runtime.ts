@@ -483,8 +483,11 @@ interface Entry { session: AgentSession; surface: string; title: string; updated
 
 // The model router (provider/router.ts): mode and policy are read once per process (DAEBOT_ROUTER, DAEBOT_ROUTING_POLICY, DAEBOT_TIER_*).
 /** Per-thread transcript cap (persist): past LIMIT events or bytes, the oldest move to the archive until TARGET is left hot. */
-export const HOT_HISTORY_LIMIT = { events: 400, bytes: 768 * 1024 };
-export const HOT_HISTORY_TARGET = { events: 300, bytes: 512 * 1024 };
+// DAEBOT_HOT_HISTORY_EVENTS lowers the event limit (the target is 3/4 of it), e.g. on the sandbox to watch an archive happen in a few turns.
+const HOT_EVENTS_ENV = Number(process.env.DAEBOT_HOT_HISTORY_EVENTS ?? "");
+const HOT_EVENTS = Number.isInteger(HOT_EVENTS_ENV) && HOT_EVENTS_ENV >= 8 && HOT_EVENTS_ENV <= 400 ? HOT_EVENTS_ENV : 400;
+export const HOT_HISTORY_LIMIT = { events: HOT_EVENTS, bytes: 768 * 1024 };
+export const HOT_HISTORY_TARGET = { events: Math.floor(HOT_EVENTS * 0.75), bytes: 512 * 1024 };
 const ROUTER_MODE = routerMode();
 const CONSULT_BEFORE_DONE = consultBeforeDone();
 const ROUTER_POLICY = loadPolicy(process.env, (f) => readFileSync(f, "utf8"));
