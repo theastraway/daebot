@@ -292,6 +292,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
   let turnDecisions: DecisionReceipt[] = [];
   let turnPeerReceipt: string | undefined;
   let turnLane: "autopilot" | undefined;   // v7.5: see ToolContext.lane
+  let roundModel: string | undefined;      // the model serving the current round (ToolContext.model)
   let turnInteractive = false;
   let turnCaps: string[] = [];
   let turnDevice: DeviceBridge | undefined;
@@ -470,6 +471,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         let usage: Usage | undefined;
         // The router's model and effort apply only when it is enforced; in shadow mode the decision is on the proof card and the configured model runs.
         const useModel = turnRoute?.applied ? turnRoute.model : modelNow();
+        roundModel = useModel;
         const useEffort = turnRoute?.applied ? turnRoute.effort : undefined;
         let servedBy = useModel;
         // Identity: the system prompt names the model that serves THIS call (router pick, fallback), never the settings' guess.
@@ -980,7 +982,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
   async function execute(tool: Tool, args: Record<string, unknown>, progress?: (ev: ToolProgressEvent) => void, notice?: (text: string) => void): Promise<ToolResult> {
     if (blockedToolsThisTurn.has(tool.spec.name)) return { ok: false, output: `${tool.spec.name} is switched off for the rest of this turn after repeated identical failures. Do not call it again; answer the user.` };
     try {
-      const r = await raceAbort(tool.run(args, { cwd, signal: currentSignal, sessionId: id, origin: turnOrigin, capabilities: turnCaps, device: turnDevice, decisions: turnDecisions, calls: state.calls, ...(turnPeerReceipt ? { peerReceipt: turnPeerReceipt } : {}), ...(turnLane ? { lane: turnLane } : {}), ...(progress ? { progress } : {}), ...(notice ? { notice } : {}) }), currentSignal);
+      const r = await raceAbort(tool.run(args, { cwd, signal: currentSignal, sessionId: id, ...(roundModel ? { model: roundModel } : {}), origin: turnOrigin, capabilities: turnCaps, device: turnDevice, decisions: turnDecisions, calls: state.calls, ...(turnPeerReceipt ? { peerReceipt: turnPeerReceipt } : {}), ...(turnLane ? { lane: turnLane } : {}), ...(progress ? { progress } : {}), ...(notice ? { notice } : {}) }), currentSignal);
       return r && typeof r.output === "string" ? r : { ok: false, output: "tool returned an invalid result" };
     } catch (e) {
       if (currentSignal?.aborted) return { ok: false, output: "aborted by user" };
