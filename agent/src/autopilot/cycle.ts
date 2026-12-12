@@ -23,7 +23,7 @@ import { CREDIT_MARK } from "./store.ts";
 import type { OwnerGroups } from "./owner.ts";
 import { THEME_LABEL, digestDoc, digestEntries, kpiOfApproval, kpiRecommend, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, triage } from "./decisions.ts";
 import type { PacketChild, Theme, Triage } from "./decisions.ts";
-import { anchorRegrade, changedLines, checkCitations, citedSources, correctable, correctionPrompt, enforceGate, gradeNote, formatReminderPrompt, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt, type PendingStep } from "./quality.ts";
+import { anchorRegrade, changedLines, checkCitations, citedSources, idsIn, correctable, correctionPrompt, enforceGate, gradeNote, formatReminderPrompt, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt, type PendingStep } from "./quality.ts";
 import type { CitationCheck, DocRef, Grade, Measured } from "./quality.ts";
 import { applyGoalTargets, compareGoals, ghRead, githubServer, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc, toolText } from "./kpi.ts";
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
@@ -243,6 +243,10 @@ export class Cycle {
   private kpiText = "";
   /** Dec 11 2026: the company's document ids and titles, read once per cycle for the grader's citation check (quality.ts checkCitations). */
   private docIndex?: Promise<DocRef[] | undefined>;
+  /** Dec 12 2026: the company's folder ids, read once per cycle (a deliverable may cite a MIND folder by id, e.g. a Leads folder). */
+  private folderIndex?: Promise<Set<string>>;
+  /** Dec 12 2026: this cycle's KPI snapshot document body (the ids it names are the autopilot's own citations). */
+  private kpiDoc = "";
   /** v5: steps executed this cycle (EXEC_PER_CYCLE) and routines added (ROUTINES_PER_CYCLE). */
   private execCount = 0;
   private routinesAdded = 0;
@@ -998,6 +1002,7 @@ export class Cycle {
     r.kpiCount = snap.values.length;
     r.kpiPriority = pri?.line;
     this.kpiText = kpiBrief(snap, pri, docId);
+    this.kpiDoc = snapBody;
     let changed = false;
     const ceo = findCeo(bots);
     // Missing business sources: one setup ask (topic "analytics"), deduped for good by the approval key. Never a blocker.
@@ -1376,16 +1381,55 @@ export class Cycle {
     const st = this.d.store.data;
     const filed = new Set<string>([i.id, i.auto.draftDoc, i.auto.reworkOf, st.kpiLast?.docId, st.digestDocId, st.scorecardDocId].filter((x): x is string => !!x));
     for (const m of (i.description ?? "").matchAll(/MIND document ([\w-]{8,})/g)) filed.add(m[1]);
+    // Dec 12 2026 (Hook & Half 08:00 ET, card 0863a4a8): ids named in the card, the KPI snapshot or the goals document are the
+    // company's own records citing them (the snapshot names the to-do that proposed the target), so citing them again is not unverified.
+    for (const id of idsIn([i.description ?? "", this.kpiDoc, this.company.goals ?? ""].join("\n"))) filed.add(id);
     const first = checkCitations(cited, docs, filed);
-    // A cited id that is not a document may be one of the company's own autopilot to-dos (a card, an approval): those are filed too.
+    const extra: DocRef[] = [];
     for (const id of first.missing.filter((x) => /^[0-9a-f-]{8,36}$/.test(x)).slice(0, 6)) {
+      // Dec 12 2026 (AstraHQ 08:00 ET): a document filed earlier in this same cycle (the execution lane) is not in the index read at the
+      // first grade. Look the id up directly.
+      if (id.length === 36) {
+        try {
+          const j = await this.d.mind("documents", { action: "get", doc_id: id }, signal) as Record<string, unknown>;
+          const d = (j?.document ?? j) as Record<string, unknown>;
+          if (d && String(d.id ?? "").toLowerCase() === id) { extra.push({ id, title: String(d.title ?? "") }); continue; }
+        } catch { /* not a document */ }
+      }
+      // A cited id that is not a document may be one of the company's own autopilot to-dos (a card, an approval): those are filed too.
       try {
         const j = await this.d.mind("todos", { action: "get", todo_id: id }, signal) as Record<string, unknown>;
         const t = (j?.todo ?? j) as Record<string, unknown>;
         if (t && String(t.project_id ?? "") && [this.projectId, this.launchId].includes(String(t.project_id))) filed.add(id);
       } catch { /* not a to-do of this company */ }
     }
-    return checkCitations(cited, docs, filed);
+    // Dec 12 2026 (ACsquared 08:00 ET, card fbb98f4a): 12 cited ids were the company's Leads folders, which the grader itself opened.
+    const still = checkCitations(cited, [...docs, ...extra], filed).missing.filter((x) => /^[0-9a-f-]{8,36}$/.test(x));
+    if (still.length) {
+      const folders = await this.folders(signal);
+      for (const id of still) if ([...folders].some((f) => f === id || f.startsWith(id))) extra.push({ id, title: "" });
+    }
+    return checkCitations(cited, [...docs, ...extra], filed);
+  }
+
+  /** The company's folder ids (the whole tree), read once per cycle. Empty when the read failed. */
+  private folders(signal: AbortSignal): Promise<Set<string>> {
+    this.folderIndex ??= (async () => {
+      const out = new Set<string>();
+      try {
+        const walk = (x: unknown): void => {
+          if (Array.isArray(x)) { x.forEach(walk); return; }
+          if (!x || typeof x !== "object") return;
+          const o = x as Record<string, unknown>;
+          const id = String(o.id ?? o.folder_id ?? "").toLowerCase();
+          if (/^[0-9a-f-]{36}$/.test(id)) out.add(id);
+          for (const v of Object.values(o)) if (v && typeof v === "object") walk(v);
+        };
+        walk(await this.d.mind("folders", { action: "list" }, signal));
+      } catch { /* no folders: ids stay missing */ }
+      return out;
+    })();
+    return this.folderIndex;
   }
 
   /** Dec 11 2026: the KPI card's measured value and numeric target from the last snapshot (quality.ts gapAsCurrent). */
