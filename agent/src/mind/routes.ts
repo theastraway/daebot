@@ -282,6 +282,12 @@ function todosRoute(args: Record<string, unknown>, action: string): Route {
       need(args, "body", tool, action);
       return { method: "POST", path: `${todo()}/comments`, body: { kind: "comment", body: String(args.body) }, noRetry: true };
     }
+    case "decide": {
+      // A decision comment with options: it waits on the owner's answer (LIFE "Needs you") until resolved.
+      need(args, "body", tool, action);
+      const options = Array.isArray(args.options) ? args.options.filter((o): o is string => typeof o === "string" && !!o.trim()).slice(0, 8) : [];
+      return { method: "POST", path: `${todo()}/comments`, body: { kind: "decision", body: String(args.body), options }, noRetry: true };
+    }
     default: throw new Error(`todos: unknown action '${action}'`);
   }
 }
