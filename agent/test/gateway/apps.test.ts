@@ -108,6 +108,30 @@ test("connect passes only the two account hints to MIND: the account chooser fla
   } finally { await r.close(); }
 });
 
+test("confirm: a connect MIND parked is claimed with the signed-in user's own key; another user's or a bad id is refused", async () => {
+  const r = await rig();
+  try {
+    const id = "p".repeat(43);
+    r.fake.pendingConnects = new Map([[id, { username: "alice", provider: "google", label: "alice.work@example.com" }]]);
+    const alice = await r.cookie(r.keys.alice);
+    const bob = await r.cookie(r.keys.bob);
+    const b = await http(r.gw.url, "POST", `/apps/integrations/pending/${id}/confirm`, { headers: bob, body: {} });
+    assert.equal(b.status, 404, "bob cannot claim alice's connect");
+    assert.equal(r.fake.integrations.get("bob")?.has("google") ?? false, false);
+    const a = await http(r.gw.url, "POST", `/apps/integrations/pending/${id}/confirm`, { headers: alice, body: {} });
+    assert.equal(a.status, 200, a.body);
+    assert.deepEqual(JSON.parse(a.body), { ok: true, provider: "google" });
+    assert.equal(r.fake.integrations.get("alice")!.get("google"), "alice.work@example.com");
+    assert.equal((await http(r.gw.url, "POST", `/apps/integrations/pending/${id}/confirm`, { headers: alice, body: {} })).status, 404, "single use");
+    assert.equal((await http(r.gw.url, "POST", "/apps/integrations/pending/short/confirm", { headers: alice, body: {} })).status, 404);
+    assert.equal((await http(r.gw.url, "GET", `/apps/integrations/pending/${id}/confirm`, { headers: alice })).status, 405);
+    const calls = r.fake.seen.filter((s) => s.path.startsWith("/developer/v1/integrations/pending/"));
+    assert.deepEqual(calls.map((c) => c.key), [r.keys.bob, r.keys.alice, r.keys.alice]);
+    const owner = await r.ownerCookie();
+    assert.equal((await http(r.gw.url, "POST", `/apps/integrations/pending/${id}/confirm`, { headers: owner, body: {} })).status, 403);
+  } finally { await r.close(); }
+});
+
 test("disconnect acts on the signed-in user's own connection only", async () => {
   const r = await rig();
   try {

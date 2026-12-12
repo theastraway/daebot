@@ -3,6 +3,8 @@
 //   POST /apps/integrations/:provider/connect       { authUrl } to open in a new tab (MIND's own OAuth flow). Optional body { addAccount: true } shows the
 //                                                   provider's account chooser (a second GitHub account), { login } pre-selects the account being reconnected.
 //   POST /apps/integrations/:provider/disconnect    drop the connection at MIND (:provider is an account id such as github-2 for an extra account)
+//   POST /apps/integrations/pending/:id/confirm     finish a connect MIND parked (the browser came back with ?confirm_connect=<id> because the
+//                                                   consenting account is not the user's own verified email). Only the user who started it can claim it.
 //   GET  /apps/referral                             this user's MIND referral link + the real offer terms (the gift modal)
 // Every call goes to MIND's /developer/v1/integrations with the SIGNED-IN USER'S OWN MIND key as X-API-Key. The key never
 // reaches the browser and is never logged or echoed. The owner access-code login has no MIND user, so it gets a plain
@@ -97,6 +99,24 @@ export function createAppsHandler(o: AppsOptions): (req: IncomingMessage, res: S
         const j = await r.json().catch(() => ({}));
         try { o.onChanged?.(p); } catch { /* best effort */ }
         return json(res, 200, { signedIn: true, ...normalizeProviders(j) });
+      } catch { return json(res, 502, { error: "apps_failed", message: "MIND could not be reached. Try again in a moment." }); }
+    }
+    const pend = /^\/apps\/integrations\/pending\/([A-Za-z0-9_-]{20,128})\/confirm$/.exec(path);
+    if (pend) {
+      if (method !== "POST") return json(res, 405, { error: "method not allowed" });
+      if (needsSignIn) return json(res, 403, { error: "sign_in_with_mind", message: SIGN_IN_MESSAGE });
+      try {
+        const r = await f(`${base}/integrations/pending/${pend[1]}/confirm`, {
+          method: "POST",
+          headers: { "X-API-Key": key!, "Content-Type": "application/json", Accept: "application/json" },
+          body: "{}",
+          signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS),
+        });
+        if (r.status === 404 || r.status === 410) return json(res, r.status, { error: "connect_not_confirmed", message: "That connection was not saved. Connect the app again." });
+        if (!r.ok) { const e = mapError(r.status); return json(res, e.status, e.body); }
+        const j: any = await r.json().catch(() => ({}));
+        try { o.onChanged?.(p); } catch { /* best effort */ }
+        return json(res, 200, { ok: true, provider: str(j?.provider, 40) });
       } catch { return json(res, 502, { error: "apps_failed", message: "MIND could not be reached. Try again in a moment." }); }
     }
     const m = /^\/apps\/integrations\/([^/]+)\/(connect|disconnect)$/.exec(path);
