@@ -31,7 +31,8 @@ export interface ToolSpec {
   parameters: Record<string, unknown>; // JSON Schema object
 }
 
-export interface Usage { promptTokens: number; completionTokens: number; costUsd: number }
+/** cachedTokens: prompt tokens the provider served from its prompt cache (billed at the cache-read rate), when it reported any. */
+export interface Usage { promptTokens: number; completionTokens: number; costUsd: number; cachedTokens?: number }
 /** How full a chat's context window is (see the usage event). */
 export interface ContextFill { used: number; window: number; compactAt: number }
 
