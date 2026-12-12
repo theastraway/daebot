@@ -76,10 +76,25 @@ function fake() {
 const body = (extra: string) => "```markdown\n# Decision memos\n" + "Memo with options and a recommended pick, source: the board. ".repeat(8)
   + `\nTarget source: MIND to-do 90ab8964. Stripe row: MIND document ${LATE_DOC}. Leads folder ${FOLDER}. Site check: robots.txt allows /.\n${extra}\n` + "```\n```autopilot\nRESULT: done\nSUMMARY: three memos\n```";
 
-async function run(deliverable: string) {
+async function run(deliverable: string, o: { repos?: string[] } = {}) {
   const f = fake();
   const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "ap-cite-")), "u_co");
-  store.set({ projectId: "board", goalsDocId: "g" });
+  store.set({ projectId: "board", goalsDocId: "g", ...(o.repos ? { kpi: { repos: o.repos } } : {}) });
+  const ghCalls: string[] = [];
+  // The company's MIND GitHub connection: only theastraway/earthmind has app/landing.html and app/index.html.
+  const mindRest = async (method: string, path: string, body?: any): Promise<unknown> => {
+    if (method === "GET" && path === "/mcp/servers") return { servers: [{ id: "gh1", integration: "github", enabled: true }] };
+    if (method === "POST" && path === "/mcp/servers/gh1/tools/call") {
+      const a = body?.arguments ?? {};
+      if (body?.name === "get_file_contents") {
+        ghCalls.push(`${a.owner}/${a.repo}/${a.path}`);
+        if (a.repo === "earthmind" && ["app/landing.html", "app/index.html"].includes(a.path)) return { text: "successfully downloaded text file (SHA: 4ed1b43d)\n<html></html>" };
+        return { is_error: true, text: "Not Found" };
+      }
+      return { text: '{"total_count": 0}' };
+    }
+    throw new Error(`no rest route ${method} ${path}`);
+  };
   for (let i = 0; i < 7; i++) {
     const r = await f.mind("todos", { action: "create", project_id: "board", title: `Approval needed: Choose option ${i}`, priority: "high", spec: { autopilot: { kind: "approval", action: `Choose vendor ${i} for the launch`, bot: "co-ceo", key: `k${i}` } } }) as { todo_id: string };
     f.todos.get(r.todo_id)!.status = "blocked";
@@ -87,13 +102,13 @@ async function run(deliverable: string) {
   await f.mind("todos", { action: "create", project_id: "board", title: "Cut owner decisions waiting from 9 to 5: one-page memos with a recommended pick for the top 3", priority: "high", spec: { autopilot: { kind: "work", role: "ceo", value: 5, effort: 2, kpi: KEY, attempts: 0 } } });
   const grades: string[] = [];
   await runCycle({
-    company: "Co", tz: "America/New_York", store, mind: f.mind, bots: () => BOTS, now: () => T0, gate: true, perCycle: 1, kpi: true,
+    company: "Co", tz: "America/New_York", store, mind: f.mind, mindRest: mindRest as never, bots: () => BOTS, now: () => T0, gate: true, perCycle: 1, kpi: true,
     turn: async (_b, _thread, text): Promise<TurnOut> => {
       if (text.includes("CITED SOURCES. The quality gate")) grades.push(text);
       return { ok: true, finalText: text.includes("You were handed this item") ? deliverable : "[]", threadId: "t" };
     },
   }, "cycle", new AbortController().signal);
-  return grades;
+  return Object.assign(grades, { ghCalls });
 }
 
 test("cycle: a same-cycle document, a folder id, a site file and an id the company's own goals name are not 'NOT in the company MIND'", async () => {
@@ -110,4 +125,20 @@ test("cycle: a same-cycle document, a folder id, a site file and an id the compa
 test("cycle: an id that exists nowhere is still NOT in the company MIND", async () => {
   const grades = await run(body(`Also see MIND document ${GHOST}.`));
   assert.match(grades[0], new RegExp(`NOT in the company MIND: "${GHOST}"`));
+});
+
+test("cycle: a cited file in the company's own repo is found there (read-only); a file in no repo is still unverified", async () => {
+  const grades = await run(body("Landing page: app/landing.html and index.html (served as app/index.html). Plan file: docs/social/december_2026_plan.csv"), { repos: ["theastraway/earthmind", "theastraway/earthmind-eye"] });
+  const g = grades[0].slice(grades[0].indexOf("CITED SOURCES. The")).split("\n\n")[0];
+  assert.match(g, /Found: [^\n]*"app\/landing.html"/);
+  assert.match(g, /Found: [^\n]*"app\/index.html"/);
+  assert.match(g, /Found: [^\n]*"index.html"/, "the bare name matches the repo file found beside it");
+  assert.match(g, /NOT in the company MIND: "docs\/social\/december_2026_plan.csv"/);
+  assert.ok(grades.ghCalls.every((c) => c.startsWith("theastraway/earthmind")), "only the company's own repos are read");
+});
+
+test("cycle: without company repos no GitHub read is made", async () => {
+  const grades = await run(body("Landing page: app/landing.html"));
+  assert.equal(grades.ghCalls.length, 0);
+  assert.match(grades[0], /NOT in the company MIND: "app\/landing.html"/);
 });
