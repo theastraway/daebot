@@ -6,6 +6,8 @@
 # Keeps the newest N versions (default 5) and every file a live feed (latest*.yml) names.
 # Every other versioned Daebot file is copied to the archive on this computer, its sha256 is compared
 # with the server's, and only then is it removed from the server. A mismatch stops the run with nothing deleted.
+# The standalone CLI builds (cli/<version>/, about 640 MB each) get the same treatment: the newest N version
+# folders and the version cli/latest.json names stay, older folders are archived to <archive>/cli/<version>/.
 # --if-above PCT: do nothing unless the droplet's disk is more than PCT% used (publish-release.sh passes 85).
 # The Nov 22 2026 and Dec 2 2026 manual prunes followed the same steps (MIND: "download droplet was full").
 set -euo pipefail
@@ -13,7 +15,7 @@ set -euo pipefail
 HOST="${DAEBOT_RELEASE_HOST:?set DAEBOT_RELEASE_HOST=user@host (see RELEASE.md)}"
 SSH_KEY="${DAEBOT_SSH_KEY:-$HOME/.ssh/droplet_170_key}"
 SSH_OPTS=(-i "$SSH_KEY" -o BatchMode=yes -o ConnectTimeout=10)
-REMOTE_DIR="/var/www/evie/download/daebot"
+REMOTE_DIR="${DAEBOT_REMOTE_DIR:-/var/www/evie/download/daebot}"   # override only for tests
 KEEP=5; ARCHIVE="$HOME/Archive/daebot-releases"; DRY_RUN=0; IF_ABOVE=""
 
 while [ $# -gt 0 ]; do
@@ -22,7 +24,7 @@ while [ $# -gt 0 ]; do
         --archive) ARCHIVE="$2"; shift 2 ;;
         --dry-run) DRY_RUN=1; shift ;;
         --if-above) IF_ABOVE="$2"; shift 2 ;;
-        -h|--help) sed -n 2,11p "$0"; exit 0 ;;
+        -h|--help) sed -n 2,13p "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
 done
@@ -51,8 +53,25 @@ while IFS= read -r f; do
     CANDIDATES+=("$f")
 done < <(rssh "ls -p $REMOTE_DIR" | grep -v '/$' | grep -vE '\.apk$' | grep -E '^Daebot(-Setup)?-[0-9]+\.[0-9]+\.[0-9]+')
 
+# CLI builds: cli/<version>/ folders. Keep the newest N and the version cli/latest.json names.
+CLI_LIVE="$(rssh "cat $REMOTE_DIR/cli/latest.json 2>/dev/null" | grep -oE '"version": *"[0-9]+\.[0-9]+\.[0-9]+"' | grep -oE '[0-9]+\.[0-9]+\.[0-9]+' || true)"
+CLI_VERSIONS="$(rssh "ls -p $REMOTE_DIR/cli 2>/dev/null" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+/$' | tr -d / | sort -uV -r || true)"
+CLI_KEEP="$( { printf '%s\n' "$CLI_VERSIONS" | head -n "$KEEP"; [ -n "$CLI_LIVE" ] && echo "$CLI_LIVE"; } | grep . | sort -uV -r || true)"
+CLI_OLD=()
+while IFS= read -r v; do
+    [ -n "$v" ] || continue
+    printf '%s\n' "$CLI_KEEP" | grep -qxF "$v" && continue
+    CLI_OLD+=("$v")
+done <<< "$CLI_VERSIONS"
+if [ "${#CLI_OLD[@]}" -gt 0 ]; then
+    # Relative paths (cli/<version>/<file>) ride the same copy, checksum and remove steps as the installers.
+    while IFS= read -r f; do [ -n "$f" ] && CANDIDATES+=("$f"); done < <(rssh "cd $REMOTE_DIR && find $(printf 'cli/%s ' "${CLI_OLD[@]}") -type f" | sort)
+fi
+
 echo "    keeping versions: $(printf '%s ' $KEEP_VERSIONS)"
 echo "    feed files (never touched): $(printf '%s\n' "$FEED_FILES" | wc -l | tr -d ' ')"
+[ -n "$CLI_VERSIONS" ] && echo "    keeping CLI versions: $(printf '%s ' $CLI_KEEP)(cli/latest.json: ${CLI_LIVE:-none})"
+[ "${#CLI_OLD[@]}" -gt 0 ] && echo "    CLI versions to archive: ${CLI_OLD[*]}"
 if [ "${#CANDIDATES[@]}" -eq 0 ]; then echo "    nothing older than the newest $KEEP versions"; exit 0; fi
 echo "    to archive and remove: ${#CANDIDATES[@]} files"
 if [ "$DRY_RUN" = 1 ]; then printf '      %s\n' "${CANDIDATES[@]}"; exit 0; fi
@@ -75,4 +94,5 @@ echo "    all ${#CANDIDATES[@]} copies match"
 
 echo "==> Removing the archived files from the server"
 rssh "cd $REMOTE_DIR && xargs rm -f --" < "$LIST"
+if [ "${#CLI_OLD[@]}" -gt 0 ]; then rssh "cd $REMOTE_DIR && rmdir $(printf 'cli/%s ' "${CLI_OLD[@]}")"; fi
 echo "==> Download droplet disk now: $(rssh "df --output=pcent / | tail -1 | tr -d ' '") used"
