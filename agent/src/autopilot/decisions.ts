@@ -130,17 +130,32 @@ const SIG_SKIP = new Set([...["the", "a", "an", "and", "of", "for", "to", "in", 
 /** A leading approval wrapper that is not the action itself ("Approve: post to X" is the action "post to X"). */
 const WRAPPER = /^\W*(?:\*\*\s*)?(?:(?:please\s+)?(?:approve|review|confirm|ok(?:ay)?|accept|sign[- ]off on|green-?light|authori[sz]e)\s*(?:and\s+)?(?:[:-]\s*)?)+(?=\S)/i;
 
+/** "Owner decides:" / "CEO decision -" style labels the teams put in front of an ask; they are not the action. */
+const DECIDER = /^\W*(?:owner|ceo|founder|anthony)\s+(?:decides?|decision|input|call|question)\s*[:-]\s*/i;
+/** Asks that need the owner's own answer, not a yes: each one is its own decision. */
+const INPUT_ASK = /^\W*(?:provide|answer|decide|choose|pick|select|set|specify|give|tell|name|supply|share|enter|fill|send me|let us know|what|which|who|whom|when|where|why|how|should|do|does|did|is|are|can|could|will|would)\b|\bmissing input\b|\binput (?:needed|required)\b/i;
+/** Words that cannot start an action (left after a wrapper such as "Review and approve the ..."). */
+const LEAD_SKIP = new Set(["the", "a", "an", "this", "these", "that", "those", "our", "your", "its", "their", "all", "each", "every"]);
+
 /**
  * The action a step asks for, as "verb object": the verb, then the first content word after it that is not a number, a date or a
  * filler word. "Post to LinkedIn - Dec 11, post 1 of 2" -> "post linkedin"; "Archive stale draft: Q3 plan" -> "archive stale";
  * "Send draft to Andrew" -> "send andrew". Two steps with the same signature are the same action on different items.
  */
 export function actionSig(action: string): string {
-  const raw = String(action ?? "").replace(/\*\*/g, "").replace(/https?:\/\/\S+/g, " ");
+  const raw = String(action ?? "").replace(/\*\*/g, "").replace(/https?:\/\/\S+/g, " ").replace(DECIDER, "");
+  const wrap = raw.match(WRAPPER)?.[0] ?? "";
+  // Dec 12 2026 (6ab1b430 run 2): a step that needs the owner's own input ("Owner decides: provide the missing input for X",
+  // "Set a deploy date", "Confirm eye.m-i-n-d.ai as the launch URL", "Which bank?") has no shared action: four answers are four taps.
+  // It gets no signature, so packetOk never bundles it and the cycle splits it into single decisions.
+  if (/\b(?:confirm|clarify)\b/i.test(wrap) || INPUT_ASK.test(raw.replace(WRAPPER, "")) || /\?\s*$/.test(raw.trim())) return "";
   const stripped = raw.replace(WRAPPER, "") || raw;
   const words = normTitle(stripped).split(" ").filter(Boolean);
-  const verb = words[0] ?? "";
-  const obj = words.slice(1).find((w) => !SIG_SKIP.has(w) && !/\d/.test(w) && w.length > 1) ?? "";
+  // "Review and approve the weekly summary": the wrapper was the whole verb, so the action is approving that thing.
+  const lead = words.findIndex((w) => !LEAD_SKIP.has(w));
+  const verb = wrap && lead > 0 ? "approve" : words[Math.max(lead, 0)] ?? "";
+  const rest = wrap && lead > 0 ? words.slice(lead) : words.slice(Math.max(lead, 0) + 1);
+  const obj = rest.find((w) => !SIG_SKIP.has(w) && !/\d/.test(w) && w.length > 1) ?? "";
   return `${verb} ${obj}`.trim();
 }
 
