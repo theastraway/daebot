@@ -11,7 +11,7 @@ const PID = "ab079b89-2567-4ab6-96e7-85c9d716a0a0";
 const entry = (id: string, title: string, score: number, theme: DigestEntry["theme"] = "kpi"): DigestEntry =>
   ({ id, title, theme, items: 1, recommend: { pick: "decide", why: "today's KPI priority" }, ageHours: 5, score });
 // Every entry carries a real recipient and draft unless a test gives its own (the Dec 12 quality gate holds back asks without them).
-const GOOD = { to: "Andrew Castaldi", draft: "Approve the new homepage headline: Calculate your edge in ten seconds, free, no sign-up needed." };
+const GOOD = { to: "Dana Rivera", draft: "Approve the new homepage headline: Calculate your edge in ten seconds, free, no sign-up needed." };
 const co = (owner: string, company: string, entries: DigestEntry[], extra: Partial<CompanyDecisions> = {}): CompanyDecisions =>
   ({ owner, company, entries, children: {}, setup: [], ...extra, drafts: { ...Object.fromEntries(entries.map((e) => [e.id, GOOD])), ...(extra.drafts ?? {}) } });
 
@@ -20,21 +20,21 @@ test("batchConfig: parses inboxes, drops malformed ones, never throws", () => {
   assert.deepEqual(batchConfig("not json"), {});
   assert.deepEqual(batchConfig("[1]"), {});
   const c = batchConfig(JSON.stringify({
-    anthonyjconti: { groups: ["anthony-conti", "andrew-castaldi", "BAD GROUP"], projectId: PID, hour: 9, max: 30 },
+    anthonyjconti: { groups: ["anthony-conti", "dana-rivera", "BAD GROUP"], projectId: PID, hour: 9, max: 30 },
     nogroups: { groups: [], projectId: PID },
     noproject: { groups: ["x"] },
     "bad name!": { groups: ["x"], projectId: PID },
   }));
   assert.deepEqual(Object.keys(c), ["anthonyjconti"]);
-  assert.deepEqual(c.anthonyjconti, { groups: ["anthony-conti", "andrew-castaldi"], projectId: PID, hour: 9, max: 30 });
+  assert.deepEqual(c.anthonyjconti, { groups: ["anthony-conti", "dana-rivera"], projectId: PID, hour: 9, max: 30 });
   assert.equal(batchConfig(JSON.stringify({ a: { groups: ["g"], projectId: PID, hour: 99, max: 0 } })).a!.hour, 9);
 });
 
 test("companyLabel reads MIND usernames", () => {
-  assert.equal(companyLabel("KobeAI"), "Kobe AI");
-  assert.equal(companyLabel("HookAndHalf"), "Hook & Half");
-  assert.equal(companyLabel("WickAndEdge"), "Wick & Edge");
-  assert.equal(companyLabel("YSF"), "YSF");
+  assert.equal(companyLabel("ZetaAI"), "Zeta AI");
+  assert.equal(companyLabel("PineAndOak"), "Pine & Oak");
+  assert.equal(companyLabel("ElmAndAsh"), "Elm & Ash");
+  assert.equal(companyLabel("QRS"), "QRS");
 });
 
 test("localClock: the New York day and hour", () => {
@@ -45,21 +45,21 @@ test("localClock: the New York day and hour", () => {
 
 test("buildBatch: grouped by company, deduplicated across companies, capped, drafts shown", () => {
   const b = buildBatch([
-    co("u_kobe", "KobeAI", [entry("k1aaaaaa-0000", "KPI priority: Approve early access CTA text", 11), entry("k2aaaaaa-0000", "Connect analytics for the site", 3, "single")],
+    co("u_kobe", "ZetaAI", [entry("k1aaaaaa-0000", "KPI priority: Approve early access CTA text", 11), entry("k2aaaaaa-0000", "Connect analytics for the site", 3, "single")],
       { drafts: { "k1aaaaaa-0000": { to: "gokobe.ai homepage", draft: "Get your first 2-week viral plan free. Join the early access list today." } } }),
-    co("u_wick", "WickAndEdge", [entry("w1aaaaaa-0000", "Connect analytics for the site", 4, "single"), entry("w2aaaaaa-0000", "KPI priority: Review homepage subheading", 10.5)]),
-    co("u_ysf", "YSF", [entry("y1aaaaaa-0000", "Confirm the Zeffy evergreen URL", 2, "single")]),
+    co("u_wick", "ElmAndAsh", [entry("w1aaaaaa-0000", "Connect analytics for the site", 4, "single"), entry("w2aaaaaa-0000", "KPI priority: Review homepage subheading", 10.5)]),
+    co("u_ysf", "QRS", [entry("y1aaaaaa-0000", "Confirm the Zeffy evergreen URL", 2, "single")]),
   ], { max: 3, label: "Sat, Dec 12" });
   assert.equal(b.decisions.length, 3);
-  assert.equal(b.dropped, 1); // YSF's lowest-ranked one waits
+  assert.equal(b.dropped, 1); // QRS's lowest-ranked one waits
   // The shared "Connect analytics" ask is ONE decision covering both companies.
   const shared = b.decisions.find((x) => /Connect analytics/.test(x.title))!;
   assert.deepEqual(shared.members.map((m) => m.todoId).sort(), ["k2aaaaaa-0000", "w1aaaaaa-0000"]);
-  assert.match(shared.body, /\+ (Kobe AI|Wick & Edge)\]/);
-  // Grouped: Kobe's decisions are adjacent (Kobe leads with the top score).
-  assert.deepEqual(b.decisions.map((x) => x.company), ["KobeAI", "WickAndEdge", "WickAndEdge"]);
+  assert.match(shared.body, /\+ (Zeta AI|Elm & Ash)\]/);
+  // Grouped: Zeta AI's decisions are adjacent (Zeta AI leads with the top score).
+  assert.deepEqual(b.decisions.map((x) => x.company), ["ZetaAI", "ElmAndAsh", "ElmAndAsh"]);
   const kobe = b.decisions.find((x) => x.members[0]!.todoId === "k1aaaaaa-0000")!;
-  assert.match(kobe.body, /^\*\*\[Kobe AI\] KPI priority: Approve early access CTA text\*\*/);
+  assert.match(kobe.body, /^\*\*\[Zeta AI\] KPI priority: Approve early access CTA text\*\*/);
   assert.match(kobe.body, /To: gokobe\.ai homepage/);
   assert.match(kobe.body, /Draft: Get your first 2-week viral plan free\./);
   assert.match(kobe.body, /nothing is sent, posted, bought or signed/);
@@ -70,8 +70,8 @@ test("buildBatch: grouped by company, deduplicated across companies, capped, dra
 test("buildBatch: packets list their steps; a packet only merges with a packet of the same size", () => {
   const kids = (n: number) => Array.from({ length: n }, (_, i) => ({ action: `Post ${i + 1} to X`, to: "X @gokobeai" }));
   const b = buildBatch([
-    co("u_a", "KobeAI", [entry("p1aaaaaa-0000", "Outward actions - 8 items", 6, "outward")], { children: { "p1aaaaaa-0000": kids(8) } }),
-    co("u_b", "HookAndHalf", [entry("p2aaaaaa-0000", "Outward actions - 8 items", 6, "outward")], { children: { "p2aaaaaa-0000": kids(3) } }),
+    co("u_a", "ZetaAI", [entry("p1aaaaaa-0000", "Outward actions - 8 items", 6, "outward")], { children: { "p1aaaaaa-0000": kids(8) } }),
+    co("u_b", "PineAndOak", [entry("p2aaaaaa-0000", "Outward actions - 8 items", 6, "outward")], { children: { "p2aaaaaa-0000": kids(3) } }),
   ], { max: 10, label: "x" });
   assert.equal(b.decisions.length, 2);
   assert.match(b.decisions[0]!.body, /8 steps:\n1\. Post 1 to X \(to: X @gokobeai\)/);
@@ -112,12 +112,12 @@ test("batchTick: writes one batch a day at the hour, applies answers once, super
   const recorded: string[] = [];
   const open = new Map([["k1aaaaaa-0000", true], ["w1aaaaaa-0000", true], ["w2aaaaaa-0000", true]]);
   const deps: BatchDeps = {
-    config: batchConfig(JSON.stringify({ anthonyjconti: { groups: ["andrew-castaldi"], projectId: PID, hour: 9 } })),
+    config: batchConfig(JSON.stringify({ anthonyjconti: { groups: ["dana-rivera"], projectId: PID, hour: 9 } })),
     store: new BatchStore(dir), tz: "America/New_York", now: () => t,
     ownerOf: (u) => `u_${u}`, canCall: (o) => o === "u_anthonyjconti",
     companies: () => [
-      { owner: "u_kobe", company: "KobeAI", group: "andrew-castaldi" },
-      { owner: "u_wick", company: "WickAndEdge", group: "andrew-castaldi" },
+      { owner: "u_kobe", company: "ZetaAI", group: "dana-rivera" },
+      { owner: "u_wick", company: "ElmAndAsh", group: "dana-rivera" },
       { owner: "u_astra", company: "AstraHQ", group: "anthony-conti" }, // not in the inbox's groups: never read
     ],
     decisions: async (owner, company) => {
@@ -232,10 +232,10 @@ test("batchTick: a batch that lost its decision links is replaced once; a batch 
 
 test("MIND client: todos decide posts a decision comment with options (never retried)", async () => {
   const { routeFor } = await import("../../src/mind/routes.ts");
-  const r = routeFor("todos", { action: "decide", todo_id: "b7ed3123-e5e7-4fd1-9deb-05f812ea1a5d", body: "[Kobe AI] Approve CTA", options: ["Approve", "Reject", 3, ""] });
+  const r = routeFor("todos", { action: "decide", todo_id: "b7ed3123-e5e7-4fd1-9deb-05f812ea1a5d", body: "[Zeta AI] Approve CTA", options: ["Approve", "Reject", 3, ""] });
   assert.equal(r.method, "POST");
   assert.match(r.path, /\/todos\/b7ed3123-e5e7-4fd1-9deb-05f812ea1a5d\/comments$/);
-  assert.deepEqual(r.body, { kind: "decision", body: "[Kobe AI] Approve CTA", options: ["Approve", "Reject"] });
+  assert.deepEqual(r.body, { kind: "decision", body: "[Zeta AI] Approve CTA", options: ["Approve", "Reject"] });
   assert.equal(r.noRetry, true);
   assert.throws(() => routeFor("todos", { action: "decide", todo_id: "b7ed3123-e5e7-4fd1-9deb-05f812ea1a5d" }));
 });

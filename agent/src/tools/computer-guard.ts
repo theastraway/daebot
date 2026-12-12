@@ -1,5 +1,5 @@
-// Guarded screen control for models that miss clicks (Qwen first: 4/12 on the Xactimate grounding test in raw pixels, 9/12 in 0-1000
-// coordinates, Opus 12/12; to-do 96f66ac4, Dec 11 2026). A wrong click in Xactimate can write to a client's estimate, so in guarded mode:
+// Guarded screen control for models that miss clicks (Qwen first: 4/12 on the click-grounding test on a client estimating app in raw pixels, 9/12 in 0-1000
+// coordinates, Opus 12/12; to-do 96f66ac4, Dec 11 2026). A wrong click there can write to a client estimate, so in guarded mode:
 //   1. x/y are 0-1000 of the latest screenshot's width and height (the mode that scored 9/12), mapped here to screenshot pixels.
 //   2. Every click names its `target`. After a click the model must look at the screenshot and call verify before it types or presses a key.
 //   3. A click on a save/commit control ("Next >", Save, OK, Finish...) needs a hover (move) to the same spot, a verify ok on that hover's
@@ -52,7 +52,7 @@ const isInput = (a: string) => a !== "screenshot" && a !== "wait" && a !== "veri
 
 export const LOCKED_MSG =
   "computer (guarded): STOPPED. Two verifications failed in this session, so all mouse and keyboard input is locked. Do not click, type or save anything else. " +
-  "Leave the estimate exactly as it is (do not press Next, Save or OK). Post an alert on the Atlas to-do for this job with mind_todos (comment) saying which field you were trying to reach, what you saw instead, and that the estimate was left untouched, then end the run.";
+  "Leave the estimate exactly as it is (do not press Next, Save or OK). Post an alert on the client to-do for this job with mind_todos (comment) saying which field you were trying to reach, what you saw instead, and that the estimate was left untouched, then end the run.";
 
 /** Map one step's 0-1000 coordinates to screenshot pixels (in place on a copy). */
 function toPixels(a: Record<string, unknown>, frame: { width: number; height: number }): Record<string, unknown> | string {

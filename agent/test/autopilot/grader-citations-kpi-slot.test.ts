@@ -1,4 +1,4 @@
-// Company autopilot, Dec 11 2026: three things a KPI growth plan slipped past (a forced Wick & Edge cycle, draft 09970b57, 8/10).
+// Company autopilot, Dec 11 2026: three things a KPI growth plan slipped past (a forced Company W cycle, draft 09970b57, 8/10).
 // 1. It cited "seo/audit_homepage.md" and "ux/feedback_october.md"; neither is in the company MIND, but the rubric exempted "internal
 //    records you cannot open", so the grader never looked. The gate now looks every cited MIND path and document id up itself.
 // 2. Its two forecasts contradicted each other ("100-200 visits/week" and "3-5 unique visits" next week) and it passed Consistent.
