@@ -48,10 +48,10 @@ const INTERNAL = /\b(split\b[^.]{0,40}\broutines?|narrower prompts|routines? int
 const OUTSIDE_TO = /@[a-z0-9_.]{2,}|\b(substack|contact form|via .{0,30}contact|linkedin dm|\.org\b|\.com\b)/i;
 // "To:" names only the company's own bots (its CTO, CEO, Dae, an engineer): a question between team members, not an owner decision
 // (Dec 1: EarthMind's desktop engineer asked its CTO which repo and CI to use, and it sat in the owner queue).
-const TEAM_TO = /\b(daebot|main session|[a-z-]+`? bot|ceo|cto|cfo|coo|cmo|cpo|dae|chief [a-z]+ officer|director of [a-z]+|engineer|manager|analyst|team)\b/i;
+export const TEAM_TO = /\b(daebot|main session|[a-z-]+`? bot|ceo|cto|cfo|coo|cmo|cpo|dae|chief [a-z]+ officer|director of [a-z]+|engineer|manager|analyst|team)\b/i;
 // Owner words, plus the owners' own names from DAEBOT_OWNER_NAMES (comma-separated, set per deployment so no customer name lives in this repo).
 const ownerNames = (): string[] => (process.env.DAEBOT_OWNER_NAMES ?? "").split(",").map((n) => n.trim().toLowerCase()).filter((n) => /^[a-z][a-z' -]{1,40}$/.test(n)).map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-const OWNER_TO = { test: (to: string): boolean => new RegExp(`\\b(${["owner", "founder", "you", "human", "board", ...ownerNames()].join("|")})\\b`, "i").test(to) };
+export const OWNER_TO = { test: (to: string): boolean => new RegExp(`\\b(${["owner", "founder", "you", "human", "board", ...ownerNames()].join("|")})\\b`, "i").test(to) };
 
 const MONTHS: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
 
@@ -179,7 +179,7 @@ export function kpiRecommend(kpi: string, action: string): Recommendation {
 
 // ------------------------------------------------------------------------------------------------ the digest
 export type DigestTheme = Theme | "setup" | "single" | "kpi";
-export interface DigestEntry { id: string; title: string; theme: DigestTheme; items: number; recommend: Recommendation; ageHours: number; score: number }
+export interface DigestEntry { id: string; title: string; theme: DigestTheme; items: number; recommend: Recommendation; ageHours: number; score: number; /** the KPI key a KPI decision moves (gate.ts dedupes on it) */ kpi?: string }
 
 /** Rank of an open owner decision: theme weight, how many steps it carries, and how long it has waited. A KPI approval outranks all. */
 export function digestScore(theme: DigestTheme, items: number, ageHours: number): number {
@@ -202,7 +202,7 @@ export function digestEntries(board: BoardItem[], now: number): DigestEntry[] {
     const ageHours = Math.max(0, (now - (i.createdAt ?? now)) / 3_600_000);
     const rec = (i.auto.recommend as Recommendation | undefined) ?? (kpi ? kpiRecommend(kpi, i.auto.action ?? i.title) : { pick: "decide" as const, why: i.auto.why ?? "" });
     const title = i.title.replace(APPROVAL_PREFIX, "");
-    out.push({ id: i.id, title: kpi ? `${KPI_THEME_LABEL}: ${title}` : title, theme, items, recommend: rec, ageHours, score: digestScore(theme, items, ageHours) });
+    out.push({ id: i.id, title: kpi ? `${KPI_THEME_LABEL}: ${title}` : title, theme, items, recommend: rec, ageHours, score: digestScore(theme, items, ageHours), ...(kpi ? { kpi } : {}) });
   }
   return out.sort((a, b) => b.score - a.score || b.ageHours - a.ageHours);
 }

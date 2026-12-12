@@ -34,7 +34,8 @@ export interface AutoSpec {
   key?: string;             // dedupe key of the approval
   decided?: "approved" | "rejected";
   handled?: boolean;        // an approved item was handed back to its bot
-  dismissed?: "noop" | "internal" | "duplicate" | "meta" | "expired" | "merged";   // closed by the autopilot: it never needed the owner
+  dismissed?: "noop" | "internal" | "duplicate" | "meta" | "expired" | "merged" | "gated";   // closed by the autopilot: it never needed the owner
+  gateWhy?: string;         // Dec 12 2026: why the owner batch quality gate sent this decision back to the team (gate.ts)
   // decision load (v3)
   decidedBy?: "owner" | "ceo";  // who decided it: the CEO decides only in-policy items (internal, reversible, $0)
   decisionWhy?: string;

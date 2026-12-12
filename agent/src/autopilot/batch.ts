@@ -19,6 +19,7 @@ import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "n
 import { join } from "node:path";
 import { sameAction } from "./decisions.ts";
 import type { DigestEntry } from "./decisions.ts";
+import { gate, PER_COMPANY_MAX } from "./gate.ts";
 
 export interface BatchInbox { groups: string[]; projectId: string; hour: number; max: number }
 export type BatchConfig = Record<string, BatchInbox>;
@@ -65,6 +66,8 @@ export interface CompanyDecisions {
 }
 export interface BatchMember { owner: string; company: string; todoId: string }
 export interface BatchDecision { key: string; company: string; title: string; body: string; members: BatchMember[]; score: number }
+/** A decision the quality gate sent back to its team instead of the owner (gate.ts): why, and the decision it was merged into. */
+export interface Bounced extends BatchMember { title: string; reason: string; rule: string; mergedInto?: string }
 
 const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
@@ -97,8 +100,18 @@ function decisionBody(c: CompanyDecisions, e: DigestEntry, also: string[]): stri
  * owner becomes one decision that covers both), capped at `max`. Setup asks (sign-ins only the owner can do) are listed in the
  * description, not as decisions: there is nothing to approve, only an account to connect.
  */
-export function buildBatch(cos: CompanyDecisions[], o: { max: number; label: string }): { title: string; description: string; decisions: BatchDecision[]; dropped: number } {
-  const flat = cos.flatMap((c) => c.entries.map((e) => ({ c, e }))).sort((a, b) => b.e.score - a.e.score || b.e.ageHours - a.e.ageHours);
+export function buildBatch(cos: CompanyDecisions[], o: { max: number; label: string; perCompany?: number }): { title: string; description: string; decisions: BatchDecision[]; dropped: number; bounced: Bounced[] } {
+  const ranked = cos.flatMap((c) => c.entries.map((e) => ({ c, e }))).sort((a, b) => b.e.score - a.e.score || b.e.ageHours - a.e.ageHours);
+  // Dec 12 2026: the decision-quality gate (gate.ts). Placeholders, no recipient, nothing concrete, ids that are not MIND ids and
+  // repeats of one KPI go back to the team that asked; at most 5 per company reach the owner.
+  const g = gate(ranked.map((x) => ({ company: x.c.company, ref: x, input: { entry: x.e, to: x.c.drafts[x.e.id]?.to, draft: x.c.drafts[x.e.id]?.draft, steps: x.c.children[x.e.id] ?? [] } })), { perCompany: o.perCompany ?? PER_COMPANY_MAX });
+  const member = (x: { c: CompanyDecisions; e: DigestEntry }): BatchMember => ({ owner: x.c.owner, company: x.c.company, todoId: x.e.id });
+  const bounced: Bounced[] = [
+    ...g.rejected.map((r) => ({ ...member(r.item.ref), title: oneLine(r.item.ref.e.title), reason: r.reason, rule: r.rule })),
+    ...g.merged.map((m) => ({ ...member(m.item.ref), title: oneLine(m.item.ref.e.title), rule: "duplicate", mergedInto: m.into.ref.e.id,
+      reason: `a near-duplicate of "${clip(oneLine(m.into.ref.e.title), 100)}" (same KPI); merged into to-do ${m.into.ref.e.id.slice(0, 8)}, which goes to the owner` })),
+  ];
+  const flat = g.kept.map((k) => k.ref);
   const groups: { lead: { c: CompanyDecisions; e: DigestEntry }; more: { c: CompanyDecisions; e: DigestEntry }[] }[] = [];
   for (const x of flat) {
     const kids = (x.c.children[x.e.id] ?? []).length;
@@ -124,15 +137,16 @@ export function buildBatch(cos: CompanyDecisions[], o: { max: number; label: str
   const per = order.map((co) => `- **${companyLabel(co)}**: ${decisions.filter((x) => x.company === co).length}`);
   const setup = cos.flatMap((c) => c.setup.map((s) => `- ${companyLabel(c.company)}: ${clip(oneLine(s.title), 140)}`));
   const total = decisions.length;
-  const dropped = groups.length - kept.length;
+  const dropped = groups.length - kept.length + g.waiting.length;
   const description = [
     `${total} owner decision${total === 1 ? "" : "s"} across ${order.length} compan${order.length === 1 ? "y" : "ies"}, one per comment below. Tap **Approve** or **Reject** on each; the autopilot records it on the company's board within 5 minutes and the next cycle acts on it.`,
     per.join("\n"),
+    bounced.length ? `The quality gate sent ${bounced.length} more back to the teams that asked (${[...new Set(bounced.map((b) => b.rule))].join(", ")}): they never needed you as written. Each team's board has the reason.` : "",
     dropped > 0 ? `${dropped} lower-ranked decision${dropped === 1 ? "" : "s"} wait for a later batch (each company's full list: https://daebot.live/autopilot/digest signed in as that company).` : "",
     setup.length ? `**Sign-ins only you can do** (no decision needed, connect when you can):\n${setup.slice(0, 20).join("\n")}` : "",
     "Rules unchanged: nothing posts publicly, emails an outsider or spends money until you give the final go on that step.",
   ].filter(Boolean).join("\n\n");
-  return { title: `Autopilot approvals - ${o.label} - ${total} decision${total === 1 ? "" : "s"} across ${order.length} compan${order.length === 1 ? "y" : "ies"}`, description, decisions, dropped };
+  return { title: `Autopilot approvals - ${o.label} - ${total} decision${total === 1 ? "" : "s"} across ${order.length} compan${order.length === 1 ? "y" : "ies"}`, description, decisions, dropped, bounced };
 }
 
 /** A thread comment as MIND returns it (only the fields the batch reads). */
@@ -209,6 +223,8 @@ export interface BatchDeps {
   mind(owner: string): (tool: string, args: Record<string, unknown>, signal?: AbortSignal) => Promise<unknown>;
   /** Records the owner's decision on a company approval (same as POST /autopilot/approvals/<id>); false when it is no longer open. */
   record(owner: string, todoId: string, decision: "approved" | "rejected", note: string, signal?: AbortSignal): Promise<boolean>;
+  /** Sends a decision the quality gate stopped back to its company's board with the reason (never to the owner). False when not open. */
+  bounce?(b: Bounced, signal?: AbortSignal): Promise<boolean>;
   log?(line: string): void;
 }
 
@@ -254,6 +270,12 @@ export async function batchTick(d: BatchDeps, signal?: AbortSignal): Promise<{ i
           try { all.push(await d.decisions(c.owner, c.company, signal)); } catch (e) { d.log?.(`owner batch: ${c.company} digest failed: ${String((e as Error)?.message ?? e).slice(0, 160)}`); }
         }
         const b = buildBatch(all, { max: cfg.max, label: clock.label });
+        // The gate's rejects go back to the teams first, so an item is never both posted to the owner and returned.
+        if (d.bounce && b.bounced.length) {
+          let n = 0;
+          for (const x of b.bounced) if (await d.bounce(x, signal).catch(() => false)) n++;
+          d.log?.(`owner batch for ${inbox}: quality gate sent ${n}/${b.bounced.length} back to the teams (${b.bounced.map((x) => `${x.company}:${x.todoId.slice(0, 8)} ${x.rule}`).join(", ")})`);
+        }
         // Yesterday's batch is superseded: its unanswered decisions are still open on the company boards and come back in today's.
         if (rec && !rec.completed && rec.todoId) {
           const why = lost ? "Replaced: this batch lost its links to the company decisions, so answers here would not reach the teams. Answer the new batch instead." : `Superseded by the ${clock.day} batch; unanswered decisions are carried into it.`;

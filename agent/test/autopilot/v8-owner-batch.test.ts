@@ -10,8 +10,10 @@ import type { DigestEntry } from "../../src/autopilot/decisions.ts";
 const PID = "ab079b89-2567-4ab6-96e7-85c9d716a0a0";
 const entry = (id: string, title: string, score: number, theme: DigestEntry["theme"] = "kpi"): DigestEntry =>
   ({ id, title, theme, items: 1, recommend: { pick: "decide", why: "today's KPI priority" }, ageHours: 5, score });
+// Every entry carries a real recipient and draft unless a test gives its own (the Dec 12 quality gate holds back asks without them).
+const GOOD = { to: "Andrew Castaldi", draft: "Approve the new homepage headline: Calculate your edge in ten seconds, free, no sign-up needed." };
 const co = (owner: string, company: string, entries: DigestEntry[], extra: Partial<CompanyDecisions> = {}): CompanyDecisions =>
-  ({ owner, company, entries, children: {}, drafts: {}, setup: [], ...extra });
+  ({ owner, company, entries, children: {}, setup: [], ...extra, drafts: { ...Object.fromEntries(entries.map((e) => [e.id, GOOD])), ...(extra.drafts ?? {}) } });
 
 test("batchConfig: parses inboxes, drops malformed ones, never throws", () => {
   assert.deepEqual(batchConfig(undefined), {});
@@ -44,7 +46,7 @@ test("localClock: the New York day and hour", () => {
 test("buildBatch: grouped by company, deduplicated across companies, capped, drafts shown", () => {
   const b = buildBatch([
     co("u_kobe", "KobeAI", [entry("k1aaaaaa-0000", "KPI priority: Approve early access CTA text", 11), entry("k2aaaaaa-0000", "Connect analytics for the site", 3, "single")],
-      { drafts: { "k1aaaaaa-0000": { to: "gokobe.ai homepage", draft: "Get your first 2-week viral plan free." } } }),
+      { drafts: { "k1aaaaaa-0000": { to: "gokobe.ai homepage", draft: "Get your first 2-week viral plan free. Join the early access list today." } } }),
     co("u_wick", "WickAndEdge", [entry("w1aaaaaa-0000", "Connect analytics for the site", 4, "single"), entry("w2aaaaaa-0000", "KPI priority: Review homepage subheading", 10.5)]),
     co("u_ysf", "YSF", [entry("y1aaaaaa-0000", "Confirm the Zeffy evergreen URL", 2, "single")]),
   ], { max: 3, label: "Sat, Dec 12" });
