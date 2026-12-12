@@ -49,6 +49,8 @@ export interface FakeMind {
   integrations: Map<string, Map<string, string>>;
   /** when set, /integrations answers this HTTP status */
   integrationsStatus?: number;
+  /** grants MIND parked for confirmation: pending id -> { username, provider, label } (POST /developer/v1/integrations/pending/:id/confirm) */
+  pendingConnects?: Map<string, { username: string; provider: string; label: string }>;
   /** when set, /referral answers this HTTP status */
   referralStatus?: number;
   /** GET/PUT /developer/v1/usage, per username: plan, percent used, switch state. A user missing here answers a free plan at 2% used. */
@@ -316,6 +318,13 @@ export async function startFakeMind(initial: Record<string, string> = {}): Promi
         if (rest === "/integrations") {
           const P = [["google", "Google", "oauth", true], ["microsoft", "Microsoft 365", "oauth", true], ["apple", "Apple Calendar", "credentials", true], ["dropbox", "Dropbox", "oauth", true], ["github", "GitHub", "oauth", false]] as const;
           return json(res, 200, { integrations_enabled: true, providers: P.map(([provider, display_name, auth, configured]) => ({ provider, display_name, blurb: `Sync ${display_name}.`, auth, configured, connected: mine.has(provider), status: mine.has(provider) ? "connected" : null, account_label: mine.get(provider) ?? null, needs_reauth: false, reconnect_required: false, secret_field: "must-not-leak" })) });
+        }
+        const pm = /^\/integrations\/pending\/([^/]+)\/confirm$/.exec(rest);
+        if (pm) {
+          const row = m.pendingConnects?.get(pm[1]);
+          if (!row || row.username !== username) return json(res, 404, { detail: "pending_connection_not_found" });
+          m.pendingConnects!.delete(pm[1]); mine.set(row.provider, row.label);
+          return json(res, 200, { status: "connected", provider: row.provider, scopes_kept: false });
         }
         const [, , prov, act] = rest.split("/");
         if (act === "connect") return prov === "apple" ? json(res, 200, { auth_type: "credentials" }) : json(res, 200, { auth_type: "oauth", auth_url: `https://accounts.example.test/${prov}?state=${username}.${encodeURIComponent(String(parsed?.return_to ?? ""))}` });
