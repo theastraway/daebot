@@ -247,6 +247,8 @@ export class Cycle {
   private docIndex?: Promise<DocRef[] | undefined>;
   /** Dec 12 2026: the company's folder ids, read once per cycle (a deliverable may cite a MIND folder by id, e.g. a Leads folder). */
   private folderIndex?: Promise<Set<string>>;
+  /** Dec 12 2026: the company's MIND GitHub connection id, looked up once per cycle for the citation check's repo reads. */
+  private ghServer?: Promise<string | undefined>;
   /** Dec 12 2026: this cycle's KPI snapshot document body (the ids it names are the autopilot's own citations). */
   private kpiDoc = "";
   /** v5: steps executed this cycle (EXEC_PER_CYCLE) and routines added (ROUTINES_PER_CYCLE). */
@@ -1423,7 +1425,36 @@ export class Cycle {
       const folders = await this.folders(signal);
       for (const id of still) if ([...folders].some((f) => f === id || f.startsWith(id))) extra.push({ id, title: "" });
     }
+    // Dec 12 2026 (EarthMind 10:00 ET, card e2bafec7, 9/10 with every claim checked): "app/landing.html" and "app/index.html" are files in
+    // the company's own repo (the grader read them from GitHub at a SHA), not MIND documents. A cited path the company MIND lacks is looked
+    // up, read-only, in the company's own repos (the KPI config's repos) before it counts as unverified.
+    const paths = checkCitations(cited, [...docs, ...extra], filed).missing.filter((x) => !/^[0-9a-f-]{8,36}$/.test(x));
+    // Folder paths first: a bare file name ("index.html" beside "app/index.html") is then matched by the repo file already found.
+    for (const p of [...paths].sort((a, b) => Number(b.includes("/")) - Number(a.includes("/"))).slice(0, 4)) {
+      if (!p.includes("/") && extra.some((x) => x.id.startsWith("repo:") && x.title.toLowerCase().endsWith(`/${p.toLowerCase()}`))) continue;
+      if (await this.repoHas(p, signal)) extra.push({ id: `repo:${p}`, title: p });
+    }
     return checkCitations(cited, [...docs, ...extra], filed);
+  }
+
+  /** Dec 12 2026: whether one of the company's own repos (store kpi.repos) has the file at `path` (an "owner/repo/" prefix is allowed). Read-only. */
+  private async repoHas(path: string, signal: AbortSignal): Promise<boolean> {
+    const repos = (this.d.store.data.kpi?.repos ?? []).filter((r) => /^[\w.-]+\/[\w.-]+$/.test(r)).slice(0, 3);
+    const rest = this.d.mindRest;
+    if (!repos.length || !rest) return false;
+    this.ghServer ??= githubServer({ mindRest: rest } as never, signal).catch(() => undefined);
+    const server = await this.ghServer;
+    if (!server) return false;
+    for (const full of repos) {
+      const [owner, repo] = full.split("/");
+      const rel = path.toLowerCase().startsWith(`${full.toLowerCase()}/`) ? path.slice(full.length + 1) : path.replace(/^\//, "");
+      if (!rel || rel.includes("..")) continue;
+      try {
+        const t = toolText(await rest("POST", `/mcp/servers/${encodeURIComponent(server)}/tools/call`, { name: "get_file_contents", arguments: { owner, repo, path: rel } }, signal));
+        if (parseFileContents(t)) return true;
+      } catch { /* not in this repo */ }
+    }
+    return false;
   }
 
   /** The company's folder ids (the whole tree), read once per cycle. Empty when the read failed. */
