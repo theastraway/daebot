@@ -155,8 +155,8 @@ async function serve(cfg: ReturnType<typeof loadConfig>, argv: string[], embed?:
   const { createRuntime } = await import("./runtime.ts");
   const { createFileStore, dataDir } = await import("./persist.ts");
   const sessionStore = createFileStore(dataDir());
-  // Hosted: log what fills DATA_DIR (the 1 GB Render disk) on boot and hourly, and warn above 85% full (data-usage.ts).
-  if (hosted) void import("./data-usage.ts").then((m) => m.startDataUsageMonitor(dataDir())).catch(() => {});
+  // Hosted: log what fills DATA_DIR (the 1 GB Render disk) on boot and hourly, warn above 85% full, and gzip cold sessions (data-usage.ts).
+  if (hosted) void import("./data-usage.ts").then((m) => m.startDataUsageMonitor(dataDir(), { compact: (idle) => sessionStore.compactCold!(idle) })).catch(() => {});
   const bootCache = new BootCache();
   // MIND billing: one tier + credits cache shared by the owner runtime, every user runtime and the gateway.
   const credits = cfg.billing === "mind" ? new (await import("./provider/mind.ts")).MindCredits({ mindBaseUrl: cfg.mindBaseUrl }) : undefined;
