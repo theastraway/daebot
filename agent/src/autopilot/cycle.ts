@@ -1381,7 +1381,7 @@ export class Cycle {
     const st = this.d.store.data;
     const filed = new Set<string>([i.id, i.auto.draftDoc, i.auto.reworkOf, st.kpiLast?.docId, st.digestDocId, st.scorecardDocId].filter((x): x is string => !!x));
     for (const m of (i.description ?? "").matchAll(/MIND document ([\w-]{8,})/g)) filed.add(m[1]);
-    // Dec 12 2026 (Hook & Half 08:00 ET, card 0863a4a8): ids named in the card, the KPI snapshot or the goals document are the
+    // Dec 12 2026 (Company C 08:00 ET, card 0863a4a8): ids named in the card, the KPI snapshot or the goals document are the
     // company's own records citing them (the snapshot names the to-do that proposed the target), so citing them again is not unverified.
     for (const id of idsIn([i.description ?? "", this.kpiDoc, this.company.goals ?? ""].join("\n"))) filed.add(id);
     const first = checkCitations(cited, docs, filed);

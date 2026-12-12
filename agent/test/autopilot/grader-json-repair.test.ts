@@ -1,4 +1,4 @@
-// Company autopilot, Dec 11 2026 (Wick & Edge forced cycle 14, KPI card 6d7ad32f, draft be3fcc9e):
+// Company autopilot, Dec 11 2026 (Company W forced cycle 14, KPI card 6d7ad32f, draft be3fcc9e):
 // 1. The grader wrote a full grade block with an unescaped quote inside one claim; JSON.parse failed and the card was parked as a
 //    "grader error, not a content hold". The parser now repairs stray quotes before giving up.
 // 2. The same verdict "corrected" a right "99.8% short" (measured 2 of 1,000) into "998 out of 1,000 (99.8% of target reached)".

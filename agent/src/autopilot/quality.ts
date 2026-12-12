@@ -225,7 +225,7 @@ export function formatReminderPrompt(prompt: string, previousReply: string): str
 }
 
 /**
- * Dec 11 2026 (Wick & Edge, cycle 14, card 6d7ad32f): the grader wrote a full grade block, but one claim held an unescaped quote
+ * Dec 11 2026 (Company W, cycle 14, card 6d7ad32f): the grader wrote a full grade block, but one claim held an unescaped quote
  * ("claim": "Undetermined" (estimate for next week)"), so JSON.parse failed, the plain-text reader could not read `"score": 7.5`
  * either, and the card was parked as a grader error. When strict JSON fails, escape every double quote inside a string that is neither
  * the string's opening nor its closing quote, and parse once more. A closing quote is one followed by `:`, `}`, `]`, the end, or a comma
@@ -283,7 +283,7 @@ export function parseGrade(text: string): Grade | undefined {
  */
 export function parsePlainGrade(text: string): Grade | undefined {
   const t = (text ?? "").replace(/[*_`]+/g, "");
-  // Dec 11 2026 (Hook & Half, forced cycle 17:34 ET): a grade block whose JSON no repair could read ("reasons": ["a"], ["b"]) carried a
+  // Dec 11 2026 (Company C, forced cycle 17:34 ET): a grade block whose JSON no repair could read ("reasons": ["a"], ["b"]) carried a
   // plain "score": 6.0. The quote after the label is allowed now; a passing score still needs both counts, so this can only read a hold.
   const sm = /\b(?:score|grade|rating)\b"?\s*[:=\-]?\s*(\d{1,2}(?:\.\d+)?)\s*(?:\/\s*10\b|out of 10\b)?/i.exec(t);
   if (!sm) return undefined;
@@ -365,7 +365,7 @@ const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\
 const SHORT_ID_RE = /\b(?:MIND\s+)?(?:doc(?:ument)?|draft|snapshot|to-?do|card)\s+(?:id\s+)?`?([0-9a-f]{8})`?(?![\w-])/gi;
 
 /**
- * Dec 12 2026 (Kobe AI 08:00 ET, card e4adba67): "robots.txt" was flagged as a MIND source the company lacks; it is the live site's file,
+ * Dec 12 2026 (Company K 08:00 ET, card e4adba67): "robots.txt" was flagged as a MIND source the company lacks; it is the live site's file,
  * which the grader had checked. Well-known web files are site files, never MIND paths.
  */
 const WEB_FILES = /^(?:robots\.txt|sitemap(?:[-_]?\w+)?\.xml|llms(?:-full)?\.txt|ads\.txt|app-ads\.txt|humans\.txt|security\.txt|manifest\.json|site\.webmanifest|favicon\.ico)$/i;
@@ -502,7 +502,7 @@ export function forecastConflicts(body: string): [Forecast, Forecast][] {
 
 // ------------------------------------------------------------------------------------------------ the gap read as the current figure (Dec 11 2026)
 /**
- * A forced Wick & Edge cycle (Dec 11 2026, held draft cc376a96) rewrote "measured 2, target 1,000 cumulative, 998 short" as "Current Visits:
+ * A forced Company W cycle (Dec 11 2026, held draft cc376a96) rewrote "measured 2, target 1,000 cumulative, 998 short" as "Current Visits:
  * 998 ... 2 visits needed to close" and the grader scored it with 0 factual errors. The KPI card's own measured value is known, so the gate
  * checks it: a line that gives the gap as the current or measured figure is a factual error. Only that exact inversion is flagged (the
  * number equals the gap and not the measured value), so other numbers on such a line are left to the grader.
@@ -522,7 +522,7 @@ export function gapAsCurrent(body: string, m: Measured): FactIssue[] {
     if (!r) continue;
     const n = Number(r[2].replace(/,/g, ""));
     if (n !== gap || n === m.value) continue;
-    // "current gap: 989 short" names the gap correctly (Hook & Half, Dec 11 17:00 ET forced cycle, held draft c9105baf).
+    // "current gap: 989 short" names the gap correctly (Company C, Dec 11 17:00 ET forced cycle, held draft c9105baf).
     const between = line.slice(r.index, r.index + r[0].length - r[2].length);
     const after = line.slice(r.index + r[0].length, r.index + r[0].length + 16);
     if (GAP_WORD_RE.test(between) || /^\s*(?:\w+\s+)?(?:short|to go|left|remaining|away|needed|missing|behind|below)\b/i.test(after)) continue;
@@ -533,7 +533,7 @@ export function gapAsCurrent(body: string, m: Measured): FactIssue[] {
 }
 
 /**
- * Dec 11 2026 (Wick & Edge, cycle 14): the grader "corrected" a right "99.8% short" (2 of 1,000) to "998 out of 1,000 (99.8% of target
+ * Dec 11 2026 (Company W, cycle 14): the grader "corrected" a right "99.8% short" (2 of 1,000) to "998 out of 1,000 (99.8% of target
  * reached)". Applied in the revise or correction pass, that inverts the plan (the CMO rewrite cc376a96 did exactly that at 10:41 ET).
  * A grader correction that gives the KPI gap as the progress (the gap number next to reached / achieved / current / measured / so far /
  * to date / completed, and no gap word) contradicts the measure step and is dropped.
@@ -553,7 +553,7 @@ export function invertsMeasured(e: FactIssue, m: Measured): boolean {
  * and a contradicting pair of forecasts caps the score at 6 with a Consistent reason. Nothing the grader found is removed.
  */
 /**
- * Dec 11 2026 (Hook & Half, forced cycle 17:44 ET): the grader listed "1,000 cumulative (gap: 989 short)" as a factual error with the
+ * Dec 11 2026 (Company C, forced cycle 17:44 ET): the grader listed "1,000 cumulative (gap: 989 short)" as a factual error with the
  * correction "1,000 cumulative (gap: 989 short) (MIND document ...)": the same words plus a source. A correction that restates the claim
  * confirms it; it is not an error.
  */
@@ -565,7 +565,7 @@ export function restatesClaim(e: FactIssue): boolean {
 }
 
 /**
- * Dec 11 2026 (Hook & Half forced cycle, held draft c9105baf): the grader marked as "unverified" (a) the KPI snapshot document the card
+ * Dec 11 2026 (Company C forced cycle, held draft c9105baf): the grader marked as "unverified" (a) the KPI snapshot document the card
  * told the bot to cite, which the citation check found in the company MIND, and (b) the draft's own honest line that no traffic-source
  * data exists. Neither is an unsourced claim; both blocked a plan whose numbers were right.
  */
