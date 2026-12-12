@@ -23,7 +23,7 @@ import { AutopilotStore } from "../autopilot/store.ts";
 import { cleanSources, feedSecretFor } from "../autopilot/kpi.ts";
 import { OwnerGroups, cleanGroup } from "../autopilot/owner.ts";
 import { BatchStore, batchConfig, batchTick } from "../autopilot/batch.ts";
-import type { BatchConfig, CompanyDecisions } from "../autopilot/batch.ts";
+import type { BatchConfig, Bounced, CompanyDecisions } from "../autopilot/batch.ts";
 import type { GroupCtx } from "../autopilot/cycle.ts";
 import { classifyApproval, setupTopic } from "../autopilot/core.ts";
 import type { RoutineRunner, TurnResult } from "../routines/runner.ts";
@@ -293,6 +293,36 @@ export function createAutopilot(d: AutopilotDeps) {
     return { owner, company, entries: [...dg.top, ...dg.rest], children: dg.children, drafts, setup: dg.setup };
   }
 
+  /**
+   * Dec 12 2026 (gate.ts): a decision the owner batch's quality gate stopped goes back to its company's board, never to the owner. The
+   * approval is closed with the reason (not approved, nothing executed). A duplicate links the decision it was merged into; any other
+   * reject becomes a board work item for the bot that asked, to redo the ask properly (or drop it).
+   */
+  async function bounceDecision(b: Bounced, signal?: AbortSignal): Promise<boolean> {
+    const call = mind(b.owner);
+    const j = await call("todos", { action: "get", todo_id: b.todoId }, signal) as Record<string, unknown>;
+    const item = toBoardItem((j && typeof j === "object" && (j as any).todo) || j);
+    if (!item || !isApproval(item) || item.status === "done" || item.auto.decided || item.auto.dismissed || item.auto.handled) return false;
+    const auto = { ...item.auto, dismissed: (b.mergedInto ? "merged" : "gated") as "merged" | "gated", handled: true, gateWhy: b.reason, ...(b.mergedInto ? { mergedInto: b.mergedInto } : {}) };
+    await call("todos", { action: "update", todo_id: item.id, spec: { ...item.spec, autopilot: auto } }, signal);
+    const note = `[autopilot] Held back from the owner batch by the decision-quality gate: ${b.reason}. Not approved and nothing was executed.`;
+    await call("todos", { action: "comment", todo_id: item.id, body: note }, signal).catch(() => undefined);
+    await call("todos", { action: "complete", todo_id: item.id, notes: note.slice(0, 2000) }, signal).catch(() => undefined);
+    const pid = storeOf(b.owner).data.projectId;
+    if (!b.mergedInto && pid) {
+      const action = item.auto.action ?? item.title.replace(APPROVAL_PREFIX, "");
+      const done = "Either a new owner ask with a named recipient, one concrete action, the full draft text and no placeholders or made-up record ids, queued for approval; or a note that the owner is not needed and the team did it itself.";
+      const description = [
+        `The owner batch quality gate sent this ask back (approval to-do ${item.id}): ${b.reason}.`,
+        `Original ask: ${action}`, item.auto.to ? `To: ${item.auto.to}` : "", item.auto.draft ? `Draft as queued:\n${item.auto.draft}` : "",
+        "", `Definition of done: ${done}`, "Added by the owner batch quality gate.",
+      ].filter((x) => x !== "").join("\n").slice(0, 5000);
+      const spec = { kind: "work", role: item.auto.bot ?? "", done, value: 3, effort: 2, outward: false, attempts: 0, ...(item.auto.kpi ? { kpi: item.auto.kpi } : {}) };
+      await call("todos", { action: "create", project_id: pid, title: `Fix and re-queue: ${action.replace(/\s+/g, " ").trim()}`.slice(0, 140), description, priority: "medium", spec: { autopilot: spec } }, signal).catch(() => undefined);
+    }
+    return true;
+  }
+
   const batchStore = new BatchStore(d.hub.dir);
   let batchCfg: BatchConfig | undefined;
   let batchBusy = false;
@@ -320,6 +350,7 @@ export function createAutopilot(d: AutopilotDeps) {
         ownerOf: d.ownerOf, canCall: d.canCall ?? (() => true),
         companies, decisions: companyDecisions, mind,
         record: async (owner, todoId, decision, note, sig) => (await recordDecision(owner, todoId, decision, note, sig, { onlyOpen: true })) === "ok",
+        bounce: bounceDecision,
         log: d.log,
       }, signal);
     } finally { batchBusy = false; }
