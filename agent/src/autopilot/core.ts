@@ -764,7 +764,7 @@ export const isRework = (i: BoardItem): boolean => i.auto.kpi === "kpi:grade";
 export function kpiCardFor(board: BoardItem[], key: string, now: number, everyMs: number): { item: BoardItem; action: "keep" | "reopen" } | undefined {
   // Dec 12 2026 (the KPI must-delegate rule): "keep" now only means a card the cycle can delegate (open or in progress, attempts left) or
   // one already worked in the last interval (done, or prepared and waiting on the owner's approval). Before, three more kinds were "kept"
-  // and never delegated again: a card out of attempts still in progress (Kobe AI, AstraHQ on Dec 11), a card its bot blocked on an input
+  // and never delegated again: a card out of attempts still in progress (Company K, AstraHQ on Dec 11), a card its bot blocked on an input
   // (EarthMind's "confirmed community partners"), and a spent held card inside the interval. Now a blocked card with attempts left is
   // reopened, and a spent card makes way for a fresh one.
   const cards = board.filter((i) => !isApproval(i) && i.auto.kpi === key);

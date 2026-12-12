@@ -1,8 +1,8 @@
 // Owner batch decision-quality gate (Dec 12 2026, to-do 4ea8788c).
 //
 // The first owner batch (Dec 11, to-do 330cce82) put 25 decisions in front of Anthony and most could not be approved in one tap:
-// Kobe AI had 9 near-duplicate "approve/deploy the early-access CTA" asks for one KPI, EarthMind drafts read "# this task remains open
-// until manual completion", "Draft: N/A" and "Dear [CEO Name]", Kobe's said "Hi [Owner's Name]", Hook had 4 overlapping /start-here
+// Company K had 9 near-duplicate "approve/deploy the early-access CTA" asks for one KPI, EarthMind drafts read "# this task remains open
+// until manual completion", "Draft: N/A" and "Dear [CEO Name]", Company K's said "Hi [Owner's Name]", Hook had 4 overlapping /start-here
 // asks, and Astra HQ memos cited "MIND entry #1324", which is not a MIND id. A decision the owner cannot act on stalls the company.
 //
 // Every decision now passes this gate before it is posted to an owner batch:
@@ -69,7 +69,7 @@ export function unknownIdIn(text: string | undefined): string | undefined {
 export function namedRecipient(to: string | undefined, company = ""): boolean {
   const t = String(to ?? "").replace(/\*\*/g, "").trim();
   if (!t || NA.test(t) || placeholderIn(t)) return false;
-  // "Andrew (CEO)" names Andrew; "EarthMind CEO", "coo", "CTO bot" name only the company's own team.
+  // "Dana (CEO)" names Dana; "EarthMind CEO", "coo", "CTO bot" name only the company's own team.
   const bare = t.replace(/\([^)]*\)/g, " ").replace(/\s+/g, " ").trim();
   if (!bare) return false;
   if (OWNER_TO.test(bare)) return true;

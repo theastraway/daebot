@@ -1,11 +1,11 @@
 // Company autopilot, Dec 12 2026 08:00 ET (MIND to-do 13d36e4b): every team delegated its KPI card, and 4 of the 5 held KPI cards were
 // held only by the gate's own citation check, for sources that do exist:
-// - Hook & Half (card 0863a4a8, 9/10): "90ab8964", the to-do the KPI snapshot itself names as the source of the proposed target.
+// - Company C (card 0863a4a8, 9/10): "90ab8964", the to-do the KPI snapshot itself names as the source of the proposed target.
 // - AstraHQ (card b0f21fb5, 7.5/10): docs 47b300fc and d739f79a, filed by the execution lane earlier in the same cycle, after the
 //   document index was read.
 // - ACsquared (card fbb98f4a, 8.5/10): 12 ids that are the company's Leads folders (the grader itself opened them with mind_folders).
-// - Kobe AI (card e4adba67, 9/10): "robots.txt", the live site's file.
-// (Wick & Edge's two repo paths really do not exist: that hold stays.)
+// - Company K (card e4adba67, 9/10): "robots.txt", the live site's file.
+// (Company W's two repo paths really do not exist: that hold stays.)
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";

@@ -118,7 +118,7 @@ test("guard: two failed verifies lock all input for the session, other sessions 
   // Verifying a different target than the one clicked counts as a failure.
   const f2 = await tool.run({ action: "verify", target: "Price cell", ok: true }, qwen());
   assert.match(f2.output, /STOPPED/);
-  assert.match(f2.output, /Atlas to-do/);
+  assert.match(f2.output, /client to-do/);
   const locked = await tool.run({ action: "click", x: 10, y: 10, target: "Description field" }, qwen());
   assert.equal(locked.ok, false);
   assert.match(locked.output, /locked/);

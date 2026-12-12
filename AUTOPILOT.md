@@ -48,7 +48,7 @@ Auto-posting stays off unless the owner explicitly opts in, company by company.
 
 ### Operator-filed asks
 
-An operator (not a bot) can put a change in front of the owner the same way the bots do. It files an approval to-do on the company's autopilot board project, titled `Approval needed: <action>`, with `spec.autopilot = {kind: "approval", action, to, draft, why, source, key}`. It shows in the company digest at once and in the next daily batch, and it passes through the same quality gate. Example: the Dec 12 2026 pilot link-line changes for Kobe AI and YSF (`work/file_pilot_asks.py` in operator to-do 283eb2ce).
+An operator (not a bot) can put a change in front of the owner the same way the bots do. It files an approval to-do on the company's autopilot board project, titled `Approval needed: <action>`, with `spec.autopilot = {kind: "approval", action, to, draft, why, source, key}`. It shows in the company digest at once and in the next daily batch, and it passes through the same quality gate. Example: the Dec 12 2026 pilot link-line changes for Company K and Company Y (`work/file_pilot_asks.py` in operator to-do 283eb2ce).
 
 ## 5. Connectors per company
 

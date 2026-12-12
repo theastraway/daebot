@@ -79,7 +79,7 @@ test("the work rules say a missing input is never a stop; OWNER INPUT NEEDED lin
   assert.match(p, /OWNER INPUT NEEDED/);
 });
 
-// ---------------------------------------------------------------- Hook & Half's 6/10 (Fix 3)
+// ---------------------------------------------------------------- Company C's 6/10 (Fix 3)
 test("a feed KPI card states the only measured numbers, the window, and forbids invented analytics", () => {
   const v = { key: "feed_visits", label: "New visitors (first landing), last 7 days", value: 11, display: "11", target: "1,000 cumulative", ok: false, behindBy: "989 short", source: "feed" };
   const h = feedHonesty(v as any);
@@ -206,7 +206,7 @@ test("cycle: a card its bot blocked on an input is reopened; the bot answers blo
 });
 
 test("the reopened held card's retry line says to delete flagged claims, not to write about them", () => {
-  // Hook & Half, forced cycle Dec 11 17:25 ET: the revision wrote "the 15% claim is unverified" and the grader counted it as an error.
+  // Company C, forced cycle Dec 11 17:25 ET: the revision wrote "the 15% claim is unverified" and the grader counted it as an error.
   const held = { score: 7.5, errors: 0, unverified: 1, passed: false, attempt: 2, reasons: ["unverified: Improved mobile UX expected to boost engagement by 15%"] };
   const line = heldRetryLine(item("h", { kpi: "kpi:feed_visits", attempts: 1, grade: held }, { status: "blocked" }));
   assert.match(line, /delete the claim/);
@@ -231,7 +231,7 @@ test("withHonesty: a card without the brief gets it; an older brief is swapped f
 });
 
 test("a grade block no JSON repair can read still yields its failing score and the claims it names; a passing score is never read that way", () => {
-  // Hook & Half, forced cycle Dec 11 17:34 ET, the grader's raw reply (reasons broken into two arrays)
+  // Company C, forced cycle Dec 11 17:34 ET, the grader's raw reply (reasons broken into two arrays)
   const raw = '```grade\n{"score": 6.0, "errors": [], "unverified": [{"claim": "5-10% increase if implemented. Basis: historical page optimization results"}, {"claim": "Estimate: 15 new visitors assuming unverified 15% improvement"}], "reasons": ["Estimate claims 15 new visitors without clear evidence"], ["Estimate assumes unverified 15% improvement"]}]\n```';
   const g = parseGrade(raw)!;
   assert.ok(g, "a verdict is read");
@@ -243,7 +243,7 @@ test("a grade block no JSON repair can read still yields its failing score and t
 });
 
 test("a grader 'error' whose correction restates the claim (plus a source) is dropped; a real correction stays", () => {
-  // Hook & Half, forced cycle Dec 11 17:44 ET
+  // Company C, forced cycle Dec 11 17:44 ET
   const same = { claim: "1,000 cumulative (gap: 989 short)", correct: "1,000 cumulative (gap: 989 short) (MIND✓ #c44d8d5b-de83) (MIND document c44d8d5b-de83-4fd4-9cc8-f4416ace91db)" };
   const real = { claim: "Current Visits: 998", correct: "the snapshot read 2; 998 is the gap" };
   assert.equal(restatesClaim(same), true);
@@ -258,7 +258,7 @@ test("a grader 'error' whose correction restates the claim (plus a source) is dr
   assert.equal(passes(g2), false);
 });
 
-// ---------------------------------------------------------------- Hook & Half Dec 11 17:00 ET forced cycle (held draft c9105baf)
+// ---------------------------------------------------------------- Company C Dec 11 17:00 ET forced cycle (held draft c9105baf)
 test("gate: 'current gap: 989 short' is not the gap read as the current figure; the real inversion is still caught", () => {
   const m = { value: 11, target: 1000, label: "in the last 7 days" };
   const ok = "**Objective**: Grow 11 new visitors (first landing) in the last 7 days toward the goal of 1,000 cumulative visitors (current gap: 989 short).";

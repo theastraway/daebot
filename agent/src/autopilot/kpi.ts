@@ -518,7 +518,7 @@ const TASK: Record<string, (v: KpiValue) => { task: string; done: string; role: 
 };
 
 /**
- * Dec 12 2026 (Hook & Half, the 6/10 hold on Dec 11 08:00 ET): the CMO restated the target "1,000 cumulative" against a count the feed
+ * Dec 12 2026 (Company C, the 6/10 hold on Dec 11 08:00 ET): the CMO restated the target "1,000 cumulative" against a count the feed
  * takes over the last 7 days, and the grader called it a factual error; the same plan, and every revision after it, invented its own
  * analytics ("70% organic", "65% of visits on mobile", "a Jan 23 A/B test: +22%", "4.8k group members") with made-up MIND references, the
  * unverified claims that held it at 7.5-8/10. The feed is the only analytics these companies have, so the card says so in plain words.

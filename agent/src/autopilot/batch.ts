@@ -72,7 +72,7 @@ export interface Bounced extends BatchMember { title: string; reason: string; ru
 const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
 
-/** "KobeAI" -> "Kobe AI", "HookAndHalf" -> "Hook And Half": a readable company label from a MIND username. */
+/** "ZetaAI" -> "Zeta AI", "PineAndOak" -> "Pine & Oak": a readable company label from a MIND username. */
 export function companyLabel(username: string): string {
   return username.replace(/And(?=[A-Z])/g, " & ").replace(/([a-z])([A-Z])/g, "$1 $2").replace(/\s+/g, " ").trim();
 }
