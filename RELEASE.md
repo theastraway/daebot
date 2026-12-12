@@ -13,6 +13,7 @@ The values live in the MIND document titled **"Daebot release signing kit"** (qu
 | Platform | Names | Notes |
 |---|---|---|
 | Mac code signing | `DAEBOT_SIGN=1`, `CSC_LINK` (path or base64 of the Developer ID `.p12`), `CSC_KEY_PASSWORD`, `CSC_IDENTITY_AUTO_DISCOVERY=false` (use only the `.p12`, never a keychain cert) | Skip `CSC_LINK` only on a Mac whose keychain already holds "Developer ID Application: ANTHONY JOSEPH CONTI (VJ44THJ238)". |
+| Mac kit keychain (the M5 operator guard) | `DAEBOT_SIGN_KEYCHAIN=<unlocked kit keychain path>` + `DAEBOT_SIGN_HASH=<sha1>`, and no `CSC_LINK` | codesign then always gets `--keychain` (app via `scripts/mac-sign.cjs`, DMG via `scripts/notarize-dmg.mjs`, which signs it before notarizing because electron-builder has no keychain file to pass). Never the login keychain, never a temp keychain, so no dialog can appear. |
 | Mac notarization (first that is complete wins) | `APPLE_API_KEY` (path to `AuthKey_XXXX.p8`) or `APPLE_API_KEY_BASE64`, plus `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | then `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`, then the `MINDNotarize` keychain profile. Add `DAEBOT_NOTARIZE_STRICT=1` for a release so a failed notarization fails the build. |
 | Windows | none | Unsigned by default, builds everywhere (also cross-built from a Mac). `DAEBOT_WIN_SIGN=azure` + 7 Azure vars is opt-in only (`agent/DEPLOY.md`). |
 | Linux | none | AppImage + deb, unsigned. |

@@ -36,6 +36,17 @@ export function updateFeedEntry(text, url, { sha512, size }) {
   return lines.join("\n");
 }
 
+/**
+ * codesign arguments for the DMG when the build signs from a kit keychain (DAEBOT_SIGN_KEYCHAIN), or undefined when electron-builder
+ * already signed it (dmg.sign). Pure, unit tested. A kit keychain without DAEBOT_SIGN_HASH is refused: signing by name could match a
+ * same-named certificate elsewhere.
+ */
+export function dmgSignArgs(env, dmg) {
+  if (!env.DAEBOT_SIGN_KEYCHAIN) return undefined;
+  if (!env.DAEBOT_SIGN_HASH) throw new Error("DAEBOT_SIGN_KEYCHAIN is set but DAEBOT_SIGN_HASH is not: pin the certificate SHA-1");
+  return ["--sign", env.DAEBOT_SIGN_HASH, "--keychain", env.DAEBOT_SIGN_KEYCHAIN, "--force", "--timestamp", dmg];
+}
+
 async function stapleWithRetry(file, tries = 6, waitMs = 20000) {
   for (let i = 1; ; i++) {
     try {
@@ -61,6 +72,12 @@ async function main() {
   const dmg = join(dir, name);
   const feed = join(dir, "latest-mac.yml");
   if (!existsSync(dmg)) throw new Error(`missing ${dmg}`);
+
+  const signArgs = dmgSignArgs(process.env, dmg);
+  if (signArgs) {
+    execFileSync("codesign", signArgs, { stdio: "inherit" });
+    console.log("[notarize-dmg] signed the DMG from the kit keychain");
+  }
 
   const { notarize } = require("@electron/notarize");
   const { resolveNotarizeAuth } = require("./notarize.cjs");
