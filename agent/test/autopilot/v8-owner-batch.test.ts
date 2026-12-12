@@ -86,7 +86,7 @@ test("answerOf: resolution, choice or a reply; unanswered stays undefined", () =
 });
 
 /** A fake MIND per owner: to-dos, comments and thread, enough for the batch. */
-function fakeMind() {
+function fakeMind(decideFails = false) {
   const todos = new Map<string, Record<string, unknown>>();
   const comments: Record<string, unknown>[] = [];
   const calls: { owner: string; tool: string; args: Record<string, unknown> }[] = [];
@@ -95,7 +95,7 @@ function fakeMind() {
     calls.push({ owner, tool, args });
     if (tool !== "todos") throw new Error("unexpected tool " + tool);
     if (args.action === "create") { const id = `t${++n}-0000-0000`; todos.set(id, { ...args, todo_id: id, status: "open", owner }); return { todo_id: id }; }
-    if (args.action === "decide") { const id = `c${++n}-0000-0000`; comments.push({ id, comment_id: id, todo_id: args.todo_id, kind: "decision", body: args.body, options: args.options, resolved: false }); return { comment_id: id }; }
+    if (args.action === "decide") { const id = `c${++n}-0000-0000`; comments.push({ id, comment_id: id, todo_id: args.todo_id, kind: "decision", body: args.body, options: args.options, resolved: false }); if (decideFails) return undefined; return { id, comment_id: id, task_id: args.todo_id, todo_id: args.todo_id, kind: "decision", needs_reply: true }; } // the real MIND shape
     if (args.action === "thread") return { comments: comments.filter((c) => c.todo_id === args.todo_id) };
     if (args.action === "complete") { const t = todos.get(String(args.todo_id)); if (t) t.status = "done"; return { ok: true }; }
     throw new Error("unexpected action " + String(args.action));
@@ -197,6 +197,35 @@ test("batchTick: no open decisions writes nothing and marks the day done", async
   assert.equal(r[0]!.created, undefined);
   assert.equal(f.todos.size, 0);
   assert.equal(store.get("a")!.completed, true);
+});
+
+test("batchTick: a batch that lost its decision links is replaced once; a batch that cannot link any decision is closed, never rewritten", async () => {
+  const store = new BatchStore(mkdtempSync(join(tmpdir(), "batch-")));
+  // The v8.0 prod state: today's to-do written, 25 comments posted, no links recorded.
+  store.set("a", { day: "2026-12-12", todoId: "old-todo-0000", decisions: {} });
+  const f = fakeMind();
+  const base = {
+    config: batchConfig(JSON.stringify({ a: { groups: ["g"], projectId: PID, hour: 0 } })),
+    store, tz: "UTC", now: () => Date.UTC(2026, 11, 12, 12),
+    ownerOf: (u: string) => `u_${u}`, canCall: () => true, companies: () => [{ owner: "u_c", company: "C", group: "g" }],
+    decisions: async (o: string, c: string) => co(o, c, [entry("c1aaaaaa-0000", "KPI priority: Approve CTA", 10)]), record: async () => true,
+  };
+  const r = await batchTick({ ...base, mind: f.mind });
+  assert.ok(r[0]!.created);
+  assert.ok(f.calls.some((c) => c.args.action === "complete" && c.args.todo_id === "old-todo-0000" && /lost its links/.test(String(c.args.notes))));
+  assert.equal(Object.keys(store.get("a")!.decisions).length, 1);
+  // Linked now: the next tick writes nothing new.
+  await batchTick({ ...base, mind: f.mind });
+  assert.equal(f.todos.size, 1);
+
+  // Every decide fails: the batch is closed with an error, and later ticks do not write another one.
+  const store2 = new BatchStore(mkdtempSync(join(tmpdir(), "batch-")));
+  const g = fakeMind(true);
+  const r2 = await batchTick({ ...base, store: store2, mind: g.mind });
+  assert.match(r2[0]!.error ?? "", /no decision comment/);
+  assert.equal(store2.get("a")!.completed, true);
+  await batchTick({ ...base, store: store2, mind: g.mind });
+  assert.equal(g.todos.size, 1);
 });
 
 test("MIND client: todos decide posts a decision comment with options (never retried)", async () => {
