@@ -44,6 +44,13 @@ export function httpErrorMessage(provider: string | undefined, model: string, st
 
 const retryable = (status: number) => status === 429 || status >= 500;
 
+/**
+ * True for models that only cache when the request asks (Anthropic Claude, also on Bedrock and Vertex behind OpenRouter).
+ * Daebot's turns resend a 30k-125k token prompt every tool round; without the marker each round paid full input price
+ * (Dec 11 2026: 0% cache hits on Claude vs 80-90% on DeepSeek, which caches implicitly).
+ */
+export const wantsCacheControl = (model: string): boolean => /^~?anthropic\/claude/i.test(model);
+
 // Only the newest image-bearing tool results are sent as images: older screenshots are stale and cost tokens every call.
 export const MAX_IMAGE_MESSAGES = 2;
 
@@ -121,6 +128,7 @@ const sleep = (ms: number, signal?: AbortSignal) =>
 export function createOpenRouterProvider(cfg: Config, fetchImpl: typeof fetch = fetch, opts: ProviderOptions = {}): Provider {
   const backoffMs = opts.backoffMs ?? 800;
   const url = opts.url ?? OPENROUTER_URL;
+  const cacheMarker = (opts.name ?? "openrouter") === "openrouter" || opts.name === "mind";
 
   async function open(model: string, req: { messages: Message[]; tools: ToolSpec[]; signal?: AbortSignal; bot?: string; effort?: Effort; noReasoning?: boolean }): Promise<Response> {
     const body: Record<string, unknown> = {
@@ -133,6 +141,11 @@ export function createOpenRouterProvider(cfg: Config, fetchImpl: typeof fetch = 
       // Live on the sandbox Dec 9 2026 the first model round waited 3-20 s before its first token on a 30k-token prompt.
       provider: { sort: "latency" },
     };
+    // Claude needs an explicit cache marker (DeepSeek, OpenAI and Gemini cache on their own). One top-level marker is
+    // OpenRouter's automatic caching: the breakpoint sits on the last block and moves forward, so every later round of a
+    // turn reads the whole earlier prompt at 0.1x input price instead of paying for it again (Bedrock included).
+    // OpenRouter and MIND's proxy (which forwards to OpenRouter) only: a local server would not know the field.
+    if (cacheMarker && wantsCacheControl(model)) body.cache_control = { type: "ephemeral" };
     if (req.tools.length) { body.tools = toWireTools(req.tools); body.tool_choice = "auto"; }
     // The router's reasoning effort (OpenRouter's unified `reasoning` parameter; a model without reasoning ignores it).
     if (req.noReasoning) body.reasoning = { enabled: false };
@@ -201,10 +214,12 @@ export function createOpenRouterProvider(cfg: Config, fetchImpl: typeof fetch = 
       }
       if (choice?.finish_reason) finishReason = choice.finish_reason;
       if (chunk.usage) {
+        const cached = Number(chunk.usage.prompt_tokens_details?.cached_tokens ?? 0);
         usage = {
           promptTokens: Number(chunk.usage.prompt_tokens ?? 0),
           completionTokens: Number(chunk.usage.completion_tokens ?? 0),
           costUsd: Number(chunk.usage.cost ?? 0),
+          ...(cached > 0 ? { cachedTokens: cached } : {}),
         };
       }
     }
