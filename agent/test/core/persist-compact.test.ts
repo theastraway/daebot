@@ -1,7 +1,8 @@
 // Cold-session gzip (compactCold): lossless, every read takes both forms, the next save writes plain JSON again.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, existsSync, readdirSync, statSync, utimesSync } from "node:fs";
+import { mkdtempSync, existsSync, readdirSync, statSync, utimesSync, writeFileSync, readFileSync } from "node:fs";
+import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createFileStore, fileNameFor } from "../../src/persist.ts";
@@ -86,4 +87,32 @@ test("the monitor runs the compaction on boot and logs it", async () => {
     assert.ok(lines.some((l) => /gzipped 1 sessions idle over \d+h/.test(l)), lines.join("\n"));
     assert.ok(existsSync(join(dir, "sessions", "old.json.gz")));
   } finally { stop(); }
+});
+
+test("in-place mode (disk full) gzips without a second file, verifies, renames, and drops its temp backup", async () => {
+  const dir = tmp();
+  const st = createFileStore(dir);
+  const big = rec("big"), small = rec("small", "x");
+  await st.save(big); await st.save(small);
+  age(dir, "big", 2 * HOUR); age(dir, "small", 2 * HOUR);
+  const r = await st.compactCold!(HOUR, { inPlace: true });
+  assert.equal(r.files, 2); assert.equal(r.inPlace, 2); assert.equal(r.failed, 0);
+  assert.ok(existsSync(join(dir, "sessions", "big.json.gz")) && !existsSync(join(dir, "sessions", "big.json")));
+  assert.deepEqual(st.load("big"), big);
+  assert.deepEqual(createFileStore(dir).load("small"), small);
+  assert.ok(!existsSync(join(tmpdir(), "daebot-compact", "big.json")), "the temp backup is removed after the verify");
+});
+
+test("a .json that already holds gzip bytes (an in-place run stopped before the rename) reads fine and is finished, not double-gzipped", async () => {
+  const dir = tmp();
+  const st = createFileStore(dir);
+  const r0 = rec("half");
+  await st.save(r0);
+  const f = join(dir, "sessions", "half.json");
+  writeFileSync(f, gzipSync(readFileSync(f)));
+  age(dir, "half", 2 * HOUR);
+  assert.deepEqual(createFileStore(dir).load("half"), r0);
+  await st.compactCold!(HOUR);
+  assert.ok(existsSync(f + ".gz") && !existsSync(f));
+  assert.deepEqual(createFileStore(dir).load("half"), r0);
 });

@@ -4,11 +4,12 @@
 // Cold sessions (no write for a while) are stored gzipped as <name>.json.gz (compactCold): every read takes either form, and the next
 // save writes plain JSON again. A 1 GB disk filled with transcripts on Dec 12 2026 (daebot.live ENOSPC outage); JSON gzips about 10x.
 import { mkdirSync, readFileSync, readdirSync, existsSync, statSync } from "node:fs";
-import { rename, writeFile, mkdir, unlink, readFile, stat } from "node:fs/promises";
+import { rename, writeFile, mkdir, unlink, readFile, stat, open } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { gunzipSync, gzip as gzipCb } from "node:zlib";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { daebotHome } from "./home.ts";
 import type { HistoryEvent, Message, MessageMeta, SessionState, Violation, TurnProof, HandoffCard } from "./types.ts";
 import type { BoardTask } from "./board/board.ts";
@@ -102,10 +103,27 @@ export interface SessionStore {
   /** Called after a session was deleted from the store (id and the owner it had). Used by device sync to write a tombstone. */
   subscribeRemove?(fn: (id: string, owner: string | undefined) => void): () => void;
   /** Gzips every session with no write for `idleMs` (lossless; reads take both forms). Hosted servers run it hourly (data-usage.ts). */
-  compactCold?(idleMs: number, o?: { now?: number }): Promise<CompactResult>;
+  compactCold?(idleMs: number, o?: { now?: number; inPlace?: boolean }): Promise<CompactResult>;
 }
 
-export interface CompactResult { files: number; before: number; after: number; failed: number }
+export interface CompactResult { files: number; before: number; after: number; failed: number; inPlace?: number }
+
+/**
+ * Gzips a session file when the disk has no room for a second file (ENOSPC): the plain bytes are first copied to the container's own
+ * temp folder (off DATA_DIR), then the gzip is written over the start of the same file and the file is truncated, so no new blocks are
+ * needed. The file is valid at every step (reads detect the gzip magic), is verified before the backup is dropped, then renamed to .gz.
+ */
+async function gzipInPlace(file: string, raw: Buffer, gz: Buffer): Promise<void> {
+  const dir = join(tmpdir(), "daebot-compact");
+  await mkdir(dir, { recursive: true, mode: 0o700 });
+  const backup = join(dir, basename(file));
+  await writeFile(backup, raw, { mode: 0o600 }); // throws if even the temp folder is full: then this file is left alone
+  const fh = await open(file, "r+");
+  try { await fh.write(gz, 0, gz.length, 0); await fh.truncate(gz.length); await fh.sync(); } finally { await fh.close(); }
+  if (!gunzipSync(await readFile(file)).equals(raw)) throw new Error(`in-place gzip did not verify; the plain copy is at ${backup}`);
+  await rename(file, file + ".gz");
+  await unlink(backup).catch(() => {});
+}
 
 const gzip = promisify(gzipCb);
 /** Plain JSON, or the gzipped form when the bytes start with the gzip magic. */
@@ -238,12 +256,13 @@ export function createFileStore(dir: string): SessionStore {
       scan();
       const now = o.now ?? Date.now();
       const out: CompactResult = { files: 0, before: 0, after: 0, failed: 0 };
-      // Oldest first, through the session's own write queue, so a save and a compaction of the same session never interleave.
-      const cand: { id: string; at: number }[] = [];
+      // Biggest first (frees the most space soonest), through the session's own write queue, so a save and a compaction of the same
+      // session never interleave.
+      const cand: { id: string; size: number }[] = [];
       for (const m of index.values()) {
-        try { const st = statSync(join(root, fileNameFor(m.id))); if (now - st.mtimeMs >= idleMs) cand.push({ id: m.id, at: st.mtimeMs }); } catch { /* already gzipped or gone */ }
+        try { const st = statSync(join(root, fileNameFor(m.id))); if (now - st.mtimeMs >= idleMs) cand.push({ id: m.id, size: st.size }); } catch { /* already gzipped or gone */ }
       }
-      cand.sort((a, b) => a.at - b.at);
+      cand.sort((a, b) => b.size - a.size);
       for (const { id } of cand) {
         const prev = queues.get(id) ?? Promise.resolve();
         const next = prev.catch(() => {}).then(async () => {
@@ -251,11 +270,21 @@ export function createFileStore(dir: string): SessionStore {
           const st = await stat(file).catch(() => undefined);
           if (!st || now - st.mtimeMs < idleMs) return; // written meanwhile: stays plain
           const raw = await readFile(file);
+          // Already gzipped in place by an earlier run that stopped before the rename: finish it.
+          if (raw[0] === 0x1f && raw[1] === 0x8b) { await rename(file, file + ".gz"); shared.delete(id); return; }
           const gz = await gzip(raw, { level: 6 });
           if (!gunzipSync(gz).equals(raw)) throw new Error("gzip round trip mismatch");
           const tmp = `${file}.gz.${process.pid}.tmp`;
-          try { await writeFile(tmp, gz, { mode: 0o600 }); await rename(tmp, file + ".gz"); } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
-          await unlink(file); // the verified .gz now holds the session
+          let inPlace = !!o.inPlace;
+          if (!inPlace) {
+            try { await writeFile(tmp, gz, { mode: 0o600 }); await rename(tmp, file + ".gz"); } catch (e) {
+              await unlink(tmp).catch(() => {});
+              if ((e as NodeJS.ErrnoException)?.code !== "ENOSPC") throw e;
+              inPlace = true; // the disk is full: no room for a second file
+            }
+          }
+          if (inPlace) { await gzipInPlace(file, raw, gz); out.inPlace = (out.inPlace ?? 0) + 1; }
+          else await unlink(file); // the verified .gz now holds the session
           shared.delete(id);
           out.files++; out.before += raw.length; out.after += gz.length;
         }).catch(() => { out.failed++; });
