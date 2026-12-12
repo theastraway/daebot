@@ -90,8 +90,10 @@ export async function pruneStaleTmp(root: string, o: { minAgeMs?: number; now?: 
 
 /** DATA_DIR fill as last measured, for /health. alarm = over ALARM_PCT used (cleared again below ALARM_CLEAR_PCT). */
 export interface DiskStatus { usedPct: number; usedMB: number; freeMB: number; totalMB: number; alarm: boolean; alarmPct: number; at: string; alarmSince?: string }
-export const ALARM_PCT = 70;
-export const ALARM_CLEAR_PCT = 65;
+// DAEBOT_DISK_ALARM_PCT moves the alarm line (e.g. on the sandbox, to see the alarm fire on a near-empty disk); it clears 5 points lower.
+const ALARM_ENV = Number(process.env.DAEBOT_DISK_ALARM_PCT ?? "");
+export const ALARM_PCT = Number.isFinite(ALARM_ENV) && ALARM_ENV > 0 && ALARM_ENV < 100 ? ALARM_ENV : 70;
+export const ALARM_CLEAR_PCT = Math.max(0, ALARM_PCT - 5);
 const ALARM_REPEAT_MS = 24 * 3600_000;
 let lastStatus: DiskStatus | undefined;
 /** The last disk status the monitor recorded (undefined until it has run once, and on servers that do not run it). */
