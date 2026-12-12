@@ -217,6 +217,12 @@ const idOf = (j: unknown): string => {
   const inner = (o.todo && typeof o.todo === "object" ? o.todo : o.comment && typeof o.comment === "object" ? o.comment : o) as Record<string, unknown>;
   return String(inner.todo_id ?? inner.comment_id ?? inner.id ?? "");
 };
+// A comment reply carries its parent todo_id too, so the comment id must be read first (v8.1: idOf returned the to-do id here).
+const commentIdOf = (j: unknown): string => {
+  const o = (j && typeof j === "object" ? j : {}) as Record<string, unknown>;
+  const inner = (o.comment && typeof o.comment === "object" ? o.comment : o) as Record<string, unknown>;
+  return String(inner.comment_id ?? inner.id ?? "");
+};
 
 /**
  * One pass for every configured inbox: apply answered decisions of the current batch, then (once a day, at or after the inbox's hour)
@@ -239,7 +245,9 @@ export async function batchTick(d: BatchDeps, signal?: AbortSignal): Promise<{ i
         rec = d.store.get(inbox);
       }
       // 2) Today's batch, once, at or after the hour.
-      if ((!rec || rec.day !== clock.day) && clock.hour >= cfg.hour) {
+      // A batch whose decision links were lost (none recorded, still open) is rewritten once; a written batch with no links is closed below.
+      const lost = !!rec && !rec.completed && !!rec.todoId && !Object.keys(rec.decisions).length;
+      if ((!rec || rec.day !== clock.day || lost) && clock.hour >= cfg.hour) {
         const cos = d.companies().filter((c) => c.group && cfg.groups.includes(c.group));
         const all: CompanyDecisions[] = [];
         for (const c of cos) {
@@ -248,7 +256,8 @@ export async function batchTick(d: BatchDeps, signal?: AbortSignal): Promise<{ i
         const b = buildBatch(all, { max: cfg.max, label: clock.label });
         // Yesterday's batch is superseded: its unanswered decisions are still open on the company boards and come back in today's.
         if (rec && !rec.completed && rec.todoId) {
-          await call("todos", { action: "complete", todo_id: rec.todoId, notes: `Superseded by the ${clock.day} batch; unanswered decisions are carried into it.` }, signal).catch(() => undefined);
+          const why = lost ? "Replaced: this batch lost its links to the company decisions, so answers here would not reach the teams. Answer the new batch instead." : `Superseded by the ${clock.day} batch; unanswered decisions are carried into it.`;
+          await call("todos", { action: "complete", todo_id: rec.todoId, notes: why }, signal).catch(() => undefined);
         }
         if (!b.decisions.length) {
           d.store.set(inbox, { day: clock.day, todoId: "", decisions: {}, completed: true });
@@ -265,8 +274,13 @@ export async function batchTick(d: BatchDeps, signal?: AbortSignal): Promise<{ i
         d.store.set(inbox, { day: clock.day, todoId, decisions });
         for (const x of b.decisions) {
           const c = await call("todos", { action: "decide", todo_id: todoId, body: x.body, options: ["Approve", "Reject"] }, signal).catch(() => undefined);
-          const cid = idOf(c);
+          const cid = commentIdOf(c);
           if (cid && cid !== todoId) { decisions[cid] = { key: x.key, members: x.members }; d.store.set(inbox, { day: clock.day, todoId, decisions }); }
+        }
+        if (!Object.keys(decisions).length) {
+          // Not one decision could be linked: close the batch so the next tick does not write another one.
+          d.store.set(inbox, { day: clock.day, todoId, decisions, completed: true });
+          throw new Error(`no decision comment could be posted or linked on to-do ${todoId}`);
         }
         res.created = todoId;
         d.log?.(`owner batch for ${inbox}: to-do ${todoId}, ${Object.keys(decisions).length} decisions from ${all.length} companies`);
