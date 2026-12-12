@@ -188,7 +188,7 @@ test("v7.1: the grader is told which EXECUTE steps are pending, so 'applied this
 });
 
 // ------------------------------------------------------------------------------------------------ decisions in a cycle
-test("decision load: the CEO decides the calendar, the posts become one decision, the digest lists the top items with a pick", async () => {
+test("decision load: the CEO decides the calendar, the same post action becomes one packet, other actions stay single, the digest lists the top items with a pick", async () => {
   const f = fake(); const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "ap-v3-")), "u_co"); seedGoals(f, store);
   const add = async (action: string, to: string, bot = "co-social") => {
     const r = await f.mind("todos", { action: "create", project_id: "board", title: `Approval needed: ${action}`, spec: { autopilot: { kind: "approval", action, to, bot, draft: `draft for ${action}` } } }) as { todo_id: string };
@@ -196,8 +196,8 @@ test("decision load: the CEO decides the calendar, the posts become one decision
     return r.todo_id;
   };
   const cal = await add("Approve or amend the Dec 1-6 calendar above", "Owner", "co-ceo");
-  const p1 = await add("Post to Instagram", "@co (Instagram)");
-  const p2 = await add("Post to Pinterest", "@co (Pinterest)");
+  const p1 = await add("Post to Instagram: tip 1", "@co (Instagram)");
+  const p2 = await add("Post to Instagram: tip 2", "@co (Instagram)");
   const p3 = await add("Send outreach email (introduction)", "Some Agency (via contact form)");
   const llc = await add("File Articles of Organization with NY Department of State for Co LLC $200 fee", "NY DOS", "co-cfo");
   const { deps, turns } = rig(store, f, () => ({ ok: true, threadId: "t", finalText: "nothing to do" }));
@@ -208,20 +208,25 @@ test("decision load: the CEO decides the calendar, the posts become one decision
   assert.equal(f.todos.get(cal)!.status, "done");
   assert.ok(turns.some((t) => /The CEO approved this as the working direction/.test(t.text)));
   assert.equal(rep.ceoDecided, 1);
-  // the three outward steps are one decision; the LLC filing stays a single decision
-  for (const k of [p1, p2, p3]) { assert.equal(f.todos.get(k)!.spec.autopilot.dismissed, "merged"); assert.equal(f.todos.get(k)!.spec.autopilot.decided, undefined); }
+  // Dec 12 2026: the two Instagram posts are ONE action on two items, so they are one packet; the outreach email is a different action
+  // and stays a single decision (no "Posts and outreach drafts - 3 items" bundle); the LLC filing stays a single decision
+  for (const k of [p1, p2]) { assert.equal(f.todos.get(k)!.spec.autopilot.dismissed, "merged"); assert.equal(f.todos.get(k)!.spec.autopilot.decided, undefined); }
   const packet = [...f.todos.values()].find((t) => t.spec.autopilot?.packet)!;
   assert.equal(packet.status, "blocked");
-  assert.equal(packet.spec.autopilot.children.length, 3);
-  assert.match(packet.title, /Posts and outreach drafts - 3 items/);
+  assert.equal(packet.spec.autopilot.children.length, 2);
+  assert.match(packet.title, /Posts and outreach drafts: post instagram - 2 items/);
+  assert.equal(packet.spec.autopilot.key, "packet:outward:post instagram");
   assert.match(packet.description, /approve 1,3/);
+  assert.equal(f.todos.get(p3)!.status, "blocked");
+  assert.equal(f.todos.get(p3)!.spec.autopilot.dismissed, undefined);
+  assert.equal(f.todos.get(p3)!.spec.autopilot.theme, "outward");
   assert.equal(f.todos.get(llc)!.status, "blocked");
   assert.equal(f.todos.get(llc)!.spec.autopilot.theme, "legal");
-  assert.equal(rep.ownerOpen, 2);
+  assert.equal(rep.ownerOpen, 3);
   // the digest: legal first (money and legal before posts), each with a recommended pick and the one-tap approve
   const dg = [...f.docs.values()].find((d) => d.tags.includes("owner-digest"))!;
   assert.match(dg.title, /Owner decisions digest Co 2026-11-30/);
-  assert.ok(dg.content.indexOf("File Articles") < dg.content.indexOf("Posts and outreach"));
+  assert.ok(dg.content.indexOf("File Articles") < dg.content.indexOf("post instagram"));
   assert.match(dg.content, /Recommended: \*\*decide\*\*/);
   assert.match(dg.content, /daebot.live\/autopilot\/digest/);
   assert.equal(store.data.digestDate, "2026-11-30");
@@ -232,7 +237,7 @@ test("decision load: the CEO decides the calendar, the posts become one decision
   await runCycle({ ...deps, now: () => NOW + 3_600_000 }, "cycle", new AbortController().signal);
   const handed = turns.filter((t) => /The owner APPROVED/.test(t.text));
   assert.equal(handed.length, 1);
-  assert.match(handed[0].text, /Post to Pinterest/);
+  assert.match(handed[0].text, /Post to Instagram: tip 2/);
   assert.equal(f.todos.get(packet.todo_id)!.spec.autopilot.handled, true);
 });
 

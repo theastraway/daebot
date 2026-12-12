@@ -12,10 +12,15 @@
 //   4. no record ids that are not MIND ids ("MIND entry #1324", "document #1324")
 //   5. one decision per company and KPI: the best one is kept, the rest are merged into it
 //   6. at most 5 decisions per company in one batch (the rest wait for a later batch; they are not rejected)
-// Rules 1-5 send the item back to the company's board with the reason (batch.ts -> BatchDeps.bounce); the owner never sees it.
+//   7. (Dec 12 2026, to-do 6ab1b430) a packet (one approval carrying several steps) reaches the owner only when every step is ONE action
+//      and it lists them all (decisions.ts packetOk, at most PACKET_MAX). A mixed packet ("Other decisions - 81 items + 94 from 3 other
+//      companies") is held: never posted, never closed; the company's next cycle splits it into single decisions (cycle.ts).
+//   8. (Dec 12 2026) an ask about the approval queue itself ("Clear the owner decision queue", "Unblock the 48-item bundle") is not a
+//      decision: the batch already carries the items.
+// Rules 1-5 and 8 send the item back to the company's board with the reason (batch.ts -> BatchDeps.bounce); the owner never sees it.
 // Pure functions only; unit tested in test/autopilot/gate.test.ts.
 import { normTitle } from "./core.ts";
-import { OWNER_TO, TEAM_TO } from "./decisions.ts";
+import { OWNER_TO, TEAM_TO, actionKinds, isMetaAsk, packetOk } from "./decisions.ts";
 import type { DigestEntry } from "./decisions.ts";
 
 /** How many decisions one company may put in one owner batch. */
@@ -30,7 +35,7 @@ export interface GateInput {
   /** The steps of a merged decision (a packet). A packet carries its content in its steps, not in one draft. */
   steps?: { action: string; to?: string }[];
 }
-export type Verdict = { ok: true } | { ok: false; rule: "placeholder" | "recipient" | "action" | "unknown-id"; reason: string };
+export type Verdict = { ok: true } | { ok: false; rule: "placeholder" | "recipient" | "action" | "unknown-id" | "meta" | "packet"; reason: string };
 
 // [Name], [CEO Name], [Owner's Name], [The plan above], [insert link] - but not a markdown link "[text](url)" or a checkbox "[x]".
 const BRACKET = /\[(?!\s*[xX ]?\s*\])([^\]\n]{2,60})\](?!\()/;
@@ -88,6 +93,10 @@ export function checkDecision(x: GateInput, company = ""): Verdict {
   const steps = x.steps ?? [];
   const draft = String(x.draft ?? "");
   const title = x.entry.title.replace(/^KPI priority:\s*/i, "");
+  // 7. a packet is one action on a few listed items, or it does not reach the owner
+  if (steps.length > 1 && !packetOk(steps)) return { ok: false, rule: "packet", reason: `it bundles ${steps.length} steps of ${actionKinds(steps)} different action${actionKinds(steps) === 1 ? "" : "s"} behind one tap; the next cycle splits it into one decision per step` };
+  // 8. an ask about the approval queue itself
+  if (!steps.length && isMetaAsk(title)) return { ok: false, rule: "meta", reason: "it is an ask about the approval queue itself, not a decision; the owner batch already carries the items" };
   // 1. placeholders, in the draft, the recipient or the ask itself
   for (const [where, text] of [["draft", draft], ["recipient", x.to], ["ask", title], ...steps.map((s, n) => [`step ${n + 1}`, `${s.action} ${s.to ?? ""}`])] as [string, string | undefined][]) {
     const p = placeholderIn(text);
@@ -122,6 +131,8 @@ export interface GateResult<T> {
   merged: { item: GateItem<T>; into: GateItem<T> }[];
   /** Over the per-company cap (rule 6): not rejected, they wait for a later batch. */
   waiting: GateItem<T>[];
+  /** Mixed packets (rule 7): never posted and never closed; the company's next cycle splits them. */
+  held: { item: GateItem<T>; reason: string }[];
 }
 
 /** The KPI an entry serves ("feed_visits"), from its kpi field or its recommendation line, or undefined for a non-KPI decision. */
@@ -140,11 +151,11 @@ const keepScore = (x: GateInput, company: string): number => (namedRecipient(x.t
  */
 export function gate<T>(items: GateItem<T>[], o: { perCompany?: number } = {}): GateResult<T> {
   const cap = o.perCompany ?? PER_COMPANY_MAX;
-  const res: GateResult<T> = { kept: [], rejected: [], merged: [], waiting: [] };
+  const res: GateResult<T> = { kept: [], rejected: [], merged: [], waiting: [], held: [] };
   const passed: GateItem<T>[] = [];
   for (const it of items) {
     const v = checkDecision(it.input, it.company);
-    if (v.ok) passed.push(it); else res.rejected.push({ item: it, reason: v.reason, rule: v.rule });
+    if (v.ok) passed.push(it); else if (v.rule === "packet") res.held.push({ item: it, reason: v.reason }); else res.rejected.push({ item: it, reason: v.reason, rule: v.rule });
   }
   // 5. one per company + KPI: the best one leads; the others are merged into it
   const lead = new Map<string, GateItem<T>>();

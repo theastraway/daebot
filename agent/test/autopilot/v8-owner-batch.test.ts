@@ -75,7 +75,9 @@ test("buildBatch: packets list their steps; a packet only merges with a packet o
   ], { max: 10, label: "x" });
   assert.equal(b.decisions.length, 2);
   assert.match(b.decisions[0]!.body, /8 steps:\n1\. Post 1 to X \(to: X @gokobeai\)/);
-  assert.match(b.decisions[0]!.body, /…and 2 more/);
+  // Dec 12 2026: a one-action packet (at most PACKET_MAX steps) lists every step, so the owner sees all of what one tap approves
+  assert.match(b.decisions[0]!.body, /\n8\. Post 8 to X \(to: X @gokobeai\)/);
+  assert.doesNotMatch(b.decisions[0]!.body, /more/);
 });
 
 test("answerOf: resolution, choice or a reply; unanswered stays undefined", () => {

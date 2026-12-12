@@ -17,13 +17,23 @@
 // which company approvals, and whether it was applied.
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { sameAction } from "./decisions.ts";
+import { PACKET_MAX, sameAction } from "./decisions.ts";
 import type { DigestEntry } from "./decisions.ts";
 import { gate, PER_COMPANY_MAX } from "./gate.ts";
 
 export interface BatchInbox { groups: string[]; projectId: string; hour: number; max: number }
 export type BatchConfig = Record<string, BatchInbox>;
 
+/** Waiting decisions noted on their boards per batch (bounded MIND writes; the rest are noted on a later day). */
+export const DEFER_MAX = 80;
+/**
+ * Dec 12 2026 (to-do 6ab1b430): decisions sent back per batch. Splitting the theme packets put ~1,000 old steps in front of the gate at
+ * once (dry run on the Dec 12 boards: 358 would bounce); the rest stay open and are gated in the next batches, so the boards and MIND
+ * take a bounded load. Only the first REWORK_PER_COMPANY of a company's rejects get a "Fix and re-queue" work item; the others are
+ * closed with the reason only (an old ask nobody acted on is not worth a bot's turn).
+ */
+export const BOUNCE_MAX = 60;
+export const REWORK_PER_COMPANY = 3;
 const NAME_RE = /^[a-z0-9][a-z0-9._+-]{0,63}$/i;
 const ID_RE = /^[0-9a-f-]{8,64}$/i;
 
@@ -67,7 +77,11 @@ export interface CompanyDecisions {
 export interface BatchMember { owner: string; company: string; todoId: string }
 export interface BatchDecision { key: string; company: string; title: string; body: string; members: BatchMember[]; score: number }
 /** A decision the quality gate sent back to its team instead of the owner (gate.ts): why, and the decision it was merged into. */
-export interface Bounced extends BatchMember { title: string; reason: string; rule: string; mergedInto?: string }
+export interface Bounced extends BatchMember {
+  title: string; reason: string; rule: string; mergedInto?: string;
+  /** Dec 12 2026: false = close it with the reason only, no "Fix and re-queue" work item (beyond REWORK_PER_COMPANY in one batch). */
+  rework?: boolean;
+}
 
 const clip = (s: string, n: number): string => (s.length > n ? `${s.slice(0, n - 1).trimEnd()}…` : s);
 const oneLine = (s: string): string => s.replace(/\s+/g, " ").trim();
@@ -84,8 +98,8 @@ function decisionBody(c: CompanyDecisions, e: DigestEntry, also: string[]): stri
   const lines = [`**[${companyLabel(c.company)}${also.length ? ` + ${also.map(companyLabel).join(", ")}` : ""}] ${oneLine(e.title)}**`];
   if (kids.length) {
     lines.push(`${kids.length} step${kids.length === 1 ? "" : "s"}:`);
-    for (const [n, k] of kids.slice(0, 6).entries()) lines.push(`${n + 1}. ${clip(oneLine(k.action), 160)}${k.to ? ` (to: ${clip(oneLine(k.to), 60)})` : ""}`);
-    if (kids.length > 6) lines.push(`…and ${kids.length - 6} more (reply "approve 1,3" on the company to-do to pick steps).`);
+    // Dec 12 2026: a packet that reaches the owner is one action on at most PACKET_MAX items (gate.ts rule 7), and every item is listed.
+    for (const [n, k] of kids.slice(0, PACKET_MAX).entries()) lines.push(`${n + 1}. ${clip(oneLine(k.action), 160)}${k.to ? ` (to: ${clip(oneLine(k.to), 60)})` : ""}`);
   } else {
     if (d?.to) lines.push(`To: ${clip(oneLine(d.to), 120)}`);
     if (d?.draft) lines.push(`Draft: ${clip(d.draft.trim(), 600)}`);
@@ -100,7 +114,7 @@ function decisionBody(c: CompanyDecisions, e: DigestEntry, also: string[]): stri
  * owner becomes one decision that covers both), capped at `max`. Setup asks (sign-ins only the owner can do) are listed in the
  * description, not as decisions: there is nothing to approve, only an account to connect.
  */
-export function buildBatch(cos: CompanyDecisions[], o: { max: number; label: string; perCompany?: number }): { title: string; description: string; decisions: BatchDecision[]; dropped: number; bounced: Bounced[] } {
+export function buildBatch(cos: CompanyDecisions[], o: { max: number; label: string; perCompany?: number }): { title: string; description: string; decisions: BatchDecision[]; dropped: number; bounced: Bounced[]; deferred: Bounced[]; held: Bounced[] } {
   const ranked = cos.flatMap((c) => c.entries.map((e) => ({ c, e }))).sort((a, b) => b.e.score - a.e.score || b.e.ageHours - a.e.ageHours);
   // Dec 12 2026: the decision-quality gate (gate.ts). Placeholders, no recipient, nothing concrete, ids that are not MIND ids and
   // repeats of one KPI go back to the team that asked; at most 5 per company reach the owner.
@@ -111,6 +125,18 @@ export function buildBatch(cos: CompanyDecisions[], o: { max: number; label: str
     ...g.merged.map((m) => ({ ...member(m.item.ref), title: oneLine(m.item.ref.e.title), rule: "duplicate", mergedInto: m.into.ref.e.id,
       reason: `a near-duplicate of "${clip(oneLine(m.into.ref.e.title), 100)}" (same KPI); merged into to-do ${m.into.ref.e.id.slice(0, 8)}, which goes to the owner` })),
   ];
+  // Dec 12 2026 (to-do 6ab1b430): over the 5-per-company cap, and mixed packets the next cycle splits. Neither is closed: they stay on
+  // the company's board, each with the reason (BatchDeps.defer), and compete again in the next batch.
+  const deferred: Bounced[] = g.waiting.map((w) => ({ ...member(w.ref), title: oneLine(w.ref.e.title), rule: "cap",
+    reason: `not in the ${o.label} owner batch: ${companyLabel(w.company)} already has ${o.perCompany ?? PER_COMPANY_MAX} higher-ranked decisions in it (max ${o.perCompany ?? PER_COMPANY_MAX} per company). It stays open on this board and competes again in the next batch; the team can also drop or merge it` }));
+  const held: Bounced[] = g.held.map((h) => ({ ...member(h.item.ref), title: oneLine(h.item.ref.e.title), rule: "packet", reason: `held from the ${o.label} owner batch: ${h.reason}` }));
+  const reworks = new Map<string, number>();
+  for (const x of bounced) {
+    if (x.mergedInto) continue;
+    const n = reworks.get(x.company) ?? 0;
+    x.rework = n < REWORK_PER_COMPANY;
+    reworks.set(x.company, n + 1);
+  }
   const flat = g.kept.map((k) => k.ref);
   const groups: { lead: { c: CompanyDecisions; e: DigestEntry }; more: { c: CompanyDecisions; e: DigestEntry }[] }[] = [];
   for (const x of flat) {
@@ -143,10 +169,11 @@ export function buildBatch(cos: CompanyDecisions[], o: { max: number; label: str
     per.join("\n"),
     bounced.length ? `The quality gate sent ${bounced.length} more back to the teams that asked (${[...new Set(bounced.map((b) => b.rule))].join(", ")}): they never needed you as written. Each team's board has the reason.` : "",
     dropped > 0 ? `${dropped} lower-ranked decision${dropped === 1 ? "" : "s"} wait for a later batch (each company's full list: https://daebot.live/autopilot/digest signed in as that company).` : "",
+    held.length ? `${held.length} bundled decision${held.length === 1 ? "" : "s"} with several different actions ${held.length === 1 ? "was" : "were"} held back: each company's next cycle splits ${held.length === 1 ? "it" : "them"} into one decision per step.` : "",
     setup.length ? `**Sign-ins only you can do** (no decision needed, connect when you can):\n${setup.slice(0, 20).join("\n")}` : "",
     "Rules unchanged: nothing posts publicly, emails an outsider or spends money until you give the final go on that step.",
   ].filter(Boolean).join("\n\n");
-  return { title: `Autopilot approvals - ${o.label} - ${total} decision${total === 1 ? "" : "s"} across ${order.length} compan${order.length === 1 ? "y" : "ies"}`, description, decisions, dropped, bounced };
+  return { title: `Autopilot approvals - ${o.label} - ${total} decision${total === 1 ? "" : "s"} across ${order.length} compan${order.length === 1 ? "y" : "ies"}`, description, decisions, dropped, bounced, deferred, held };
 }
 
 /** A thread comment as MIND returns it (only the fields the batch reads). */
@@ -225,6 +252,8 @@ export interface BatchDeps {
   record(owner: string, todoId: string, decision: "approved" | "rejected", note: string, signal?: AbortSignal): Promise<boolean>;
   /** Sends a decision the quality gate stopped back to its company's board with the reason (never to the owner). False when not open. */
   bounce?(b: Bounced, signal?: AbortSignal): Promise<boolean>;
+  /** Dec 12 2026: notes on a decision left out of the batch (over the cap, or a mixed packet) why it waits. Never closes it. */
+  defer?(b: Bounced, signal?: AbortSignal): Promise<boolean>;
   log?(line: string): void;
 }
 
@@ -273,8 +302,13 @@ export async function batchTick(d: BatchDeps, signal?: AbortSignal): Promise<{ i
         // The gate's rejects go back to the teams first, so an item is never both posted to the owner and returned.
         if (d.bounce && b.bounced.length) {
           let n = 0;
-          for (const x of b.bounced) if (await d.bounce(x, signal).catch(() => false)) n++;
-          d.log?.(`owner batch for ${inbox}: quality gate sent ${n}/${b.bounced.length} back to the teams (${b.bounced.map((x) => `${x.company}:${x.todoId.slice(0, 8)} ${x.rule}`).join(", ")})`);
+          for (const x of b.bounced.slice(0, BOUNCE_MAX)) if (await d.bounce(x, signal).catch(() => false)) n++;
+          d.log?.(`owner batch for ${inbox}: quality gate sent ${n}/${b.bounced.length} back to the teams (${b.bounced.slice(0, 30).map((x) => `${x.company}:${x.todoId.slice(0, 8)} ${x.rule}`).join(", ")}${b.bounced.length > 30 ? ", …" : ""})`);
+        }
+        if (d.defer && (b.deferred.length || b.held.length)) {
+          let n = 0;
+          for (const x of [...b.held, ...b.deferred].slice(0, DEFER_MAX)) if (await d.defer(x, signal).catch(() => false)) n++;
+          d.log?.(`owner batch for ${inbox}: ${b.held.length} mixed packet(s) held, ${b.deferred.length} over the per-company cap; ${n} newly noted on their boards`);
         }
         // Yesterday's batch is superseded: its unanswered decisions are still open on the company boards and come back in today's.
         if (rec && !rec.completed && rec.todoId) {
