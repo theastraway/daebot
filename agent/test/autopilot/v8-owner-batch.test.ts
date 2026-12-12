@@ -198,3 +198,13 @@ test("batchTick: no open decisions writes nothing and marks the day done", async
   assert.equal(f.todos.size, 0);
   assert.equal(store.get("a")!.completed, true);
 });
+
+test("MIND client: todos decide posts a decision comment with options (never retried)", async () => {
+  const { routeFor } = await import("../../src/mind/routes.ts");
+  const r = routeFor("todos", { action: "decide", todo_id: "b7ed3123-e5e7-4fd1-9deb-05f812ea1a5d", body: "[Kobe AI] Approve CTA", options: ["Approve", "Reject", 3, ""] });
+  assert.equal(r.method, "POST");
+  assert.match(r.path, /\/todos\/b7ed3123-e5e7-4fd1-9deb-05f812ea1a5d\/comments$/);
+  assert.deepEqual(r.body, { kind: "decision", body: "[Kobe AI] Approve CTA", options: ["Approve", "Reject"] });
+  assert.equal(r.noRetry, true);
+  assert.throws(() => routeFor("todos", { action: "decide", todo_id: "b7ed3123-e5e7-4fd1-9deb-05f812ea1a5d" }));
+});
