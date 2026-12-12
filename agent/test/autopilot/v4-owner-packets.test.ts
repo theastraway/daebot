@@ -1,6 +1,7 @@
-// Autopilot v4: one owner decision per theme per OWNER across the owner's companies. A sibling's decision of the same theme stays on
-// its own board (covered, linked, nothing closed), its steps are listed on the owner-wide decision, and the owner's decision there is
-// applied by the sibling. Packets below mirror the Dec 2 2026 boards (Initech and Umbrella Edge both had "Entity, legal and banking").
+// Autopilot v4 made one owner decision per theme per OWNER across the owner's companies ("Other decisions - 81 items + 94 from 3 other
+// companies"). Dec 12 2026 (to-do 6ab1b430) retired it: no one decides 175 different steps in one tap. These tests cover the unwind:
+// legacy mixed packets are split into single decisions, covers are removed, the owner-wide list leaves the title and description, and
+// an answer the owner already gave on an owner-wide decision still reaches the covered sibling. Boards mirror the Dec 2 2026 ones.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
@@ -71,71 +72,78 @@ function deps(company: string, owner: string, f: ReturnType<typeof fake>, store:
     async turn(_b, _t, text) { turns.push(text); return { ok: true, threadId: "t", finalText: "nothing to do" }; } };
 }
 
-test("owner-wide decisions: the sibling's same-theme packet is covered (not closed), listed on the owner-wide one, and follows the owner's decision", async () => {
+test("v4 unwound: a legacy owner-wide legal packet is split into single decisions and nothing new is covered", async () => {
   const root = mkdtempSync(join(tmpdir(), "ap-v4p-"));
   const reg = new OwnerGroups(root);
   const fh = fake("aa"), fw = fake("bb");
   const sh = new AutopilotStore(root, "u_hook"), sw = new AutopilotStore(root, "u_umbrella");
   const hook = await legalPacket(fh, "Hook", ["File Articles of Organization for Initech LLC with NY DOS ($200 fee)", "Open a business bank account for Initech"]);
   const umb = await legalPacket(fw, "Umbrella", ["Register the Umbrella Edge DBA", "Sign the Stripe merchant agreement for Umbrella Edge", "Get an EIN for Umbrella Edge"]);
-  const th: string[] = [], tw: string[] = [];
-  const rh = await runCycle(deps("Initech", "u_hook", fh, sh, reg, th), "cycle", new AbortController().signal);
-  assert.equal(rh.ownerOpen, 1);
-  const rw = await runCycle(deps("UmbrellaEdge", "u_umbrella", fw, sw, reg, tw), "cycle", new AbortController().signal);
-  // Umbrella's packet: still open and blocked on its board, nothing closed, marked covered with a link
-  const w = fw.todos.get(umb)!;
-  assert.equal(w.status, "blocked");
-  assert.deepEqual(w.spec.autopilot.coveredBy, { company: "Initech", todoId: hook });
-  assert.equal(w.spec.autopilot.children.length, 3, "its steps are untouched");
-  assert.match((fw.comments.get(umb) ?? []).join("\n"), /Covered by the owner-wide decision "Entity, legal and banking" in Initech/);
-  assert.equal(rw.covered, 1);
-  assert.equal(rw.ownerOpen, 0, "Umbrella's legal steps are counted on the owner-wide decision");
-  // Hook's next cycle lists Umbrella's steps on the owner-wide decision
-  await runCycle(deps("Initech", "u_hook", fh, sh, reg, th, NOW + 3_600_000), "cycle", new AbortController().signal);
-  const h = fh.todos.get(hook)!;
-  assert.match(h.title, /Entity, legal and banking - 2 items \+ 3 from 1 other company$/);
-  assert.match(h.description, /### UmbrellaEdge/);
-  assert.match(h.description, /3\. Get an EIN for Umbrella Edge/);
-  assert.deepEqual(h.spec.autopilot.ownerWide, { companies: ["UmbrellaEdge"], steps: 3 });
-  const entry = digestEntries(([...fh.todos.values()].map(toBoardItem)).filter((x): x is NonNullable<typeof x> => !!x), NOW).find((e) => e.id === hook)!;
-  assert.equal(entry.items, 5, "the digest shows all 5 steps on the one decision");
-  // a cycle later nothing churns: same title, same description
-  const before = JSON.stringify(h);
-  await runCycle(deps("Initech", "u_hook", fh, sh, reg, th, NOW + 2 * 3_600_000), "cycle", new AbortController().signal);
-  assert.equal(JSON.stringify(fh.todos.get(hook)!.spec.autopilot.ownerWide), JSON.stringify(JSON.parse(before).spec.autopilot.ownerWide));
-  // the owner approves the owner-wide decision as a whole (marks it done): Hook hands back its steps, Umbrella applies the same decision
-  fh.todos.get(hook)!.status = "done";
-  th.length = 0;
-  await runCycle(deps("Initech", "u_hook", fh, sh, reg, th, NOW + 3 * 3_600_000), "cycle", new AbortController().signal);
-  assert.ok(th.some((t) => /File Articles of Organization/.test(t)));
-  tw.length = 0;
-  await runCycle(deps("UmbrellaEdge", "u_umbrella", fw, sw, reg, tw, NOW + 3 * 3_600_000 + 60_000), "cycle", new AbortController().signal);
-  const w2 = fw.todos.get(umb)!;
-  assert.equal(w2.spec.autopilot.decided, "approved");
-  assert.equal(w2.spec.autopilot.decidedBy, "owner");
-  assert.match(w2.spec.autopilot.decisionWhy, /owner-wide decision in Initech/);
-  assert.ok(tw.some((t) => /Get an EIN for Umbrella Edge/.test(t)), "Umbrella's own bot gets its own step back");
-  assert.equal(reg.packet("jordan", "legal"), undefined, "the closed owner-wide decision left the group");
+  // the legacy v4 state: Hook holds the owner-wide decision, Umbrella's is covered by it
+  const h0 = fh.todos.get(hook)!;
+  h0.title = "Approval needed: Entity, legal and banking - 2 items + 3 from 1 other company";
+  h0.description = "Hook legal steps\n\n## Owner-wide: the same theme in the owner's other companies\n### UmbrellaEdge\n1. Register the Umbrella Edge DBA";
+  h0.spec.autopilot.ownerWide = { companies: ["UmbrellaEdge"], steps: 3 };
+  reg.registerPacket("jordan", "legal", { owner: "u_hook", company: "Initech", todoId: hook, at: NOW - 86_400_000 });
+  fw.todos.get(umb)!.spec.autopilot.coveredBy = { company: "Initech", todoId: hook };
+  const rh = await runCycle(deps("Initech", "u_hook", fh, sh, reg, []), "cycle", new AbortController().signal);
+  const rw = await runCycle(deps("UmbrellaEdge", "u_umbrella", fw, sw, reg, []), "cycle", new AbortController().signal);
+  // both mixed packets are split and closed; every step is its own blocked approval again, on its own company's board
+  for (const [f, id, n, r] of [[fh, hook, 2, rh], [fw, umb, 3, rw]] as const) {
+    assert.equal(f.todos.get(id)!.status, "done");
+    assert.equal(f.todos.get(id)!.spec.autopilot.dismissed, "merged");
+    const singles = [...f.todos.values()].filter((t) => t.spec.autopilot?.splitFrom === id);
+    assert.equal(singles.length, n);
+    assert.ok(singles.every((t) => t.status === "blocked" && !t.spec.autopilot.dismissed && !t.spec.autopilot.coveredBy && !!t.spec.autopilot.theme));
+    assert.equal(r.split, 1);
+    assert.equal(r.ownerOpen, n, "each step is one owner decision");
+    assert.equal(r.covered, undefined, "nothing is covered any more");
+  }
+  assert.equal(reg.packet("jordan", "legal"), undefined, "the owner-wide registration is dropped");
+  // the next cycles change nothing: the singles stay singles (different actions never re-merge)
+  await runCycle(deps("Initech", "u_hook", fh, sh, reg, [], NOW + 3_600_000), "cycle", new AbortController().signal);
+  assert.ok(![...fh.todos.values()].some((t) => t.spec.autopilot?.packet && t.status !== "done"));
 });
 
-test("owner-wide decisions: a partial approval stays with its own company; a sibling can still decide on its own board", async () => {
-  const root = mkdtempSync(join(tmpdir(), "ap-v4q-"));
+test("v4 unwound: an open owner-wide single loses its list and title suffix; a cover with no owner answer is removed", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ap-v4u-"));
   const reg = new OwnerGroups(root);
   const fh = fake("aa"), fw = fake("bb");
   const sh = new AutopilotStore(root, "u_hook"), sw = new AutopilotStore(root, "u_umbrella");
-  const hook = await legalPacket(fh, "Hook", ["Open a business bank account for Initech", "Get an EIN for Initech"]);
-  const umb = await legalPacket(fw, "Umbrella", ["Register the Umbrella Edge DBA"]);
-  await runCycle(deps("Initech", "u_hook", fh, sh, reg, []), "cycle", new AbortController().signal);
-  await runCycle(deps("UmbrellaEdge", "u_umbrella", fw, sw, reg, []), "cycle", new AbortController().signal);
-  await runCycle(deps("Initech", "u_hook", fh, sh, reg, [], NOW + 3_600_000), "cycle", new AbortController().signal);
-  // "approve 2" on the owner-wide decision approves only Hook's step 2, never Umbrella's
-  fh.todos.get(hook)!.status = "done";
-  await fh.mind("todos", { action: "comment", todo_id: hook, body: "approve 2" });
-  await runCycle(deps("Initech", "u_hook", fh, sh, reg, [], NOW + 2 * 3_600_000), "cycle", new AbortController().signal);
-  assert.equal(reg.decisionOf("jordan", hook), undefined);
-  // the owner rejects Umbrella's on its own board: decided there, as before v4
-  await fw.mind("todos", { action: "comment", todo_id: umb, body: "reject" });
-  await runCycle(deps("UmbrellaEdge", "u_umbrella", fw, sw, reg, [], NOW + 2 * 3_600_000 + 60_000), "cycle", new AbortController().signal);
-  assert.equal(fw.todos.get(umb)!.spec.autopilot.decided, "rejected");
-  assert.equal(fw.todos.get(umb)!.status, "done");
+  const mk = async (f: ReturnType<typeof fake>, title: string, autopilot: Record<string, unknown>, description = "") => {
+    const r = await f.mind("todos", { action: "create", project_id: "board", title, description, spec: { autopilot } }) as { todo_id: string };
+    f.todos.get(r.todo_id)!.status = "blocked";
+    return r.todo_id;
+  };
+  const home = await mk(fh, "Approval needed: Open a business bank account for Initech + 1 from 1 other company", { kind: "approval", action: "Open a business bank account for Initech", to: "Jordan (owner)", theme: "legal", ownerWide: { companies: ["UmbrellaEdge"], steps: 1 } }, "Bank account.\n\n## Owner-wide: the same theme in the owner's other companies\n### UmbrellaEdge\n1. Get an EIN");
+  const sib = await mk(fw, "Approval needed: Get an EIN for Umbrella Edge", { kind: "approval", action: "Get an EIN for Umbrella Edge", to: "Jordan (owner)", theme: "legal", coveredBy: { company: "Initech", todoId: home } });
+  const rh = await runCycle(deps("Initech", "u_hook", fh, sh, reg, []), "cycle", new AbortController().signal);
+  const rw = await runCycle(deps("UmbrellaEdge", "u_umbrella", fw, sw, reg, []), "cycle", new AbortController().signal);
+  const h = fh.todos.get(home)!;
+  assert.equal(h.title, "Approval needed: Open a business bank account for Initech");
+  assert.equal(h.description, "Bank account.");
+  assert.equal(h.spec.autopilot.ownerWide, undefined);
+  assert.equal(rh.unwound, 1);
+  const w = fw.todos.get(sib)!;
+  assert.equal(w.spec.autopilot.coveredBy, undefined);
+  assert.equal(w.status, "blocked", "nothing closed");
+  assert.equal(rw.ownerOpen, 1, "the sibling's step is the owner's own decision again");
+  const entry = digestEntries(([...fh.todos.values()].map(toBoardItem)).filter((x): x is NonNullable<typeof x> => !!x), NOW).find((e) => e.id === home)!;
+  assert.equal(entry.items, 1, "one step, one tap");
+});
+
+test("v4 unwound: an answer the owner already gave on an owner-wide decision still reaches the covered sibling", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ap-v4d-"));
+  const reg = new OwnerGroups(root);
+  const fw = fake("bb");
+  const sw = new AutopilotStore(root, "u_umbrella");
+  const r = await fw.mind("todos", { action: "create", project_id: "board", title: "Approval needed: Get an EIN for Umbrella Edge", spec: { autopilot: { kind: "approval", action: "Get an EIN for Umbrella Edge", to: "Jordan (owner)", theme: "legal", bot: "co-cfo", coveredBy: { company: "Initech", todoId: "aa-home" } } } }) as { todo_id: string };
+  fw.todos.get(r.todo_id)!.status = "blocked";
+  reg.decide("jordan", "aa-home", { decision: "approved", at: NOW - 60_000, company: "Initech" });
+  const tw: string[] = [];
+  await runCycle(deps("UmbrellaEdge", "u_umbrella", fw, sw, reg, tw), "cycle", new AbortController().signal);
+  const w = fw.todos.get(r.todo_id)!;
+  assert.equal(w.spec.autopilot.decided, "approved");
+  assert.equal(w.spec.autopilot.decidedBy, "owner");
+  assert.match(w.spec.autopilot.decisionWhy, /owner-wide decision in Initech/);
 });

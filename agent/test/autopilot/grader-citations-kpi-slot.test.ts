@@ -177,7 +177,7 @@ function fake() {
   return { mind, todos };
 }
 
-test("tidy pass: a KPI card's approval leaves the 'Other decisions' packet and stays its own decision; the rest stay merged", async () => {
+test("tidy pass: a KPI card's approval leaves the 'Other decisions' packet and stays its own decision; the mixed rest is split into single decisions", async () => {
   const f = fake();
   const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "ap-kpislot-")), "u_co");
   store.set({ projectId: "board" });
@@ -198,8 +198,15 @@ test("tidy pass: a KPI card's approval leaves the 'Other decisions' packet and s
     turn: async () => ({ ok: true, finalText: "nothing", threadId: "t" }), perCycle: 1,
   }, "cycle", new AbortController().signal);
   const st = (k: string) => f.todos.get(k)!;
-  const kids = (st(packet).spec.autopilot.children ?? []).map((c: any) => c.id);
-  assert.ok(!kids.includes(kpiAsk), "the KPI step left the packet");
+  // Dec 12 2026 (to-do 6ab1b430): renaming roles and choosing a colour are two different actions, so the packet is split and closed
+  assert.equal(st(packet).status, "done", "the mixed packet is closed");
+  assert.equal(st(packet).spec.autopilot.dismissed, "merged");
+  for (const k of [o1, o2]) {
+    assert.equal(st(k).status, "blocked", "each step is its own decision again");
+    assert.equal(st(k).spec.autopilot.splitFrom, packet);
+    assert.equal(st(k).spec.autopilot.dismissed, undefined);
+    assert.equal(st(k).spec.autopilot.theme, "other");
+  }
   assert.notEqual(st(kpiAsk).status, "done", "the KPI step is open again, in front of the owner");
   assert.equal(st(kpiAsk).spec.autopilot.theme, "kpi");
   assert.equal(st(kpiAsk).spec.autopilot.mergedInto, undefined);

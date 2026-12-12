@@ -326,12 +326,15 @@ test("cycle: internal steps run in the same cycle and are logged on the delivera
   assert.match(rt.name, /^Autopilot routine: Weekly tip review/);
   assert.match(rt.prompt, /never send, post, publish/);
   // outward: the LinkedIn post, the routine that would post, the "email" step are approvals, nothing else
-  // (the end-of-cycle triage merges them into ONE theme decision for the owner, as since v3)
+  // (Dec 12 2026: an email and a post are two different actions, so they stay two one-tap decisions; no theme packet bundles them)
   const steps = [...r.m.todos.values()].filter((t) => t.spec.autopilot?.kind === "approval" && !t.spec.autopilot.packet);
   assert.deepEqual(steps.map((t) => t.spec.autopilot.action).sort(), ["Daily tip poster", "Email the tips to subscribers", "Post tip 1 to LinkedIn"]);
-  const packet = [...r.m.todos.values()].find((t) => t.spec.autopilot?.packet)!;
-  assert.equal(packet.status, "blocked");
-  assert.deepEqual(packet.spec.autopilot.children.map((c: { action: string }) => c.action).sort(), ["Email the tips to subscribers", "Post tip 1 to LinkedIn"]);
+  assert.ok(![...r.m.todos.values()].some((t) => t.spec.autopilot?.packet), "no packet: the two outward steps are different actions");
+  for (const a of ["Email the tips to subscribers", "Post tip 1 to LinkedIn"]) {
+    const t = steps.find((x) => x.spec.autopilot.action === a)!;
+    assert.equal(t.status, "blocked");
+    assert.equal(t.spec.autopilot.theme, "outward");
+  }
   // the routine the lane refused (its prompt would post) waits on the owner as its own decision; no routine was made for it
   assert.equal([...r.m.todos.values()].find((t) => t.spec.autopilot?.action === "Daily tip poster")!.status, "blocked");
   assert.ok(![...r.routines.values()].some((x) => /Daily tip poster/.test(x.name)));
@@ -351,7 +354,7 @@ test("cycle: the next cycle checks each outcome and writes it back; an owner-app
   // between cycles: the follow-up to-do gets done, the routine runs, the owner approves the LinkedIn post
   [...r.m.todos.values()].find((t) => t.title === "Draft tips 11 to 20")!.status = "done";
   [...r.routines.values()][0].runs = 1;
-  const post = [...r.m.todos.values()].find((t) => t.spec.autopilot?.packet)!;   // the owner approves the theme decision
+  const post = [...r.m.todos.values()].find((t) => t.spec.autopilot?.action === "Post tip 1 to LinkedIn")!;   // the owner approves the post
   post.status = "done";
   r.setClock(T0 + 4 * 60 * 60_000);
   const rep2 = await runCycle(r.deps, "cycle", new AbortController().signal);
@@ -392,7 +395,7 @@ test("cycle: a failed hand-back is not counted as executed, the next cycle retri
     return base(b, thread, text, ...rest);
   };
   await runCycle(r.deps, "cycle", new AbortController().signal);
-  const post = [...r.m.todos.values()].find((t) => t.spec.autopilot?.packet)!;
+  const post = [...r.m.todos.values()].find((t) => t.spec.autopilot?.action === "Post tip 1 to LinkedIn")!;
   post.status = "done";   // the owner approves the theme decision
   r.setClock(T0 + 4 * 60 * 60_000);
   const rep2 = await runCycle(r.deps, "cycle", new AbortController().signal);
@@ -439,7 +442,7 @@ test("cycle: a retry that fails too is not retried again", async () => {
     return base(b, thread, text, ...rest);
   };
   await runCycle(r.deps, "cycle", new AbortController().signal);
-  const post = [...r.m.todos.values()].find((t) => t.spec.autopilot?.packet)!;
+  const post = [...r.m.todos.values()].find((t) => t.spec.autopilot?.action === "Post tip 1 to LinkedIn")!;
   post.status = "done";
   r.setClock(T0 + 4 * 60 * 60_000);
   await runCycle(r.deps, "cycle", new AbortController().signal);

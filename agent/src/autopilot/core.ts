@@ -35,7 +35,8 @@ export interface AutoSpec {
   decided?: "approved" | "rejected";
   handled?: boolean;        // an approved item was handed back to its bot
   dismissed?: "noop" | "internal" | "duplicate" | "meta" | "expired" | "merged" | "gated";   // closed by the autopilot: it never needed the owner
-  gateWhy?: string;         // Dec 12 2026: why the owner batch quality gate sent this decision back to the team (gate.ts)
+  gateWhy?: string;
+  waitWhy?: string;         // Dec 12 2026: why the owner batch left this open decision on the board today ("cap: ..." or "packet: ...")         // Dec 12 2026: why the owner batch quality gate sent this decision back to the team (gate.ts)
   // decision load (v3)
   decidedBy?: "owner" | "ceo";  // who decided it: the CEO decides only in-policy items (internal, reversible, $0)
   decisionWhy?: string;
@@ -44,6 +45,7 @@ export interface AutoSpec {
   children?: { id: string; action: string; to?: string; draft?: string; why?: string; bot?: string }[];
   handedIds?: string[];     // packet children already handed back after the owner approved
   mergedInto?: string;      // the packet a merged step now lives in
+  splitFrom?: string;       // Dec 12 2026: the mixed packet this step was split out of (it is its own decision now)
   // owner groups (v4, owner.ts)
   coveredBy?: { company: string; todoId: string };   // this decision is listed in the owner-wide decision of its theme (another company)
   ownerWide?: { companies: string[]; steps: number }; // on the owner-wide decision: the sibling companies and steps it also carries
@@ -907,6 +909,9 @@ export interface CycleReport {
   merged?: number;
   /** v3.4: packet steps re-triaged out of their packet this cycle (stale, internal, setup or a repeat) */
   retriaged?: number;
+  /** Dec 12 2026: mixed packets split into single decisions this cycle, and v4 owner-wide decisions unwound */
+  split?: number;
+  unwound?: number;
   ownerOpen?: number;
   setupOpen?: number;
   /** v4: other companies' setup requests added to this company's owner-wide asks as notes this cycle */
@@ -972,6 +977,8 @@ export function summarize(r: CycleReport): string {
   if (r.ceoDecided) parts.push(`${r.ceoDecided} decided by the CEO in policy`);
   if (r.merged) parts.push(`${r.merged} merged into theme decisions`);
   if (r.retriaged) parts.push(`${r.retriaged} packet step${r.retriaged === 1 ? "" : "s"} re-triaged`);
+  if (r.split) parts.push(`${r.split} mixed packet${r.split === 1 ? "" : "s"} split into single decisions`);
+  if (r.unwound) parts.push(`${r.unwound} owner-wide decision${r.unwound === 1 ? "" : "s"} unwound`);
   const graded = r.items.filter((i) => typeof i.grade === "number");
   if (graded.length) parts.push(`graded ${graded.length} (avg ${(graded.reduce((s, i) => s + (i.grade ?? 0), 0) / graded.length).toFixed(1)}, ${graded.filter((i) => i.held).length} held)`);
   if (typeof r.ownerOpen === "number") parts.push(`${r.ownerOpen} owner decision${r.ownerOpen === 1 ? "" : "s"} open${r.setupOpen ? ` + ${r.setupOpen} setup` : ""}`);
