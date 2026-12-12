@@ -364,13 +364,26 @@ const PATH_RE = new RegExp(`(?<![\\w./:@-])((?:[\\w.-]+\\/)*[\\w-]*[A-Za-z][\\w.
 const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const SHORT_ID_RE = /\b(?:MIND\s+)?(?:doc(?:ument)?|draft|snapshot|to-?do|card)\s+(?:id\s+)?`?([0-9a-f]{8})`?(?![\w-])/gi;
 
+/**
+ * Dec 12 2026 (Kobe AI 08:00 ET, card e4adba67): "robots.txt" was flagged as a MIND source the company lacks; it is the live site's file,
+ * which the grader had checked. Well-known web files are site files, never MIND paths.
+ */
+const WEB_FILES = /^(?:robots\.txt|sitemap(?:[-_]?\w+)?\.xml|llms(?:-full)?\.txt|ads\.txt|app-ads\.txt|humans\.txt|security\.txt|manifest\.json|site\.webmanifest|favicon\.ico)$/i;
+
+/** Ids (full UUIDs and 8-hex short ids) a text names. */
+export function idsIn(text: string): string[] {
+  const out = new Set<string>();
+  for (const m of String(text ?? "").matchAll(/\b[0-9a-f]{8}(?:-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})?\b/gi)) if (/\d/.test(m[0]) && /[a-f]/i.test(m[0])) out.add(m[0].toLowerCase());
+  return [...out];
+}
+
 /** The MIND paths and document ids a deliverable cites (web URLs are not MIND sources and are left to the grader). At most 12 each. */
 export function citedSources(body: string): Cited {
   const text = String(body ?? "").replace(/https?:\/\/\S+/g, " ").replace(/\b[\w.-]+\.(?:com|ai|io|app|org|net|live|co)(?:\/\S*)?/gi, " ");
   const paths = new Set<string>();
   for (const m of text.matchAll(PATH_RE)) {
     const p = m[1].replace(/^\.\//, "");
-    if (p.length >= 4) paths.add(p);
+    if (p.length >= 4 && !WEB_FILES.test(p)) paths.add(p);
   }
   const ids = new Set<string>();
   for (const m of text.matchAll(UUID_RE)) ids.add(m[0].toLowerCase());
@@ -402,7 +415,7 @@ export function checkCitations(cited: Cited, docs: DocRef[], filed: Iterable<str
     (hit ? out.found : out.missing).push(p);
   }
   for (const id of cited.ids) {
-    if (own.some((x) => x === id || x.startsWith(id))) { out.filed.push(id); continue; }
+    if (own.some((x) => x === id || x.startsWith(id) || (x.length === 8 && id.startsWith(x)))) { out.filed.push(id); continue; }
     const hit = titles.some((d) => d.id === id || d.id.startsWith(id));
     (hit ? out.found : out.missing).push(id);
   }
