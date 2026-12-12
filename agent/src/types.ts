@@ -437,6 +437,10 @@ export interface Runtime {
   messageMeta?(id: string): SessionMessageMeta | undefined;
   /** history() and messageMeta() in one read. live = the session is running in this process (its transcript changes under the reader). */
   historyWithMeta?(id: string): { events: HistoryEvent[]; meta: SessionMessageMeta; live: boolean } | undefined;
+  /** How much of a session of this owner lives in its archive (older events moved out of the hot transcript). Undefined = unknown id. */
+  archiveInfo?(id: string): { segments: number; events: number } | undefined;
+  /** One archive segment of a session of this owner (1 = oldest). Undefined = unknown id or no such segment. */
+  historyArchive?(id: string, seg: number): Promise<HistoryEvent[] | undefined>;
   /** Text of one saved message (the quote of a reply). */
   messageText?(id: string, mid: string): string | undefined;
   /** Marks the thread unread from a message (mid) or clears the marker (null). "nomsg" = that message is not in this session. */

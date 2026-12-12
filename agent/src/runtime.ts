@@ -479,9 +479,12 @@ function within(p: Promise<unknown>, ms: number): Promise<void> {
     p.then(() => { clearTimeout(t); res(); }, () => { clearTimeout(t); res(); });
   });
 }
-interface Entry { session: AgentSession; surface: string; title: string; updatedAt: number; tier: Tier; recorder: HistoryRecorder; createdAt: number; bot?: string; peer?: string; model?: string; permMode?: SessionPermMode; titleSet?: boolean; run?: RunMark; board?: BoardTask[]; proof?: TurnProof; handoff?: HandoffCard; scope?: string; msgMeta?: Record<string, MessageMeta>; unreadFrom?: string; archived?: boolean; metaAt?: number; env?: EnvTag; envAt?: number; envBy?: EnvBy; pinnedAt?: number; learn?: Learning; /** The running turn's side outbox (orchestrator asides); undefined between turns. */ side?: SideBox }
+interface Entry { session: AgentSession; surface: string; title: string; updatedAt: number; tier: Tier; recorder: HistoryRecorder; createdAt: number; bot?: string; peer?: string; model?: string; permMode?: SessionPermMode; titleSet?: boolean; run?: RunMark; board?: BoardTask[]; proof?: TurnProof; handoff?: HandoffCard; scope?: string; msgMeta?: Record<string, MessageMeta>; unreadFrom?: string; archived?: boolean; metaAt?: number; env?: EnvTag; envAt?: number; envBy?: EnvBy; pinnedAt?: number; learn?: Learning; /** Set while older transcript events are being written to the archive (persist.ts archive). */ shedding?: boolean; /** The running turn's side outbox (orchestrator asides); undefined between turns. */ side?: SideBox }
 
 // The model router (provider/router.ts): mode and policy are read once per process (DAEBOT_ROUTER, DAEBOT_ROUTING_POLICY, DAEBOT_TIER_*).
+/** Per-thread transcript cap (persist): past LIMIT events or bytes, the oldest move to the archive until TARGET is left hot. */
+export const HOT_HISTORY_LIMIT = { events: 400, bytes: 768 * 1024 };
+export const HOT_HISTORY_TARGET = { events: 300, bytes: 512 * 1024 };
 const ROUTER_MODE = routerMode();
 const CONSULT_BEFORE_DONE = consultBeforeDone();
 const ROUTER_POLICY = loadPolicy(process.env, (f) => readFileSync(f, "utf8"));
@@ -1065,10 +1068,37 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   const mcp = createMcpLoader({ servers: mcpServers, fetchImpl: overrides.mcpFetch });
   if (mcp.configured) void mcp.tools(0); // warm up in the background so the first chat does not wait
 
-  function persist(id: string): void {
-    const e = sessions.get(id);
+  /** A transcript recorder whose hard cap (1500 events, a very long single turn) hands overflow to the thread's archive; if that
+   *  write fails, the events go back into the hot transcript instead of being lost. */
+  function spillingRecorder(id: string, initial: HistoryEvent[] | undefined): HistoryRecorder {
+    const r = new HistoryRecorder(initial);
+    if (store?.archive) r.setSpill((evs) => {
+      void store.archive!(id, evs).catch((err) => {
+        r.restoreFront(evs);
+        process.stderr.write(`persist: could not archive older events of a session (${String((err as Error)?.message ?? err).split("\n")[0].slice(0, 120)}); they stay in the chat\n`);
+      });
+    });
+    return r;
+  }
+
+  function persist(id: string, entry?: Entry): void {
+    const e = entry ?? sessions.get(id);
     const st = e?.session.exportState?.();
     if (!store || !e || !st) return;
+    // Per-thread cap: between turns, a long transcript keeps its newest part hot and moves the oldest events to the thread's
+    // gzipped archive (lossless; GET .../archive reads it back for "Show earlier messages"). Busy bot and autopilot routine
+    // threads are saved every cycle and were never cold long enough for compactCold, so they grew to 8 MB of plain JSON each.
+    if (store.archive && !e.shedding && e.run?.status !== "running") {
+      const over = e.recorder.overflow(HOT_HISTORY_LIMIT, HOT_HISTORY_TARGET);
+      if (over.length) {
+        e.shedding = true;
+        void store.archive(id, over)
+          // Saved even when the session closed meanwhile (so the archived events do not stay hot on disk), but never over a newer
+          // live copy of the same chat that was reopened in the meantime.
+          .then(() => { e.shedding = false; const cur = sessions.get(id); if (e.recorder.dropArchived(over) && (cur === e || !cur)) persist(id, e); })
+          .catch((err) => { e.shedding = false; process.stderr.write(`persist: could not archive older events of a session (${String((err as Error)?.message ?? err).split("\n")[0].slice(0, 120)}); they stay in the chat\n`); });
+      }
+    }
     void store.save({
       v: 1, id, surface: e.surface, title: e.title, tier: e.tier, owner: ownerId, createdAt: e.createdAt, updatedAt: e.updatedAt,
       state: st, violations: e.session.violations(), history: e.recorder.events(),
@@ -1341,7 +1371,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
 
       const entry: Entry = {
         session: inner, surface: stored?.surface ?? opts.surface, title, updatedAt: Date.now(), tier,
-        recorder: new HistoryRecorder(stored?.history), createdAt: stored?.createdAt ?? Date.now(),
+        recorder: spillingRecorder(id, stored?.history), createdAt: stored?.createdAt ?? Date.now(),
         bot: botRec?.id, peer, model: explicitModel, permMode: curPerm,
         ...(stored?.titleSet ? { titleSet: true } : {}),
         ...(stored?.board?.length ? { board: loadTasks(stored.board) } : {}),
@@ -2017,6 +2047,15 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       if (!rec || !mine(rec)) return undefined;
       const hist = withMessageIds(rec.history);
       return { events: rec.run?.status === "running" ? [...hist, interruptedNotice()] : hist, meta: { messages: rec.msgMeta ?? {}, ...(rec.unreadFrom ? { unreadFrom: rec.unreadFrom } : {}) }, live: false };
+    },
+    archiveInfo(id) {
+      if (!sessions.has(id)) { const rec = store?.meta ? store.meta(id) : readStored(id); if (!rec || !mine(rec)) return undefined; }
+      return store?.archiveInfo ? store.archiveInfo(id) : { segments: 0, events: 0 };
+    },
+    async historyArchive(id, seg) {
+      if (!sessions.has(id)) { const rec = store?.meta ? store.meta(id) : readStored(id); if (!rec || !mine(rec)) return undefined; }
+      if (!store?.loadArchive || !Number.isInteger(seg) || seg < 1) return undefined;
+      return store.loadArchive(id, seg);
     },
     messageText(id, mid) {
       return findMessage(runtime.history?.(id), mid)?.text;

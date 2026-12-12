@@ -173,6 +173,8 @@ export function createRuntimeHub(o: HubOptions): { runtimeFor(p: Principal): Run
       setHome: (id, env, by, at) => inner.setHome?.(id, env, by, at) ?? Promise.resolve(false),
       messageMeta: (id) => inner.messageMeta?.(id),
       historyWithMeta: (id) => inner.historyWithMeta?.(id),
+      archiveInfo: (id) => inner.archiveInfo?.(id),
+      historyArchive: (id, seg) => inner.historyArchive ? inner.historyArchive(id, seg) : Promise.resolve(undefined),
       appendVoiceTranscript: (id, lines) => inner.appendVoiceTranscript?.(id, lines) ?? Promise.resolve(false),
       messageText: (id, mid) => inner.messageText?.(id, mid),
       setUnread: (id, mid) => inner.setUnread?.(id, mid) ?? Promise.resolve("nosession"),

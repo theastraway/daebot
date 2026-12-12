@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { MAX_GUARDS_BYTES, parseGuards } from "../permissions/guards.ts";
 import { parseTenantRepos } from "../kernel/coder.ts";
+import { diskStatus } from "../data-usage.ts";
 import type { IncomingHttpHeaders, IncomingMessage, Server, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
 import { Readable } from "node:stream";
@@ -417,6 +418,9 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   const deployEnv = opts.deployEnv === undefined ? deploymentEnv() : opts.deployEnv ?? undefined;
   const accessGate = hosted ? (opts.access === undefined ? accessGateFromEnv() : opts.access ?? undefined) : undefined;
   const envField = (): Record<string, string> => (deployEnv ? { env: deployEnv } : {});
+  // DATA_DIR fill (hosted: the 1 GB /data disk), as of the data-usage monitor's last reading. alarm = over 70% used: the operator tick
+  // reads it here. /health is public, so only the percentage and the flag (no sizes, no paths); the MIND alarm entry has the details.
+  const diskField = (): Record<string, unknown> => { const d = diskStatus(); return d ? { disk: { usedPct: d.usedPct, alarm: d.alarm, alarmPct: d.alarmPct, at: d.at } } : {}; };
   const deadRuntime = { openSession: async () => { throw new Error("Your MIND sign-in expired. Sign in again."); }, listSessions: () => [] };
   // Sessions are owned by the principal that opened them; each owner gets its own runtime (users: their own MIND).
   const manager = new SessionManager(opts.runtime, {
@@ -920,7 +924,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       })
     : undefined;
   const wsConns = new Set<WsConnection>();
-  const SESSION_ROUTE = /^\/sessions\/([^/]+)(?:\/(send|steer|abort|violations|history|events|suggest|suggest-feedback|device-result|lessons))?$/;
+  const SESSION_ROUTE = /^\/sessions\/([^/]+)(?:\/(send|steer|abort|violations|history|archive|events|suggest|suggest-feedback|device-result|lessons))?$/;
   const MSG_ROUTE = /^\/sessions\/([^/]+)\/messages\/([^/]+)\/(react|feedback|report)$/;
   const PHOTO_ROUTE = /^\/sessions\/([^/]+)\/photos\/([^/]+)$/;
   const VIDEO_ROUTE = /^\/sessions\/([^/]+)\/videos\/([^/]+)(?:\/(\d{1,2}))?$/;
@@ -2242,8 +2246,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         return void res.end(method === "HEAD" ? undefined : "User-agent: *\nDisallow: /\n");
       }
       if (await handleAppFeed(path, method, res)) return;
-      // Platform health probes may not carry our public Host; /health reveals nothing but liveness and which model answers.
-      if (path === "/health" && (method === "GET" || method === "HEAD")) return sendJson(res, 200, { ok: true, name: "daebot-gateway", hosted: true, ...envField(), build: buildId(), bots: botsOn(), ...mcpField(), ...modelInfo() });
+      // Platform health probes may not carry our public Host; /health reveals nothing but liveness, which model answers and how full the data disk is (percent only).
+      if (path === "/health" && (method === "GET" || method === "HEAD")) return sendJson(res, 200, { ok: true, name: "daebot-gateway", hosted: true, ...envField(), build: buildId(), bots: botsOn(), ...mcpField(), ...modelInfo(), ...diskField() });
     }
 
     if (deployEnv && path === "/env-banner.css" && (method === "GET" || method === "HEAD")) {
@@ -2373,7 +2377,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
 
     if (path === "/health") {
       if (method !== "GET" && method !== "HEAD") return sendJson(res, 405, { error: "method not allowed" });
-      return sendJson(res, 200, { ok: true, name: "daebot-gateway", sessions: manager.count(), ...envField(), build: buildId(), bots: botsOn(), ...mcpField(), ...modelInfo() });
+      return sendJson(res, 200, { ok: true, name: "daebot-gateway", sessions: manager.count(), ...envField(), build: buildId(), bots: botsOn(), ...mcpField(), ...modelInfo(), ...diskField() });
     }
 
     // The MCP server's sign-in page sends the browser back here: a cross-site navigation, so the Strict session cookie is NOT sent.
@@ -3754,7 +3758,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     let ls = acc;
     // A live session is dropped when it sits idle (an empty draft after 15 minutes, any chat after 6 hours) and on every restart or deploy; the chat itself is saved.
     // A message (or any action that needs the live session) for a saved chat of this owner brings it back first, instead of answering "no such session".
-    if (!ls && action && action !== "history" && action !== "events" && manager.runtimeOf(me.id).history?.(id)) {
+    if (!ls && action && action !== "history" && action !== "archive" && action !== "events" && manager.runtimeOf(me.id).history?.(id)) {
       try { ls = await manager.open({ surface: "web", resumeId: id, owner: me.id }); } catch (e) { if (e instanceof ForbiddenError) throw e; /* falls through to the 404 below */ }
     }
 
@@ -3767,19 +3771,33 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       const events = hm ? hm.events : rt.history?.(id);
       if (!events) return sendJson(res, 404, { error: "no such session" });
       const meta = hm ? hm.meta : rt.messageMeta?.(id) ?? { messages: {} };
+      // Older events of a long thread live in its archive (persist.ts): the client offers them as "Show earlier messages".
+      const arc = rt.archiveInfo?.(id);
+      const archive = arc && arc.segments > 0 ? { archive: arc } : {};
       // A turn still running on the server: hand back the transcript up to (not including) that turn plus a pointer to it,
       // so the client rebuilds the running turn from GET .../events (replay + live) and nothing is drawn twice.
       const run = runs.active(id);
-      let payload: unknown = { events, meta, ...(viewer ? { shared: { role: viewer.grant.role, owner: viewer.grant.ownerUsername, ownerLabel: viewer.grant.ownerLabel, you: viewer.p.username } } : {}) };
+      let payload: unknown = { events, meta, ...archive, ...(viewer ? { shared: { role: viewer.grant.role, owner: viewer.grant.ownerUsername, ownerLabel: viewer.grant.ownerLabel, you: viewer.p.username } } : {}) };
       if (run) {
         let cut = events.length;
         for (let i = events.length - 1; i >= 0; i--) if (events[i].type === "user" && !(events[i] as { steer?: boolean }).steer) { cut = i; break; }
         // A turn that runs on another device: its user message is in the saved transcript only once that device has synced. Until then nothing is cut.
         if (run.external && cut < events.length && (events[cut] as { text?: string }).text !== run.userText) cut = events.length;
-        payload = { events: events.slice(0, cut), run: { id: run.id, status: "running", startedAt: run.startedAt }, meta, ...(viewer ? { shared: { role: viewer.grant.role, owner: viewer.grant.ownerUsername, ownerLabel: viewer.grant.ownerLabel, you: viewer.p.username } } : {}) };
+        payload = { events: events.slice(0, cut), run: { id: run.id, status: "running", startedAt: run.startedAt }, meta, ...archive, ...(viewer ? { shared: { role: viewer.grant.role, owner: viewer.grant.ownerUsername, ownerLabel: viewer.grant.ownerLabel, you: viewer.p.username } } : {}) };
       }
       // Conditional GET: the open chat is re-read every few seconds and on every switch; an unchanged transcript costs a 304, not a body to download and parse.
       return sendJsonTagged(req, res, payload);
+    }
+    if (action === "archive") {
+      // One archived segment of a long thread (?seg=1 is the oldest). Read-only, gzipped on disk, sent as plain events.
+      if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });
+      const rt = manager.runtimeOf(me.id);
+      const info = rt.archiveInfo?.(id);
+      if (!info) return sendJson(res, 404, { error: "no such session" });
+      const seg = Number(_query.get("seg") ?? info.segments);
+      const evs = Number.isInteger(seg) && seg >= 1 && seg <= info.segments ? await rt.historyArchive?.(id, seg) : undefined;
+      if (!evs) return sendJson(res, 404, { error: "no such segment", segments: info.segments });
+      return sendJsonTagged(req, res, { seg, segments: info.segments, events: evs });
     }
     if (action === "events") {
       // Re-attach to the latest run of this session: replays what the client missed (?after=<seq>, or Last-Event-ID) and streams the rest.
@@ -4211,7 +4229,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (!g) return undefined;                                               // no grant: the ordinary route answers (403 / 404) exactly as before
     const ownerP = auth!.store.principal(g.ownerId);
     if (!ownerP) return undefined;
-    const isRead = (action === "history" || action === "events" || action === "photos") && (method === "GET" || method === "HEAD");
+    const isRead = (action === "history" || action === "archive" || action === "events" || action === "photos") && (method === "GET" || method === "HEAD");
     const isWrite = (action === "send" || action === "abort") && method === "POST";
     if (action === "open") {
       try {

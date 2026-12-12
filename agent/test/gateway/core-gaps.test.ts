@@ -118,3 +118,31 @@ test("live sessions are capped per user: never-used ones go first, then the olde
   assert.equal(closed.length, 11);
   await m.closeAll();
 });
+
+test("GET /sessions/:id/archive serves archived segments of a long thread; history names how many there are", async () => {
+  const st = tmpStatic();
+  const hot: HistoryEvent[] = [{ type: "user", text: "new" }, { type: "text", delta: "reply" }];
+  const seg1: HistoryEvent[] = [{ type: "user", text: "oldest" }], seg2: HistoryEvent[] = [{ type: "user", text: "older" }];
+  const base = fakeRuntime();
+  const runtime: Runtime = {
+    ...base, openSession: base.openSession, listSessions: () => [],
+    history: (id) => (id === "long-1" || id === "short-1" ? hot : undefined),
+    archiveInfo: (id) => (id === "long-1" ? { segments: 2, events: 2 } : id === "short-1" ? { segments: 0, events: 0 } : undefined),
+    historyArchive: async (id, seg) => (id === "long-1" ? [seg1, seg2][seg - 1] : undefined),
+  };
+  const gw = await startGateway({ runtime, cfg, port: 0, staticDir: st.dir, tokenPath: join(st.dir, "..", "tok-arch") });
+  try {
+    const h = JSON.parse((await http(gw.url, "GET", "/sessions/long-1/history", { headers: auth(gw.token) })).body);
+    assert.deepEqual(h.archive, { segments: 2, events: 2 });
+    assert.equal(JSON.parse((await http(gw.url, "GET", "/sessions/short-1/history", { headers: auth(gw.token) })).body).archive, undefined, "no archive: no field");
+    assert.equal((await http(gw.url, "GET", "/sessions/long-1/archive?seg=1")).status, 401);
+    const a1 = await http(gw.url, "GET", "/sessions/long-1/archive?seg=1", { headers: auth(gw.token) });
+    assert.equal(a1.status, 200);
+    assert.deepEqual(JSON.parse(a1.body), { seg: 1, segments: 2, events: seg1 });
+    assert.deepEqual(JSON.parse((await http(gw.url, "GET", "/sessions/long-1/archive", { headers: auth(gw.token) })).body).events, seg2, "default = newest segment");
+    assert.equal((await http(gw.url, "GET", "/sessions/long-1/archive?seg=3", { headers: auth(gw.token) })).status, 404);
+    assert.equal((await http(gw.url, "GET", "/sessions/long-1/archive?seg=0", { headers: auth(gw.token) })).status, 404);
+    assert.equal((await http(gw.url, "GET", "/sessions/ghost/archive?seg=1", { headers: auth(gw.token) })).status, 404);
+    assert.equal((await http(gw.url, "POST", "/sessions/long-1/archive", { headers: auth(gw.token), body: {} })).status, 405);
+  } finally { await gw.close(); }
+});
