@@ -5,6 +5,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { routineView } from "../bots/manage-tool.ts";
 import type { BotManageHooks } from "../bots/manage-tool.ts";
 import type { Principal } from "../auth/users.ts";
+import { userIdFor } from "../auth/users.ts";
 import type { AgentEvent } from "../types.ts";
 import { otherHome } from "../env.ts";
 import type { EnvTag } from "../env.ts";
@@ -185,6 +186,10 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
       return bots ? { get: (id) => bots.instructions(id), set: (id, text) => bots.setInstructions(id, text) } : undefined;
     },
     username: (owner) => d.principalOf(owner)?.username ?? owner,
+    // v8 owner batch: the inbox is a MIND username; its owner id is derived, and it must have signed in here (its key writes the batch).
+    ownerOf: (username) => userIdFor(username),
+    canCall: (owner) => (d.hasKey ? d.hasKey(owner) : !!d.mindCall),
+    log: (line) => process.stderr.write(`[daebot] ${line}\n`),
     readJson: d.readJson, sendJson: d.sendJson,
   });
 

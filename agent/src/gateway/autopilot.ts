@@ -22,6 +22,8 @@ import type { InstructionsAccess, LaneRoutine, RoutineAccess } from "../autopilo
 import { AutopilotStore } from "../autopilot/store.ts";
 import { cleanSources, feedSecretFor } from "../autopilot/kpi.ts";
 import { OwnerGroups, cleanGroup } from "../autopilot/owner.ts";
+import { BatchStore, batchConfig, batchTick } from "../autopilot/batch.ts";
+import type { BatchConfig, CompanyDecisions } from "../autopilot/batch.ts";
 import type { GroupCtx } from "../autopilot/cycle.ts";
 import { classifyApproval, setupTopic } from "../autopilot/core.ts";
 import type { RoutineRunner, TurnResult } from "../routines/runner.ts";
@@ -63,6 +65,12 @@ export interface AutopilotDeps {
   fetchImpl?: typeof fetch;
   /** AUTOPILOT_KPI_FEED_SECRETS (JSON {"<owner>": {"<host>": "<secret>"}}); tests pass their own. Default: the process env. */
   kpiFeedSecrets?: string;
+  /** v8 owner batch: AUTOPILOT_OWNER_BATCH (see src/autopilot/batch.ts); tests pass their own. Default: the process env. */
+  ownerBatch?: string;
+  /** v8: the owner id of a MIND username, and whether that owner has a MIND key here (the batch inbox must have signed in once). */
+  ownerOf?(username: string): string;
+  canCall?(owner: string): boolean;
+  log?(line: string): void;
 }
 
 const parse = (t: string): unknown => { try { return JSON.parse(t); } catch { return t; } };
@@ -261,6 +269,62 @@ export function createAutopilot(d: AutopilotDeps) {
     return out;
   }
 
+  /**
+   * Records the OWNER's decision on one company approval (the signed-in company itself, or v8 its owner batch). The next cycle hands an
+   * approved step back to its bot. "not_approval": the id is not an autopilot approval; "closed": it was already decided or done.
+   */
+  async function recordDecision(owner: string, todoId: string, decision: "approved" | "rejected", note: string, signal?: AbortSignal, o: { onlyOpen?: boolean } = {}): Promise<"ok" | "not_approval" | "closed"> {
+    const call = mind(owner);
+    const j = await call("todos", { action: "get", todo_id: todoId }, signal) as Record<string, unknown>;
+    const item = toBoardItem((j && typeof j === "object" && (j as any).todo) || j);
+    if (!item || !isApproval(item)) return "not_approval";
+    // The batch never overrides a decision already taken elsewhere (the company's own page, the CEO, a closed or merged item).
+    if (o.onlyOpen && (item.status === "done" || item.auto.decided || item.auto.dismissed || item.auto.handled)) return "closed";
+    await call("todos", { action: "update", todo_id: item.id, spec: { ...item.spec, autopilot: { ...item.auto, decided: decision } } }, signal);
+    await call("todos", { action: "comment", todo_id: item.id, body: `${decision === "approved" ? "Approved" : "Rejected"} by the owner.${note ? ` ${note}` : ""}` }, signal).catch(() => undefined);
+    return "ok";
+  }
+
+  /** v8: a company's open decisions for the owner batch: the live digest (top + rest) with each approval's recipient and draft. */
+  async function companyDecisions(owner: string, company: string, signal?: AbortSignal): Promise<CompanyDecisions> {
+    const dg = await digest(owner, signal);
+    const drafts: CompanyDecisions["drafts"] = {};
+    for (const p of await pendingApprovals(owner, signal)) drafts[String(p.todoId)] = { to: String(p.to ?? ""), draft: String(p.draft ?? "") };
+    return { owner, company, entries: [...dg.top, ...dg.rest], children: dg.children, drafts, setup: dg.setup };
+  }
+
+  const batchStore = new BatchStore(d.hub.dir);
+  let batchCfg: BatchConfig | undefined;
+  let batchBusy = false;
+  /**
+   * v8 owner batch tick (the gateway calls it every few minutes): applies answered decisions of the current batch and writes the day's
+   * batch once, at or after the inbox's hour. Does nothing unless AUTOPILOT_OWNER_BATCH names an inbox.
+   */
+  async function ownerBatch(signal?: AbortSignal) {
+    batchCfg ??= batchConfig(d.ownerBatch ?? process.env.AUTOPILOT_OWNER_BATCH);
+    if (!Object.keys(batchCfg).length || !d.mindCall || !d.ownerOf || batchBusy) return [];
+    batchBusy = true;
+    try {
+      const seen = new Set<string>();
+      const companies = (): { owner: string; company: string; group?: string }[] => {
+        const out: { owner: string; company: string; group?: string }[] = [];
+        for (const book of d.hub.all()) {
+          if (seen.has(book.owner) || !book.list().some((r) => r.autopilot === "cycle" && r.enabled)) continue;
+          seen.add(book.owner);
+          out.push({ owner: book.owner, company: d.username(book.owner), group: storeOf(book.owner).data.ownerGroup || undefined });
+        }
+        return out;
+      };
+      return await batchTick({
+        config: batchCfg, store: batchStore, tz, now,
+        ownerOf: d.ownerOf, canCall: d.canCall ?? (() => true),
+        companies, decisions: companyDecisions, mind,
+        record: async (owner, todoId, decision, note, sig) => (await recordDecision(owner, todoId, decision, note, sig, { onlyOpen: true })) === "ok",
+        log: d.log,
+      }, signal);
+    } finally { batchBusy = false; }
+  }
+
   async function pendingApprovals(owner: string, signal?: AbortSignal): Promise<Record<string, unknown>[]> {
     const pid = storeOf(owner).data.projectId;
     if (!pid || !d.mindCall) return [];
@@ -373,15 +437,10 @@ export function createAutopilot(d: AutopilotDeps) {
         const b = await d.readJson(req);
         const decision = b.decision === "approve" ? "approved" : b.decision === "reject" ? "rejected" : undefined;
         if (!decision) return d.sendJson(res, 400, { error: "decision must be approve or reject" }), true;
-        const call = mind(owner);
-        const j = await call("todos", { action: "get", todo_id: m[1] }) as Record<string, unknown>;
-        const item = toBoardItem((j && typeof j === "object" && (j as any).todo) || j);
-        if (!item || !isApproval(item)) return d.sendJson(res, 404, { error: "not an autopilot approval" }), true;
-        // The decision is recorded as the OWNER's (this request is the signed-in owner). The next cycle hands an approved step back to its bot.
-        await call("todos", { action: "update", todo_id: item.id, spec: { ...item.spec, autopilot: { ...item.auto, decided: decision } } });
         const note = typeof b.note === "string" ? b.note.slice(0, 1000) : "";
-        await call("todos", { action: "comment", todo_id: item.id, body: `${decision === "approved" ? "Approved" : "Rejected"} by the owner.${note ? ` ${note}` : ""}` }).catch(() => undefined);
-        return d.sendJson(res, 200, { ok: true, todoId: item.id, decision }), true;
+        const r = await recordDecision(owner, m[1], decision, note);
+        if (r === "not_approval") return d.sendJson(res, 404, { error: "not an autopilot approval" }), true;
+        return d.sendJson(res, 200, { ok: true, todoId: m[1], decision }), true;
       }
       return d.sendJson(res, 404, { error: "not found" }), true;
     } catch (e) {
@@ -429,7 +488,7 @@ export function createAutopilot(d: AutopilotDeps) {
     return out;
   }
 
-  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted, ensureScorecards, routineApprovals, boardProjects, digest, laneRoutines };
+  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted, ensureScorecards, routineApprovals, boardProjects, digest, laneRoutines, ownerBatch, recordDecision };
 }
 
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);

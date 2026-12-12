@@ -1,0 +1,200 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { BatchStore, answerOf, batchConfig, batchTick, buildBatch, companyLabel, localClock } from "../../src/autopilot/batch.ts";
+import type { BatchDeps, CompanyDecisions } from "../../src/autopilot/batch.ts";
+import type { DigestEntry } from "../../src/autopilot/decisions.ts";
+
+const PID = "ab079b89-2567-4ab6-96e7-85c9d716a0a0";
+const entry = (id: string, title: string, score: number, theme: DigestEntry["theme"] = "kpi"): DigestEntry =>
+  ({ id, title, theme, items: 1, recommend: { pick: "decide", why: "today's KPI priority" }, ageHours: 5, score });
+const co = (owner: string, company: string, entries: DigestEntry[], extra: Partial<CompanyDecisions> = {}): CompanyDecisions =>
+  ({ owner, company, entries, children: {}, drafts: {}, setup: [], ...extra });
+
+test("batchConfig: parses inboxes, drops malformed ones, never throws", () => {
+  assert.deepEqual(batchConfig(undefined), {});
+  assert.deepEqual(batchConfig("not json"), {});
+  assert.deepEqual(batchConfig("[1]"), {});
+  const c = batchConfig(JSON.stringify({
+    anthonyjconti: { groups: ["anthony-conti", "andrew-castaldi", "BAD GROUP"], projectId: PID, hour: 9, max: 30 },
+    nogroups: { groups: [], projectId: PID },
+    noproject: { groups: ["x"] },
+    "bad name!": { groups: ["x"], projectId: PID },
+  }));
+  assert.deepEqual(Object.keys(c), ["anthonyjconti"]);
+  assert.deepEqual(c.anthonyjconti, { groups: ["anthony-conti", "andrew-castaldi"], projectId: PID, hour: 9, max: 30 });
+  assert.equal(batchConfig(JSON.stringify({ a: { groups: ["g"], projectId: PID, hour: 99, max: 0 } })).a!.hour, 9);
+});
+
+test("companyLabel reads MIND usernames", () => {
+  assert.equal(companyLabel("KobeAI"), "Kobe AI");
+  assert.equal(companyLabel("HookAndHalf"), "Hook & Half");
+  assert.equal(companyLabel("WickAndEdge"), "Wick & Edge");
+  assert.equal(companyLabel("YSF"), "YSF");
+});
+
+test("localClock: the New York day and hour", () => {
+  const t = Date.UTC(2026, 11, 12, 14, 30); // 09:30 EST
+  assert.deepEqual({ ...localClock(t, "America/New_York"), label: undefined }, { day: "2026-12-12", hour: 9, label: undefined });
+  assert.equal(localClock(Date.UTC(2026, 11, 12, 3, 0), "America/New_York").day, "2026-12-11");
+});
+
+test("buildBatch: grouped by company, deduplicated across companies, capped, drafts shown", () => {
+  const b = buildBatch([
+    co("u_kobe", "KobeAI", [entry("k1aaaaaa-0000", "KPI priority: Approve early access CTA text", 11), entry("k2aaaaaa-0000", "Connect analytics for the site", 3, "single")],
+      { drafts: { "k1aaaaaa-0000": { to: "gokobe.ai homepage", draft: "Get your first 2-week viral plan free." } } }),
+    co("u_wick", "WickAndEdge", [entry("w1aaaaaa-0000", "Connect analytics for the site", 4, "single"), entry("w2aaaaaa-0000", "KPI priority: Review homepage subheading", 10.5)]),
+    co("u_ysf", "YSF", [entry("y1aaaaaa-0000", "Confirm the Zeffy evergreen URL", 2, "single")]),
+  ], { max: 3, label: "Sat, Dec 12" });
+  assert.equal(b.decisions.length, 3);
+  assert.equal(b.dropped, 1); // YSF's lowest-ranked one waits
+  // The shared "Connect analytics" ask is ONE decision covering both companies.
+  const shared = b.decisions.find((x) => /Connect analytics/.test(x.title))!;
+  assert.deepEqual(shared.members.map((m) => m.todoId).sort(), ["k2aaaaaa-0000", "w1aaaaaa-0000"]);
+  assert.match(shared.body, /\+ (Kobe AI|Wick & Edge)\]/);
+  // Grouped: Kobe's decisions are adjacent (Kobe leads with the top score).
+  assert.deepEqual(b.decisions.map((x) => x.company), ["KobeAI", "WickAndEdge", "WickAndEdge"]);
+  const kobe = b.decisions.find((x) => x.members[0]!.todoId === "k1aaaaaa-0000")!;
+  assert.match(kobe.body, /^\*\*\[Kobe AI\] KPI priority: Approve early access CTA text\*\*/);
+  assert.match(kobe.body, /To: gokobe\.ai homepage/);
+  assert.match(kobe.body, /Draft: Get your first 2-week viral plan free\./);
+  assert.match(kobe.body, /nothing is sent, posted, bought or signed/);
+  assert.match(b.title, /^Autopilot approvals - Sat, Dec 12 - 3 decisions across 2 companies$/);
+  assert.match(b.description, /lower-ranked decision/);
+});
+
+test("buildBatch: packets list their steps; a packet only merges with a packet of the same size", () => {
+  const kids = (n: number) => Array.from({ length: n }, (_, i) => ({ action: `Post ${i + 1} to X`, to: "X @gokobeai" }));
+  const b = buildBatch([
+    co("u_a", "KobeAI", [entry("p1aaaaaa-0000", "Outward actions - 8 items", 6, "outward")], { children: { "p1aaaaaa-0000": kids(8) } }),
+    co("u_b", "HookAndHalf", [entry("p2aaaaaa-0000", "Outward actions - 8 items", 6, "outward")], { children: { "p2aaaaaa-0000": kids(3) } }),
+  ], { max: 10, label: "x" });
+  assert.equal(b.decisions.length, 2);
+  assert.match(b.decisions[0]!.body, /8 steps:\n1\. Post 1 to X \(to: X @gokobeai\)/);
+  assert.match(b.decisions[0]!.body, /…and 2 more/);
+});
+
+test("answerOf: resolution, choice or a reply; unanswered stays undefined", () => {
+  const c = { id: "c1", kind: "decision", resolved: false };
+  assert.equal(answerOf(c, []), undefined);
+  assert.equal(answerOf({ ...c, resolved: true, resolution: "Approve" }, []), "approved");
+  assert.equal(answerOf({ ...c, resolved: true, choice: "Reject" }, []), "rejected");
+  assert.equal(answerOf(c, [{ id: "r", reply_to: "c1", body: "approve - go" }]), "approved");
+  assert.equal(answerOf({ ...c, resolved: true, resolution: "maybe later" }, []), undefined);
+});
+
+/** A fake MIND per owner: to-dos, comments and thread, enough for the batch. */
+function fakeMind() {
+  const todos = new Map<string, Record<string, unknown>>();
+  const comments: Record<string, unknown>[] = [];
+  const calls: { owner: string; tool: string; args: Record<string, unknown> }[] = [];
+  let n = 0;
+  const mind = (owner: string) => async (tool: string, args: Record<string, unknown>) => {
+    calls.push({ owner, tool, args });
+    if (tool !== "todos") throw new Error("unexpected tool " + tool);
+    if (args.action === "create") { const id = `t${++n}-0000-0000`; todos.set(id, { ...args, todo_id: id, status: "open", owner }); return { todo_id: id }; }
+    if (args.action === "decide") { const id = `c${++n}-0000-0000`; comments.push({ id, comment_id: id, todo_id: args.todo_id, kind: "decision", body: args.body, options: args.options, resolved: false }); return { comment_id: id }; }
+    if (args.action === "thread") return { comments: comments.filter((c) => c.todo_id === args.todo_id) };
+    if (args.action === "complete") { const t = todos.get(String(args.todo_id)); if (t) t.status = "done"; return { ok: true }; }
+    throw new Error("unexpected action " + String(args.action));
+  };
+  return { todos, comments, calls, mind };
+}
+
+test("batchTick: writes one batch a day at the hour, applies answers once, supersedes yesterday's", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "batch-"));
+  const f = fakeMind();
+  let t = Date.UTC(2026, 11, 12, 13, 0); // 08:00 ET: before the hour
+  const recorded: string[] = [];
+  const open = new Map([["k1aaaaaa-0000", true], ["w1aaaaaa-0000", true], ["w2aaaaaa-0000", true]]);
+  const deps: BatchDeps = {
+    config: batchConfig(JSON.stringify({ anthonyjconti: { groups: ["andrew-castaldi"], projectId: PID, hour: 9 } })),
+    store: new BatchStore(dir), tz: "America/New_York", now: () => t,
+    ownerOf: (u) => `u_${u}`, canCall: (o) => o === "u_anthonyjconti",
+    companies: () => [
+      { owner: "u_kobe", company: "KobeAI", group: "andrew-castaldi" },
+      { owner: "u_wick", company: "WickAndEdge", group: "andrew-castaldi" },
+      { owner: "u_astra", company: "AstraHQ", group: "anthony-conti" }, // not in the inbox's groups: never read
+    ],
+    decisions: async (owner, company) => {
+      assert.notEqual(company, "AstraHQ");
+      const es = owner === "u_kobe" ? [entry("k1aaaaaa-0000", "Connect analytics for the site", 4, "single")]
+        : [entry("w1aaaaaa-0000", "Connect analytics for the site", 4, "single"), entry("w2aaaaaa-0000", "KPI priority: Review homepage subheading", 10)];
+      return co(owner, company, es.filter((e) => open.get(e.id)));
+    },
+    mind: f.mind,
+    record: async (owner, todoId, decision) => { recorded.push(`${owner}:${todoId}:${decision}`); const was = open.get(todoId); open.set(todoId, false); return !!was; },
+  };
+
+  assert.deepEqual((await batchTick(deps)).map((r) => r.created), [undefined]); // 08:00: too early
+  assert.equal(f.todos.size, 0);
+
+  t = Date.UTC(2026, 11, 12, 14, 5); // 09:05 ET
+  const r1 = await batchTick(deps);
+  assert.ok(r1[0]!.created);
+  assert.equal(f.todos.size, 1);
+  const batch = f.todos.get(r1[0]!.created!)!;
+  assert.equal(batch.owner, "u_anthonyjconti"); // written with the inbox's own key
+  assert.equal(batch.project_id, PID);
+  assert.match(String(batch.title), /2 decisions across 2 companies/); // the shared ask is one decision
+  assert.equal((batch.spec as Record<string, unknown>).owner, "Daebot autopilot owner batch - do not dispatch");
+  assert.equal(f.comments.length, 2);
+  assert.deepEqual(f.comments.map((c) => c.options), [["Approve", "Reject"], ["Approve", "Reject"]]);
+
+  // Same day again: no second batch.
+  await batchTick(deps);
+  assert.equal(f.todos.size, 1);
+
+  // Anthony approves the shared analytics decision: recorded on BOTH company approvals, once.
+  const shared = f.comments.find((c) => /Connect analytics/.test(String(c.body)))!;
+  shared.resolved = true; shared.resolution = "Approve";
+  t += 5 * 60_000;
+  const r2 = await batchTick(deps);
+  assert.equal(r2[0]!.applied, 1);
+  assert.deepEqual(recorded.sort(), ["u_kobe:k1aaaaaa-0000:approved", "u_wick:w1aaaaaa-0000:approved"]);
+  await batchTick(deps);
+  assert.equal(recorded.length, 2); // applied once
+  assert.equal(batch.status, "open"); // one decision still waits
+
+  // Next day 09:00: yesterday's batch is completed (superseded), today's carries only what is still open.
+  t = Date.UTC(2026, 11, 13, 14, 1);
+  const r3 = await batchTick(deps);
+  assert.equal(batch.status, "done");
+  const today = f.todos.get(r3[0]!.created!)!;
+  assert.match(String(today.title), /1 decision across 1 company/);
+
+  // Rejecting the last one completes today's batch.
+  const last = f.comments.at(-1)!;
+  last.resolved = true; last.choice = "Reject";
+  await batchTick(deps);
+  assert.ok(recorded.includes("u_wick:w2aaaaaa-0000:rejected"));
+  assert.equal(today.status, "done");
+});
+
+test("batchTick: an inbox that never signed in here is reported, nothing is written", async () => {
+  const f = fakeMind();
+  const r = await batchTick({
+    config: batchConfig(JSON.stringify({ someone: { groups: ["g"], projectId: PID } })),
+    store: new BatchStore(mkdtempSync(join(tmpdir(), "batch-"))), tz: "UTC", now: () => Date.UTC(2026, 11, 12, 12),
+    ownerOf: (u) => `u_${u}`, canCall: () => false, companies: () => [], decisions: async () => { throw new Error("not read"); },
+    mind: f.mind, record: async () => false,
+  });
+  assert.match(r[0]!.error ?? "", /not signed in/);
+  assert.equal(f.calls.length, 0);
+});
+
+test("batchTick: no open decisions writes nothing and marks the day done", async () => {
+  const f = fakeMind();
+  const store = new BatchStore(mkdtempSync(join(tmpdir(), "batch-")));
+  const r = await batchTick({
+    config: batchConfig(JSON.stringify({ a: { groups: ["g"], projectId: PID, hour: 0 } })),
+    store, tz: "UTC", now: () => Date.UTC(2026, 11, 12, 12),
+    ownerOf: (u) => `u_${u}`, canCall: () => true, companies: () => [{ owner: "u_c", company: "C", group: "g" }],
+    decisions: async (o, c) => co(o, c, []), mind: f.mind, record: async () => false,
+  });
+  assert.equal(r[0]!.created, undefined);
+  assert.equal(f.todos.size, 0);
+  assert.equal(store.get("a")!.completed, true);
+});
