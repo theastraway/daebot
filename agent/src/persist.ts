@@ -1,8 +1,12 @@
 // Server-side session persistence. One JSON file per session under DATA_DIR/sessions so a restart or redeploy
 // does not lose chats. Hosted: DATA_DIR=/data (a Render persistent disk). Local default: ~/.daebot/data.
 // Zero dependencies; writes are atomic (tmp + rename) and serialized per session.
+// Cold sessions (no write for a while) are stored gzipped as <name>.json.gz (compactCold): every read takes either form, and the next
+// save writes plain JSON again. A 1 GB disk filled with transcripts on Dec 12 2026 (daebot.live ENOSPC outage); JSON gzips about 10x.
 import { mkdirSync, readFileSync, readdirSync, existsSync, statSync } from "node:fs";
-import { rename, writeFile, mkdir, unlink, readFile } from "node:fs/promises";
+import { rename, writeFile, mkdir, unlink, readFile, stat } from "node:fs/promises";
+import { gunzipSync, gzip as gzipCb } from "node:zlib";
+import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { daebotHome } from "./home.ts";
@@ -97,7 +101,15 @@ export interface SessionStore {
   subscribe?(fn: (rec: StoredSession, origin?: "sync") => void): () => void;
   /** Called after a session was deleted from the store (id and the owner it had). Used by device sync to write a tombstone. */
   subscribeRemove?(fn: (id: string, owner: string | undefined) => void): () => void;
+  /** Gzips every session with no write for `idleMs` (lossless; reads take both forms). Hosted servers run it hourly (data-usage.ts). */
+  compactCold?(idleMs: number, o?: { now?: number }): Promise<CompactResult>;
 }
+
+export interface CompactResult { files: number; before: number; after: number; failed: number }
+
+const gzip = promisify(gzipCb);
+/** Plain JSON, or the gzipped form when the bytes start with the gzip magic. */
+function decode(buf: Buffer): string { return (buf[0] === 0x1f && buf[1] === 0x8b ? gunzipSync(buf) : buf).toString("utf8"); }
 
 export function dataDir(env: NodeJS.ProcessEnv = process.env): string {
   const d = (env.DATA_DIR ?? "").trim();
@@ -127,15 +139,23 @@ export function createFileStore(dir: string): SessionStore {
   const listeners = new Set<(rec: StoredSession, origin?: "sync") => void>();
   const removeListeners = new Set<(id: string, owner: string | undefined) => void>();
 
+  /** The file that holds a session now: plain JSON first (it is the newer one if both exist), else the gzipped cold copy. */
+  function fileOf(id: string): string | undefined {
+    const plain = join(root, fileNameFor(id));
+    if (existsSync(plain)) return plain;
+    return existsSync(plain + ".gz") ? plain + ".gz" : undefined;
+  }
+
   function scan(): void {
     if (scanned) return;
     scanned = true;
     let names: string[] = [];
     try { names = readdirSync(root); } catch { return; }
+    const all = new Set(names);
     for (const n of names) {
-      if (!n.endsWith(".json")) continue;
+      if (!n.endsWith(".json") && !(n.endsWith(".json.gz") && !all.has(n.slice(0, -3)))) continue;
       try {
-        const rec = JSON.parse(readFileSync(join(root, n), "utf8"));
+        const rec = JSON.parse(decode(readFileSync(join(root, n))));
         if (validRecord(rec)) { index.set(rec.id, metaOf(rec)); sorted = null; }
       } catch { /* a torn or foreign file is skipped, never fatal */ }
     }
@@ -152,6 +172,7 @@ export function createFileStore(dir: string): SessionStore {
         const tmp = `${file}.${process.pid}.tmp`;
         await writeFile(tmp, data, { mode: 0o600 });
         await rename(tmp, file);
+        await unlink(file + ".gz").catch(() => {}); // the plain file is now the newer copy
         index.set(rec.id, metaOf(rec)); sorted = null;
         for (const fn of [...listeners]) { try { fn(rec, opts?.origin); } catch { /* a listener never blocks a save */ } }
       });
@@ -159,21 +180,28 @@ export function createFileStore(dir: string): SessionStore {
       return next.finally(() => { if (queues.get(rec.id) === next) queues.delete(rec.id); });
     },
     load(id) {
-      const file = join(root, fileNameFor(id));
-      if (!existsSync(file)) return undefined;
-      try {
-        const rec = JSON.parse(readFileSync(file, "utf8"));
-        return validRecord(rec) && rec.id === id ? rec : undefined;
-      } catch { return undefined; }
+      // Two tries: a compaction can move the file from .json to .json.gz between the lookup and the read.
+      for (let i = 0; i < 2; i++) {
+        const file = fileOf(id);
+        if (!file) return undefined;
+        try {
+          const rec = JSON.parse(decode(readFileSync(file)));
+          return validRecord(rec) && rec.id === id ? rec : undefined;
+        } catch { /* moved meanwhile, or torn: try once more */ }
+      }
+      return undefined;
     },
     loadShared(id) {
-      const file = join(root, fileNameFor(id));
+      let file = fileOf(id);
       let st;
-      try { st = statSync(file); } catch { shared.delete(id); return undefined; }
+      try { if (!file) throw new Error("missing"); st = statSync(file); } catch {
+        file = fileOf(id); // compacted between the lookup and the stat
+        try { if (!file) throw new Error("missing"); st = statSync(file); } catch { shared.delete(id); return undefined; }
+      }
       const hit = shared.get(id);
       if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) { shared.delete(id); shared.set(id, hit); return hit.rec; } // refresh LRU order
       try {
-        const rec = JSON.parse(readFileSync(file, "utf8"));
+        const rec = JSON.parse(decode(readFileSync(file)));
         if (!validRecord(rec) || rec.id !== id) return undefined;
         shared.set(id, { mtimeMs: st.mtimeMs, size: st.size, rec });
         while (shared.size > SHARED_MAX) shared.delete(shared.keys().next().value as string);
@@ -188,7 +216,9 @@ export function createFileStore(dir: string): SessionStore {
     },
     async loadAsync(id) {
       try {
-        const rec = JSON.parse(await readFile(join(root, fileNameFor(id)), "utf8"));
+        const file = fileOf(id);
+        if (!file) return undefined;
+        const rec = JSON.parse(decode(await readFile(file).catch(() => { const f = fileOf(id); return f ? readFile(f) : Promise.reject(new Error("missing")); })));
         return validRecord(rec) && rec.id === id ? rec : undefined;
       } catch { return undefined; }
     },
@@ -204,6 +234,37 @@ export function createFileStore(dir: string): SessionStore {
       removeListeners.add(fn);
       return () => { removeListeners.delete(fn); };
     },
+    async compactCold(idleMs, o = {}) {
+      scan();
+      const now = o.now ?? Date.now();
+      const out: CompactResult = { files: 0, before: 0, after: 0, failed: 0 };
+      // Oldest first, through the session's own write queue, so a save and a compaction of the same session never interleave.
+      const cand: { id: string; at: number }[] = [];
+      for (const m of index.values()) {
+        try { const st = statSync(join(root, fileNameFor(m.id))); if (now - st.mtimeMs >= idleMs) cand.push({ id: m.id, at: st.mtimeMs }); } catch { /* already gzipped or gone */ }
+      }
+      cand.sort((a, b) => a.at - b.at);
+      for (const { id } of cand) {
+        const prev = queues.get(id) ?? Promise.resolve();
+        const next = prev.catch(() => {}).then(async () => {
+          const file = join(root, fileNameFor(id));
+          const st = await stat(file).catch(() => undefined);
+          if (!st || now - st.mtimeMs < idleMs) return; // written meanwhile: stays plain
+          const raw = await readFile(file);
+          const gz = await gzip(raw, { level: 6 });
+          if (!gunzipSync(gz).equals(raw)) throw new Error("gzip round trip mismatch");
+          const tmp = `${file}.gz.${process.pid}.tmp`;
+          try { await writeFile(tmp, gz, { mode: 0o600 }); await rename(tmp, file + ".gz"); } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
+          await unlink(file); // the verified .gz now holds the session
+          shared.delete(id);
+          out.files++; out.before += raw.length; out.after += gz.length;
+        }).catch(() => { out.failed++; });
+        queues.set(id, next);
+        await next;
+        if (queues.get(id) === next) queues.delete(id);
+      }
+      return out;
+    },
     async remove(id) {
       scan();
       const prev = queues.get(id) ?? Promise.resolve();
@@ -212,6 +273,7 @@ export function createFileStore(dir: string): SessionStore {
       index.delete(id); sorted = null;
       shared.delete(id);
       await unlink(join(root, fileNameFor(id))).catch(() => {});
+      await unlink(join(root, fileNameFor(id)) + ".gz").catch(() => {});
       for (const fn of [...removeListeners]) { try { fn(id, had?.owner); } catch { /* a listener never blocks a delete */ } }
     },
   };

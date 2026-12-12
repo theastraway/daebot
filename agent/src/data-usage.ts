@@ -88,14 +88,32 @@ export async function pruneStaleTmp(root: string, o: { minAgeMs?: number; now?: 
   return { removed, bytes };
 }
 
-/** Hosted boot: prune stale tmp files, log the usage report now, then every `everyMs` (default 1 hour). Never throws. */
-export function startDataUsageMonitor(root: string, o: { log?: (line: string) => void; everyMs?: number; delayMs?: number } = {}): () => void {
+type Compact = (idleMs: number) => Promise<{ files: number; before: number; after: number; failed: number }>;
+const HOUR = 3600_000;
+/** How long a session must sit unwritten before it is gzipped: the fuller the disk, the sooner. */
+export function compactIdleFor(usedPct: number | undefined): number {
+  if (usedPct === undefined || usedPct > 85) return HOUR;
+  return usedPct > 60 ? 24 * HOUR : 7 * 24 * HOUR;
+}
+
+/**
+ * Hosted boot: prune stale tmp files, gzip cold sessions (`compact`, the session store's compactCold), and log the usage report; then the
+ * compaction and report again every `everyMs` (default 1 hour). This is the cap on DATA_DIR: transcripts are the only thing that grows
+ * without a limit, and gzip keeps them about a tenth of their size. Never throws.
+ */
+export function startDataUsageMonitor(root: string, o: { log?: (line: string) => void; everyMs?: number; delayMs?: number; compact?: Compact } = {}): () => void {
   const log = o.log ?? ((l: string) => console.error(l));
   const run = async (boot: boolean): Promise<void> => {
     try {
       if (boot) {
         const t = await pruneStaleTmp(root);
         log(`data-usage: boot prune of stale *.tmp files removed ${t.removed} (${mb(t.bytes)})`);
+      }
+      if (o.compact) {
+        const pct = (await diskStats(root))?.usedPct;
+        const idle = compactIdleFor(pct);
+        const c = await o.compact(idle);
+        if (c.files || c.failed || boot) log(`data-usage: gzipped ${c.files} sessions idle over ${Math.round(idle / HOUR)}h: ${mb(c.before)} -> ${mb(c.after)}${c.failed ? `, ${c.failed} failed` : ""}`);
       }
       for (const l of usageLines(await scanUsage(root))) log(l);
     } catch (e) { log(`data-usage: scan failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`); }
