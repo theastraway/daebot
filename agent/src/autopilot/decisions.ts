@@ -43,7 +43,11 @@ const QUESTION = /^\W*(answer|reply with|supply|provide|confirm|tell|name|send (
 
 const REVIEW = /^\W*(\*\*\s*)?(review|approve|confirm|accept|sign[- ]off on|amend|edit|okay|ok)\b/i;
 const ARTIFACT = /\b(monthly close(?! blockers)|(monthly )?finance summary|calendar|roadmap|plan|goals?|kpis?|spec|checklist|stand-?up|standup note|blocker list|brief|snapshot|direction|priorities|strategy|report|sheet|keyword strategy|content plan|article briefs|config spec)\b/i;
-const META = /\b(approve or batch-?reject|review and resolve the \d+ (blocked|stalled) approval|re-?prompt|the \d+ stalled approval|(stalled|blocked) approval items)\b/i;
+// Dec 12 2026 (to-do 6ab1b430): asks to clear the owner's queue or "unblock the 48-item bundle" are about the queue too ("Clear the owner
+// decision queue 6 theme decisions at daebot.live autopilot digest", "Unblock the 48-item Other decisions bundle"): the batch carries the items.
+const META = /\b(approve or batch-?reject|review and resolve the \d+ (blocked|stalled) approval|re-?prompt|the \d+ stalled approval|(stalled|blocked) approval items|(clear|empty|work through|unblock) the (owner(?:'s)? )?(decision |approval )?(queue|backlog)|owner decision queue|\d+-item [a-z" ]{0,40}\b(bundle|packet)|unblock the [a-z0-9" -]{0,40}\b(bundle|packet)|theme decisions at)\b/i;
+/** Whether an ask is about the approval queue itself (not a decision of its own). */
+export const isMetaAsk = (action: string): boolean => META.test(action.replace(/\*\*/g, ""));
 const INTERNAL = /\b(split\b[^.]{0,40}\broutines?|narrower prompts|routines? into|triage sweep|post to company autopilot board|company autopilot board|verification step|measurement only|instrumented .{0,30}run|repo discovery|scope assessment|restore or re-?issue|re-?save|full-account json export|archive \d{4}|superseded|drafts? only|no send|workspace_id|run mind_remember|tag and consolidate)\b/i;
 const OUTSIDE_TO = /@[a-z0-9_.]{2,}|\b(substack|contact form|via .{0,30}contact|linkedin dm|\.org\b|\.com\b)/i;
 // "To:" names only the company's own bots (its CTO, CEO, Dae, an engineer): a question between team members, not an owner decision
@@ -113,10 +117,76 @@ export function triage(a: { action: string; to?: string; why?: string; draft?: s
 // ------------------------------------------------------------------------------------------------ packets (merged decisions)
 export interface PacketChild { id: string; action: string; to?: string; draft?: string; why?: string; bot?: string }
 
+/**
+ * Dec 12 2026 (to-do 6ab1b430): one-tap packets only. The Dec 12 owner batch carried "Other decisions - 81 items + 94 from 3 other
+ * companies": 175 different steps behind one Approve button, which nobody can decide in one tap. A packet is now allowed only when every
+ * step in it is ONE identical action (same verb on the same kind of thing, e.g. "archive these 6 stale drafts") and it is small enough
+ * to read: at most PACKET_MAX steps, all listed. Anything else is split back into single decisions, which go through the owner batch
+ * gate (gate.ts) one by one and count against the 5-per-company cap.
+ */
+export const PACKET_MAX = 10;
+const SIG_SKIP = new Set([...["the", "a", "an", "and", "of", "for", "to", "in", "on", "with", "via", "or", "at", "by", "from", "into", "about", "as", "is", "be", "our", "your", "its", "their", "this", "these", "that", "those", "all", "each", "every", "new", "one", "two", "three", "draft", "drafts", "write", "create", "build", "plan"],
+  "jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec", "january", "february", "march", "april", "june", "july", "august", "september", "october", "november", "december", "today", "tomorrow", "week", "post", "item", "items", "step", "steps", "of"]);
+/** A leading approval wrapper that is not the action itself ("Approve: post to X" is the action "post to X"). */
+const WRAPPER = /^\W*(?:\*\*\s*)?(?:(?:please\s+)?(?:approve|review|confirm|ok(?:ay)?|accept|sign[- ]off on|green-?light|authori[sz]e)\s*(?:and\s+)?(?:[:-]\s*)?)+(?=\S)/i;
+
+/**
+ * The action a step asks for, as "verb object": the verb, then the first content word after it that is not a number, a date or a
+ * filler word. "Post to LinkedIn - Dec 11, post 1 of 2" -> "post linkedin"; "Archive stale draft: Q3 plan" -> "archive stale";
+ * "Send draft to Andrew" -> "send andrew". Two steps with the same signature are the same action on different items.
+ */
+export function actionSig(action: string): string {
+  const raw = String(action ?? "").replace(/\*\*/g, "").replace(/https?:\/\/\S+/g, " ");
+  const stripped = raw.replace(WRAPPER, "") || raw;
+  const words = normTitle(stripped).split(" ").filter(Boolean);
+  const verb = words[0] ?? "";
+  const obj = words.slice(1).find((w) => !SIG_SKIP.has(w) && !/\d/.test(w) && w.length > 1) ?? "";
+  return `${verb} ${obj}`.trim();
+}
+
+/** A packet the owner can decide in one tap: 2 to PACKET_MAX steps, every one the same action. */
+export function packetOk(kids: { action: string }[]): boolean {
+  if (kids.length < 2 || kids.length > PACKET_MAX) return kids.length === 1;
+  const sig = actionSig(kids[0].action);
+  return !!sig && kids.every((k) => actionSig(k.action) === sig);
+}
+
+/** How many different actions a packet carries (1 for a one-tap packet). */
+export const actionKinds = (kids: { action: string }[]): number => new Set(kids.map((k) => actionSig(k.action))).size;
+
+export type SplitTriage = Triage | { kind: "noop" };
+/**
+ * Splits one packet's steps (pure; the cycle applies it to the board). Repeats inside the packet merge into the first of them (`dupes`).
+ * A one-tap packet (packetOk) keeps every owner step and only reopens the steps that no longer need the owner. Any other packet is
+ * split: every step is reopened as a decision of its own, and the cycle triages each like a new step: the CEO decides the in-policy ones
+ * itself (with its reason on the step), internal work goes back to the board, stale and meta asks are closed with the reason, and the
+ * rest go to the owner one by one through the batch gate. `kpiStep` marks steps a KPI card asked for (they always leave the packet).
+ */
+export function splitPacket(kids: PacketChild[], triageOf: (k: PacketChild) => SplitTriage, kpiStep: (k: PacketChild) => boolean = () => false): { keep: PacketChild[]; reopen: { child: PacketChild; triage: SplitTriage }[]; dupes: { child: PacketChild; into: PacketChild }[]; split: boolean } {
+  const uniq: PacketChild[] = [];
+  const dupes: { child: PacketChild; into: PacketChild }[] = [];
+  for (const k of kids) {
+    const into = uniq.find((x) => sameDecision({ action: x.action, to: x.to, draft: x.draft }, { action: k.action, to: k.to, draft: k.draft }));
+    if (into) dupes.push({ child: k, into }); else uniq.push(k);
+  }
+  const keep: PacketChild[] = [];
+  const reopen: { child: PacketChild; triage: SplitTriage }[] = [];
+  const t = uniq.map((k) => ({ k, t: triageOf(k) }));
+  const owner = t.filter((x) => x.t.kind === "owner" && !kpiStep(x.k)).map((x) => x.k);
+  const split = !packetOk(owner);
+  for (const x of t) {
+    if (!split && x.t.kind === "owner" && !kpiStep(x.k)) keep.push(x.k); else reopen.push({ child: x.k, triage: x.t });
+  }
+  return { keep, reopen, dupes, split };
+}
+
 /** The merged decision for one theme: its title, its description (every child listed) and the recommendation. */
 export function packetText(company: string, theme: Theme, kids: PacketChild[]): { title: string; description: string; recommend: Recommendation } {
   const rec = recommend(theme, kids);
-  const title = `${APPROVAL_PREFIX}${THEME_LABEL[theme]} - ${kids.length} item${kids.length === 1 ? "" : "s"}`;
+  // Dec 12 2026: a packet is one action on several items, so its title names that action ("Other decisions: archive stale - 6 items").
+  const sig = actionSig(kids[0]?.action ?? "");
+  const one = kids.length > 1 && packetOk(kids) && sig;
+  const title = one ? `${APPROVAL_PREFIX}${THEME_LABEL[theme]}: ${sig} - ${kids.length} items` : `${APPROVAL_PREFIX}${THEME_LABEL[theme]} - ${kids.length} item${kids.length === 1 ? "" : "s"}`;
   const description = [
     `${company}: ${kids.length} queued step${kids.length === 1 ? "" : "s"} merged into one decision by the CEO autopilot.`,
     `Recommended: ${rec.pick.toUpperCase()}. ${rec.why}`,

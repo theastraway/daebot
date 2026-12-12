@@ -309,7 +309,7 @@ export function createAutopilot(d: AutopilotDeps) {
     await call("todos", { action: "comment", todo_id: item.id, body: note }, signal).catch(() => undefined);
     await call("todos", { action: "complete", todo_id: item.id, notes: note.slice(0, 2000) }, signal).catch(() => undefined);
     const pid = storeOf(b.owner).data.projectId;
-    if (!b.mergedInto && pid) {
+    if (!b.mergedInto && pid && b.rework !== false) {
       const action = item.auto.action ?? item.title.replace(APPROVAL_PREFIX, "");
       const done = "Either a new owner ask with a named recipient, one concrete action, the full draft text and no placeholders or made-up record ids, queued for approval; or a note that the owner is not needed and the team did it itself.";
       const description = [
@@ -320,6 +320,23 @@ export function createAutopilot(d: AutopilotDeps) {
       const spec = { kind: "work", role: item.auto.bot ?? "", done, value: 3, effort: 2, outward: false, attempts: 0, ...(item.auto.kpi ? { kpi: item.auto.kpi } : {}) };
       await call("todos", { action: "create", project_id: pid, title: `Fix and re-queue: ${action.replace(/\s+/g, " ").trim()}`.slice(0, 140), description, priority: "medium", spec: { autopilot: spec } }, signal).catch(() => undefined);
     }
+    return true;
+  }
+
+  /**
+   * Dec 12 2026 (to-do 6ab1b430): a decision left out of the owner batch (over the 5-per-company cap, or a mixed packet the next cycle
+   * splits) stays open on its company's board; the reason is written on it once (spec.autopilot.waitWhy + one comment), never repeated
+   * while it stays the same. Nothing is closed, approved or executed.
+   */
+  async function deferDecision(b: Bounced, signal?: AbortSignal): Promise<boolean> {
+    const call = mind(b.owner);
+    const j = await call("todos", { action: "get", todo_id: b.todoId }, signal) as Record<string, unknown>;
+    const item = toBoardItem((j && typeof j === "object" && (j as any).todo) || j);
+    if (!item || !isApproval(item) || item.status === "done" || item.auto.decided || item.auto.dismissed || item.auto.handled) return false;
+    const why = `${b.rule}: ${b.reason}`.slice(0, 600);
+    if (item.auto.waitWhy?.startsWith(`${b.rule}: `)) return false;   // already noted for the same reason: never repeated daily
+    await call("todos", { action: "update", todo_id: item.id, spec: { ...item.spec, autopilot: { ...item.auto, waitWhy: why } } }, signal);
+    await call("todos", { action: "comment", todo_id: item.id, body: `[autopilot] Waiting on the board, not sent to the owner today: ${b.reason}.` }, signal).catch(() => undefined);
     return true;
   }
 
@@ -351,6 +368,7 @@ export function createAutopilot(d: AutopilotDeps) {
         companies, decisions: companyDecisions, mind,
         record: async (owner, todoId, decision, note, sig) => (await recordDecision(owner, todoId, decision, note, sig, { onlyOpen: true })) === "ok",
         bounce: bounceDecision,
+        defer: deferDecision,
         log: d.log,
       }, signal);
     } finally { batchBusy = false; }
