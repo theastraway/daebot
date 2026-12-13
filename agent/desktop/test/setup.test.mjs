@@ -70,6 +70,16 @@ test("cloud models: MIND's list with the key in a header; disabled models are lo
   assert.deepEqual(await cloudModels({ key: "mind_wrong", mindBaseUrl: "https://m/dev", fetchImpl: f }), []);
 });
 
+test("cloud models: sends X-MIND-Client when given (desktop attribution), and none when not", async () => {
+  const seen = [];
+  const f = async (url, init) => { seen.push(new Headers(init?.headers)); return new Response(JSON.stringify({ models: [] }), { status: 200, headers: { "content-type": "application/json" } }); };
+  await cloudModels({ key: "mind_k", mindBaseUrl: "https://m/dev", fetchImpl: f, client: "daebot-desktop@0.3.98" });
+  await cloudModels({ key: "mind_k", mindBaseUrl: "https://m/dev", fetchImpl: f });
+  assert.equal(seen[0].get("x-mind-client"), "daebot-desktop@0.3.98");
+  assert.equal(seen[0].get("x-api-key"), "mind_k");
+  assert.equal(seen[1].get("x-mind-client"), null);
+});
+
 test("app protocol serves only the setup folder", () => {
   const root = "/app/src/setup";
   assert.equal(resolveAppPath("daebot-app://setup/index.html?mode=boot", root), "/app/src/setup/index.html");
