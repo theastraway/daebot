@@ -1,6 +1,6 @@
 // Company autopilot, Dec 13 2026 08:00 ET (MIND to-dos 45d1be8c and b7782167): every team whose KPI priority was "Owner decisions
 // waiting" had its decision-memo card held by the quality gate:
-// - YSF 6/10 (6 unverified), AC2 7.5/10 (3 unverified), AstraHQ 6/10 (1 unverified): the memos named the board's own to-dos by their
+// - Company D 6/10 (6 unverified), AC2 7.5/10 (3 unverified), AstraHQ 6/10 (1 unverified): the memos named the board's own to-dos by their
 //   8-character short id ("to-do 70b4126a, blocked"). The gate's to-do lookup only resolves a full id, so 9 of those 10 real board items
 //   were listed as "cited source ... is not in the company MIND".
 // - MIND 8.5/10: the only finding was "No FAQ exists at /faq, confirmed HTTP 404, no source cited": a claim the grader confirmed itself.

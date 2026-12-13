@@ -1457,7 +1457,7 @@ export class Cycle {
     // Dec 12 2026 (Company C 08:00 ET, card 0863a4a8): ids named in the card, the KPI snapshot or the goals document are the
     // company's own records citing them (the snapshot names the to-do that proposed the target), so citing them again is not unverified.
     for (const id of idsIn([i.description ?? "", this.kpiDoc, this.company.goals ?? ""].join("\n"))) filed.add(id);
-    // Dec 13 2026 (YSF, AC2, AstraHQ decision memos held 6-7.5/10): the memos name the board's own to-dos by their 8-character short id,
+    // Dec 13 2026 (Company D, AC2, AstraHQ decision memos held 6-7.5/10): the memos name the board's own to-dos by their 8-character short id,
     // and the direct to-do lookup below only resolves a full id, so real board items counted as sources the company MIND lacks. A cited id
     // that is (the start of) a to-do on the board read this cycle is the company's own record.
     for (const id of cited.ids) { const t = this.lastBoard.find((b) => b.id.toLowerCase().startsWith(id)); if (t) filed.add(t.id); }
