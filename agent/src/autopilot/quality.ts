@@ -177,7 +177,31 @@ MEASURED>>>`,
   ].join("\n");
 }
 
-export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[]; previous?: { grade: Grade; changed: string }; pending?: PendingStep[]; facts?: string; citations?: CitationCheck }): string {
+/** One owner decision waiting on the board, as the decision-memo grader sees it (cycle.ts decisionQueue). */
+export interface QueueItem { id: string; status: string; title: string }
+
+/** How many waiting owner decisions the grader is shown (the rest are counted, not listed). */
+export const QUEUE_MAX = 60;
+
+/**
+ * Dec 13 2026 (MIND to-do b7782167): every team whose KPI priority was "Owner decisions waiting" had its decision-memo card held. The memos
+ * name the board's own approval items ("to-do 70b4126a, blocked") and count them, and the grader could see neither the items nor the
+ * count, so it marked them unverified. The board's waiting owner decisions are now given to the grader as checked facts, the way
+ * measuredSection gives it the KPI snapshot.
+ */
+export function queueSection(items: QueueItem[], total = items.length): string {
+  if (!total) return "";
+  const shown = items.slice(0, QUEUE_MAX);
+  return [
+    `OWNER DECISIONS ON THE BOARD. The autopilot read the company's own board this cycle: ${total} owner decision${total === 1 ? "" : "s"} waiting (the count the "Owner decisions waiting" KPI uses). These are checked facts: a memo that names one of these to-dos by its id (the first 8 characters are enough), its status or its title is NOT unverified. Count rows yourself when the memo states a count of its own table.`,
+    "<<<QUEUE",
+    ...shown.map((x) => `${x.id.slice(0, 8)} | ${x.status} | ${x.title.replace(/\s+/g, " ").slice(0, 110)}`),
+    total > shown.length ? `[... ${total - shown.length} more not listed]` : "",
+    "QUEUE>>>",
+  ].filter(Boolean).join("\n");
+}
+
+export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[]; previous?: { grade: Grade; changed: string }; pending?: PendingStep[]; facts?: string; citations?: CitationCheck; queue?: { items: QueueItem[]; total: number } }): string {
   const body = o.body.length > BODY_MAX ? `${o.body.slice(0, BODY_MAX)}\n\n[GRADER NOTE: the quality gate cut this copy at ${BODY_MAX} characters to fit your turn; the author's deliverable continues. Do not count this cut as "cut off" or incomplete; grade what you can read.]` : o.body;
   return [
     `[Company autopilot, quality gate] You are the independent grader for ${o.company}. Nobody is watching this thread. Grade the deliverable below before it may ship. You did not write it; do not rewrite it.`,
@@ -186,6 +210,7 @@ export function gradePrompt(o: { company: string; title: string; done?: string; 
     o.flags?.length ? `Lines already flagged (a legal or tax figure without a primary source):\n${o.flags.map((f) => `- ${f}`).join("\n")}` : "",
     RUBRIC,
     o.facts?.trim() ? measuredSection(o.facts.trim()) : "",
+    o.queue ? queueSection(o.queue.items, o.queue.total) : "",
     o.citations ? citationsSection(o.citations) : "",
     o.pending?.length ? pendingSection(o.pending) : "",
     o.pending?.length ? prFileSection(o.pending) : "",
@@ -582,6 +607,18 @@ export function statesAbsence(claim: string): boolean {
     || /\b(?:data|metrics?|records?)\b[^.]{0,40}\b(?:do(?:es)? not|don't|doesn't) exist\b/i.test(c);
 }
 
+/**
+ * Dec 13 2026 (MIND decision memo 7de5ec04, held at 8.5/10): the grader's only "unverified" finding was "No FAQ exists at /faq, confirmed
+ * HTTP 404, no source cited next to this claim". The grader confirmed the claim itself and only faulted the missing citation, which the
+ * rubric already says is NOT unverified (a citation-style quibble). Such a finding is dropped in code; it stays in reasons.
+ */
+export function confirmedByGrader(claim: string): boolean {
+  const c = String(claim ?? "");
+  if (/\b(?:could ?n[o']t|can ?n[o']t|cannot|unable|not (?:be )?(?:confirmed|verified)|unconfirmed|unverifiable|neither confirm)/i.test(c)) return false;
+  if (!/\b(?:confirmed|verified|checked and (?:true|correct)|is correct|matches)\b/i.test(c)) return false;
+  return /\b(?:no (?:source|citation)|not cited|uncited|without (?:a )?(?:source|citation)|lacks? (?:a )?(?:source|citation)|missing (?:a )?(?:source|citation)|(?:source|citation) (?:is )?missing)\b/i.test(c);
+}
+
 export function enforceGate(g: Grade, o: { body: string; citations?: CitationCheck; measured?: Measured }): Grade {
   const out: Grade = { ...g, errors: [...g.errors], unverified: [...g.unverified], reasons: [...g.reasons] };
   const same = out.errors.filter(restatesClaim);
@@ -605,10 +642,10 @@ export function enforceGate(g: Grade, o: { body: string; citations?: CitationChe
     out.score = Math.min(out.score, 6);
   }
   const known = [...(o.citations?.found ?? []), ...(o.citations?.filed ?? [])].filter((x) => /^[0-9a-f]{8}/i.test(x));
-  const noise = out.unverified.filter((u) => citesKnownRecord(u.claim, known) || statesAbsence(u.claim));
+  const noise = out.unverified.filter((u) => citesKnownRecord(u.claim, known) || statesAbsence(u.claim) || confirmedByGrader(u.claim));
   if (noise.length) {
     out.unverified = out.unverified.filter((u) => !noise.includes(u));
-    for (const u of noise) out.reasons.push(`Ignored an "unverified" finding that only ${statesAbsence(u.claim) ? "says a record does not exist" : "cites a record the company MIND holds"}: "${u.claim}".`.slice(0, 300));
+    for (const u of noise) out.reasons.push(`Ignored an "unverified" finding that only ${statesAbsence(u.claim) ? "says a record does not exist" : confirmedByGrader(u.claim) ? "faults the citation of a claim the grader confirmed" : "cites a record the company MIND holds"}: "${u.claim}".`.slice(0, 300));
   }
   const missing = o.citations?.missing ?? [];
   for (const m of missing) {
