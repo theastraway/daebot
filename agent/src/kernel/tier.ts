@@ -1,6 +1,7 @@
 import type { Gate, Tool, ToolClass } from "../types.ts";
 import { effectiveClass } from "../tool-class.ts";
 import { coderAllows } from "./coder.ts";
+import { isOwnMailTool } from "../mail/send-email.ts";
 import type { CoderGrant } from "./coder.ts";
 
 // Identity tiers. "public": read-only, no shell. "staff": read + local write, nothing that reaches a third party,
@@ -30,6 +31,10 @@ export function tierAllows(tier: Tier, tool: Pick<Tool, "spec" | "class" | "clas
   // and the tool itself refuses any session the user does not own. The confirmation gate still asks before every reply.
   if (tool.spec.name === "mind_sessions") return tier === "staff"; // a public identity never reads the owner's agent sessions
   if (tier === "public" && (tool.spec.name === "bash" || tool.spec.name === "process" || tool.spec.name === "terminal" || tool.spec.name === "simulator" || tool.spec.name === "browser" || tool.spec.name === "decide" || tool.spec.name === "advisor" || tool.spec.name === "studio_counter" || tool.spec.name === "studio_pipeline" || tool.spec.name === "studio_build" || tool.spec.name === "studio_edit")) return false; // decide and advisor spend money; simulator is the owner's Mac
+  // send_email sends only as the signed-in user (their own MIND mailbox, their own Resend connection, their own computer), never as anyone
+  // else, so a staff user (every hosted account that is not an admin) may send their own email. The danger gate still asks before every
+  // send with the exact recipients and text, and the permission rules and blocked domains still apply.
+  if (tier === "staff" && tool.spec.name === "send_email" && isOwnMailTool(tool)) return true;
   // bot_manage deletes only the user's OWN bot (local, their own data) and always asks first (irreversible class), so staff may reach it.
   if (tier === "staff" && tool.spec.name === "bot_manage") return true;
   // With no args (listing) judge by the loosest class the tool can take: static class, then classFor({}) is not trusted.

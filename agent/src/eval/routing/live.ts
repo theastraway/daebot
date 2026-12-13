@@ -30,7 +30,7 @@ export async function main(): Promise<void> {
     let ok = 0;
     for (let i = 0; i < samples; i++) {
       let c;
-      try { c = await firstChoice(provider, model, s.prompt, tools, true); } catch (e) { picks.push(`ERR(${String((e as Error)?.message ?? e).slice(0, 60)})`); total++; continue; }
+      try { c = await firstChoice(provider, model, s.prompt, tools, true, s.before); } catch (e) { picks.push(`ERR(${String((e as Error)?.message ?? e).slice(0, 60)})`); total++; continue; }
       total++;
       picks.push(c.tool ?? "(no tool)");
       if (passes(s, c)) { ok++; pass++; }
