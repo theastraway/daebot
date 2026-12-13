@@ -28,7 +28,7 @@ test("rule 1: unfilled placeholders are caught in drafts, recipients and asks", 
 });
 
 // Dec 13 2026 (to-do 7f0b778d): both of these passed the gate into the real owner batch 5191cc67.
-const KOBE_ENTITY = `Reply "approve path" plus the entity line: "Kobe AI is offered by <registered entity name, state, type>; mailing address: <street, city, state, ZIP>; governed by the laws of <state>"; plus refund answer (any refund beyond the 14-day kit policy: yes/no).`;
+const KOBE_ENTITY = `Reply "approve path" plus the entity line: "Acme AI is offered by <registered entity name, state, type>; mailing address: <street, city, state, ZIP>; governed by the laws of <state>"; plus refund answer (any refund beyond the 14-day kit policy: yes/no).`;
 const AC2_LLC = "Approve AC2 holding-LLC formation in New York through LegalZoom. State fees $250 ($200 Articles + $50 Certificate of Publication, dos.ny.gov/fee-schedules). Pay from: <owner to name the account>. Signature on the filing: Anthony Conti.";
 
 test("rule 1: single-angle-bracket fill-ins are caught, HTML, markup and autolinks are not", () => {
@@ -38,10 +38,10 @@ test("rule 1: single-angle-bracket fill-ins are caught, HTML, markup and autolin
     assert.ok(angleFillIn(t), `should flag: ${JSON.stringify(t)}`);
     assert.ok(placeholderIn(t), `placeholderIn should flag: ${JSON.stringify(t)}`);
   }
-  const HERO = `Replace the hero section with:\n<section class="hero" id="top">\n  <h1>Coach smarter with Kobe AI</h1><br>\n  <p>Built for coaches.<br/>No setup.</p>\n  <form action="/api/waitlist" method="post" class='cta'>\n    <input type="email" name="email" placeholder="you@studio.com" required>\n    <button type="submit" disabled>Join the waitlist</button>\n  </form>\n  <a href=https://kobe.ai/start target="_blank" rel="noopener">Start</a>\n  <div class="x" data-variant="b"></div><!-- variant b, owner approved -->\n</section>`;
-  for (const t of [HERO, "<form ...>", "<a href=...>", "<br>", "<div class=\"x\">", "</div>", "<img src=\"/hero.png\" alt=\"Kobe hero\" />",
+  const HERO = `Replace the hero section with:\n<section class="hero" id="top">\n  <h1>Coach smarter with Acme AI</h1><br>\n  <p>Built for coaches.<br/>No setup.</p>\n  <form action="/api/waitlist" method="post" class='cta'>\n    <input type="email" name="email" placeholder="you@studio.com" required>\n    <button type="submit" disabled>Join the waitlist</button>\n  </form>\n  <a href=https://kobe.ai/start target="_blank" rel="noopener">Start</a>\n  <div class="x" data-variant="b"></div><!-- variant b, owner approved -->\n</section>`;
+  for (const t of [HERO, "<form ...>", "<a href=...>", "<br>", "<div class=\"x\">", "</div>", "<img src=\"/hero.png\" alt=\"Acme hero\" />",
     "<my-widget size=\"lg\" open>", "<Card.Body className={styles.card} {...props}>", "<Button variant=\"primary\" onClick={go}>",
-    "Docs: <https://kobe.ai/docs/start here>", "Reply to <andrew@acsquared.com>", "<mailto:ops@hookandhalf.com>", "<https://m-i-n-d.ai/pricing>",
+    "Docs: <https://kobe.ai/docs/start here>", "Reply to <sam@example.com>", "<mailto:ops@hookandhalf.com>", "<https://m-i-n-d.ai/pricing>",
     "curl -H \"x-health-key: <secret>\" https://hookandhalf.com/api/health", "if a < b and c > d then stop", "x <- 3; y -> 4", "<<x>> is mustache, handled elsewhere"]) {
     assert.equal(angleFillIn(t), undefined, `should pass: ${JSON.stringify(t)}`);
   }
@@ -56,15 +56,15 @@ test("rule 1: single-angle-bracket fill-ins are caught, HTML, markup and autolin
 
 test("rule 1: a question to the owner may carry <fill-ins> (they are what he answers); an approval or recipient may not", () => {
   const q = (title: string, draft: string, to = "Anthony"): GateInput => ({ entry: { ...kpiEntry("q0000000-0000", title), title, theme: "questions", kpi: undefined }, to, draft });
-  assert.equal(checkDecision(q("Supply the Kobe AI legal entity line", KOBE_ENTITY), "KobeAI").ok, true);
+  assert.equal(checkDecision(q("Supply the Acme AI legal entity line", KOBE_ENTITY), "KobeAI").ok, true);
   // other placeholders still fail in a question
   const b = checkDecision(q("Supply the entity line", "Dear [CEO Name], please send the entity line"), "KobeAI");
   assert.equal(!b.ok && b.rule, "placeholder");
   // a fill-in in the recipient is never an answer form
   const r = checkDecision(q("Supply the entity line", KOBE_ENTITY, "<owner to name the account>"), "KobeAI");
   assert.equal(!r.ok && r.rule, "placeholder");
-  // the same Kobe text as an approval ("Approve the ordered critical path ...") is sent back
-  const a = checkDecision(input("Approve the ordered critical path top-to-bottom", "Andrew Castaldi", KOBE_ENTITY), "KobeAI");
+  // the same Acme text as an approval ("Approve the ordered critical path ...") is sent back
+  const a = checkDecision(input("Approve the ordered critical path top-to-bottom", "Sam Rivera", KOBE_ENTITY), "KobeAI");
   assert.equal(!a.ok && a.rule, "placeholder");
   assert.equal(placeholderIn(KOBE_ENTITY, { fillIns: true }), undefined);
 });

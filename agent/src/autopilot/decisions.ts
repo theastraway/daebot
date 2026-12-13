@@ -140,7 +140,7 @@ const LEAD_SKIP = new Set(["the", "a", "an", "this", "these", "that", "those", "
 /**
  * The action a step asks for, as "verb object": the verb, then the first content word after it that is not a number, a date or a
  * filler word. "Post to LinkedIn - Dec 11, post 1 of 2" -> "post linkedin"; "Archive stale draft: Q3 plan" -> "archive stale";
- * "Send draft to Andrew" -> "send andrew". Two steps with the same signature are the same action on different items.
+ * "Send draft to Sam" -> "send sam". Two steps with the same signature are the same action on different items.
  */
 export function actionSig(action: string): string {
   const raw = String(action ?? "").replace(/\*\*/g, "").replace(/https?:\/\/\S+/g, " ").replace(DECIDER, "");
