@@ -6,7 +6,7 @@
 //   --outdir DIR  change the output directory (default dist/bin)
 // While bun runs, src/embedded.generated.ts holds the real assets; it is restored to the empty stub afterwards (even on failure),
 // so the Node path and git status stay clean. No dependencies.
-import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync } from "node:fs";
+import { readFileSync, readdirSync, statSync, writeFileSync, mkdirSync, realpathSync } from "node:fs";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -102,4 +102,4 @@ function main(argv) {
   return code;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) process.exit(main(process.argv.slice(2)));
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) process.exit(main(process.argv.slice(2)));

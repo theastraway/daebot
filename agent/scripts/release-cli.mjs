@@ -17,7 +17,7 @@
 // Manifest: { "version", "released", "files": { "<os>-<arch>": { "url", "sha256", "size" } } }, one file per line (install.sh reads it without jq).
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { outName } from "./build-bin.mjs";
@@ -130,6 +130,6 @@ function main(argv) {
   return 0;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
   try { process.exit(main(process.argv.slice(2))); } catch (e) { console.error(`release-cli: ${e.message}`); process.exit(1); }
 }
