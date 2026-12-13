@@ -111,6 +111,12 @@ export interface SessionStore {
    * number written (0 = nothing new to write). Throws when the segment could not be written: the caller keeps the events hot.
    */
   archive?(id: string, events: HistoryEvent[]): Promise<number>;
+  /**
+   * Which of `events` this thread's archive already holds (by message id / tool receipt, or by content for events with neither), as a
+   * mask parallel to `events`. Device sync uses it so a device that still has older events does not push them back into the hot
+   * transcript after they moved to the archive (to-do 3c1a5d57: the busiest autopilot threads stayed at 3.5 MB hot because of that).
+   */
+  archivedMask?(id: string, events: HistoryEvent[]): boolean[];
   /** How much of a thread lives in its archive: segment count and event count (0/0 = none). */
   archiveInfo?(id: string): ArchiveInfo;
   /** One archive segment's events (1 = oldest), or undefined when there is no such segment. */
@@ -128,9 +134,17 @@ const noImages = (k: string, v: unknown) => (k === "images" ? undefined : v);
 function eventKey(e: HistoryEvent): string | undefined {
   const x = e as { id?: string; receiptId?: string; type: string };
   const base = x.id ? `i:${x.id}` : x.receiptId ? `r:${x.type}:${x.receiptId}` : undefined;
-  return base && `${base}#${createHash("sha256").update(JSON.stringify(e, noImages)).digest("hex").slice(0, 16)}`;
+  return base && shortKey(`${base}#${createHash("sha256").update(JSON.stringify(e, noImages)).digest("hex").slice(0, 16)}`);
 }
-const ARCHIVE_KEYS_KEPT = 4000;
+/** The content key of an event with neither id nor receipt (thinking, usage, notices). Recorded in the index so device sync can tell it
+ *  was archived, but never used to skip archiving it (two equal notices are two events). */
+function contentKey(e: HistoryEvent): string {
+  return shortKey(`h:${createHash("sha256").update(JSON.stringify(e, noImages)).digest("hex")}`);
+}
+/** Keys are stored hashed to 16 hex chars (older indexes held the long form; they are hashed on read). */
+const shortKey = (k: string): string => (k.length === 16 ? k : createHash("sha256").update(k).digest("hex").slice(0, 16));
+/** About 19 bytes each in index.json: 60k keys is ~1.1 MB for a thread that archived 60k events (months of an hourly routine). */
+const ARCHIVE_KEYS_KEPT = 60_000;
 
 export interface CompactResult { files: number; before: number; after: number; failed: number; inPlace?: number }
 
@@ -190,7 +204,7 @@ export function createFileStore(dir: string): SessionStore {
   function readIndex(id: string): ArchIndex | undefined {
     try {
       const x = JSON.parse(readFileSync(join(archDirOf(id), "index.json"), "utf8")) as ArchIndex;
-      return x && x.v === 1 && Array.isArray(x.segments) ? { ...x, keys: Array.isArray(x.keys) ? x.keys : [] } : undefined;
+      return x && x.v === 1 && Array.isArray(x.segments) ? { ...x, keys: Array.isArray(x.keys) ? x.keys.filter((k) => typeof k === "string").map(shortKey) : [] } : undefined;
     } catch { return undefined; }
   }
   const segName = (n: number) => `${String(n).padStart(6, "0")}.json.gz`;
@@ -351,7 +365,7 @@ export function createFileStore(dir: string): SessionStore {
         if (!gunzipSync(gz).equals(raw)) throw new Error("archive gzip round trip mismatch");
         const file = join(dir, segName(n)), tmp = `${file}.${process.pid}.tmp`;
         try { await writeFile(tmp, gz, { mode: 0o600 }); await rename(tmp, file); } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
-        const keys = [...idx.keys, ...fresh.map(eventKey).filter((k): k is string => !!k)].slice(-ARCHIVE_KEYS_KEPT);
+        const keys = [...idx.keys, ...fresh.map((e) => eventKey(e) ?? contentKey(e))].slice(-ARCHIVE_KEYS_KEPT);
         const nextIdx: ArchIndex = { v: 1, segments: [...idx.segments, { n, events: fresh.length, bytes: gz.length }], keys };
         const it = join(dir, `index.json.${process.pid}.tmp`);
         try { await writeFile(it, JSON.stringify(nextIdx), { mode: 0o600 }); await rename(it, join(dir, "index.json")); } catch (e) {
@@ -363,6 +377,12 @@ export function createFileStore(dir: string): SessionStore {
       });
       queues.set(id, next);
       return next.then(() => wrote).finally(() => { if (queues.get(id) === next) queues.delete(id); });
+    },
+    archivedMask(id, events) {
+      if (!events.length || !existsSync(archDirOf(id))) return events.map(() => false);
+      const keys = new Set(readIndex(id)?.keys ?? []);
+      if (!keys.size) return events.map(() => false);
+      return events.map((e) => keys.has(eventKey(e) ?? contentKey(e)));
     },
     archiveInfo(id) {
       let info = archInfo.get(id);
