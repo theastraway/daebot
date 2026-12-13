@@ -6,7 +6,7 @@ import { loadConfig } from "../../config.ts";
 import { createOpenRouterProvider } from "../../provider/openrouter.ts";
 import { DEFAULT_POLICY } from "../../provider/policy.ts";
 import { routeTurn } from "../../provider/router.ts";
-import { UNVERIFIED_FOOTER } from "../../loop.ts";
+import { shippedUnconfirmed } from "../../loop.ts";
 import type { Config, Message, Provider, StreamEvent } from "../../types.ts";
 import { ROUTER_SCENARIOS } from "./scenarios.ts";
 
@@ -45,7 +45,7 @@ export async function main(): Promise<void> {
       try {
         const t = await oneTurn(provider, p.model, s.message, p.effort);
         r.turns++; r.costUsd += t.costUsd;
-        if (t.text.trim() && !t.text.includes(UNVERIFIED_FOOTER)) r.completed++;
+        if (t.text.trim() && !shippedUnconfirmed(t.text)) r.completed++;
       } catch (e) { r.turns++; console.error(`${arm} ${s.id}: ${String((e as Error)?.message ?? e).slice(0, 80)}`); }
     }
     r.costPerCompleted = r.completed ? r.costUsd / r.completed : Infinity;

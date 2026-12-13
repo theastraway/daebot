@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { UNVERIFIED_FOOTER } from "../../src/loop.ts";
+import { UNCONFIRMED_MARK, UNVERIFIED_FOOTER } from "../../src/loop.ts";
 import { detectTriggers, isMultiStepSuccess, looksLikeCorrection, turnWentBadly } from "../../src/learn/triggers.ts";
 import type { CallRecord, Violation } from "../../src/types.ts";
 import type { TurnSummary } from "../../src/learn/types.ts";
@@ -38,6 +38,7 @@ test("triggers: kernel block, tool failure, correction, multi-step success", () 
   assert.deepEqual(detectTriggers(turn({ violations: [viol({ enforced: false })] })).map((t) => t.kind), [], "shadow violations are not blocks");
   assert.deepEqual(detectTriggers(turn({ violations: [viol({ action: "needs-confirmation", gate: "danger" })] })).map((t) => t.kind), [], "a confirmation prompt is normal flow");
   assert.deepEqual(detectTriggers(turn({ finalText: `x\n${UNVERIFIED_FOOTER}` })).map((t) => t.kind), ["kernel_block"]);
+  assert.deepEqual(detectTriggers(turn({ finalText: `It is $5 ${UNCONFIRMED_MARK}.` })).map((t) => t.kind), ["kernel_block"]);
   const fail = detectTriggers(turn({ calls: [rec("bash", false, "exit 2: no such file")] }));
   assert.equal(fail[0].kind, "tool_failure");
   assert.match(fail[0].detail, /bash: exit 2/);
