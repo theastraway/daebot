@@ -36,7 +36,9 @@ test("every template parses, and no template sends, posts, pays or deletes as sh
   for (const t of TEMPLATES) {
     const p = parseWorkflow(t);
     assert.ok(p.ok, `${t.name}: ${!p.ok && p.errors.join("; ")}`);
-    assert.deepEqual(sensitiveNodes(t), [], `${t.name} has a sensitive node`);
+    // Only the weekly post has an outward step (its post waits for the user's approval); every other template is safe to switch on as is.
+    if (t.name === "social-post-draft") assert.deepEqual(sensitiveNodes(t).map((s) => s.effect), ["post"]);
+    else assert.deepEqual(sensitiveNodes(t), [], `${t.name} has a sensitive node`);
   }
   for (const n of ["email-triage-digest", "crm-follow-up", "weekly-report-to-mind", "webhook-to-mind-doc"]) assert.ok(TEMPLATES.some((t) => t.name === n), n);
 });

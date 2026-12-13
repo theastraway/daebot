@@ -230,7 +230,18 @@ export function createFakeRuntime(opts: { speed?: number; extras?: () => StudioE
     // Workflows tab: an in-memory workspace over a scripted MIND (the dev fake has no real MIND).
     workflows: new WorkflowService({
       hub: new WorkflowHub({ secretKey: "dev-fake-secret-key-0123456789abcdef" }), owner: "owner", caps: async () => CAPS.standard,
-      mind: () => ({ context: async () => "", query: async (q: string) => `MIND (dev fake) answered: ${q.slice(0, 80)}`, remember: async () => JSON.stringify({ id: "dev-doc-1" }), call: async (t: string, a: Record<string, unknown>) => JSON.stringify({ tool: t, action: a.action, items: [] }) }),
+      mind: () => ({
+        context: async () => "",
+        query: async (q: string, o?: { answer?: boolean }) => (o?.answer ? `Today: 2 meetings (10:00 call with Ann about the contract), 1 email that needs you (Ann: Contract), top task "Ship workflows". (dev fake)` : `MIND (dev fake) found: ${q.slice(0, 80)}`),
+        remember: async () => JSON.stringify({ id: "dev-doc-1" }),
+        call: async (t: string, a: Record<string, unknown>) => JSON.stringify(
+          t === "mind_email" ? { messages: [{ from_name: "Ann", from_email: "ann@example.com", subject: "Contract", preview: "Can you sign by Friday?" }] }
+          : t === "mind_life" && a.action === "calendar" ? { events: [{ title: "Call with Ann", start_time: "10:00", end_time: "10:30" }] }
+          : t === "mind_life" ? { items: [{ title: "Ship workflows", priority: "high" }] }
+          : t === "mind_crm" ? { contacts: [{ name: "Cy Lee", company: "Acme", email: "cy@example.com", stage: "new" }], id: "dev-contact-1" }
+          : t === "mind_automate" ? [{ id: "a1", display_name: "Morning AI digest", enabled: true, interval: "daily", last_status: "success", last_run_at: new Date(Date.now() - 6 * 3600e3).toISOString() }]
+          : { tool: t, action: a.action, items: [] }),
+      }),
     }),
     mindRest: ((work, studio) => (r: Parameters<typeof work>[0]) => work(r) ?? studio(r))(fakeMindWork(), fakeMindRest()) as unknown as Runtime["mindRest"],
     studioAudit(q) { return audit.list(q); },

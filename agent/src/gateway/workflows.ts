@@ -3,11 +3,14 @@
 //
 // Routes (signed in):
 //   GET    /ws/workflows                          list + plan caps + usage + node catalog + templates
-//   POST   /ws/workflows                          {workflow} | {from_template, name?}   create (or replace by name)
+//   POST   /ws/workflows                          {workflow} | {from_template, name?, inputs?}   create (or replace by name)
+//   GET    /ws/workflows/runs?limit=              recent runs of every workflow (newest first), each with its steps' output
+//   POST   /ws/workflows/import-n8n               {n8n, name?}   an n8n export converted (NOT saved): {workflow?, unsupported, notes, errors?}
+//   GET    /ws/workflows/mind-automations         the user's MIND automations (read-only)
 //   GET    /ws/workflows/wf/:name                 one workflow (definition laid out for the canvas, sensitive steps, approval hash, runs)
 //   PUT    /ws/workflows/wf/:name                 {workflow}  save edits (a rename removes the old name)
 //   DELETE /ws/workflows/wf/:name
-//   POST   /ws/workflows/wf/:name/run             {input?}
+//   POST   /ws/workflows/wf/:name/run             {input?, test?}   test: a test run (reads run; saves, sends, posts, payments and deletes are shown, not done)
 //   POST   /ws/workflows/wf/:name/approve         {hash}   the user's own yes to the sensitive steps exactly as shown (hash must match)
 //   POST   /ws/workflows/wf/:name/revoke
 //   POST   /ws/workflows/wf/:name/enable          {on: boolean}
@@ -20,7 +23,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { NODE_TYPES } from "../workflows/model.ts";
 import { WorkflowError, hookSecretMatches, type WorkflowHub } from "../workflows/store.ts";
 import type { WorkflowService } from "../workflows/service.ts";
-import { TEMPLATES } from "../workflows/templates.ts";
+import { fromN8n } from "../workflows/n8n.ts";
 import { TurnRateLimiter } from "./agent-api.ts";
 
 type Json = Record<string, unknown>;
@@ -53,13 +56,9 @@ export function createWorkflowsApi(d: WorkflowsApiDeps) {
           }
           if (method === "POST") {
             const b = await body();
-            let raw = b.workflow;
-            if (!raw && typeof b.from_template === "string") {
-              const t = TEMPLATES.find((x) => x.name === b.from_template);
-              if (!t) { sendJson(res, 400, { error: "no such template" }); return true; }
-              raw = { ...structuredClone(t), ...(typeof b.name === "string" && b.name.trim() ? { name: b.name.trim().toLowerCase() } : {}) };
-            }
-            const r = await svc.save(raw);
+            const r = !b.workflow && typeof b.from_template === "string"
+              ? await svc.saveFromTemplate(b.from_template, { name: typeof b.name === "string" ? b.name : undefined, inputs: b.inputs && typeof b.inputs === "object" ? (b.inputs as Record<string, unknown>) : undefined })
+              : await svc.save(b.workflow);
             if (!r.ok) { sendJson(res, 400, { error: r.errors.join("; "), errors: r.errors }); return true; }
             sendJson(res, r.created ? 201 : 200, { workflow: r.view, created: r.created });
             return true;
@@ -90,7 +89,7 @@ export function createWorkflowsApi(d: WorkflowsApiDeps) {
               if (!svc.get(name)) { sendJson(res, 404, { error: "no such workflow" }); return true; }
               const ac = new AbortController();
               res.on("close", () => { if (!res.writableEnded) ac.abort(); });
-              const r = await svc.run(name, { source: "manual", input: b.input ?? null, signal: ac.signal });
+              const r = await svc.run(name, { source: "manual", input: b.input ?? null, signal: ac.signal, test: b.test === true });
               sendJson(res, 200, { run: r });
               return true;
             }
@@ -102,6 +101,27 @@ export function createWorkflowsApi(d: WorkflowsApiDeps) {
             if (sub[2] === "revoke") { sendJson(res, 200, { workflow: await svc.revoke(name) }); return true; }
             if (sub[2] === "enable") { sendJson(res, 200, { workflow: await svc.setEnabled(name, b.on === true) }); return true; }
           }
+        }
+        if (sub[0] === "runs" && sub.length === 1 && method === "GET") {
+          const limit = Math.max(1, Math.min(60, Math.floor(Number(new URL(req.url ?? "/", "http://x").searchParams.get("limit")) || 30)));
+          sendJson(res, 200, { runs: svc.runs(undefined, limit) });
+          return true;
+        }
+        if (sub[0] === "import-n8n" && sub.length === 1 && method === "POST") {
+          const b = await body();
+          const src = typeof b.n8n === "string" ? b.n8n : b.n8n && typeof b.n8n === "object" ? b.n8n : undefined;
+          if (src === undefined) { sendJson(res, 400, { error: "paste an n8n workflow (its JSON)" }); return true; }
+          if (typeof src === "string" && src.length > 500_000) { sendJson(res, 413, { error: "that n8n workflow is too large" }); return true; }
+          const r = fromN8n(src, typeof b.name === "string" ? b.name : undefined);
+          sendJson(res, r.ok ? 200 : 400, r.ok ? r : { ...r, error: (r.errors ?? []).join("; ") });
+          return true;
+        }
+        if (sub[0] === "mind-automations" && sub.length === 1 && method === "GET") {
+          const ac = new AbortController();
+          res.on("close", () => { if (!res.writableEnded) ac.abort(); });
+          try { sendJson(res, 200, { automations: await svc.mindAutomations(ac.signal) }); }
+          catch (e) { sendJson(res, 200, { automations: [], error: errOf(e) }); }
+          return true;
         }
         if (sub[0] === "runs" && sub[1] && sub.length === 2 && method === "GET") {
           const r = svc.runRecord(sub[1]);

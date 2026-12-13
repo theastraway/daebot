@@ -62,7 +62,60 @@ export function parseWsLink(hash) {
   return { kind, id: id || "", ...(path ? { path } : {}) };
 }
 
-export function initMindWork({ $, h, json, renderMarkdown }) {
+/** A repo's sync state from its log (newest first, each commit `synced` when MIND has it): how many GitHub commits MIND does not
+ *  have yet (behind) and the newest commit. changed = files edited in MIND and not pushed (ahead). */
+export function syncState(log, changed = 0) {
+  const commits = Array.isArray(log?.commits) ? log.commits : [];
+  const firstSynced = commits.findIndex((c) => c.synced);
+  const behind = commits.length ? (firstSynced === -1 ? commits.length : firstSynced) : 0;
+  const last = commits[0];
+  const words = [];
+  if (changed) words.push(`${changed} change${changed === 1 ? "" : "s"} to push`);
+  if (behind) words.push(`${behind} new commit${behind === 1 ? "" : "s"} on GitHub to pull`);
+  if (!changed && !behind && commits.length) words.push("up to date with GitHub");
+  return { behind, ahead: changed, last, words: words.join(" · ") };
+}
+
+/** What Daebot can do with a connected app, in words, from the app's capabilities (MIND apps) or its tool names (App Store connectors). */
+const CAP_WORDS = { mail: "read, search and triage your mail; draft replies", calendar: "read your calendar and add events", contacts: "look up your contacts", files: "find, read and save files" };
+export function appActions(row) {
+  const out = [];
+  for (const c of row.caps || []) if (CAP_WORDS[c]) out.push(CAP_WORDS[c]);
+  if (row.provider === "github") out.push("import repos, push code, open pull requests");
+  if (row.tools?.length) {
+    const ro = row.tools.filter((t) => t.readOnly).length;
+    out.push(`use ${row.tools.length} tools${ro ? ` (${ro} read-only; the others ask you first)` : ""}`);
+  }
+  return out;
+}
+/** A first thing to ask Daebot with an app, for its Try it button. Reads only; nothing is sent or changed. */
+export function tryPrompt(row) {
+  const caps = row.caps || [];
+  if (row.provider === "github") return "Using my GitHub, list my repos with open pull requests and anything waiting on my review.";
+  if (caps.includes("mail")) return `Using my ${row.name}, summarize today's unread email and tell me which messages need a reply. Do not send anything.`;
+  if (caps.includes("calendar")) return `Using my ${row.name}, what is on my calendar tomorrow, and is there anything I should prepare?`;
+  if (caps.includes("files")) return `Using my ${row.name}, show me my most recently changed files.`;
+  return `Using ${row.name}, show me one useful thing you can do with it on my account. Read only; do not change anything.`;
+}
+/** One row per app: MIND apps (GET /apps/integrations) and App Store connectors (GET /mcp/servers). A connector that IS a MIND app
+ *  (GitHub through MIND) joins that app's row, so nothing is listed twice. */
+export function appRows(providers, servers) {
+  const rows = (providers || []).map((p) => ({
+    key: `mind:${p.provider}`, kind: "mind", provider: p.provider, name: p.name, blurb: p.blurb, auth: p.auth, multi: !!p.multi,
+    configured: p.configured !== false, connected: !!p.connected, needsReconnect: !!p.needsReconnect, caps: p.caps || [],
+    accounts: Array.isArray(p.accounts) && p.accounts.length ? p.accounts.map((a) => a.label || a.login || a.account).filter(Boolean) : p.account ? [p.account] : [],
+    tools: [],
+  }));
+  for (const sv of servers || []) {
+    const mine = sv.integration && rows.find((r) => r.provider === sv.integration);
+    const tools = Array.isArray(sv.tools) ? sv.tools : [];
+    if (mine) { mine.tools = tools; mine.serverStatus = sv.status; continue; }
+    rows.push({ key: `mcp:${sv.id}`, kind: "mcp", provider: sv.name, name: sv.name.charAt(0).toUpperCase() + sv.name.slice(1), blurb: sv.host, configured: true, connected: true, enabled: sv.enabled !== false, needsReconnect: sv.status === "auth" || sv.status === "error" || sv.status === "unauthorized", caps: [], accounts: [], tools, addedAt: sv.addedAt, status: sv.status });
+  }
+  return rows;
+}
+
+export function initMindWork({ $, h, json, renderMarkdown, ask, connectApp, disconnectApp, openAppsCard }) {
   const tabs = {
     maps: { pane: $("maps-pane"), toggle: $("btn-maps") },
     docs: { pane: $("docs-pane"), toggle: $("btn-docs") },
@@ -319,18 +372,140 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
   const C = { repos: [], cur: "", tree: null, file: null, dirty: false };
   {
     const pane = tabs.code.pane;
+    // GitHub line (connected as whom, or Connect), then two plain tabs: the MIND repos, and the GitHub repos to bring in.
+    const ghLine = h("div", "rc-gh");
+    const ctabs = h("div", "pt-tabs"); ctabs.setAttribute("role", "tablist"); ctabs.setAttribute("aria-label", "Code");
+    const ctab = {};
+    for (const [k, label] of [["mind", "MIND repos"], ["github", "GitHub repos"]]) { const b = h("button", "pt-tab", label); b.type = "button"; b.setAttribute("role", "tab"); b.addEventListener("click", () => void showCode(k)); ctab[k] = b; ctabs.append(b); }
+    const mindBox = h("div", "rc-box"), ghBox = h("div", "rc-box"); ghBox.hidden = true;
     const pick = h("select", "mw-select"); pick.setAttribute("aria-label", "Your MIND repos");
     const fresh = btn("New repo"), changes = btn("Changes"), history = btn("History"), branches = btn("Branches"), pull = btn("Pull"), push = btn("Commit & push", "btn-primary mw-btn");
     const gh = h("a", "mw-link", "GitHub"); gh.target = "_blank"; gh.rel = "noopener"; gh.hidden = true;
     const bar = h("div", "mw-bar"); bar.append(pick, fresh);
     const tools = h("div", "mw-tools"); tools.append(changes, history, branches, pull, push, gh);
     const info = h("p", "mw-sub"); info.hidden = true;
+    const sync = h("p", "mw-sub rc-sync"); sync.hidden = true;
     const note = h("p", "mw-note"); note.hidden = true;
+    const empty = h("div", "rc-empty"); empty.hidden = true;
     const split = h("div", "mw-split");
     const list = h("ul", "mw-list mw-tree"); list.setAttribute("aria-label", "Files");
     const view = h("section", "mw-view");
     split.append(list, view);
-    pane.append(bar, tools, info, note, split);
+    mindBox.append(bar, tools, info, sync, empty, split);
+    pane.append(ghLine, ctabs, note, mindBox, ghBox);
+
+    // ---- GitHub, as connected in MIND (the same connection the Apps card shows)
+    const G = { provider: null, repos: null, q: "", loading: false };
+    async function loadGithubStatus() {
+      try {
+        const r = await json("/apps/integrations");
+        G.provider = (r && Array.isArray(r.providers) ? r.providers : []).find((p) => p.provider === "github") || null;
+      } catch { G.provider = null; }
+      paintGhLine();
+      return G.provider;
+    }
+    function paintGhLine() {
+      const p = G.provider;
+      ghLine.replaceChildren();
+      if (!p) { ghLine.hidden = true; return; }
+      ghLine.hidden = false;
+      const accounts = Array.isArray(p.accounts) && p.accounts.length ? p.accounts.map((a) => a.label || a.login || a.account).filter(Boolean) : p.account ? [p.account] : [];
+      if (p.connected && !p.needsReconnect) {
+        ghLine.append(h("span", "rc-dot ok"), h("span", "", `GitHub connected${accounts.length ? ` as ${accounts.join(", ")}` : ""}.`));
+        if (connectApp && p.multi) { const add = btn("Add an account"); add.addEventListener("click", () => connectApp(p, () => void refreshGithub(), { addAccount: true })); ghLine.append(add); }
+      } else if (p.connected && p.needsReconnect) {
+        ghLine.append(h("span", "rc-dot warn"), h("span", "", "GitHub needs to be reconnected before Daebot can pull or push."));
+        if (connectApp) { const re = btn("Reconnect GitHub", "btn-primary mw-btn"); re.addEventListener("click", () => connectApp(p, () => void refreshGithub())); ghLine.append(re); }
+      } else if (p.configured === false) {
+        ghLine.append(h("span", "rc-dot"), h("span", "", "GitHub is not set up on this MIND yet."));
+      } else {
+        ghLine.append(h("span", "rc-dot"), h("span", "", "Connect GitHub to import your repos, push MIND repos to GitHub and let Daebot open pull requests."));
+        if (connectApp) { const c = btn("Connect GitHub", "btn-primary mw-btn"); c.addEventListener("click", () => connectApp(p, () => void refreshGithub())); ghLine.append(c); }
+      }
+    }
+    async function refreshGithub() { G.repos = null; await loadGithubStatus(); if (!ghBox.hidden) await paintGithub(); else if (!C.repos.length) paintEmpty(); }
+    const linkedTo = (full) => C.repos.find((x) => x.repo && `${x.repo.owner}/${x.repo.name}`.toLowerCase() === full.toLowerCase());
+    async function paintGithub() {
+      const ghOk = G.provider && G.provider.connected && !G.provider.needsReconnect;
+      if (!ghOk) {
+        ghBox.replaceChildren(h("p", "mw-sub", G.provider ? "Connect GitHub (above) to see your repos here." : "GitHub is not available here. Sign in with MIND to use it."));
+        return;
+      }
+      const search = h("input", "mw-input rc-search"); search.type = "search"; search.placeholder = "Search your GitHub repos"; search.value = G.q; search.setAttribute("aria-label", "Search your GitHub repos");
+      const ul = h("ul", "rc-list"); ul.setAttribute("aria-label", "Your GitHub repos");
+      const count = h("p", "mw-sub");
+      const row = h("div", "mw-bar"); row.append(search);
+      ghBox.replaceChildren(row, count, ul);
+      const draw = () => {
+        const q = search.value.trim().toLowerCase(); G.q = search.value;
+        const rows = (G.repos || []).filter((r) => !q || r.full.toLowerCase().includes(q));
+        count.textContent = G.repos ? `${rows.length} of ${G.repos.length} repos${G.total > G.repos.length ? ` (the ${G.repos.length} most recent of ${G.total}; search to find others)` : ""}` : "Loading your GitHub repos…";
+        ul.replaceChildren();
+        for (const r of rows.slice(0, 150)) {
+          const li = h("li", "rc-item");
+          const main = h("div", "rc-item-main");
+          main.append(h("span", "rc-item-n", r.full), h("span", "rc-item-m", `${r.private ? "private" : "public"} · ${r.branch}`));
+          const acts = h("div", "wf-acts");
+          const mine = linkedTo(r.full);
+          if (mine) {
+            const open = btn("Open"); open.title = `Open the MIND repo ${mine.name}`;
+            open.addEventListener("click", () => { void showCode("mind").then(() => openRepo(mine.id)); });
+            acts.append(h("span", "rc-item-m", "in MIND"), open);
+          } else {
+            const imp = btn("Import", "btn-primary mw-btn"); imp.title = `Copy ${r.full} (${r.branch}) into a new MIND repo, linked so you can pull and push`;
+            imp.addEventListener("click", async () => {
+              imp.disabled = true; imp.textContent = "Importing…"; status(note, `Importing ${r.full} into MIND…`);
+              try {
+                const out = await json("/ws/mind/github/import", { method: "POST", body: JSON.stringify({ repo: r.full, branch: r.branch }) });
+                const p = out.pull || {};
+                status(note, p.status === "completed" ? `Imported ${r.full}: ${p.result?.files_pulled ?? 0} files in MIND, linked to ${r.branch}.` : `Made the MIND repo and linked it; the pull is ${p.status || "still running"}${p.error ? `: ${p.error}` : ""}.`, p.status === "failed");
+                await showCode("mind"); await loadRepos(out.repo.id);
+              } catch (e) { imp.disabled = false; imp.textContent = "Import"; status(note, err(e), true); }
+            });
+            acts.append(imp);
+          }
+          const gh = h("a", "mw-link", "GitHub"); gh.href = r.url; gh.target = "_blank"; gh.rel = "noopener"; gh.setAttribute("aria-label", `Open ${r.full} on GitHub`);
+          acts.append(gh);
+          li.append(main, acts); ul.append(li);
+        }
+        if (G.repos && !rows.length) ul.append(h("li", "mw-sub", q ? "No repo matches. Search asks GitHub when you press Enter." : "This GitHub account has no repos yet."));
+      };
+      let t = 0;
+      search.addEventListener("input", () => { clearTimeout(t); t = setTimeout(draw, 120); });
+      search.addEventListener("keydown", async (ev) => {
+        if (ev.key !== "Enter") return;
+        ev.preventDefault();
+        try { const r = await json(`/ws/mind/github/repos?q=${encodeURIComponent(search.value.trim())}&limit=100`); const known = new Set(G.repos.map((x) => x.full)); for (const x of r.repos || []) if (!known.has(x.full)) G.repos.push(x); draw(); } catch (e) { status(note, err(e), true); }
+      });
+      draw();
+      if (!G.repos) {
+        try { const r = await json("/ws/mind/github/repos?limit=200"); G.repos = r.repos || []; G.total = r.total || G.repos.length; if (!r.connected) { G.provider = { ...(G.provider || {}), connected: false }; paintGhLine(); } draw(); }
+        catch (e) { count.textContent = ""; status(note, err(e), true); }
+      }
+    }
+    async function showCode(k) {
+      for (const [key, b] of Object.entries(ctab)) b.setAttribute("aria-selected", String(key === k));
+      mindBox.hidden = k !== "mind"; ghBox.hidden = k !== "github";
+      if (k === "github") await paintGithub();
+    }
+    function paintEmpty() {
+      empty.replaceChildren(h("h3", "rc-empty-h", "No MIND repos yet"), h("p", "mw-sub", "A MIND repo keeps code in your MIND, where Daebot can read and edit it, and syncs with GitHub."));
+      const acts = h("div", "wf-acts");
+      const ghOk = G.provider && G.provider.connected && !G.provider.needsReconnect;
+      if (ghOk) { const imp = btn("Import from GitHub", "btn-primary mw-btn"); imp.addEventListener("click", () => void showCode("github")); acts.append(imp); }
+      else if (G.provider && connectApp && G.provider.configured !== false) { const c = btn("Connect GitHub", "btn-primary mw-btn"); c.addEventListener("click", () => connectApp(G.provider, () => void refreshGithub())); acts.append(c); }
+      const nw = btn("New repo"); nw.addEventListener("click", () => fresh.click()); acts.append(nw);
+      empty.append(acts);
+      if (ask) {
+        const f = h("form", "wf-describe-row rc-ask");
+        const inp = h("input", "wf-describe-in"); inp.placeholder = "Ask Daebot to build… (“a landing page for my bakery”)"; inp.setAttribute("aria-label", "Ask Daebot to build something in a new MIND repo");
+        const go = btn("Build it", "btn-primary mw-btn"); go.type = "submit";
+        f.append(inp, go);
+        f.addEventListener("submit", (ev) => { ev.preventDefault(); const what = inp.value.trim(); if (!what) { inp.focus(); return; } ask(`Build this and keep it in a new MIND repo: ${what}\n\nUse your MIND repo tools; tell me what you made and how to open it.`); inp.value = ""; status(note, "Sent to Daebot. The repo shows up here when it is saved."); });
+        empty.append(f);
+      }
+      empty.hidden = false;
+    }
 
     async function loadRepos(keep) {
       status(note, "Loading your repos…");
@@ -339,8 +514,9 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
         C.repos = r.repos || [];
         pick.replaceChildren(...C.repos.map((x) => { const o = h("option", "", x.repo ? `${x.name} · ${x.repo.owner}/${x.repo.name}` : x.name); o.value = x.id; return o; }));
         pick.hidden = !C.repos.length; split.hidden = !C.repos.length;
-        if (!C.repos.length) { tools.hidden = true; info.hidden = true; list.replaceChildren(); view.replaceChildren(); status(note, "No MIND repos yet. Ask Daebot to build something and keep it in a MIND repo, or make an empty one here."); return; }
-        tools.hidden = false; status(note, "");
+        ctab.mind.textContent = C.repos.length ? `MIND repos (${C.repos.length})` : "MIND repos";
+        if (!C.repos.length) { tools.hidden = true; info.hidden = true; sync.hidden = true; list.replaceChildren(); view.replaceChildren(); status(note, ""); paintEmpty(); return; }
+        empty.hidden = true; tools.hidden = false; if (!note.classList.contains("warn") && /^Loading/.test(note.textContent)) status(note, "");
         await openRepo(keep && C.repos.some((x) => x.id === keep) ? keep : C.repos[0].id);
       } catch (e) { status(note, err(e), true); }
     }
@@ -354,6 +530,17 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
         info.hidden = false;
         push.hidden = !t.linked; pull.hidden = !t.linked; push.disabled = !t.changed; history.hidden = !t.linked; branches.hidden = !t.linked;
         gh.hidden = !(t.linked && t.repo); if (t.linked && t.repo) gh.href = `https://github.com/${encodeURIComponent(t.repo.owner)}/${encodeURIComponent(t.repo.name)}`;
+        gh.textContent = "Open on GitHub";
+        sync.hidden = true;
+        if (t.linked) void json(`/ws/mind/repos/${encodeURIComponent(id)}/log?limit=30`).then((lg) => {
+          if (C.cur !== id) return;
+          const st = syncState(lg, t.changed);
+          sync.replaceChildren();
+          if (st.words) sync.append(h("span", st.behind || st.ahead ? "rc-due" : "", st.words));
+          if (st.last) sync.append(h("span", "", ` · last commit ${ago(st.last.date)}: ${st.last.message.split("\n")[0].slice(0, 90)}${st.last.author ? ` (${st.last.author})` : ""}`));
+          sync.hidden = !sync.childNodes.length;
+          if (st.behind) pull.textContent = `Pull ${st.behind}`; else pull.textContent = "Pull";
+        }).catch(() => {});
         list.replaceChildren();
         let lastDir = "";
         for (const f of treeRows(t.files)) {
@@ -391,15 +578,20 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
         } catch (e) { mk.disabled = false; status(note, err(e), true); }
       });
       const box = h("form", "mw-linkform");
-      box.append(h("p", "mw-sub", "Or link this repo to an existing GitHub repo (GitHub must be connected in MIND) to pull and push."));
-      const owner = h("input", "mw-input"); owner.placeholder = "owner"; owner.setAttribute("aria-label", "GitHub owner");
-      const name = h("input", "mw-input"); name.placeholder = "repo"; name.setAttribute("aria-label", "GitHub repo name");
+      box.append(h("p", "mw-sub", "Or link it to one of your GitHub repos (pull and push then sync with it)."));
+      const full = h("input", "mw-input"); full.placeholder = "owner/repo"; full.setAttribute("aria-label", "GitHub repo (owner/repo)");
+      const dl = h("datalist"); dl.id = `rc-gh-${Math.random().toString(36).slice(2, 8)}`; full.setAttribute("list", dl.id);
+      const fill = () => { dl.replaceChildren(...(G.repos || []).filter((r) => !linkedTo(r.full)).slice(0, 200).map((r) => Object.assign(h("option"), { value: r.full }))); };
+      if (G.repos) fill(); else if (G.provider?.connected) void json("/ws/mind/github/repos?limit=200").then((r) => { G.repos = r.repos || []; G.total = r.total; fill(); }).catch(() => {});
       const go = btn("Link"); go.type = "submit";
-      const row = h("div", "mw-tools"); row.append(owner, name, go); box.append(row);
+      const row = h("div", "mw-tools"); row.append(full, dl, go); box.append(row);
       box.addEventListener("submit", async (ev) => {
-        ev.preventDefault(); if (!owner.value.trim() || !name.value.trim()) return;
+        ev.preventDefault();
+        const m = /^\s*(?:https:\/\/github\.com\/)?([A-Za-z0-9-]+)\/([A-Za-z0-9._-]+?)(?:\.git)?\/?\s*$/.exec(full.value);
+        if (!m) { status(note, "Type the GitHub repo as owner/repo.", true); return; }
+        const branch = (G.repos || []).find((r) => r.full.toLowerCase() === `${m[1]}/${m[2]}`.toLowerCase())?.branch;
         go.disabled = true;
-        try { await json(`/ws/mind/repos/${encodeURIComponent(C.cur)}/link`, { method: "POST", body: JSON.stringify({ owner: owner.value.trim(), name: name.value.trim() }) }); await openRepo(C.cur); }
+        try { await json(`/ws/mind/repos/${encodeURIComponent(C.cur)}/link`, { method: "POST", body: JSON.stringify({ owner: m[1], name: m[2], ...(branch ? { branch } : {}) }) }); await loadRepos(C.cur); status(note, `Linked to ${m[1]}/${m[2]}. Pull brings its files in; Commit & push sends yours.`); }
         catch (e) { go.disabled = false; status(note, err(e), true); }
       });
       view.replaceChildren(make, box);
@@ -502,17 +694,22 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
       try { const r = await json(`/ws/mind/repos/${encodeURIComponent(C.cur)}/push`, { method: "POST", body: JSON.stringify({ message: msg.trim() }) }); status(note, r.committed ? `Pushed ${r.files} file${r.files === 1 ? "" : "s"}${r.firstCommit ? " as the repo's first commit" : ""}${r.commitSha ? ` (${String(r.commitSha).slice(0, 7)})` : ""}.` : `Nothing to push (${r.reason || "no changes"}).`); await openRepo(C.cur); }
       catch (e) { status(note, err(e), true); push.disabled = false; }
     });
-    loaders.code = () => { const want = C.want; C.want = ""; return loadRepos(want || C.cur); };
+    loaders.code = async () => {
+      const want = C.want; C.want = "";
+      if (!ctab.mind.hasAttribute("aria-selected")) ctab.mind.setAttribute("aria-selected", "true"), ctab.github.setAttribute("aria-selected", "false");
+      await Promise.all([loadGithubStatus(), loadRepos(want || C.cur)]);
+      if (!C.repos.length) paintEmpty();
+    };
   }
 
   // ------------------------------------------------------------------ Apps: the other MIND apps. Sheets, Forms and LIFE are edited right
   // here (the user's own MIND, through /ws/mind/sheets|forms|life); the rest open in MIND. Nothing here is shared except a form the user
   // publishes with its own button (it asks first).
-  const A = { view: "all", table: "", form: "", formDraft: null, lifeQ: "", lifeDone: false };
+  const A = { view: "connected", table: "", form: "", formDraft: null, lifeQ: "", lifeDone: false, q: "" };
   if (tabs.apps.pane) {
     const pane = tabs.apps.pane;
     const seg = h("div", "mw-seg"); seg.setAttribute("role", "tablist"); seg.setAttribute("aria-label", "MIND apps");
-    const views = [["all", "All apps"], ["sheets", "Sheets"], ["forms", "Forms"], ["life", "LIFE"]];
+    const views = [["connected", "Connected apps"], ["all", "MIND apps"], ["sheets", "Sheets"], ["forms", "Forms"], ["life", "LIFE"]];
     const segBtns = {};
     for (const [k, label] of views) { const b = btn(label, "mw-seg-b"); b.setAttribute("role", "tab"); b.addEventListener("click", () => setView(k)); segBtns[k] = b; seg.append(b); }
     const note = h("p", "mw-note"); note.hidden = true;
@@ -524,9 +721,71 @@ export function initMindWork({ $, h, json, renderMarkdown }) {
       if (k === "forms" && id) { A.form = id; A.formDraft = null; }
       for (const [key, b] of Object.entries(segBtns)) b.setAttribute("aria-selected", String(key === k));
       status(note, "");
-      return k === "sheets" ? loadSheets() : k === "forms" ? loadForms() : k === "life" ? loadLife() : loadAll();
+      return k === "sheets" ? loadSheets() : k === "forms" ? loadForms() : k === "life" ? loadLife() : k === "connected" ? loadConnected() : loadAll();
     };
     const openLink = (href, label = "Open in MIND") => { const a = h("a", "mw-link", label); a.href = href; a.target = "_blank"; a.rel = "noopener"; return a; };
+
+    // ---- Connected apps: the same list as the sidebar Apps card (MIND apps + App Store connectors), as a dashboard: who it is
+    // connected as, what Daebot can do with it, whether it needs a reconnect, and Connect / Reconnect / Disconnect / Try it.
+    async function loadConnected() {
+      if (!body.querySelector(".ap-list")) status(note, "Loading your apps…");
+      const [m, sv] = await Promise.allSettled([json("/apps/integrations"), json("/mcp/servers")]);
+      if (A.view !== "connected") return;
+      status(note, "");
+      const mind = m.status === "fulfilled" && m.value && m.value.signedIn !== false ? m.value.providers || [] : null;
+      const servers = sv.status === "fulfilled" ? sv.value.servers || [] : [];
+      const rows = appRows(mind || [], servers);
+      const on = rows.filter((r) => r.connected), off = rows.filter((r) => !r.connected && r.configured), later = rows.filter((r) => !r.connected && !r.configured);
+      const search = h("input", "mw-input ap-search"); search.type = "search"; search.placeholder = "Search your apps"; search.value = A.q; search.setAttribute("aria-label", "Search your apps");
+      const head = h("div", "mw-bar"); head.append(search);
+      if (openAppsCard) { const more = btn("App Store"); more.title = "More apps Daebot can connect to (the sidebar Apps card)"; more.addEventListener("click", () => openAppsCard()); head.append(more); }
+      const list = h("div", "ap-list");
+      const draw = () => {
+        const q = search.value.trim().toLowerCase(); A.q = search.value;
+        const hit = (r) => !q || `${r.name} ${r.blurb || ""} ${r.accounts.join(" ")} ${appActions(r).join(" ")}`.toLowerCase().includes(q);
+        const out = [];
+        const fix = on.filter((r) => r.needsReconnect && hit(r));
+        if (fix.length) out.push(h("p", "ap-alert", `${fix.map((r) => r.name).join(", ")} ${fix.length === 1 ? "needs" : "need"} to be reconnected. Daebot cannot use ${fix.length === 1 ? "it" : "them"} until then.`));
+        const sec = (title, items, sub) => { if (!items.length) return; out.push(h("h3", "wf-h", title)); if (sub) out.push(h("p", "mw-sub ap-sub", sub)); const ul = h("ul", "ap-rows"); for (const r of items) ul.append(appRow(r)); out.push(ul); };
+        sec(`Connected (${on.filter(hit).length})`, on.filter(hit));
+        sec("Connect in one click", off.filter(hit), "Daebot reaches these through your MIND; you approve on the app's own sign-in page.");
+        if (later.filter(hit).length) out.push(h("p", "mw-sub ap-later", `Not available on this MIND yet: ${later.filter(hit).map((r) => r.name).join(", ")}.`));
+        if (!out.length) out.push(h("p", "mw-sub", q ? "No app matches." : mind === null ? "Sign in with MIND to connect apps." : "No apps yet."));
+        list.replaceChildren(...out);
+      };
+      search.addEventListener("input", draw);
+      body.replaceChildren(head, list);
+      draw();
+    }
+    function appRow(r) {
+      const li = h("li", `ap-row${r.needsReconnect ? " warn" : ""}`);
+      const main = h("div", "ap-main");
+      const title = h("div", "ap-title");
+      title.append(h("span", `rc-dot ${r.connected ? (r.needsReconnect ? "warn" : "ok") : ""}`), h("strong", "ap-n", r.name));
+      if (r.connected) title.append(h("span", "ap-who", r.needsReconnect ? "needs reconnect" : r.accounts.length ? `as ${r.accounts.join(", ")}` : r.kind === "mcp" ? (r.enabled === false ? "off" : "connected") : "connected"));
+      main.append(title);
+      const acts = appActions(r);
+      if (r.connected && acts.length) main.append(h("p", "ap-can", `Daebot can ${acts.join("; ")}.`));
+      else if (r.blurb) main.append(h("p", "ap-can", r.blurb));
+      if (r.kind === "mcp" && r.addedAt) main.append(h("p", "ap-meta", `App Store connector · added ${new Date(r.addedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}`));
+      const bar = h("div", "wf-acts ap-acts");
+      const p = { provider: r.provider, name: r.name, auth: r.auth };
+      const reload = () => void loadConnected();
+      if (r.kind === "mind") {
+        if (!r.connected && connectApp) { const c = btn(`Connect`, "btn-primary mw-btn"); c.setAttribute("aria-label", `Connect ${r.name}`); c.addEventListener("click", () => connectApp(p, reload)); bar.append(c); }
+        if (r.connected && r.needsReconnect && connectApp) { const c = btn("Reconnect", "btn-primary mw-btn"); c.setAttribute("aria-label", `Reconnect ${r.name}`); c.addEventListener("click", () => connectApp(p, reload, r.accounts[0] ? { login: r.accounts[0] } : undefined)); bar.append(c); }
+        if (r.connected && r.multi && connectApp) { const c = btn("Add account"); c.addEventListener("click", () => connectApp(p, reload, { addAccount: true })); bar.append(c); }
+      }
+      if (r.connected && !r.needsReconnect && ask) { const t = btn("Try it"); t.title = tryPrompt(r); t.setAttribute("aria-label", `Try ${r.name} in a chat`); t.addEventListener("click", () => ask(tryPrompt(r))); bar.append(t); }
+      if (r.connected && r.kind === "mind" && disconnectApp) {
+        const d = btn("Disconnect"); d.setAttribute("aria-label", `Disconnect ${r.name}`);
+        d.addEventListener("click", async () => { if (!confirm(`Disconnect ${r.name}${r.accounts.length ? ` (${r.accounts.join(", ")})` : ""}? Daebot and MIND stop using it until you connect it again.`)) return; d.disabled = true; await disconnectApp(p, reload); });
+        bar.append(d);
+      }
+      if (r.kind === "mcp" && openAppsCard) { const m = btn("Manage"); m.addEventListener("click", () => openAppsCard()); bar.append(m); }
+      li.append(main, bar);
+      return li;
+    }
 
     async function loadAll() {
       status(note, "Loading…");
