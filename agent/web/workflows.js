@@ -41,6 +41,15 @@ export function since(ms, now = Date.now()) {
   return new Date(ms).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
+/** A step error in plain words where MIND's reason is known (the raw text stays in the step's detail). */
+export function friendly(e) {
+  const t = String(e || "");
+  if (/mailbox_not_connected/.test(t)) return "No mailbox is connected in MIND. Connect Google or Microsoft 365 under Workspace > Apps, then test again.";
+  if (/HTTP 401|did not accept your key/i.test(t)) return "MIND did not accept your key. Sign in with MIND again.";
+  if (/timed out/.test(t)) return `${t} MIND was slow to answer; test again in a minute.`;
+  return t;
+}
+
 /** The status word of a run. */
 export function statusWord(r) {
   if (!r) return "";
@@ -167,7 +176,7 @@ export function initWorkflows({ $, h, json, ask, connectApp }) {
     if (bad.length) {
       const alert = h("div", "wf-alert"); alert.setAttribute("role", "status");
       alert.append(h("strong", "", bad.length === 1 ? "1 workflow failed on its last run" : `${bad.length} workflows failed on their last run`));
-      for (const w of bad.slice(0, 4)) { const a = h("button", "wf-alert-row", `${w.name}: ${w.lastRun.error || statusWord(w.lastRun)} (${since(w.lastRun.at)})`); a.type = "button"; a.addEventListener("click", () => void openWf(w.name)); alert.append(a); }
+      for (const w of bad.slice(0, 4)) { const a = h("button", "wf-alert-row", `${w.name}: ${friendly(w.lastRun.error) || statusWord(w.lastRun)} (${since(w.lastRun.at)})`); a.type = "button"; a.addEventListener("click", () => void openWf(w.name)); alert.append(a); }
       alert.append(h("p", "mw-sub", "You also get a MIND notification when a scheduled or webhook run fails."));
       out.push(alert);
     }
@@ -345,7 +354,7 @@ export function initWorkflows({ $, h, json, ask, connectApp }) {
       const top = h("button", "wf-run-h"); top.type = "button"; top.setAttribute("aria-expanded", "false");
       top.append(h("span", `wf-st s-${r.status}`, statusWord(r)), h("span", "wf-run-w", r.workflow), h("span", "wf-run-m", runWords(r).split(" · ").slice(1).join(" · ")));
       const det = h("div", "wf-run-d"); det.hidden = true;
-      if (r.error) det.append(h("p", "wf-err", r.error));
+      if (r.error) det.append(h("p", "wf-err", friendly(r.error)));
       for (const s of r.steps || []) {
         const row = h("div", `wf-step s-${s.status}${s.dry ? " dry" : ""}`);
         row.append(h("span", "wf-step-n", `${s.status === "ok" ? (s.dry ? "○" : "✓") : s.status === "skipped" ? "·" : "✗"} ${s.name || s.id}`), h("span", "wf-step-t", `${s.type}${s.status === "skipped" ? " · skipped" : ` · ${s.ms} ms`}`));
@@ -598,7 +607,7 @@ export function initWorkflows({ $, h, json, ask, connectApp }) {
     }
     try {
       const r = await json(`/ws/workflows/wf/${encodeURIComponent(W.cur)}/run`, { method: "POST", body: JSON.stringify({ test: true, input }) });
-      status(enote, r.run.status === "ok" ? "Test run passed. Open it below to see what each step did. Switch the workflow on when you are happy with it." : `${statusWord(r.run)}${r.run.error ? `: ${r.run.error}` : ""}`, r.run.status !== "ok");
+      status(enote, r.run.status === "ok" ? "Test run passed. Open it below to see what each step did. Switch the workflow on when you are happy with it." : `${statusWord(r.run)}${r.run.error ? `: ${friendly(r.run.error)}` : ""}`, r.run.status !== "ok");
       const g2 = await json(`/ws/workflows/wf/${encodeURIComponent(W.cur)}`); W.view_ = g2.view; paintMeta(); paintRuns(g2.runs, true);
     } catch (e) { status(enote, err(e), true); }
     finally { testBtn.disabled = W.dirty; testBtn.textContent = "Test run"; }
