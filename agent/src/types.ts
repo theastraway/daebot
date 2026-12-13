@@ -217,6 +217,10 @@ export interface GateVerdict {
   action: GateAction;
   reason: string;               // ONE line telling the model/user what to do next
   rewriteArgs?: Record<string, unknown>;
+  /** Receipt gate: the claims it could not confirm. Out of regenerations, the loop marks those sentences unconfirmed instead of shipping them as fact. */
+  unconfirmed?: string[];
+  /** Out of regenerations, ship this text instead of the draft (the draft itself is what must not reach the user). */
+  fallback?: string;
 }
 
 export interface TurnState {
@@ -224,6 +228,7 @@ export interface TurnState {
   booted: boolean;                 // mind_context receipt exists
   turnIndex: number;
   userMessage: string;             // latest user message (raw)
+  userMessages?: string[];         // the user's earlier messages in this chat (their own figures, for attribution)
   userMessageIndex: number;        // increments per user message; confirmations bind to it
   calls: CallRecord[];             // calls made since the latest user message
   allCalls: CallRecord[];          // whole session

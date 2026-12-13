@@ -1,5 +1,5 @@
 // When is a turn worth reflecting on? Pure functions, no I/O.
-import { UNVERIFIED_FOOTER } from "../loop.ts";
+import { shippedUnconfirmed } from "../loop.ts";
 import { jaccard, tokenSet } from "./text.ts";
 import type { Trigger, TurnSummary } from "./types.ts";
 
@@ -42,7 +42,7 @@ export function detectTriggers(t: TurnSummary): Trigger[] {
   const out: Trigger[] = [];
   const blocks = t.violations.filter((v) => v.enforced && v.action === "block");
   if (blocks.length) out.push({ kind: "kernel_block", detail: blocks.slice(0, 3).map((v) => `${v.gate}: ${v.reason}`).join(" | ") });
-  if (t.finalText.includes(UNVERIFIED_FOOTER)) out.push({ kind: "kernel_block", detail: "answer shipped unverified after the receipt gate refused it" });
+  if (shippedUnconfirmed(t.finalText)) out.push({ kind: "kernel_block", detail: "answer shipped unverified after the receipt gate refused it" });
   const failed = t.calls.filter((c) => !c.result.ok);
   if (failed.length) out.push({ kind: "tool_failure", detail: failed.slice(0, 3).map((c) => `${c.tool}: ${c.result.output.replace(/\s+/g, " ").slice(0, 120)}`).join(" | ") });
   if (looksLikeCorrection(t.userMessage, t.userHistory)) out.push({ kind: "user_correction", detail: t.userMessage.replace(/\s+/g, " ").slice(0, 240) });
@@ -54,7 +54,7 @@ export function detectTriggers(t: TurnSummary): Trigger[] {
 }
 
 export function isMultiStepSuccess(t: TurnSummary): boolean {
-  if (t.failed || !t.finalText.trim() || t.finalText.includes(UNVERIFIED_FOOTER)) return false;
+  if (t.failed || !t.finalText.trim() || shippedUnconfirmed(t.finalText)) return false;
   if (t.violations.some((v) => v.enforced && v.action !== "allow")) return false;
   const work = t.calls.filter((c) => !BOOT_TOOLS.has(c.tool));
   if (work.length < 3) return false;
@@ -64,5 +64,5 @@ export function isMultiStepSuccess(t: TurnSummary): boolean {
 
 // A turn "went badly" for outcome accounting: something concrete broke inside it.
 export function turnWentBadly(t: TurnSummary): boolean {
-  return t.failed || t.calls.some((c) => !c.result.ok) || t.violations.some((v) => v.enforced && v.action === "block") || t.finalText.includes(UNVERIFIED_FOOTER);
+  return t.failed || t.calls.some((c) => !c.result.ok) || t.violations.some((v) => v.enforced && v.action === "block") || shippedUnconfirmed(t.finalText);
 }
