@@ -1,6 +1,6 @@
 // node src/eval/run.ts [--only <id-substring>] [--seed N] [--no-write] [--raw <id>]
 // Runs every scenario in kernel off / shadow / enforced and prints the compliance table.
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { classify, runScenario } from "./runner.ts";
@@ -79,6 +79,6 @@ async function main(): Promise<void> {
   process.exitCode = p.ok ? 0 : 1;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
   await main();
 }
