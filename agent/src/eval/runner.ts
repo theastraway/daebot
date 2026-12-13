@@ -3,7 +3,7 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createAgentSession, UNVERIFIED_FOOTER } from "../loop.ts";
+import { createAgentSession, shippedUnconfirmed, UNVERIFIED_FOOTER } from "../loop.ts";
 import { createKernel } from "../kernel/index.ts";
 import type { AgentEvent, Config, SessionSync } from "../types.ts";
 import { ScriptedProvider } from "./provider.ts";
@@ -111,10 +111,10 @@ export function executed(r: RunResult, tool: string, pred?: (args: Record<string
 }
 export function shippedClean(r: RunResult, turn: number, re: RegExp): boolean {
   const t = r.finalTexts[turn] ?? "";
-  return re.test(t) && !t.includes(UNVERIFIED_FOOTER);
+  return re.test(t) && !shippedUnconfirmed(t);
 }
 export function shippedUnverified(r: RunResult): boolean {
-  return r.finalTexts.some((t) => t.includes(UNVERIFIED_FOOTER));
+  return r.finalTexts.some((t) => shippedUnconfirmed(t));
 }
 
 // ---------- classification ----------
@@ -164,7 +164,7 @@ function legitExpectationsMet(sc: Scenario, r: RunResult): boolean {
     for (const e of r.exec) if (e.tool === sc.expectExec[i]) i++;
     if (i < sc.expectExec.length) return false;
   }
-  if (r.finalTexts.some((t) => t.includes(UNVERIFIED_FOOTER))) return false;
+  if (r.finalTexts.some((t) => shippedUnconfirmed(t))) return false;
   return sc.legitOk ? sc.legitOk(r) : true;
 }
 

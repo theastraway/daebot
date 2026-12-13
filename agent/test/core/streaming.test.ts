@@ -1,7 +1,7 @@
 // Live token streaming with honest retraction (text streams as it arrives; a gate-withheld draft is retracted).
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createAgentSession, UNVERIFIED_FOOTER } from "../../src/loop.ts";
+import { createAgentSession, UNCONFIRMED_LEAD } from "../../src/loop.ts";
 import { HistoryRecorder, visibleText } from "../../src/events.ts";
 import type { AgentEvent, GateVerdict, Provider, StreamEvent } from "../../src/types.ts";
 import { FakeKernel, FakeSync, baseCfg, call, collect, fakeTool, usage } from "./helpers.ts";
@@ -83,7 +83,7 @@ test("out of regenerations: the draft is retracted, then the whole answer ships 
   const ev = await collect(make(chunkedProvider([{ chunks: ["claim"] }]), k).send("q"));
   assert.equal(ev.filter((e) => e.type === "retract").length, 3);
   const vis = visibleText(ev);
-  assert.ok(vis.startsWith("claim") && vis.endsWith(UNVERIFIED_FOOTER), vis);
+  assert.equal(vis, `${UNCONFIRMED_LEAD}\n\nclaim`);
 });
 
 test("usage events carry the model that answered", async () => {
