@@ -6,6 +6,7 @@
 import type { SessionStore, StoredSession } from "../persist.ts";
 import type { BotsApi } from "../bots/types.ts";
 import { homeSig, mergeRecords, recordSig } from "./merge.ts";
+import { keepHot } from "../hot.ts";
 import { defaultHome, isEnvBy, normalizeEnv } from "../env.ts";
 import type { EnvBy, EnvGroup, EnvTag } from "../env.ts";
 import { NOT_SYNCED_SURFACES, fromWire, toWire } from "./wire.ts";
@@ -357,6 +358,9 @@ export class SyncAgent {
     if (!m.ok) { if (m.reason === "nobot") this.retryAfter(id); return; }
     this.onServer.add(id);
     const merged = mergeRecords(local, m.rec);
+    // The per-thread cap on this device too: a long thread keeps its newest part hot and archives the rest (lossless), and what this device
+    // archived is not taken back from the server's copy.
+    if (local) merged.history = await keepHot(this.deps.store, id, merged.history, local.history);
     const changed = !local || recordSig(merged) !== recordSig(local) || merged.history.length !== local.history.length || homeSig(merged) !== homeSig(local);
     this.synced.set(id, recordSig(merged));
     if (changed) {

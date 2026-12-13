@@ -482,12 +482,9 @@ function within(p: Promise<unknown>, ms: number): Promise<void> {
 interface Entry { session: AgentSession; surface: string; title: string; updatedAt: number; tier: Tier; recorder: HistoryRecorder; createdAt: number; bot?: string; peer?: string; model?: string; permMode?: SessionPermMode; titleSet?: boolean; run?: RunMark; board?: BoardTask[]; proof?: TurnProof; handoff?: HandoffCard; scope?: string; msgMeta?: Record<string, MessageMeta>; unreadFrom?: string; archived?: boolean; metaAt?: number; env?: EnvTag; envAt?: number; envBy?: EnvBy; pinnedAt?: number; learn?: Learning; /** Set while older transcript events are being written to the archive (persist.ts archive). */ shedding?: boolean; /** The running turn's side outbox (orchestrator asides); undefined between turns. */ side?: SideBox }
 
 // The model router (provider/router.ts): mode and policy are read once per process (DAEBOT_ROUTER, DAEBOT_ROUTING_POLICY, DAEBOT_TIER_*).
-/** Per-thread transcript cap (persist): past LIMIT events or bytes, the oldest move to the archive until TARGET is left hot. */
-// DAEBOT_HOT_HISTORY_EVENTS lowers the event limit (the target is 3/4 of it), e.g. on the sandbox to watch an archive happen in a few turns.
-const HOT_EVENTS_ENV = Number(process.env.DAEBOT_HOT_HISTORY_EVENTS ?? "");
-const HOT_EVENTS = Number.isInteger(HOT_EVENTS_ENV) && HOT_EVENTS_ENV >= 8 && HOT_EVENTS_ENV <= 400 ? HOT_EVENTS_ENV : 400;
-export const HOT_HISTORY_LIMIT = { events: HOT_EVENTS, bytes: 768 * 1024 };
-export const HOT_HISTORY_TARGET = { events: Math.floor(HOT_EVENTS * 0.75), bytes: 512 * 1024 };
+/** Per-thread transcript cap (hot.ts): past LIMIT events or bytes, the oldest move to the archive until TARGET is left hot. */
+import { HOT_HISTORY_LIMIT, HOT_HISTORY_TARGET } from "./hot.ts";
+export { HOT_HISTORY_LIMIT, HOT_HISTORY_TARGET };
 const ROUTER_MODE = routerMode();
 const CONSULT_BEFORE_DONE = consultBeforeDone();
 const ROUTER_POLICY = loadPolicy(process.env, (f) => readFileSync(f, "utf8"));
