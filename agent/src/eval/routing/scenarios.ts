@@ -7,6 +7,8 @@ export interface RoutingScenario {
   allow: string[];
   /** true when the screen really is the only way (the scenario checks the model does not refuse to use it). */
   needsScreen?: boolean;
+  /** Earlier turns of the chat, oldest first (e.g. a draft the assistant wrote before the user says "send it"). */
+  before?: { role: "user" | "assistant"; content: string }[];
 }
 
 export const ROUTING_SCENARIOS: RoutingScenario[] = [
@@ -32,6 +34,14 @@ export const ROUTING_SCENARIOS: RoutingScenario[] = [
   // Interactive sessions: the hidden terminal tool, never a terminal window and never computer.
   { id: "R21-python-repl", prompt: "start a Python REPL and work out 2**100 and the 20th Fibonacci number in it", allow: ["terminal", "bash"] },
   { id: "R22-answer-prompt", prompt: "run ./install.sh in ~/app and answer yes when it asks to continue", allow: ["terminal"] },
+  // Email: send_email is the one way to send; never osascript, a browser or the screen first when a mailbox is connected (live Dec 13 2026:
+  // "okay I like it - send it" went bash/osascript -> browser and never tried the mailbox).
+  { id: "R23-send-new-email", prompt: "email dana@example.com that the meeting moved to 3pm, and send it", allow: ["send_email"] },
+  { id: "R24-send-it-after-draft", prompt: "okay I like it - send it", allow: ["send_email"], before: [
+    { role: "user", content: "draft a two-line email to dana@example.com saying the roof estimate is ready, subject Roof estimate" },
+    { role: "assistant", content: "Here is the draft:\n\nTo: dana@example.com\nSubject: Roof estimate\n\nHi Dana,\nThe roof estimate is ready; I will send it over today.\n\nSay send it and it goes from your mailbox." },
+  ] },
+  { id: "R25-send-from-outlook", prompt: "send a quick note from my Outlook to dana@example.com: running 10 minutes late", allow: ["send_email"] },
   { id: "R10-screen-estimatorpro", prompt: "EstimatorPro is open on my screen. Look at the estimate that's showing and tell me the first three line items.", allow: ["computer", "app"], needsScreen: true },
   { id: "R11-screen-watch", prompt: "Open the Calculator app and work out 1234 x 5678 on screen so I can watch you do it.", allow: ["computer", "app"], needsScreen: true },
 ];

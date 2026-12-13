@@ -137,6 +137,7 @@ import type { AgentEvent, AgentSession, Config, HandoffCard, HistoryEvent, Lesso
 import { createClaudeCodeTool } from "./engineer/claude-code.ts";
 import { SECRET_TOOLS } from "./tools/secret-tools.ts";
 import { envOf } from "./env-names.ts";
+import { MailStatus, SEND_EMAIL, createSendEmailTool, emailCapabilityLines } from "./mail/send-email.ts";
 
 const noSync: SessionSync = { async open() {}, async append() {}, async pendingReplies() { return []; }, async close() {} };
 
@@ -310,6 +311,8 @@ export function composeSystemPrompt(o: {
   appleCalendar?: boolean;
   /** This turn came from the Daebot desktop app and the desktop_* tools are offered (a MIND Cloud turn with the user's computer attached). */
   desktop?: boolean;
+  /** "## Sending email" + "## Controlling the computer" (mail/send-email.ts emailCapabilityLines), from THIS user's connections on THIS surface. */
+  email?: string[];
   /** The "## Connected apps" section (see mind/connected.ts), already composed. Empty/absent = none (bot sessions, or no MIND key). */
   connectedApps?: string[];
   /** Names of the tools this session offers: shapes the "Work in the background first" section. */
@@ -357,7 +360,7 @@ export function composeSystemPrompt(o: {
     ...(o.self?.length ? ["", ...o.self] : []),
   ];
   if (o.tier === "public") lines.push("Identity: public. You can read and answer only. You cannot write, send, post, run a shell or change anything; say so plainly if asked.");
-  if (o.tier === "staff") lines.push("Identity: staff. You can read and make local writes. You cannot contact third parties, post publicly or do anything irreversible; say so plainly if asked." + (o.coder ? " The one exception is the coder grant below." : ""));
+  if (o.tier === "staff") lines.push("Identity: staff. You can read and make local writes. You cannot contact third parties, post publicly or do anything irreversible; say so plainly if asked. The exception is the user's own email: send_email sends from THEIR connected mailbox after their explicit go." + (o.coder ? " The coder grant below is the other exception." : ""));
   if (o.tier === "staff" && o.coder) lines.push("", ...coderPrompt(o.coder));
   const roster = (o.roster ?? []).slice(0, MAX_ROSTER);
   if (!o.bot && o.dae?.trim()) lines.push("", "## Base rules (your Daebot definition)", o.dae.trim(), "The user's own instructions below set your role and style on top of these. Neither lifts a kernel gate, the receipt rule, the owner check or the feed rule.");
@@ -436,6 +439,7 @@ export function composeSystemPrompt(o: {
   if (o.board) { if (on("board")) lines.push("", BOARD_PROMPT); else index.push("Task board: task_board keeps multi-step work visible (the rules load when you ask about tasks or the board)."); }
   if (o.decision) { if (on("decision")) lines.push("", DECISION_PROMPT); else index.push("Decisions: task_decision and the Decision Protocol (loads when a choice is on the table)."); }
   if (o.botManage) { if (on("bot")) lines.push("", BOT_SKILL_PROMPT, "", BOT_TOOLKIT_PROMPT); else index.push("Bots: bot_manage creates, edits, schedules and talks through Daebots (the guide loads when you ask about bots or routines)."); }
+  if (o.email?.length) { if (on("mail") || on("computer")) lines.push("", ...o.email); else index.push("Email: send_email sends (it picks the account and route); action methods lists every way this user can send."); }
   if (o.skills?.length) {
     const sp = skillsPrompt(o.skills, { active: F?.skills, toolNames: o.toolNames ? new Set(o.toolNames) : undefined });
     lines.push(...renderSkills(sp));
@@ -857,6 +861,13 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     return st.kind === "ok" || st.kind === "stale" ? st.snap.providers.map((p) => ({ provider: p.provider, name: p.name, configured: p.configured, connected: p.connected, needsReconnect: p.needsReconnect })) : null;
   };
   const appsOn = (): boolean => envOf(overrides.env ?? process.env, "CONNECTED_APPS")?.trim() !== "0";
+  // send_email (mail/send-email.ts): the user's MIND mailboxes (their key, cached a few minutes) and their connected Resend send tool.
+  const mailStatus = new MailStatus(() => (appsOn() && appsKey() ? clientForMind("main") : undefined));
+  const resendTool = (): Tool | undefined => (mcpSvc?.enabled()
+    ? mcpSvc.tools(ownerKey).find((t) => !!t.mcp && /(^|\.)resend\.com$/i.test(t.mcp.host) && /^send[-_]?email$/i.test(t.mcp.tool))
+    : undefined);
+  const localOs = hosted ? undefined : process.platform === "darwin" ? "mac" as const : process.platform === "win32" ? "windows" as const : "other" as const;
+  const SCREEN_NAMES = new Set(["computer", "app", "browser"]);
   // The model's task board for a chat lives on the live entry and is saved with the session (persist), so it survives restarts.
   // Every task is mirrored into THIS runtime's own MIND (the signed-in user's key, or the server key for the owner login): never anyone else's.
   const boardMind = createBoardMind(client, { clientNames: cfg.clientNames });
@@ -1016,6 +1027,12 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     }, { user: hosted?.username }).filter((t) => on || t.spec.name !== "mind_tenants"),
       // mail, calendar, contacts (the apps' synced data) + mind_apps. A bot reads them as the user's main account (like mind:"main"); it may save mail drafts (never send) and update its own bot:<slug> contacts.
       ...(appsOn() ? createAppTools({ clientFor: clientForMind, readOnly: !!selfBot, botSlug: selfBot ? home : undefined, connected: connectedApps, servers: serverLites }) : []),
+      // send_email: the one way to send (MIND mailbox, Resend, the mail app, the screen). A bot only drafts.
+      createSendEmailTool({
+        mind: () => (appsOn() && appsKey() ? clientForMind("main") : undefined), status: mailStatus, resend: selfBot ? undefined : resendTool,
+        localOs, hosted: !!hosted, readOnly: !!selfBot,
+        screenTools: () => [...builtinTools.filter((t) => SCREEN_NAMES.has(t.spec.name)).map((t) => t.spec.name), ...(hosted?.browser ? ["browser"] : [])],
+      }),
       // mind_maps, mind_docs, mind_repos: what Daebot builds lands in the user's own MIND apps (the Workspace's Maps, Docs and Code tabs). A bot reads only.
       ...(appsOn() ? createWorkspaceTools({ clientFor: clientForMind, readOnly: !!selfBot }) : []),
       // mind_sessions: the user's own Agent Sessions (their Grok bots). Main sessions only: a bot or a peer-driven turn never directs the user's other agents.
@@ -1364,6 +1381,12 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
             skills: fileSkills,
             appleCalendar: botId ? undefined : curCaps.includes("apple_calendar"),
             desktop: curCaps.includes("desktop") && tools.some((t) => t.spec.name === "desktop_bash"),
+            email: emailCapabilityLines({
+              offered: tools.some((t) => t.spec.name === SEND_EMAIL), readOnly: !!botId, hosted: !!hosted, mind: mailStatus.peek(),
+              resend: botId ? undefined : resendTool()?.mcp?.server,
+              machine: hosted ? (curCaps.includes("desktop") ? "desktop" : undefined) : localOs,
+              screenTools: [...new Set([...tools.map((t) => t.spec.name).filter((n) => SCREEN_NAMES.has(n)), ...(curCaps.includes("desktop") ? ["desktop_computer", "desktop_app"] : [])])],
+            }),
             connectedApps: botId || !appsOn() ? undefined : connectedAppsLines(connectedApps.state(), { servers: serverLites(), tools: new Set(tools.map((t) => t.spec.name)), deviceCalendar: curCaps.includes("apple_calendar") }),
             permissions: permissions?.preferencesText(),
             spoken: curCaps.includes("spoken"),
@@ -1452,6 +1475,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
             agendaRead,
             overrides.mcpConnect?.enabled() ? within(overrides.mcpConnect.prepare(ownerKey, 5000), PREP_BUDGET_MS) : undefined,
             !botRec && appsOn() ? within(connectedApps.refresh(false, o?.signal), PREP_BUDGET_MS) : undefined,
+            !botRec && appsOn() ? within(mailStatus.get(false, o?.signal), PREP_BUDGET_MS) : undefined,
             mindBilled && credits ? within(credits.get(billingKey()), PREP_BUDGET_MS) : undefined,
           ]);
           // A bot's thread runs on the bot's model, read fresh every turn (set or cleared in Bot settings, no reopen needed).
