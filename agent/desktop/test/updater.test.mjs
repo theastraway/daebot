@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { CHECK_INTERVAL_MS, FEED_URL, FIRST_CHECK_DELAY_MS, IDLE_INSTALL_MINUTES, IDLE_POLL_MS, createUpdater, feedChannel, flushSyncBeforeRelaunch, idleInstallEnabled, makeWhenIdle, updaterDisabledReason } from "../src/lib/updater.mjs";
+import { CHECK_INTERVAL_MS, FEED_URL, FIRST_CHECK_DELAY_MS, IDLE_INSTALL_MINUTES, IDLE_POLL_MS, canInstallUnattended, createUpdater, feedChannel, flushSyncBeforeRelaunch, idleInstallEnabled, makeWhenIdle, updaterDisabledReason } from "../src/lib/updater.mjs";
 import { buildAppMenuTemplate, buildTrayTemplate, flatten } from "../src/lib/menu.mjs";
 
 function rig(over = {}) {
@@ -336,4 +336,47 @@ test("the relaunch pushes sync before the app stops: prepareForInstall awaits th
   assert.ok(prep.indexOf("await flushSyncBeforeRelaunch") > -1 && prep.indexOf("await flushSyncBeforeRelaunch") < prep.indexOf("gateway.stop()"));
   assert.match(src, /idleInstall: \(\) => !SMOKE && idleInstallEnabled\(\{ keepWorking: config\.keepWorking/);
   assert.match(src, /whenIdle: makeWhenIdle\(\{ idleSeconds: \(\) => powerMonitor\.getSystemIdleTime\(\)/);
+  assert.match(src, /unattended: \(\) => canInstallUnattended\(\{ platform: process\.platform, execPath: process\.execPath/);
+});
+
+test("install when idle: an install folder that needs admin rights (Program Files) never quits into an unanswered UAC prompt", async () => {
+  const lines = [];
+  let ok = false;
+  const { au, u, events } = rig({ platform: "win32", idleInstall: () => true, whenIdle: async () => ({ idle: true }), log: (l) => lines.push(l),
+    unattended: () => (ok ? { ok: true } : { ok: false, reason: "install folder C:\\Program Files\\Daebot needs admin rights (EPERM)" }) });
+  await u.start();
+  downloaded(au, "0.3.96");
+  await tick();
+  assert.equal(await u.idleTick(), false);
+  assert.equal(await u.idleTick(), false);
+  assert.equal(events.prepared, 0, "Daebot keeps running");
+  assert.ok(!au.calls.some((c) => c[0] === "quitAndInstall"));
+  assert.equal(lines.filter((l) => /idle install of 0\.3\.96 skipped: install folder .*admin rights/.test(l)).length, 1, "logged once per version");
+  // A person can still install it: Restart now goes ahead (they are there to answer the prompt).
+  assert.equal(await u.install(), true);
+  assert.deepEqual(au.calls.at(-1), ["quitAndInstall", true, true]);
+});
+
+test("install when idle: a throwing unattended check is a skip, not an install", async () => {
+  const { au, u, events } = rig({ platform: "win32", idleInstall: () => true, whenIdle: async () => ({ idle: true }), unattended: () => { throw new Error("probe crashed"); } });
+  await u.start();
+  downloaded(au);
+  await tick();
+  assert.equal(await u.idleTick(), false);
+  assert.equal(events.prepared, 0);
+});
+
+test("canInstallUnattended: Windows probes the install folder; mac/linux always ok", () => {
+  const path = { dirname: (p) => p.replace(/\\[^\\]+$/, ""), join: (a, b) => `${a}\\${b}` };
+  const written = [], removed = [];
+  const okFs = { writeFileSync: (p) => written.push(p), unlinkSync: (p) => removed.push(p) };
+  assert.deepEqual(canInstallUnattended({ platform: "win32", execPath: "C:\\Users\\a\\AppData\\Local\\Programs\\Daebot\\Daebot.exe", fs: okFs, path }), { ok: true });
+  assert.equal(written.length, 1);
+  assert.match(written[0], /Programs\\Daebot\\\.daebot-write-probe-/);
+  assert.deepEqual(removed, written, "the probe file is removed");
+  const denied = { writeFileSync: () => { const e = new Error("EPERM: operation not permitted"); e.code = "EPERM"; throw e; }, unlinkSync: () => {} };
+  const r = canInstallUnattended({ platform: "win32", execPath: "C:\\Program Files\\Daebot\\Daebot.exe", fs: denied, path });
+  assert.equal(r.ok, false);
+  assert.match(r.reason, /C:\\Program Files\\Daebot needs admin rights \(EPERM\)/);
+  for (const platform of ["darwin", "linux"]) assert.deepEqual(canInstallUnattended({ platform, execPath: "/x/y", fs: denied, path }), { ok: true });
 });
