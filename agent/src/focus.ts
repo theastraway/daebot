@@ -62,7 +62,7 @@ export const GROUP_TRIGGERS: Record<Group, RegExp> = {
   computer: /\b(?:open|click\w*|screen|window|windows|safari|chrome|firefox|edge|browser|desktop|mouse|keyboard|screenshots?|launch\w*|finder|terminal|powershell|cmd|command prompt|type into|scroll|app|notepad|installer)\b/i,
   work: /(?:^|\s)\/loop\b|\b(?:loops?|rubric|9\/10|delegate|helpers?|sub-?agents?|in parallel|code ?map|codebase|depends? on|dependen\w+|impact|refactor\w*|architecture|search|look ?up|google|find|research|url|https?:\/\/|www\.|website|web ?page|link|fetch|browse|news|weather|price|file|files|folder|script|code|repo|repository|git|github|commit|branch|pr|pull request|test|tests|build|run|install|convert|bash|shell|command|deploy|fix|bug|implement|edit|write|read|download|csv|json|pdf|docx|xlsx)\b/i,
   voice: /\b(?:voice|speak|talk to me|call me|phone|audio|say it)\b/i,
-  mail: /\b(?:e-?mails?|mail|inbox|gmail|outlook|calendar|meetings?|events?|appointments?|invites?|contacts?|apple|schedule|availability|free time|reminders?|on my plate|my day|agenda|catch me up|brief(?:ing)?|plan (?:my|the) (?:day|week)|tomorrow)\b/i,
+  mail: /\b(?:e-?mails?|mail|inbox|gmail|outlook|send|sends|sending|reply|replies|respond to|forward|draft|drafts|letter|cc|bcc|resend|smtp|calendar|meetings?|events?|appointments?|invites?|contacts?|apple|schedule|availability|free time|reminders?|on my plate|my day|agenda|catch me up|brief(?:ing)?|plan (?:my|the) (?:day|week)|tomorrow)\b/i,
   connect: /\b(?:connect\w*|connectors?|integrat\w+|mcp|app store|authori[sz]e|sign ?in|re-?sign|install\w*|github|dropbox|n8n|slack|linear|render|vercel|stripe|supabase|cloudflare|notion|jira|asana|google|microsoft|drive|onedrive|sharepoint|apps?)\b/i,
   people: /\b(?:contacts?|persons?|people|who is|crm|leads?|clients?|pipeline|customers?|prospects?|jessica|follow-?ups?)\b/i,
   mind: /\b(?:knowledge ?graph|kg|charter|taxonomy|bootstrap|organi[sz]e|mind|folders?|documents?|docs?|notes?|profile|tenants?|feed|share|sense|mood|social|remember|memory|memories|knowledge|context|insights?|history|what do you know)\b/i,
@@ -98,6 +98,12 @@ export const CORE_TOOLS = new Set([
 ]);
 
 export function groupOfTool(name: string): Group | undefined { return TOOL_GROUP[name]; }
+
+/** A short message that refers back to the previous reply instead of naming its own subject. */
+export function followUp(message: string): boolean {
+  const m = String(message ?? "").trim();
+  return !!m && m.length <= 160 && (isTrivialMessage(m) || /\b(?:it|that|this|them|those|these|the (?:draft|letter|email|message|reply|one))\b/i.test(m));
+}
 
 export function groupsForMessage(message: string): Set<Group> {
   const out = new Set<Group>();
@@ -160,9 +166,12 @@ function mcpServerOf(t: Tool): string | undefined {
  *  - a tool the model is mid-use of is never removed;
  *  - MCP connector tools (<server>__<tool>) only for a server the message names or the model just used, or tools whose name/description match the message; capped at MAX_MCP_TOOLS, ranked by match.
  */
-export function computeFocus(all: readonly Tool[], message: string, recentRounds: readonly (readonly string[])[], skills: readonly SkillRef[] = []): TurnFocus {
+export function computeFocus(all: readonly Tool[], message: string, recentRounds: readonly (readonly string[])[], skills: readonly SkillRef[] = [], context = ""): TurnFocus {
   const recent = new Set(recentRounds.slice(-RECENT_ROUNDS).flat());
   const groups = groupsForMessage(message);
+  // A short follow-up ("send it", "yes do that", "go ahead") acts on the previous reply: its groups count too. Dec 13 2026: "okay I like
+  // it - send it" after a drafted letter got no mail tools, so the model drove a signed-out browser instead of mind_mail.
+  if (context && followUp(message)) for (const g of groupsForMessage(context)) groups.add(g);
   for (const n of recent) { const g = groupOfTool(n); if (g) groups.add(g); }
   const lower = String(message ?? "").toLowerCase();
   const q = tokenSet(message);

@@ -248,6 +248,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
   let focusKey = "";
   let turnFocused = false;
   let turnText = "";
+  let turnContext = "";
   const userHistory: string[] = [];
 
   let receiptCounter = 0;
@@ -340,6 +341,9 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     // Focused context applies to what a human typed; a routine, heartbeat, check-in or peer turn keeps the full prompt and tool set.
     turnFocused = deps.focus === true && origin === "user" && surface !== "routine" && !isAutomatedMessage(userMessage);
     turnText = userMessage;
+    // The previous reply (what "send it" / "do that" refers to) and the tools of the last turns, for computeFocus.
+    turnContext = "";
+    for (let i = messages.length - 1; i >= 0; i--) { const m = messages[i]; if (m.role === "assistant" && typeof m.content === "string" && m.content.trim()) { turnContext = m.content.slice(-4000); break; } if (m.role === "user") continue; }
     focusKey = "";
     // Secret menu: a human's own words turn God's Eye on (or off) for this chat, starting with this turn. Never a bot's turn.
     let secretNote: string | undefined;
@@ -353,7 +357,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     try {
       if (messages[0]?.role === "system") {
         let f: TurnFocus | undefined;
-        if (turnFocused) { refreshDynamic(); f = computeFocus(visible(liveTools), userMessage, recentRounds, deps.skills); focusKey = f.key; }
+        if (turnFocused) { refreshDynamic(); f = computeFocus(visible(liveTools), userMessage, recentRounds, deps.skills, turnContext); focusKey = f.key; }
         messages[0] = { role: "system", content: buildSystem(f) };
       }
     } catch { /* keep the previous prompt */ }
@@ -453,7 +457,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         let offered = safe(() => kernel.allowedTools(state, shown), shown).filter(hasCap);
         if (turnFocused) {
           // Only the tools this message needs (plus core and anything used in the last 3 rounds); skill text follows the same groups.
-          const f = computeFocus(offered, turnText, recentRounds, deps.skills);
+          const f = computeFocus(offered, turnText, recentRounds, deps.skills, turnContext);
           offered = offered.filter((t) => f.toolNames.has(t.spec.name));
           roundSkills = f.skills;
           if (f.key !== focusKey) { focusKey = f.key; try { if (messages[0]?.role === "system") messages[0] = { role: "system", content: buildSystem(f) }; } catch { /* keep */ } }
