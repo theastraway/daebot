@@ -22,6 +22,7 @@ export function withFreeAuto<T extends { id: string; name: string; free: boolean
 
 export const LOCAL_ROW_PREFIX = "ollama/";
 const LOCAL_TTL_MS = 30_000;
+const FALLBACK_TTL_MS = 15_000;
 
 /**
  * `local`: desktop and self-host only. Returns the model names a local server (Ollama, LM Studio, llama.cpp) serves right now. They are listed
@@ -76,7 +77,8 @@ export function createModelCatalog(o: { cfg: Config; fetchImpl?: typeof fetch; n
     async list(key: string | undefined, freePlan: boolean): Promise<Catalog> {
       const k = createHash("sha256").update(key ?? "").digest("hex").slice(0, 24);
       let hit = cache.get(k);
-      if (!hit || now() - hit.at > TTL_MS) {
+      // A backup (config) list is cached only briefly, so a MIND outage or deploy never pins it for the full TTL.
+      if (!hit || now() - hit.at > (hit.source === "mind" ? TTL_MS : FALLBACK_TTL_MS)) {
         const mind = key ? await fromMind(key) : undefined;
         // MIND's curated list can carry no free model at all; MIND Free still needs one to switch to, and MIND's proxy serves the
         // deployment's free model (unmetered), so it is listed whenever the list has no free model of its own.
