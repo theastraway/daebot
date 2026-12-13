@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PER_COMPANY_MAX, checkDecision, gate, kpiKey, namedRecipient, placeholderIn, unknownIdIn } from "../../src/autopilot/gate.ts";
+import { PER_COMPANY_MAX, angleFillIn, checkDecision, gate, kpiKey, namedRecipient, placeholderIn, unknownIdIn } from "../../src/autopilot/gate.ts";
 import type { GateInput } from "../../src/autopilot/gate.ts";
 import { BatchStore, batchConfig, batchTick, buildBatch } from "../../src/autopilot/batch.ts";
 import type { Bounced, CompanyDecisions } from "../../src/autopilot/batch.ts";
@@ -25,6 +25,48 @@ test("rule 1: unfilled placeholders are caught in drafts, recipients and asks", 
   assert.equal(v.ok, false);
   assert.equal(!v.ok && v.rule, "placeholder");
   assert.match(!v.ok ? v.reason : "", /\[CEO Name\]/);
+});
+
+// Dec 13 2026 (to-do 7f0b778d): both of these passed the gate into the real owner batch 5191cc67.
+const KOBE_ENTITY = `Reply "approve path" plus the entity line: "Kobe AI is offered by <registered entity name, state, type>; mailing address: <street, city, state, ZIP>; governed by the laws of <state>"; plus refund answer (any refund beyond the 14-day kit policy: yes/no).`;
+const AC2_LLC = "Approve AC2 holding-LLC formation in New York through LegalZoom. State fees $250 ($200 Articles + $50 Certificate of Publication, dos.ny.gov/fee-schedules). Pay from: <owner to name the account>. Signature on the filing: Anthony Conti.";
+
+test("rule 1: single-angle-bracket fill-ins are caught, HTML, markup and autolinks are not", () => {
+  assert.equal(placeholderIn(AC2_LLC), "<owner to name the account>");
+  assert.equal(placeholderIn(KOBE_ENTITY), "<registered entity name, state, type>");
+  for (const t of ["Hi <first name>, thanks for", "Ship to <street, city, state, ZIP>", "Signed, <Owner Name>", "Use <the account you pay rent from> for this", "cp <source file> /tmp", "<select the plan you want>", "<insert link here>"]) {
+    assert.ok(angleFillIn(t), `should flag: ${JSON.stringify(t)}`);
+    assert.ok(placeholderIn(t), `placeholderIn should flag: ${JSON.stringify(t)}`);
+  }
+  const HERO = `Replace the hero section with:\n<section class="hero" id="top">\n  <h1>Coach smarter with Kobe AI</h1><br>\n  <p>Built for coaches.<br/>No setup.</p>\n  <form action="/api/waitlist" method="post" class='cta'>\n    <input type="email" name="email" placeholder="you@studio.com" required>\n    <button type="submit" disabled>Join the waitlist</button>\n  </form>\n  <a href=https://kobe.ai/start target="_blank" rel="noopener">Start</a>\n  <div class="x" data-variant="b"></div><!-- variant b, owner approved -->\n</section>`;
+  for (const t of [HERO, "<form ...>", "<a href=...>", "<br>", "<div class=\"x\">", "</div>", "<img src=\"/hero.png\" alt=\"Kobe hero\" />",
+    "<my-widget size=\"lg\" open>", "<Card.Body className={styles.card} {...props}>", "<Button variant=\"primary\" onClick={go}>",
+    "Docs: <https://kobe.ai/docs/start here>", "Reply to <andrew@acsquared.com>", "<mailto:ops@hookandhalf.com>", "<https://m-i-n-d.ai/pricing>",
+    "curl -H \"x-health-key: <secret>\" https://hookandhalf.com/api/health", "if a < b and c > d then stop", "x <- 3; y -> 4", "<<x>> is mustache, handled elsewhere"]) {
+    assert.equal(angleFillIn(t), undefined, `should pass: ${JSON.stringify(t)}`);
+  }
+  assert.equal(placeholderIn(HERO), undefined);
+  // an approval with a fill-in goes back to the team, with a reason that says how to fix it
+  const v = checkDecision(input("Approve the AC2 holding-LLC formation budget", "Anthony Conti", AC2_LLC), "ACsquared");
+  assert.equal(!v.ok && v.rule, "placeholder");
+  assert.match(!v.ok ? v.reason : "", /<owner to name the account>.*from MIND, or ask the owner for it as a question/);
+  // an HTML draft is not held
+  assert.equal(checkDecision(input("Ship the new hero section", "kobe.ai site", HERO), "KobeAI").ok, true);
+});
+
+test("rule 1: a question to the owner may carry <fill-ins> (they are what he answers); an approval or recipient may not", () => {
+  const q = (title: string, draft: string, to = "Anthony"): GateInput => ({ entry: { ...kpiEntry("q0000000-0000", title), title, theme: "questions", kpi: undefined }, to, draft });
+  assert.equal(checkDecision(q("Supply the Kobe AI legal entity line", KOBE_ENTITY), "KobeAI").ok, true);
+  // other placeholders still fail in a question
+  const b = checkDecision(q("Supply the entity line", "Dear [CEO Name], please send the entity line"), "KobeAI");
+  assert.equal(!b.ok && b.rule, "placeholder");
+  // a fill-in in the recipient is never an answer form
+  const r = checkDecision(q("Supply the entity line", KOBE_ENTITY, "<owner to name the account>"), "KobeAI");
+  assert.equal(!r.ok && r.rule, "placeholder");
+  // the same Kobe text as an approval ("Approve the ordered critical path ...") is sent back
+  const a = checkDecision(input("Approve the ordered critical path top-to-bottom", "Andrew Castaldi", KOBE_ENTITY), "KobeAI");
+  assert.equal(!a.ok && a.rule, "placeholder");
+  assert.equal(placeholderIn(KOBE_ENTITY, { fillIns: true }), undefined);
 });
 
 test("rule 2: a decision needs a named recipient, not the company's own team", () => {
