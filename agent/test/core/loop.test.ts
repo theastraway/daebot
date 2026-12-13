@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { createAgentSession, callSignature, UNVERIFIED_FOOTER } from "../../src/loop.ts";
+import { createAgentSession, callSignature, shippedUnconfirmed, UNCONFIRMED_LEAD, UNCONFIRMED_MARK, UNVERIFIED_FOOTER } from "../../src/loop.ts";
 import { HANDOFF_FALLBACK } from "../../src/kernel/coder-safety.ts";
 import { createKernel } from "../../src/kernel/index.ts";
 import { visibleText } from "../../src/events.ts";
@@ -180,16 +180,16 @@ test("a terminal handoff never ships: out of regenerations the user gets one lin
   assert.ok(!nudge.content.includes("chmod"));
 });
 
-test("preAnswer block thrice: max 2 regenerations then ship with footer and a violation on record", async () => {
+test("preAnswer block thrice: max 2 regenerations then ship marked unconfirmed (never the old footer) with a violation on record", async () => {
   const k = new FakeKernel();
   k.hooks.preAnswer = () => [block("receipt", "needs receipt")];
   const { session, provider } = make({ kernel: k, rounds: [{ text: "claim A" }, { text: "claim B" }, { text: "claim C" }] });
   const ev = await collect(session.send("q"));
   assert.equal(provider.requests.length, 3);
   const final = (ev.at(-1) as any).finalText as string;
-  assert.ok(final.startsWith("claim C"));
-  assert.ok(final.endsWith(UNVERIFIED_FOOTER));
-  assert.equal(final.endsWith("[unverified: receipt gate]"), true);
+  // A generic verdict names no claim: one plain line leads the answer.
+  assert.equal(final, `${UNCONFIRMED_LEAD}\n\nclaim C`);
+  assert.ok(!final.includes(UNVERIFIED_FOOTER));
   const v = session.violations();
   assert.equal(v.length, 1);
   assert.equal(v[0].gate, "receipt");
@@ -203,9 +203,10 @@ test("out of regenerations after a shrunken restatement: the full withheld draft
   const { session, provider } = make({ kernel: k, rounds: [{ text: review }, { text: "Restating without the trigger word." }, { text: "Want me to pick one?" }] });
   const ev = await collect(session.send("review the board"));
   const final = (ev.at(-1) as any).finalText as string;
-  assert.ok(final.startsWith(review), final);
+  assert.ok(final.startsWith("Review of the board:\n- 2RB merged") && final.includes("- 2R7 open, needs a migration and a test"), final);
+  assert.ok(final.includes(`- 2RB merged ${UNCONFIRMED_MARK}`), "the unbacked 'merged' is marked in place");
   assert.ok(final.includes("Want me to pick one?"));
-  assert.ok(final.endsWith(UNVERIFIED_FOOTER));
+  assert.ok(shippedUnconfirmed(final) && !final.includes(UNVERIFIED_FOOTER));
   const nudge = provider.requests[1].messages.at(-1)!;
   assert.match(nudge.content, /saw NONE of the withheld text/);
 });
@@ -304,7 +305,7 @@ test("Safety count: one unverified answer is one finding; distinct answers and o
     ],
   });
   const t1 = await collect(session.send("what is my balance"));
-  assert.ok(((t1.at(-1) as any).finalText as string).endsWith(UNVERIFIED_FOOTER));
+  assert.equal((t1.at(-1) as any).finalText, `It is $4,210 ${UNCONFIRMED_MARK}.`, "the unbacked figure ships marked, not as fact");
   assert.equal(kernel.violations().length, 3, "the kernel still logs every block it made");
   let v = session.violations();
   assert.equal(v.length, 1, "one answer, one finding");
@@ -331,4 +332,26 @@ test("usage events from the chat's own model carry its context fill for the auto
   assert.equal(u.context.window, 100_000);
   assert.equal(u.context.compactAt, 0.5);
   assert.equal(u.context.used, u.usage.promptTokens);
+});
+
+// Dec 13 2026 (27 St Charles): out of regenerations, the receipt gate's unbacked figure is marked in place; the rest of the answer stands.
+test("out of regenerations with the real kernel: only the unbacked sentence is marked, the proof card says unverified", async () => {
+  const kernel = createKernel({ shadow: false, enabled: true });
+  const draft = "Short answer: as a lease, no.\n\n- Zack already floated $18–20K/month all-in for the space.\n- Sublease risk is the killer.";
+  const { session } = make({ kernel, rounds: [{ text: draft }, { text: draft }, { text: draft }] });
+  const ev = await collect(session.send("is this a good deal for us"));
+  const final = (ev.at(-1) as any).finalText as string;
+  assert.equal(final, `Short answer: as a lease, no.\n\n- Zack already floated $18–20K/month all-in for the space ${UNCONFIRMED_MARK}.\n- Sublease risk is the killer.`);
+  assert.equal((ev.find((e) => e.type === "proof") as any).proof.unverified, true);
+});
+
+test("a source-gate block out of regenerations ships its fallback line, never the post-mortem it refused", async () => {
+  const k = new FakeKernel();
+  k.hooks.preAnswer = () => [{ gate: "source", action: "block", reason: "re-read it", fallback: "I need to re-read the email first." }];
+  const pm = "Zack's email gave bare numbers with no units; the figures are annual.";
+  const { session, provider } = make({ kernel: k, rounds: [{ text: pm }, { text: pm }, { text: pm }] });
+  const ev = await collect(session.send("why did you hallucinate that"));
+  assert.equal((ev.at(-1) as any).finalText, "I need to re-read the email first.");
+  assert.match(provider.requests[1].messages.at(-1)!.content, /\[kernel:source\].*re-read the source now/);
+  assert.doesNotMatch(provider.requests[1].messages.at(-1)!.content, /deliver all of its content/);
 });
