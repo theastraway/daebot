@@ -22,7 +22,9 @@ export function withPairedMac(support: DeviceSupport, mac: { name: string; onlin
 }
 
 /** Actions a remote job may carry. Erase stays on the Mac: it is irreversible and the danger gate has to see it there. */
-export const REMOTE_SIM_ACTIONS = ["list", "boot", "shutdown", "install", "launch", "terminate", "openurl", "screenshot", "record", "tap", "type", "swipe", "describe"] as const;
+export const REMOTE_SIM_ACTIONS = ["list", "boot", "shutdown", "install", "launch", "terminate", "openurl", "screenshot", "record", "tap", "type", "swipe", "describe", "home", "rotate", "appearance"] as const;
+/** What the Workspace Simulator tab may also send to the user's Mac: its device catalog, adding an Apple device, showing the Simulator app. */
+export const TAB_SIM_ACTIONS: readonly string[] = [...REMOTE_SIM_ACTIONS, "catalog", "create", "open_app"];
 
 export function routeSimulatorRequest(
   hub: RemoteHub,

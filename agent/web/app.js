@@ -46,7 +46,7 @@ import { createOnboarding, shouldOnboard } from "/onboarding.js";
 import { initMessageMenu, copyText, writeClipboard } from "/msgmenu.js";
 import { initToolRoll } from "/toolroll.js";
 import { initTerminalPane } from "/terminal-pane.js";
-import { initSimulatorPane } from "/simulator-pane.js";
+import { initSimulatorPane, startChatText } from "/simulator-pane.js";
 import { initBrowserPane, browserActionLabel, browserArgsForCard } from "/browser-pane.js";
 import { initWorkspace } from "/workspace.js";
 import { initCanvas } from "/canvas.js";
@@ -162,19 +162,22 @@ const termPane = initTerminalPane({
 simPane = initSimulatorPane({
   json,
   authHeaders: () => (token ? { authorization: `Bearer ${token}` } : {}),
-  currentId: () => state.currentId,
   chip: $("btn-simulator"),
   pane: $("sim-pane"),
-  device: $("sim-device"),
-  boot: $("sim-boot"),
-  shutdown: $("sim-shutdown"),
-  record: $("sim-record"),
-  shot: $("sim-shot"),
-  status: $("sim-status"),
-  stage: $("sim-stage"),
-  tools: $("sim-tools"),
+  body: $("sim-body"),
   closeBtn: $("btn-sim-close"),
   onOpen(open) { if (open) termPane.close(); },
+  // What Daebot did with the simulator in the open chat (the tab itself belongs to the Mac, not to the chat).
+  chatActivity: () => (state.currentId ? transcript(state.currentId).items.filter((it) => it.kind === "tool" && it.tool === "simulator") : []),
+  // A new chat bound to this device: the opening line names it; the person says what to test and sends it with the model they picked.
+  onStartChat(d) {
+    newSession();
+    els.input.value = startChatText(d);
+    els.input.dispatchEvent(new Event("input"));
+    els.input.focus();
+    els.input.setSelectionRange(els.input.value.length, els.input.value.length);
+    if (window.matchMedia("(max-width: 760px)").matches) simPane.close();
+  },
 });
 const browserPane = initBrowserPane({
   json,

@@ -15,8 +15,11 @@ import {
   MSG_IDB, MSG_INSTALL_RUNTIME, MSG_JXA, MSG_UNAVAILABLE, SIM_SPAWN_OPTIONS,
   activateSimulatorArgs, accessibilityNodes, checkAppBundle, checkBundleId, checkOpenUrl, clickArgs,
   detectXcode, idbDescribeArgs, idbSwipeArgs, idbTapArgs, idbTextArgs, jpegSize, mapDeviceToWindow,
-  nodeByLabel, parseSimctlList, parseWindowBounds, point, resolveSimulator, windowQueryArgs,
+  nodeByLabel, openSimulatorAppArgs, parseSimctlList, parseWindowBounds, point, resolveSimulator, simulatorKeyArgs, windowQueryArgs,
+  MSG_INSTALL_XCODE, MSG_XCODE_SELECT,
 } from "./simulator-mac.ts";
+import { buildCatalog, RUNTIME_ID_RE, TYPE_ID_RE } from "./simulator-catalog.ts";
+import type { SimCatalog } from "./simulator-catalog.ts";
 import type { SimDevice, SimExec, XcodeReport } from "./simulator-mac.ts";
 
 export interface SimProc {
@@ -80,6 +83,8 @@ export interface SimulatorService {
   screenshot(sel?: { udid?: string; name?: string }): Promise<{ ok: true; udid: string; jpeg: Buffer } | { ok: false; error: string }>;
   record(op: "start" | "stop", sel?: { udid?: string; name?: string }): Promise<{ ok: true; udid: string; path?: string; output: string } | { ok: false; error: string }>;
   run(args: Record<string, unknown>, ctx: { cwd?: string; signal?: AbortSignal }): Promise<ToolResult>;
+  /** The Simulator tab's device browser: every simulator, runtime and the current Apple lineup. Absent on the shots fixture. */
+  catalog?(): Promise<SimCatalog>;
   /** Best-effort SIGINT of a recording as the process exits. */
   stopRecording(): void;
 }
@@ -186,7 +191,82 @@ export function createSimulatorService(deps: SimulatorDeps = {}): SimulatorServi
     return mapDeviceToWindow({ x, y }, size, bounds);
   }
 
+  let idbKnown: boolean | undefined;
+  /** Every simulator on this Mac, also when no iOS runtime is installed (the tab then shows the install step). */
+  async function catalog(): Promise<SimCatalog> {
+    const empty = { runtimes: [], devices: [], lineup: [], iosRuntime: false, idb: false, source: "catalog" as const };
+    if (platform !== "darwin") return { available: false, note: MSG_UNAVAILABLE, ...empty };
+    const sel = await exec("xcode-select", ["-p"], { timeoutMs: 8000 });
+    const dir = (sel.stdout ?? "").trim();
+    if (sel.code !== 0 || !dir) return { available: false, note: MSG_INSTALL_XCODE, ...empty };
+    if (dir.includes("CommandLineTools") || !dir.includes("Xcode.app")) return { available: false, note: MSG_XCODE_SELECT, ...empty };
+    const list = await exec("xcrun", ["simctl", "list", "-j", "devices", "runtimes", "devicetypes"], { timeoutMs: 20_000 });
+    if (list.code !== 0) return { available: false, note: MSG_INSTALL_XCODE, ...empty };
+    if (idbKnown === undefined) {
+      const w = await exec("which", ["idb"], { timeoutMs: 4000 });
+      idbKnown = w.code === 0 && (w.stdout ?? "").trim().length > 0;
+    }
+    let cat: SimCatalog;
+    try { cat = buildCatalog(list.stdout ?? "", { idb: idbKnown }); } catch { return { available: false, note: MSG_INSTALL_RUNTIME, ...empty }; }
+    // The pane's device cache follows what the tab just read (a device booted from Xcode shows as Booted at once).
+    if (snap && !("error" in snap)) {
+      try { snap = { ...snap, devices: parseSimctlList(list.stdout ?? "").devices }; dirty = false; } catch { /* keep */ }
+    } else if (snap && "error" in snap && cat.iosRuntime) snap = undefined;
+    return cat;
+  }
+
+  async function control(action: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<ToolResult> {
+    if (action === "catalog") {
+      const c = await catalog();
+      return c.available ? ok(JSON.stringify(c), { devices: c.devices.length }) : fail(c.note);
+    }
+    if (action === "create") {
+      const typeId = str(args.type) ?? str(args.device_type) ?? "";
+      const runtime = str(args.runtime) ?? "";
+      if (!TYPE_ID_RE.test(typeId) || !RUNTIME_ID_RE.test(runtime)) return fail("simulator create: pass a device type id and a runtime id from the catalog.");
+      const c = await catalog();
+      if (!c.available) return fail(c.note);
+      const rt = c.runtimes.find((r) => r.id === runtime && r.available);
+      if (!rt) return fail("simulator create: that runtime is not installed on this Mac.");
+      const name = (str(args.name) ?? c.lineup.find((l) => l.typeId === typeId)?.typeName ?? typeId.replace(/^.*SimDeviceType\./, "").replace(/-/g, " ")).slice(0, 80);
+      const r = await exec("xcrun", ["simctl", "create", name, typeId, runtime], { signal, timeoutMs: 60_000 });
+      const udid = (r.stdout ?? "").trim().split(/\s+/)[0] ?? "";
+      if (r.code !== 0 || !/^[0-9A-Fa-f-]{36}$/.test(udid)) return fail(`create failed (${clip(r.stderr || r.stdout || `exit ${r.code}`)})`);
+      dirty = true;
+      return ok(`Added ${name} (${rt.name}), ${udid}.`, { udid });
+    }
+    const hit = await pick({ udid: str(args.udid), name: str(args.name) });
+    if (!hit.ok) return fail(hit.error);
+    const d = hit.device;
+    if (action === "appearance") {
+      let mode = str(args.mode) ?? str(args.value);
+      if (mode !== "light" && mode !== "dark") {
+        const cur = await exec("xcrun", ["simctl", "ui", d.udid, "appearance"], { signal, timeoutMs: 15_000 });
+        mode = /dark/i.test(cur.stdout ?? "") ? "light" : "dark";
+      }
+      const r = await exec("xcrun", ["simctl", "ui", d.udid, "appearance", mode], { signal, timeoutMs: 15_000 });
+      if (r.code !== 0) return fail(`appearance failed (${clip(r.stderr || r.stdout || `exit ${r.code}`)})`);
+      return ok(`${d.name} is in ${mode} mode.`, { udid: d.udid, mode });
+    }
+    if (action === "open_app") {
+      const r = await exec("open", openSimulatorAppArgs(d.udid), { signal, timeoutMs: 20_000 });
+      if (r.code !== 0) return fail(`could not open the Simulator app (${clip(r.stderr || r.stdout || `exit ${r.code}`)})`);
+      return ok(`Opened ${d.name} in the Simulator app.`, { udid: d.udid });
+    }
+    // home / rotate
+    if (d.state !== "Booted") return fail(`${d.name} is not running. Start it first.`);
+    if (action === "home" && hit.ready.idb) {
+      const r = await exec("idb", ["ui", "button", "HOME", "--udid", d.udid], { signal, timeoutMs: 15_000 });
+      if (r.code === 0) return ok(`Pressed Home on ${d.name}.`, { udid: d.udid });
+    }
+    await exec("open", openSimulatorAppArgs(d.udid), { signal, timeoutMs: 20_000 });
+    const k = await exec("osascript", simulatorKeyArgs(d.name, action === "home" ? "home" : "rotate"), { signal, timeoutMs: 15_000 });
+    if (k.code !== 0) return fail(`${action} failed (${clip(k.stderr || k.stdout || `exit ${k.code}`)}). ${MSG_JXA}`);
+    return ok(action === "home" ? `Pressed Home on ${d.name}.` : `Rotated ${d.name}.`, { udid: d.udid });
+  }
+
   const svc: SimulatorService = {
+    catalog,
     stopRecording() {
       if (!recording) return;
       try { recording.proc.kill("SIGINT"); } catch { /* gone */ }
@@ -319,10 +399,15 @@ export function createSimulatorService(deps: SimulatorDeps = {}): SimulatorServi
         if (action === "erase") {
           const hit = await pick(sel);
           if (!hit.ok) return fail(hit.error);
+          // simctl erases only a shut-down device.
+          if (hit.device.state === "Booted") await exec("xcrun", ["simctl", "shutdown", hit.device.udid], { signal, timeoutMs: 60_000 });
           const r = await exec("xcrun", ["simctl", "erase", hit.device.udid], { signal, timeoutMs: 120_000 });
           if (r.code !== 0) return fail(`erase failed (${clip(r.stderr || r.stdout || `exit ${r.code}`)})`);
           dirty = true;
           return ok(`Erased ${hit.device.name} (${hit.device.udid}). The simulator's data is gone.`, { udid: hit.device.udid });
+        }
+        if (action === "catalog" || action === "create" || action === "appearance" || action === "open_app" || action === "home" || action === "rotate") {
+          return await control(action, args, signal);
         }
         if (action === "describe") {
           const hit = await pick(sel);
@@ -396,7 +481,7 @@ export function createSimulatorService(deps: SimulatorDeps = {}): SimulatorServi
           if (typed.code !== 0) return fail(`type failed (${clip(typed.stderr || typed.stdout || `exit ${typed.code}`)}). ${MSG_JXA}`);
           return ok(`Typed ${text.length} characters into the Simulator window. ${MSG_JXA} ${MSG_IDB}`, { udid: hit.device.udid });
         }
-        return fail("simulator: action must be list, boot, shutdown, install, launch, terminate, openurl, screenshot, record, tap, type, swipe, describe or erase");
+        return fail("simulator: action must be list, boot, shutdown, install, launch, terminate, openurl, screenshot, record, tap, type, swipe, describe, home, rotate, appearance, open_app, catalog, create or erase");
       } catch (e) {
         return fail(clip((e as Error)?.message ?? String(e)));
       }

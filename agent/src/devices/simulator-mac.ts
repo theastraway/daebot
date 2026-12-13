@@ -170,6 +170,32 @@ export function activateSimulatorArgs(): string[] {
   return ["-e", 'tell application "Simulator" to activate'];
 }
 
+/** An AppleScript string literal: backslashes and quotes escaped, control characters dropped. */
+function asString(v: string): string {
+  return `"${v.slice(0, 120).replace(/[\u0000-\u001f]/g, "").replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+}
+
+/**
+ * A Simulator menu shortcut sent to one device's window: Home is Cmd+Shift+H, Rotate is Cmd+Right. simctl has neither, so this
+ * raises the window titled with the device name and presses the keys (needs Accessibility, like the window tap).
+ */
+export function simulatorKeyArgs(deviceName: string, key: "home" | "rotate"): string[] {
+  const press = key === "home" ? 'keystroke "h" using {command down, shift down}' : "key code 124 using {command down}";
+  return ["-e", [
+    'tell application "Simulator" to activate',
+    "delay 0.4",
+    'tell application "System Events" to tell process "Simulator"',
+    `  try\n    perform action "AXRaise" of (first window whose name starts with ${asString(deviceName)})\n  end try`,
+    `  ${press}`,
+    "end tell",
+  ].join("\n")];
+}
+
+/** `open -a Simulator` focused on one device: shows its window (the device keeps running when the window closes). */
+export function openSimulatorAppArgs(udid: string): string[] {
+  return ["-a", "Simulator", "--args", "-CurrentDeviceUDID", udid];
+}
+
 export function clickArgs(x: number, y: number): string[] {
   return ["-l", "JavaScript", "-e", mouseJxa({ op: "click", x, y })];
 }
