@@ -10,6 +10,7 @@
 //
 // Desktop only: the hosted gateway never starts this (see engineerAllowed). The MIND key and the job's task token are never logged,
 // stored or written to the thread; the task token reaches only the child process environment.
+import { withMindClient } from "../mind/client-header.ts";
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir, hostname } from "node:os";
@@ -639,7 +640,8 @@ export class PortalEngineer {
 
   private async work(job: Dispatch, acct: EngineerAccount, fromQueue = false): Promise<void> {
     this.working = true;
-    try { await this.workInner(job, acct, fromQueue); } finally { this.working = false; }
+    // MIND calls the engineer's own job work makes are attributed to daebot-engineer (X-MIND-Client), not the desktop app.
+    try { await withMindClient("daebot-engineer", () => this.workInner(job, acct, fromQueue)); } finally { this.working = false; }
   }
 
   private async workInner(job: Dispatch, acct: EngineerAccount, fromQueue: boolean): Promise<void> {
