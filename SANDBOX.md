@@ -12,8 +12,19 @@
 | `GATEWAY_TOKEN`, `DAEBOT_SECRET_KEY` | prod values | separate values, so sessions and stored sign-ins never cross over |
 | Who can use it | any MIND account | only approved testers |
 
-The sandbox uses the same MIND and OpenRouter keys as production. Testers sign in with their real MIND accounts, so anything a test chat
-saves to MIND is real. Use test content.
+The sandbox talks to the **MIND sandbox** (https://sandbox.m-i-n-d.ai, backend `mindapp-sandbox`), not production MIND (since
+2026-12-13, to-do 647dec37). Testers sign in with their MIND **sandbox** accounts, and everything a test chat saves lands in the MIND
+sandbox. The MIND sandbox in turn sends its Daebot turns (onboarding popup, MIND chat agent mode) here, so a Daebot-facing MIND change can be
+tested end to end with no stubs. OpenRouter is shared with production.
+
+| Env on `daebot-sandbox` | Value |
+|---|---|
+| `MIND_BASE_URL` | `https://mindapp-sandbox.onrender.com/developer/v1` (every MIND call and every `X-MIND-Key` check) |
+| `MIND_OAUTH_BASE_URL` | `https://mindapp-sandbox.onrender.com` (Sign in with MIND) |
+| `MIND_API_KEY` | a MIND **sandbox** key of `anthonyjconti` (owner access-code login) |
+
+On `mindapp-sandbox`: `DAEBOT_URL=https://daebot-sandbox.onrender.com` and `MCP_CONSENT_URL=https://sandbox.m-i-n-d.ai/#/connect-mcp`.
+A tester needs both a MIND sandbox account (see MINDapp `SANDBOX.md`) and their MIND username in `DAEBOT_ACCESS_ALLOWLIST` here.
 
 ## Access ("testers only")
 
@@ -55,6 +66,7 @@ data as well, open Render (daebot-sandbox, Shell) and remove the contents of `/d
 
 ## Rules
 
-- Never point the sandbox at production data: no shared disk, and never copy `GATEWAY_TOKEN` or `DAEBOT_SECRET_KEY` from `daebot`.
+- Never point the sandbox at production data: no shared disk, never copy `GATEWAY_TOKEN` or `DAEBOT_SECRET_KEY` from `daebot`, and never
+  point `MIND_BASE_URL` back at production MIND.
 - `sandbox` is disposable. Do not open PRs from it and do not merge it into `main`. Merge your feature branch instead.
 - Things that write outside Daebot (MIND memories, emails, posts) are real on the sandbox too.
