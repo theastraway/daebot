@@ -14,7 +14,7 @@
 import {
   APPROVAL_PREFIX, AUTO_TAG, BOARD_LIMIT, GOALS_TITLE, classifyApproval, normTitle, sameWork, setupTopic, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
   FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
-  blockedFallbackPrompt, heldRetryLine, isApproval, ownerInputs, spentKpiCards, isOpenWork, kpiCardFor, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
+  blockedFallbackPrompt, heldRetryLine, isApproval, ownerInputs, waitingSteps, spentKpiCards, isOpenWork, kpiCardFor, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
   continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch, REPLY_FORMAT, isOwnerAskItem, MAX_ATTEMPTS,
 } from "./core.ts";
 import type { AutopilotMode, Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
@@ -1057,6 +1057,11 @@ export class Cycle {
       if (add && await this.d.mind("todos", { action: "update", todo_id: have.item.id, description: add }, signal).then(() => true, () => false)) { have.item.description = add; changed = true; }
       this.report.kpiItem = `${have.item.title} (${live ? "already on the board" : have.item.status === "done" ? "already worked in the last 20 hours" : "prepared; waiting on the owner's approval"})`;
       return changed;
+    }
+    if (have?.action === "await") {
+      const steps = waitingSteps(board, have.item).map((a) => a.title.replace(/^Approval needed:\s*/i, "")).slice(0, 2);
+      this.report.kpiItem = `${have.item.title} (plan passed the gate at ${have.item.auto.grade?.score ?? "?"}/10; its step waits on the owner's approval: ${steps.join("; ") || "queued"}; no new plan until the owner decides or a week passes)`;
+      return false;
     }
     if (have?.action === "reopen") {
       const i = have.item;
