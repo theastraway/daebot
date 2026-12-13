@@ -321,7 +321,7 @@ export function createAutopilot(d: AutopilotDeps) {
         `Original ask: ${action}`, item.auto.to ? `To: ${item.auto.to}` : "", item.auto.draft ? `Draft as queued:\n${item.auto.draft}` : "",
         "", `Definition of done: ${done}`, "Added by the owner batch quality gate.",
       ].filter((x) => x !== "").join("\n").slice(0, 5000);
-      const spec = { kind: "work", role: item.auto.bot ?? "", done, value: 3, effort: 2, outward: false, attempts: 0, ...(item.auto.kpi ? { kpi: item.auto.kpi } : {}) };
+      const spec = { kind: "work", role: item.auto.bot ?? "", done, value: 3, effort: 2, outward: false, attempts: 0, fixOf: item.id, ...(item.auto.kpi ? { kpi: item.auto.kpi } : {}) };
       await call("todos", { action: "create", project_id: pid, title: `Fix and re-queue: ${action.replace(/\s+/g, " ").trim()}`.slice(0, 140), description, priority: "medium", spec: { autopilot: spec } }, signal).catch(() => undefined);
     }
     return true;
