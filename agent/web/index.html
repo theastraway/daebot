@@ -241,20 +241,13 @@
   <!-- Workflows (web/workflows.js): the user's own automation workflows, n8n-style graphs run by Daebot. -->
   <aside class="mw-pane" id="workflows-pane" aria-label="Workflows" hidden></aside>
 
-  <aside class="sim-pane" id="sim-pane" aria-label="iOS Simulator" hidden>
+  <aside class="sim-pane" id="sim-pane" aria-label="Simulator" hidden>
     <div class="sim-head">
-      <h2>iOS Simulator</h2>
+      <h2>Simulator</h2>
       <button class="icon-btn" id="btn-sim-close" type="button" aria-label="Close simulator"><svg class="ic"><use href="#i-x"/></svg></button>
     </div>
-    <div class="sim-tools" id="sim-tools">
-      <label class="sim-pick"><span class="sim-pick-label">Device</span><select id="sim-device" aria-label="Simulator device"></select></label>
-      <button type="button" id="sim-boot">Boot</button>
-      <button type="button" id="sim-shutdown">Shut down</button>
-      <button type="button" id="sim-record">Record a clip</button>
-      <button type="button" id="sim-shot" hidden>Refresh picture</button>
-    </div>
-    <p class="sim-status" id="sim-status"></p>
-    <div class="sim-stage" id="sim-stage"></div>
+    <!-- web/simulator-pane.js: the simulators on your Mac, the current Apple devices, a live view and its controls. -->
+    <div class="sim-body" id="sim-body"></div>
   </aside>
 
   <aside class="term-pane" id="term-pane" aria-label="Daebot's terminal" hidden>

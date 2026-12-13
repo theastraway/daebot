@@ -98,9 +98,11 @@ import { isSimulatorPath, simulatorApi } from "./simulator.ts";
 import { browserSupport, deviceSupport } from "../devices/index.ts";
 import { MSG_UNAVAILABLE } from "../devices/simulator-mac.ts";
 import { pairedMac, routeSimulatorRequest, withPairedMac } from "../devices/simulator-remote.ts";
-import { devicesFromList, feedSimJob, MSG_WEB_NO_HOST, runOnHost, setHostedSimulator, simHostFor } from "../devices/simulator-hosted.ts";
+import { catalogOnHost, devicesFromList, feedSimJob, MSG_WEB_NO_HOST, runOnHost, setHostedSimulator, simHostFor } from "../devices/simulator-hosted.ts";
 import type { SimHost } from "../devices/simulator-hosted.ts";
+import type { SimCatalog } from "../devices/simulator-catalog.ts";
 import { hostedSimulatorApi } from "./simulator.ts";
+import { hostedSimulatorTabApi, isSimulatorTabPath, simulatorTabApi } from "./simulator-tab.ts";
 import { createFakeSimulatorService, simulatorFakeEnabled } from "../devices/simulator-fake.ts";
 import { simulatorService, useSimulatorService } from "../devices/simulator-service.ts";
 import type { SimulatorService } from "../devices/simulator-service.ts";
@@ -135,7 +137,7 @@ import { TombstoneBook } from "../sync/tombstones.ts";
 import { RemoteHub } from "../remote/hub.ts";
 import type { DeviceInfo, RemoteJob } from "../remote/hub.ts";
 import { daebotHome } from "../home.ts";
-import { hostname } from "node:os";
+import { homedir, hostname } from "node:os";
 import { PortalEngineer, defaultEngineerDir, readDesktopAccounts } from "../engineer/portal-engineer.ts";
 import type { EngineerAccount } from "../engineer/portal-engineer.ts";
 import { claudeJobs as sharedClaudeJobs } from "../engineer/claude-code.ts";
@@ -838,6 +840,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   // owner only) to the shared build host DAEBOT_SIM_HOST_USER. The last picture per user feeds the Workspace Simulator tab.
   const simShots = new Map<string, { image: string; at: number }>();
   const simLists = new Map<string, { at: number; devices: ReturnType<typeof devicesFromList> }>();
+  const simCatalogs = new Map<string, { at: number; cat: SimCatalog }>();
   function simSharedOwner(): string | undefined {
     const u = (process.env.DAEBOT_SIM_HOST_USER ?? "").trim().toLowerCase();
     if (!u || !auth?.store.enabled) return undefined;
@@ -2388,7 +2391,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     // ---- API surface: everything below needs the token (except opted-out webhooks)
-    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/canvas/ticket" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/brain" || path === "/studio/mymind" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/audit" || path === "/studio/layout" || path === "/studio/agents" || path.startsWith("/studio/agents/") || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/desktop/idle" || path === "/envs/rename" || path.startsWith("/work/") || path.startsWith("/ws/mind/") || path === "/ws/workflows" || path.startsWith("/ws/workflows/");
+    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/canvas/ticket" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/brain" || path === "/studio/mymind" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/audit" || path === "/studio/layout" || path === "/studio/agents" || path.startsWith("/studio/agents/") || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path === "/simulator" || path.startsWith("/simulator/") || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/desktop/idle" || path === "/envs/rename" || path.startsWith("/work/") || path.startsWith("/ws/mind/") || path === "/ws/workflows" || path.startsWith("/ws/workflows/");
     if (isApi) {
       if (!openHook && !authorized(req, query, false)) {
         res.setHeader("www-authenticate", "Bearer");
@@ -3281,6 +3284,42 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (hub) support = withPairedMac(support, pairedMac(hub.devices(me.id)));
       const body = withTerminalBackend(support, opts.terminals ?? terminalRegistry());
       return sendJson(res, 200, { ...body, browser: browserSupport(browserBus.connected()) });
+    }
+    // The Workspace Simulator tab: the user's own Mac, never a chat (gateway/simulator-tab.ts).
+    if (isSimulatorTabPath(path)) {
+      if (hosted) {
+        const admin = me.owner || me.tier === "admin";
+        const tabSession = "simulator-tab";
+        const run = (action: string, args: Record<string, unknown>) => {
+          const host = simHostOf(me.id, admin);
+          if (!host) return Promise.resolve({ ok: false, output: MSG_WEB_NO_HOST });
+          if (action !== "screenshot") simCatalogs.delete(me.id);
+          return runOnHost(remoteHub!, host, { sessionId: tabSession, action, args }, { timeoutMs: action === "create" || action === "boot" ? 90_000 : 45_000 }).then((r) => {
+            const shot = r.images?.[0];
+            if (shot) simShots.set(me.id, { image: shot.replace(/^data:image\/jpeg;base64,/, ""), at: Date.now() });
+            return r;
+          });
+        };
+        if (await hostedSimulatorTabApi(req, res, path, _query, method, {
+          viewer: !!viewer, sendJson, readJson, run,
+          host: () => simHostOf(me.id, admin),
+          catalog: async () => {
+            const hit = simCatalogs.get(me.id);
+            if (hit && Date.now() - hit.at < 4000) return hit.cat;
+            const host = simHostOf(me.id, admin);
+            if (!host) return { error: MSG_WEB_NO_HOST };
+            const cat = await catalogOnHost(remoteHub!, host, tabSession);
+            if (!("error" in cat)) { simCatalogs.set(me.id, { at: Date.now(), cat }); if (simCatalogs.size > 2000) simCatalogs.delete(simCatalogs.keys().next().value as string); }
+            return cat;
+          },
+        })) return;
+        return sendJson(res, 404, { error: "not found" });
+      }
+      if (await simulatorTabApi(req, res, path, _query, method, {
+        viewer: !!viewer, service: simSvc(), cwd: homedir(), sendJson, readJson,
+        ...(opts.simulatorFrameMs ? { frameMs: opts.simulatorFrameMs } : {}),
+      })) return;
+      return sendJson(res, 404, { error: "not found" });
     }
     if (isSimulatorPath(path)) {
       const known = (id: string): "ok" | "forbidden" | "missing" => {

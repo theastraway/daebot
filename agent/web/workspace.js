@@ -77,7 +77,9 @@ export function initWorkspace({ $, h, onOpen }) {
       b.setAttribute("aria-selected", String(t.key === active));
       const cnt = t.key === "board" ? $("board-count") : null;
       if (cnt && !cnt.hidden && cnt.textContent && cnt.textContent !== "0") b.append(h("span", "ws-tab-n", cnt.textContent));
-      if (t.key === "browser" || t.key === "simulator") { if (available(t)) b.append(h("i", "ws-live")); }
+      // The browser is live while its tab exists; the Simulator tab is always there, so it is live only while a simulator runs.
+      if (t.key === "browser" && available(t)) b.append(h("i", "ws-live"));
+      if (t.key === "simulator" && t.toggleEl.dataset.live === "1") b.append(h("i", "ws-live"));
       if (t.key === "canvas") b.classList.add("ws-tab-canvas");
       b.addEventListener("click", () => show(t.key));
       tabsEl.append(b);
@@ -127,7 +129,7 @@ export function initWorkspace({ $, h, onOpen }) {
     const opened = recs.map((r) => tools.find((t) => t.paneEl === r.target && isOpen(t))).find(Boolean);
     settle(opened ? opened.key : undefined);
   });
-  for (const t of tools) { mo.observe(t.paneEl, { attributes: true, attributeFilter: ["hidden"] }); mo.observe(t.toggleEl, { attributes: true, attributeFilter: ["hidden"] }); }
+  for (const t of tools) { mo.observe(t.paneEl, { attributes: true, attributeFilter: ["hidden"] }); mo.observe(t.toggleEl, { attributes: true, attributeFilter: ["hidden", "data-live"] }); }
   // The header badge: what waits on you on the board.
   const boardCount = $("board-count");
   const paintBadge = () => { if (!badge || !boardCount) return; const n = boardCount.hidden ? "" : boardCount.textContent; badge.hidden = !n || n === "0"; badge.textContent = n || ""; btn.setAttribute("aria-label", n && n !== "0" ? `Workspace, ${n} waiting on you` : "Workspace"); paintTabs(tools.find(isOpen)?.key || ""); };
