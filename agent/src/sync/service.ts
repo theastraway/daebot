@@ -4,6 +4,7 @@
 import type { SessionStore, StoredSession } from "../persist.ts";
 import type { BotsApi } from "../bots/types.ts";
 import { homeSig, mergeRecords, recordSig } from "./merge.ts";
+import { keepHot } from "../hot.ts";
 import { MAX_RECORD_BYTES, NOT_SYNCED_SURFACES, fromWire, toWire } from "./wire.ts";
 import type { WireRecord } from "./wire.ts";
 import { TombstoneBook } from "./tombstones.ts";
@@ -52,6 +53,8 @@ export class SyncService {
   private touched = new Map<string, number>();
   private last = 0;
   private chains = new Map<string, Promise<unknown>>();
+  /** Per session: a long incoming copy that changed nothing once archived events were left out (see pushLocked), by signature. */
+  private hotSame = new Map<string, { incoming: string; stored: string; home: string }>();
   private deps: SyncServiceDeps;
   readonly tombs: TombstoneBook;
 
@@ -227,6 +230,13 @@ export class SyncService {
             out.push({ id: m.rec.id, status: "same", sig: meta.sig });
             continue;
           }
+          // An older desktop that never archives re-sends the whole long transcript after every pull; the last time that exact copy came in
+          // it changed nothing here once the archived events were left out (keepHot). Same answer without reading and merging megabytes.
+          const was = this.hotSame.get(m.rec.id);
+          if (was && meta?.sig !== undefined && (meta.owner ?? "owner") === owner && was.stored === meta.sig && was.incoming === recordSig(m.rec) && was.home === homeSig(m.rec) && !this.deps.isBusy(m.rec.id)) {
+            out.push({ id: m.rec.id, status: "same", sig: meta.sig });
+            continue;
+          }
         }
         if (id && JSON.stringify(raw).length > MAX_RECORD_BYTES) { out.push({ id, status: "toolarge" }); continue; }
         if (!m.ok && m.reason === "nobot" && !reconciled && bots) {
@@ -246,7 +256,13 @@ export class SyncService {
         // record an older desktop build stamped with its own computer without the person's say (no decision recorded): never auto-stamped onto a computer.
         if (!merged.env) { merged.env = inferHome(merged).env; merged.envAt = this.tick(); merged.envBy = "default"; }
         else if (!existing && merged.env.kind === "machine" && !merged.envBy && !merged.envAt) { merged.env = CLOUD_ENV; merged.envAt = this.tick(); merged.envBy = "default"; }
+        // The per-thread cap holds across devices: what this thread archived is not taken back from a device that still has it.
+        if (existing) merged.history = await keepHot(this.deps.store, rec.id, merged.history, existing.history);
         if (existing && recordSig(merged) === recordSig(existing) && merged.history.length === existing.history.length && homeSig(merged) === homeSig(existing)) {
+          if (rec.history.length > merged.history.length) {
+            this.hotSame.set(rec.id, { incoming: recordSig(rec), stored: recordSig(existing), home: homeSig(rec) });
+            if (this.hotSame.size > 2000) this.hotSame.delete(this.hotSame.keys().next().value as string);
+          }
           out.push({ id: rec.id, status: "same", sig: recordSig(existing) });
           continue;
         }
