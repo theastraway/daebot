@@ -1111,6 +1111,13 @@ export class Cycle {
       this.report.kpiItemState = "kept";
       return changed;
     }
+    if (have?.action === "fix") {
+      // The KPI card's step was sent back by the owner-batch gate: its "Fix and re-queue" card is this cycle's KPI work (must-delegate).
+      this.kpiMust = have.item.id;
+      this.report.kpiItem = `${have.item.title} (the owner batch gate sent back a step the KPI card "${have.card?.title ?? "?"}" queued; this fix card is delegated first)`.slice(0, 400);
+      this.report.kpiItemState = "fix";
+      return false;
+    }
     if (have?.action === "await") {
       const all = waitingSteps(board, have.item).map((a) => a.title.replace(/^Approval needed:\s*/i, ""));
       const steps = all.slice(0, 2);

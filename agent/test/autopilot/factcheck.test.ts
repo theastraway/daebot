@@ -42,3 +42,21 @@ test("worker prompts require primary sources for legal and tax figures", () => {
   assert.match(p, /\.gov/);
   assert.match(p, /UNVERIFIED/);
 });
+
+// Dec 14 2026 (to-do 090bbdb8): Astra AI card 2bcfaa34 was held at 7.5/10 and spent a CEO slot because this line was flagged on "filing"
+// and a bare "$0". Filing a report in MIND is office work, and $0 states that nothing is spent.
+test("fact-check: 'filing reports' and a bare $0 are not legal or tax figures", () => {
+  assert.deepEqual(factCheckFlags("Internal work only: filing reports, updating the MIND knowledge graph and drafting the plan. These go to MIND only, are $0 and need no approval."), []);
+  assert.deepEqual(factCheckFlags("Filing the weekly KPI report in MIND costs $0."), []);
+  assert.deepEqual(factCheckFlags("Files each deliverable as a MIND document; spend: $0.00"), []);
+  assert.deepEqual(factCheckFlags("Spend this week: $0 (no paid tools), no fee."), []);
+});
+
+test("fact-check: real legal filings and real fees are still flagged after the narrowing", () => {
+  assert.equal(factCheckFlags("The LLC annual report filing fee is $50.").length, 1);
+  assert.equal(factCheckFlags("Filing the annual report costs $300 in Delaware.").length, 1, "an annual report filing with a fee is a legal figure");
+  assert.equal(factCheckFlags("Filing reports is free, but the state filing fee is $125.").length, 1, "a second, real filing on the same line is still read");
+  assert.equal(factCheckFlags("Franchise tax: $0.50 per share").length, 1, "$0.50 is not a bare $0");
+  assert.equal(factCheckFlags("Late filing penalty: $0 the first month, then 5% a month").length, 1, "the 5% penalty is still a figure");
+  assert.equal(factCheckFlags("Sales tax: 8.875% on every order").length, 1);
+});

@@ -66,6 +66,8 @@ export interface AutoSpec {
   /** v7.5: the last cycle the grader gave no verdict on this item, with its raw reply (cleared by any verdict). */
   ungraded?: { cycle: string; why: string; raw: string };
   graderErrors?: number;    // v7.3: grader failures in a row on this item (no verdict after the format reminder); reset by any verdict   // this deliverable cannot pass without the owner (the reason): never picked for rework again
+  /** Dec 14 2026: on a "Fix and re-queue" work item, the approval to-do the owner-batch gate sent back (the measure step delegates it first) */
+  fixOf?: string;
   draftDoc?: string;        // MIND document id of the last draft (deliverable or held draft), so a rework can read it
   // execution lane (v5, execute.ts)
   executed?: ExecRecord[];
@@ -818,7 +820,7 @@ export const isRework = (i: BoardItem): boolean => i.auto.kpi === "kpi:grade";
  * - a card the gate held with attempts left: reopen it, so the author revises it with the grader's findings next;
  * - a held card out of attempts: no longer counts once it is older than `everyMs`, so a fresh card is planned.
  */
-export function kpiCardFor(board: BoardItem[], key: string, now: number, everyMs: number): { item: BoardItem; action: "keep" | "reopen" | "await" } | undefined {
+export function kpiCardFor(board: BoardItem[], key: string, now: number, everyMs: number): { item: BoardItem; action: "keep" | "reopen" | "await" | "fix"; card?: BoardItem } | undefined {
   // Dec 12 2026 (the KPI must-delegate rule): "keep" now only means a card the cycle can delegate (open or in progress, attempts left) or
   // one already worked in the last interval (done, or prepared and waiting on the owner's approval). Before, three more kinds were "kept"
   // and never delegated again: a card out of attempts still in progress (Company K, AstraHQ on Dec 11), a card its bot blocked on an input
@@ -829,6 +831,15 @@ export function kpiCardFor(board: BoardItem[], key: string, now: number, everyMs
   const fresh = (i: BoardItem) => now - (i.createdAt ?? 0) < everyMs;
   const live = cards.find((i) => (i.status === "open" || i.status === "in_progress") && left(i));
   if (live) return { item: live, action: "keep" };
+  // Dec 14 2026 (Wick, Hook, EarthMind, Dec 13 16:20 ET): the KPI card was done, its outward step went to the owner batch, and the batch's
+  // decision-quality gate sent the step back with a "Fix and re-queue" card. The measure step then read the done card as "already worked in
+  // the last 20 hours" and nothing picked the fix card, so the KPI move died (Wick fell from 2 to 1). The fix card is the KPI work now: it
+  // is delegated first, before a done card can be "kept".
+  for (const c of [...cards].sort((a, b) => (b.createdAt ?? 0) - (a.createdAt ?? 0))) {   // the newest KPI card's step first
+    if (now - (c.createdAt ?? 0) >= KPI_MOVE_MS) continue;
+    const fix = heldStepFix(board, c);
+    if (fix) return { item: fix, action: "fix", card: c };
+  }
   const worked = cards.find((i) => fresh(i) && (i.status === "done" || (i.status === "blocked" && i.auto.grade?.passed === true)));
   if (worked) return { item: worked, action: "keep" };
   // Dec 13 2026 (Company K, 08:00 ET): its KPI plan passed the gate on Dec 12 (9/10) and its one outward step (an email-capture form for the
@@ -841,6 +852,24 @@ export function kpiCardFor(board: BoardItem[], key: string, now: number, everyMs
   const retry = cards.find((i) => i.status === "blocked" && left(i) && i.auto.grade?.passed !== true);
   if (retry) return { item: retry, action: "reopen" };
   return undefined;
+}
+
+/** The "Fix and re-queue" title the owner-batch gate gives the work item it makes for a step it sent back (gateway/autopilot.ts). */
+export const FIX_PREFIX = "Fix and re-queue: ";
+
+/**
+ * The open "Fix and re-queue" card for a step this KPI card queued that the owner-batch gate sent back (dismissed "gated"), with attempts
+ * left. Matched by spec.autopilot.fixOf, or, for cards made before fixOf existed, by the "approval to-do <id>" line in its description.
+ */
+export function heldStepFix(board: BoardItem[], card: BoardItem): BoardItem | undefined {
+  // The card's own steps, and the packets they were merged into (a packet approval carries no source of its own).
+  const own = board.filter((a) => isApproval(a) && a.auto.source === card.id);
+  const ownIds = new Set(own.map((a) => a.id));
+  const packets = new Set(own.map((a) => a.auto.mergedInto).filter((x): x is string => !!x));
+  const gated = new Set(board.filter((a) => isApproval(a) && a.auto.dismissed === "gated" && (ownIds.has(a.id) || packets.has(a.id) || (a.auto.children ?? []).some((k) => ownIds.has(k.id)))).map((a) => a.id));
+  if (!gated.size) return undefined;
+  const fixOf = (f: BoardItem): string | undefined => f.auto.fixOf ?? (f.title.startsWith(FIX_PREFIX) ? /approval to-do ([0-9a-f-]{8,64})/i.exec(f.description ?? "")?.[1] : undefined);
+  return board.find((f) => !isApproval(f) && (f.status === "open" || f.status === "in_progress") && clampInt(f.auto.attempts, 0, 99, 0) < MAX_ATTEMPTS && gated.has(fixOf(f) ?? ""));
 }
 
 /** How long a passing KPI plan whose outward step waits on the owner stands in for a new plan: the card's "one no-spend move this week". */
@@ -922,6 +951,10 @@ export const FACT_CHECK_PREFIX = "Fact-check: ";
 /** Words that give a number legal, tax or regulatory meaning. */
 const LEGAL_RE = /\b(tax(?:es|ed)?|franchise|filing|annual report|fee|fees|statut\w*|penalt\w*|fine|fines|withholding|irs|secretary of state|department of state|division of corporations|publication requirement|license|licen[cs]e fee|permit|registration|incorporat\w*|llc|corporation|deadline|due date|minimum wage|surcharge|levy|duty|duties)\b/i;
 const FIGURE_RE = /\$\s?\d[\d,]*(?:\.\d+)?|\b\d+(?:\.\d+)?\s?%|\b\d[\d,]*(?:\.\d+)?\s?(?:dollars|usd)\b/i;
+/** "filing" as office work: filing (a/the/its ...) report, document, deliverable, note, entry ... (in MIND), never a legal filing. */
+const BENIGN_FILING_RE = /\bfil(?:e|es|ed|ing)\s+(?:(?:the|a|an|its|their|our|each|every|this|that|these|those|today's|weekly|daily|cycle|status|KPI|ops|work)\s+){0,3}(?:reports?|docs?|documents?|deliverables?|notes?|memos?|entries|entry|summar(?:y|ies)|drafts?|logs?|snapshots?|tickets?|cards?|to-?dos?|results?|findings?|records?|briefs?)\b/gi;
+/** A bare zero-dollar amount ($0, $0.00): states that nothing is spent, not a fee or a tax to check. */
+const ZERO_DOLLARS_RE = /\$\s?0(?:\.0+)?(?![\d.,]*\d)/g;
 /** A primary source: a government domain or an official code/statute host. */
 const PRIMARY_RE = /https?:\/\/[^\s)>\]]*?(?:\.gov\b|\.mil\b|\.state\.[a-z]{2}\.us\b|\.[a-z]{2}\.us\b|\.gc\.ca\b|\.gov\.[a-z]{2}\b|legislature\.|legis\.|delcode\.|codes\.|law\.cornell\.edu)/i;
 
@@ -939,7 +972,11 @@ export function factCheckFlags(body: string, max = 8): string[] {
   for (const raw of lines) {
     const l = raw.trim();
     if (!l || /^\s*\[\^?[\w-]{1,8}\]:/.test(l)) continue;
-    if (!FIGURE_RE.test(l) || !LEGAL_RE.test(l)) continue;
+    // Dec 14 2026 (Astra AI card 2bcfaa34): "filing reports, updating the MIND knowledge graph ... These go to MIND only, are $0" was flagged
+    // on "filing" and a bare $0, held the card at 7.5/10 and spent a CEO slot. Filing a report or a document is office work, not a legal
+    // filing, and $0 states no fee: both are read past before the check.
+    const t = l.replace(BENIGN_FILING_RE, " ").replace(ZERO_DOLLARS_RE, " ");
+    if (!FIGURE_RE.test(t) || !LEGAL_RE.test(t)) continue;
     if (/\b(UNVERIFIED|UNKNOWN)\b/.test(l) || PRIMARY_RE.test(l)) continue;
     const refs = [...l.matchAll(/\[\^?([\w-]{1,8})\]/g)].map((m) => notes.get(m[1]) ?? "");
     if (refs.some((n) => PRIMARY_RE.test(n))) continue;
@@ -1034,12 +1071,13 @@ export interface CycleReport {
   execStats?: import("./execute.ts").ExecStats;
 }
 
-export type KpiItemState = "planned" | "kept" | "awaiting" | "reopened";
+export type KpiItemState = "planned" | "kept" | "awaiting" | "reopened" | "fix";
 const KPI_ITEM_PHRASE: Record<KpiItemState, string> = {
   planned: "1 KPI priority item planned",
   kept: "KPI priority item already on the board",
   awaiting: "KPI plan kept: its step waits on the owner",
   reopened: "KPI priority item reopened for a revision",
+  fix: "KPI step the owner gate sent back: its fix card delegated first",
 };
 
 export function summarize(r: CycleReport): string {
