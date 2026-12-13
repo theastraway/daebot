@@ -110,6 +110,8 @@ export function normalizeModels(payload) {
   if (payload && (payload.keySource === "byo" || payload.keySource === "platform")) extra.keySource = payload.keySource;
   if (payload && payload.freeUsage && typeof payload.freeUsage.left === "number") extra.freeUsage = { left: payload.freeUsage.left, granted: typeof payload.freeUsage.granted === "number" ? payload.freeUsage.granted : null };
   if (payload && typeof payload.freeModel === "string" && payload.freeModel) extra.freeModel = payload.freeModel;
+  // "config" = the server could not reach MIND's catalog and sent its short backup list; the picker asks again on the next open.
+  if (payload && payload.source === "config") extra.partial = true;
   return { rows: [...open, ...locked], def: payload && typeof payload.default === "string" ? payload.default : "", ...extra };
 }
 
@@ -198,7 +200,9 @@ export function initModels({ json, store, notify, icon, getSessionId, onPicked, 
     if (st.loaded) return true;
     try {
       const n = normalizeModels(await json("/models"));
-      st.rows = n.rows; st.def = n.def; st.defSource = n.defSource || ""; st.keySource = n.keySource || ""; st.freeUsage = n.freeUsage || null; st.freeModel = n.freeModel || ""; st.loaded = true; st.failed = false;
+      st.rows = n.rows; st.def = n.def; st.defSource = n.defSource || ""; st.keySource = n.keySource || ""; st.freeUsage = n.freeUsage || null; st.freeModel = n.freeModel || "";
+      // A backup list (MIND's catalog was unreachable, e.g. during a MIND deploy) is shown but never kept: the next open fetches again.
+      st.loaded = !n.partial; st.failed = false;
     } catch { st.failed = true; }
     paint();
     return st.loaded;
