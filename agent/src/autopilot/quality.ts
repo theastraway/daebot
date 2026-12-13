@@ -170,7 +170,7 @@ export function claimsSection(body: string, pending: PendingStep[] = []): string
  */
 export function measuredSection(facts: string): string {
   return [
-    "MEASURED FACTS. The autopilot's read-only measure step read these numbers this cycle from the company's own data source (the KPI snapshot). They are checked: a claim that matches them (or matches the earlier snapshot the item was planned from, cited by its MIND document) is NOT a factual error and NOT unverified. Do not 'correct' them from older MIND records. A count is over the window its label names (for example the last 7 days); a target is the goals document's figure as written.",
+    "MEASURED FACTS. The autopilot's read-only measure step read these numbers this cycle from the company's own data source (the KPI snapshot). They are checked: a claim that matches them (or matches the earlier snapshot the item was planned from, cited by its MIND document) is NOT a factual error and NOT unverified. Do not 'correct' them from older MIND records. A count is over the window its label names (for example the last 7 days); a target is the goals document's figure as written. The ESTIMATE line for next week's number is prescribed by the card (\"ESTIMATE: at least <this week's count> (this week's count; any lift from this move is unmeasured until next week's snapshot)\"): written so, it meets the definition of done even when the count is 0; do not call it tautological, vague or missing a number.",
     `<<<MEASURED
 ${facts.replace(/```/g, "'''").slice(0, 2500)}
 MEASURED>>>`,

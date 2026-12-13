@@ -763,7 +763,7 @@ export const isRework = (i: BoardItem): boolean => i.auto.kpi === "kpi:grade";
  * - a card the gate held with attempts left: reopen it, so the author revises it with the grader's findings next;
  * - a held card out of attempts: no longer counts once it is older than `everyMs`, so a fresh card is planned.
  */
-export function kpiCardFor(board: BoardItem[], key: string, now: number, everyMs: number): { item: BoardItem; action: "keep" | "reopen" } | undefined {
+export function kpiCardFor(board: BoardItem[], key: string, now: number, everyMs: number): { item: BoardItem; action: "keep" | "reopen" | "await" } | undefined {
   // Dec 12 2026 (the KPI must-delegate rule): "keep" now only means a card the cycle can delegate (open or in progress, attempts left) or
   // one already worked in the last interval (done, or prepared and waiting on the owner's approval). Before, three more kinds were "kept"
   // and never delegated again: a card out of attempts still in progress (Company K, AstraHQ on Dec 11), a card its bot blocked on an input
@@ -776,9 +776,24 @@ export function kpiCardFor(board: BoardItem[], key: string, now: number, everyMs
   if (live) return { item: live, action: "keep" };
   const worked = cards.find((i) => fresh(i) && (i.status === "done" || (i.status === "blocked" && i.auto.grade?.passed === true)));
   if (worked) return { item: worked, action: "keep" };
+  // Dec 13 2026 (Company K, 08:00 ET): its KPI plan passed the gate on Dec 12 (9/10) and its one outward step (an email-capture form for the
+  // hero) sat in the owner's approval queue, yet the next morning the measure step planned a brand-new plan for the same KPI, which the gate
+  // held at 7.5/10: a day of work thrown away, one more owner decision on the pile, and the team scored 0. The card asks for ONE no-spend move
+  // a week, so a passing plan whose step still waits on the owner is kept for up to a week instead of being re-planned every day.
+  const waiting = (c: BoardItem) => waitingSteps(board, c).length > 0;
+  const awaiting = cards.find((i) => i.auto.grade?.passed === true && (i.status === "done" || i.status === "blocked") && now - (i.createdAt ?? 0) < KPI_MOVE_MS && waiting(i));
+  if (awaiting) return { item: awaiting, action: "await" };
   const retry = cards.find((i) => i.status === "blocked" && left(i) && i.auto.grade?.passed !== true);
   if (retry) return { item: retry, action: "reopen" };
   return undefined;
+}
+
+/** How long a passing KPI plan whose outward step waits on the owner stands in for a new plan: the card's "one no-spend move this week". */
+export const KPI_MOVE_MS = 7 * 24 * 60 * 60_000;
+
+/** The approval steps a KPI card queued that still wait on the owner (not done, not decided). */
+export function waitingSteps(board: BoardItem[], card: BoardItem): BoardItem[] {
+  return board.filter((a) => isApproval(a) && a.auto.source === card.id && a.status !== "done" && !a.auto.decided);
 }
 
 /** KPI cards for this KPI that are out of attempts but still look like open work: closed (blocked) when a fresh card replaces them. */
