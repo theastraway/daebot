@@ -4,7 +4,7 @@
 // Cold sessions (no write for a while) are stored gzipped as <name>.json.gz (compactCold): every read takes either form, and the next
 // save writes plain JSON again. A 1 GB disk filled with transcripts on Dec 12 2026 (daebot.live ENOSPC outage); JSON gzips about 10x.
 import { mkdirSync, readFileSync, readdirSync, existsSync, statSync } from "node:fs";
-import { rename, writeFile, mkdir, unlink, readFile, stat, open } from "node:fs/promises";
+import { rename, writeFile, mkdir, unlink, readFile, stat, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { gunzipSync, gzip as gzipCb } from "node:zlib";
 import { promisify } from "node:util";
@@ -104,7 +104,33 @@ export interface SessionStore {
   subscribeRemove?(fn: (id: string, owner: string | undefined) => void): () => void;
   /** Gzips every session with no write for `idleMs` (lossless; reads take both forms). Hosted servers run it hourly (data-usage.ts). */
   compactCold?(idleMs: number, o?: { now?: number; inPlace?: boolean }): Promise<CompactResult>;
+  /**
+   * Appends the oldest transcript events of a busy thread to its archive: one gzipped segment file per call under
+   * sessions/archive/<session>/ (lossless; the hot record then drops them). Runs in the session's write queue, before any later save.
+   * Events already archived (same message id or tool receipt) are skipped, so a re-sent overflow never doubles. Resolves to the segment
+   * number written (0 = nothing new to write). Throws when the segment could not be written: the caller keeps the events hot.
+   */
+  archive?(id: string, events: HistoryEvent[]): Promise<number>;
+  /** How much of a thread lives in its archive: segment count and event count (0/0 = none). */
+  archiveInfo?(id: string): ArchiveInfo;
+  /** One archive segment's events (1 = oldest), or undefined when there is no such segment. */
+  loadArchive?(id: string, seg: number): Promise<HistoryEvent[] | undefined>;
 }
+
+export interface ArchiveInfo { segments: number; events: number }
+
+const noImages = (k: string, v: unknown) => (k === "images" ? undefined : v);
+/**
+ * A stable key for an archived event, used to skip events that were already archived: its message id (or tool receipt + kind) AND a
+ * hash of its content, so two different events that happen to share an id are both kept. Events with neither id nor receipt get no
+ * key (never skipped: a rare duplicate is better than a lost event).
+ */
+function eventKey(e: HistoryEvent): string | undefined {
+  const x = e as { id?: string; receiptId?: string; type: string };
+  const base = x.id ? `i:${x.id}` : x.receiptId ? `r:${x.type}:${x.receiptId}` : undefined;
+  return base && `${base}#${createHash("sha256").update(JSON.stringify(e, noImages)).digest("hex").slice(0, 16)}`;
+}
+const ARCHIVE_KEYS_KEPT = 4000;
 
 export interface CompactResult { files: number; before: number; after: number; failed: number; inPlace?: number }
 
@@ -156,6 +182,21 @@ export function createFileStore(dir: string): SessionStore {
   const SHARED_MAX = 12;
   const listeners = new Set<(rec: StoredSession, origin?: "sync") => void>();
   const removeListeners = new Set<(id: string, owner: string | undefined) => void>();
+
+  const archRoot = join(root, "archive");
+  /** sessions/archive/<file stem>/: segments 000001.json.gz, 000002.json.gz, ... plus index.json (counts + recent keys). */
+  const archDirOf = (id: string) => join(archRoot, fileNameFor(id).slice(0, -".json".length));
+  interface ArchIndex { v: 1; segments: { n: number; events: number; bytes: number }[]; keys: string[] }
+  function readIndex(id: string): ArchIndex | undefined {
+    try {
+      const x = JSON.parse(readFileSync(join(archDirOf(id), "index.json"), "utf8")) as ArchIndex;
+      return x && x.v === 1 && Array.isArray(x.segments) ? { ...x, keys: Array.isArray(x.keys) ? x.keys : [] } : undefined;
+    } catch { return undefined; }
+  }
+  const segName = (n: number) => `${String(n).padStart(6, "0")}.json.gz`;
+  /** archiveInfo per session, so the every-few-seconds history poll does not re-read index.json. Kept current by archive/remove. */
+  const archInfo = new Map<string, ArchiveInfo>();
+  const infoOf = (idx: ArchIndex | undefined): ArchiveInfo => (idx ? { segments: idx.segments.length, events: idx.segments.reduce((a, x) => a + x.events, 0) } : { segments: 0, events: 0 });
 
   /** The file that holds a session now: plain JSON first (it is the newer one if both exist), else the gzipped cold copy. */
   function fileOf(id: string): string | undefined {
@@ -294,6 +335,53 @@ export function createFileStore(dir: string): SessionStore {
       }
       return out;
     },
+    archive(id, events) {
+      const prev = queues.get(id) ?? Promise.resolve();
+      let wrote = 0;
+      const next = prev.catch(() => {}).then(async () => {
+        const dir = archDirOf(id);
+        const idx = readIndex(id) ?? { v: 1 as const, segments: [], keys: [] };
+        const seen = new Set(idx.keys);
+        const fresh = events.filter((e) => { const k = eventKey(e); return !k || !seen.has(k); });
+        if (!fresh.length) return;
+        await mkdir(dir, { recursive: true, mode: 0o700 });
+        const n = (idx.segments[idx.segments.length - 1]?.n ?? 0) + 1;
+        const raw = Buffer.from(JSON.stringify(fresh, noImages), "utf8");
+        const gz = await gzip(raw, { level: 6 });
+        if (!gunzipSync(gz).equals(raw)) throw new Error("archive gzip round trip mismatch");
+        const file = join(dir, segName(n)), tmp = `${file}.${process.pid}.tmp`;
+        try { await writeFile(tmp, gz, { mode: 0o600 }); await rename(tmp, file); } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
+        const keys = [...idx.keys, ...fresh.map(eventKey).filter((k): k is string => !!k)].slice(-ARCHIVE_KEYS_KEPT);
+        const nextIdx: ArchIndex = { v: 1, segments: [...idx.segments, { n, events: fresh.length, bytes: gz.length }], keys };
+        const it = join(dir, `index.json.${process.pid}.tmp`);
+        try { await writeFile(it, JSON.stringify(nextIdx), { mode: 0o600 }); await rename(it, join(dir, "index.json")); } catch (e) {
+          // No index = the segment is not counted: remove it so the events stay hot (the caller keeps them) and nothing is listed twice.
+          await unlink(it).catch(() => {}); await unlink(file).catch(() => {}); throw e;
+        }
+        archInfo.set(id, infoOf(nextIdx));
+        wrote = n;
+      });
+      queues.set(id, next);
+      return next.then(() => wrote).finally(() => { if (queues.get(id) === next) queues.delete(id); });
+    },
+    archiveInfo(id) {
+      let info = archInfo.get(id);
+      if (!info) {
+        info = existsSync(archDirOf(id)) ? infoOf(readIndex(id)) : { segments: 0, events: 0 };
+        archInfo.set(id, info);
+        if (archInfo.size > 5000) archInfo.delete(archInfo.keys().next().value as string);
+      }
+      return { ...info };
+    },
+    async loadArchive(id, seg) {
+      const idx = readIndex(id);
+      const s = idx?.segments[seg - 1];
+      if (!s) return undefined;
+      try {
+        const evs = JSON.parse(gunzipSync(await readFile(join(archDirOf(id), segName(s.n)))).toString("utf8"));
+        return Array.isArray(evs) ? (evs as HistoryEvent[]) : undefined;
+      } catch { return undefined; }
+    },
     async remove(id) {
       scan();
       const prev = queues.get(id) ?? Promise.resolve();
@@ -303,6 +391,10 @@ export function createFileStore(dir: string): SessionStore {
       shared.delete(id);
       await unlink(join(root, fileNameFor(id))).catch(() => {});
       await unlink(join(root, fileNameFor(id)) + ".gz").catch(() => {});
+      await rm(archDirOf(id), { recursive: true, force: true }).catch(() => {}); // the thread's archive goes with it
+      await queues.get(id)?.catch(() => {}); // an archive queued while this ran: remove what it wrote too
+      await rm(archDirOf(id), { recursive: true, force: true }).catch(() => {});
+      archInfo.delete(id);
       for (const fn of [...removeListeners]) { try { fn(id, had?.owner); } catch { /* a listener never blocks a delete */ } }
     },
   };

@@ -518,7 +518,7 @@ function prependKeep(frag) {
 function placeOlder(tr) {
   if (olderIO) { olderIO.disconnect(); olderIO = null; }
   els.thread.querySelector(":scope > .older")?.remove();
-  if (!(tr.from > 0)) return;
+  if (!(tr.from > 0)) return placeArchived(tr);
   const b = h("button", "older", `Show earlier messages (${tr.from})`); b.type = "button";
   b.addEventListener("click", () => loadOlder(tr));
   els.thread.prepend(b);
@@ -526,6 +526,58 @@ function placeOlder(tr) {
     olderIO = new IntersectionObserver((en) => { if (en.some((x) => x.isIntersecting)) loadOlder(tr); }, { root: els.scroll, rootMargin: "500px 0px 0px 0px" });
     olderIO.observe(b);
   }
+}
+// A long thread keeps its newest part hot on the server; older messages live in gzipped archive segments (GET .../archive?seg=N,
+// 1 = oldest). Once everything hot is shown, the same button pages them in, newest segment first. Nothing is ever lost.
+// tr.archShown = how many segments the reader opened; a re-render (new message, sync) puts those back from tr.archCache at once.
+// tr.archGen changes on every re-render, so a fetch that was in flight never prepends into a thread that was rebuilt meanwhile.
+function archLeft(tr) { const a = tr.archive; if (!a || !(a.segments > 0)) return 0; if (!(tr.archNext >= 0) || tr.archFor !== a.segments) { tr.archNext = a.segments; tr.archFor = a.segments; } return tr.archNext; }
+function prependArchived(tr, items) {
+  threadBusy();
+  const frag = document.createDocumentFragment();
+  for (const it of items) frag.append(nodeFor(it, tr, true));
+  prependKeep(frag);
+}
+function placeArchived(tr) {
+  // Segments the reader already opened come straight back from the cache after a re-render.
+  while (archLeft(tr) > 0 && (tr.archive.segments - tr.archNext) < (tr.archShown || 0) && tr.archCache?.has(tr.archNext)) {
+    prependArchived(tr, tr.archCache.get(tr.archNext));
+    tr.archNext--;
+  }
+  const left = archLeft(tr);
+  if (!(left > 0)) return;
+  const b = h("button", "older", tr.archLoading ? "Loading earlier messages…" : `Show earlier messages (archived, ${left} ${left === 1 ? "part" : "parts"})`); b.type = "button";
+  b.addEventListener("click", () => void loadArchived(tr));
+  els.thread.prepend(b);
+  if (window.IntersectionObserver) {
+    olderIO = new IntersectionObserver((en) => { if (en.some((x) => x.isIntersecting)) void loadArchived(tr); }, { root: els.scroll, rootMargin: "500px 0px 0px 0px" });
+    olderIO.observe(b);
+  }
+}
+async function loadArchived(tr) {
+  const id = tkey();
+  if (transcript(id) !== tr || tr.archLoading || !(archLeft(tr) > 0)) return;
+  const seg = tr.archNext, gen = tr.archGen;
+  tr.archLoading = true; placeOlder(tr);
+  try {
+    const cache = (tr.archCache ||= new Map());
+    let items = cache.get(seg);
+    if (!items) {
+      const body = await json(`/sessions/${enc(id)}/archive?seg=${seg}`);
+      items = itemsFromHistory(body.events || []).items;
+      cache.set(seg, items);
+    }
+    tr.archShown = Math.max(tr.archShown || 0, tr.archive.segments - seg + 1);
+    // Rebuilt or switched meanwhile: the re-render already (or next time) shows this segment from the cache.
+    if (transcript(tkey()) !== tr || gen !== tr.archGen || tr.archNext !== seg) return;
+    prependArchived(tr, items);
+    tr.archNext = seg - 1;
+  } catch (e) {
+    if (e.message !== "unauthorized") menu.toast(`Could not load earlier messages: ${e.message}`);
+  } finally {
+    if (gen === tr.archGen) tr.archLoading = false;
+  }
+  if (transcript(tkey()) === tr && gen === tr.archGen) placeOlder(tr);
 }
 function loadOlder(tr) {
   if (transcript(tkey()) !== tr || !(tr.from > 0)) return;
@@ -543,6 +595,7 @@ function renderThread() {
   if (canvas) canvas.sync(tkey(), items);
   if (olderIO) { olderIO.disconnect(); olderIO = null; }
   els.thread.replaceChildren();
+  tr.archNext = undefined; tr.archLoading = false; tr.archGen = (tr.archGen || 0) + 1; // opened archive segments come back from the cache (placeArchived)
   if (!total) {
     if (!tr.pending) renderEmpty(); // a chat still loading shows nothing (no "What should we work on?" flash)
     renderHeader(); paintReplyChip(); toBottom(true);
@@ -681,7 +734,7 @@ function getHistory(id, { signal } = {}) {
       }
       const body = await res.json();
       if (body.shared) { const row = state.openedRow; if (row && row.id === id && row.shared) row.shared = { ...row.shared, role: body.shared.role, you: body.shared.you }; }
-      const e = { events: body.events, meta: body.meta, run: body.run, etag: res.headers.get("etag") || "" };
+      const e = { events: body.events, meta: body.meta, run: body.run, archive: body.archive, etag: res.headers.get("etag") || "" };
       histPut(id, e);
       return e;
     })().finally(() => histFlight.delete(id));
@@ -697,6 +750,7 @@ function prefetchHistory(id) {
 function fillTranscript(tr, e) {
   const r = itemsFromHistory(e.events);
   tr.items.length = 0; tr.items.push(...r.items);
+  tr.archive = e.archive;
   applyMeta(tr, e.meta);
   tr.usage = r.usage; if (r.model) tr.model = r.model;
 }
@@ -710,6 +764,7 @@ function reconcile(id, e) {
   if (e.run && e.run.status === "running") { tr.appliedEtag = undefined; void attachRun(id, e.events); return true; } // a reply is still being written on the server
   if (tr.appliedEtag && tr.appliedEtag === e.etag && tr.items.length) return false; // nothing changed since the last look
   const empty = !tr.items.length;
+  if (e.archive) tr.archive = e.archive;
   applyMeta(tr, e.meta); // reactions made on another device (or before a reload) show up even when no new message did
   const localUsers = tr.items.filter((x) => x.kind === "user").length;
   const { behind, dones, text } = transcriptBehind({ events: e.events, localUsers, lastDones: tr.syncDones, lastText: tr.syncText });

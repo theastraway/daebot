@@ -156,7 +156,16 @@ async function serve(cfg: ReturnType<typeof loadConfig>, argv: string[], embed?:
   const { createFileStore, dataDir } = await import("./persist.ts");
   const sessionStore = createFileStore(dataDir());
   // Hosted: log what fills DATA_DIR (the 1 GB Render disk) on boot and hourly, warn above 85% full, and gzip cold sessions (data-usage.ts).
-  if (hosted) void import("./data-usage.ts").then((m) => m.startDataUsageMonitor(dataDir(), { compact: (idle) => sessionStore.compactCold!(idle) })).catch(() => {});
+  // Over 70% full it raises an alarm: shown on /health ("disk") and logged once (then daily) as a MIND entry with the owner's key. No email or message.
+  if (hosted) void import("./data-usage.ts").then((m) => m.startDataUsageMonitor(dataDir(), {
+    compact: (idle) => sessionStore.compactCold!(idle),
+    onAlarm: cfg.mindApiKey ? async (a, top) => {
+      const { createMindClient } = await import("./mind/client.ts");
+      const label = (process.env.DAEBOT_ENV ?? "").trim() === "sandbox" ? "Daebot sandbox" : "daebot.live";
+      const e = m.alarmEntry(a, top, label);
+      await createMindClient(cfg).remember({ type: "entry", title: e.title, content: e.content, tags: ["daebot", "disk-alarm", "ops"], source: "daebot-data-usage" });
+    } : undefined,
+  })).catch(() => {});
   const bootCache = new BootCache();
   // MIND billing: one tier + credits cache shared by the owner runtime, every user runtime and the gateway.
   const credits = cfg.billing === "mind" ? new (await import("./provider/mind.ts")).MindCredits({ mindBaseUrl: cfg.mindBaseUrl }) : undefined;
