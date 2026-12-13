@@ -31,6 +31,17 @@ export interface KpiSources {
   repos?: string[];
   /** Business numbers the goals need that no read-only source covers yet, named for the setup ask (e.g. "signups", "revenue"). */
   missing?: string[];
+  /**
+   * Dec 13 2026: KPI exports. A read the gateway cannot make itself (a Stripe aggregate made with a key that must not leave the operator's
+   * Mac, an invoice total) is filed by the operator as a document "KPI export <Company> <YYYY-MM-DD HH:MM>" in the company MIND, holding the
+   * same JSON as a feed ({"source", "kpis":[{"key","label","value"}]}). With exports on, the measure step reads the newest one (8 days at most).
+   */
+  exports?: boolean;
+  /**
+   * Setup topics already wired outside a MIND app, as "topic: how" (e.g. "finance-data: weekly Stripe aggregate export by the operator").
+   * A covered topic is never filed or listed as a sign-in for the owner (core.ts coveredTopics).
+   */
+  covered?: string[];
 }
 
 const LABEL_MAX = 60;
@@ -83,7 +94,53 @@ export function cleanSources(raw: unknown): KpiSources {
   if (repos.length) out.repos = repos;
   const missing = (Array.isArray(r.missing) ? r.missing : []).filter((x): x is string => typeof x === "string" && !!x.trim()).map((x) => x.trim().slice(0, 40)).slice(0, 6);
   if (missing.length) out.missing = missing;
+  if (r.exports === true) out.exports = true;
+  const covered = (Array.isArray(r.covered) ? r.covered : []).filter((x): x is string => typeof x === "string" && /^\s*[a-z][a-z-]{1,30}\s*:\s*\S/i.test(x)).map((x) => x.trim().replace(/\s+/g, " ").slice(0, 200)).slice(0, 8);
+  if (covered.length) out.covered = covered;
   return out;
+}
+
+// ------------------------------------------------------------------------------------------------ exports
+/** Title of an operator KPI export doc: "KPI export <Company> <YYYY-MM-DD HH:MM>". Returns the stamp, or undefined. */
+export function exportStamp(title: string, company: string): string | undefined {
+  const t = title.trim();
+  const head = `KPI export ${company} `;
+  if (!t.toLowerCase().startsWith(head.toLowerCase())) return undefined;
+  const m = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2})$/.exec(t.slice(head.length).trim());
+  return m ? m[1] : undefined;
+}
+
+/** An export older than this is stale: its numbers are not read (the snapshot says so). */
+export const EXPORT_MAX_AGE_MS = 8 * 86_400_000;
+const EXPORT_KPIS_MAX = 4;
+
+/**
+ * The KPIs of one operator export doc: the first JSON object in the text that has a "kpis" array, validated like a feed (key [a-z0-9_],
+ * finite number). Keys become feed_<key> so the goals compare them like feed numbers. A stale or unreadable export is an error note.
+ */
+export function exportValues(text: string, stamp: string, now: number, errors: string[]): KpiValue[] {
+  const at = Date.parse(`${stamp.replace(" ", "T")}:00Z`);
+  if (!Number.isFinite(at)) { errors.push(`export ${stamp}: bad date`); return []; }
+  if (now - at > EXPORT_MAX_AGE_MS) { errors.push(`export ${stamp}: older than 8 days, not read`); return []; }
+  let j: { source?: unknown; window?: unknown; kpis?: unknown } | undefined;
+  const fence = /```(?:json)?\s*([\s\S]*?)```/i.exec(text);
+  for (const cand of [fence?.[1], text.slice(text.indexOf("{"), text.lastIndexOf("}") + 1)]) {
+    if (!cand) continue;
+    try { const x = JSON.parse(cand); if (x && typeof x === "object" && Array.isArray((x as { kpis?: unknown }).kpis)) { j = x; break; } } catch { /* next */ }
+  }
+  if (!j) { errors.push(`export ${stamp}: no KPI JSON in the document`); return []; }
+  const src = typeof j.source === "string" && j.source.trim() ? j.source.trim().replace(/[|\n]/g, " ").slice(0, 60) : "operator export";
+  const win = typeof j.window === "string" && /^[0-9]{1,3}d$/.test(j.window) ? j.window : "";
+  const rows = (j.kpis as unknown[]).filter((x): x is { key: string; label?: unknown; value: number } => !!x && typeof x === "object" && typeof (x as { key?: unknown }).key === "string" && /^[a-z0-9_]{1,40}$/i.test((x as { key: string }).key) && typeof (x as { value?: unknown }).value === "number" && Number.isFinite((x as { value: number }).value));
+  if (!rows.length) { errors.push(`export ${stamp}: no KPIs`); return []; }
+  return rows.slice(0, EXPORT_KPIS_MAX).map((x) => ({
+    key: `feed_${x.key.toLowerCase()}`,
+    label: (typeof x.label === "string" && x.label.trim() ? x.label.trim() : `${x.key.replace(/_/g, " ")}${win ? `, last ${win}` : ""}`).replace(/[|\n]/g, " ").slice(0, LABEL_MAX + 20),
+    value: x.value,
+    display: String(x.value),
+    target: "per the goals document",
+    source: `${src} (read-only export, ${stamp} UTC)`,
+  }));
 }
 
 // ------------------------------------------------------------------------------------------------ values
@@ -307,8 +364,8 @@ export function boardKpis(board: BoardItem[], now: number): KpiValue[] {
 }
 
 /** Reads every KPI the company has a source for, in parallel, bounded; a source that fails is a note, never an exception. */
-export async function measure(d: KpiDeps, company: string, src: KpiSources, board: BoardItem[], signal: AbortSignal): Promise<KpiSnapshot> {
-  const errors: string[] = [];
+export async function measure(d: KpiDeps, company: string, src: KpiSources, board: BoardItem[], signal: AbortSignal, extra: { values: KpiValue[]; errors: string[] } = { values: [], errors: [] }): Promise<KpiSnapshot> {
+  const errors: string[] = [...extra.errors];
   const settled = await Promise.allSettled([
     readSites(d, src.sites ?? [], signal, errors),
     readHealth(d, src.health ?? [], signal, errors),
@@ -317,7 +374,7 @@ export async function measure(d: KpiDeps, company: string, src: KpiSources, boar
   ]);
   const ext = settled.map((s) => (s.status === "fulfilled" ? s.value : (errors.push(String((s.reason as Error)?.message ?? s.reason)), undefined))).filter((x): x is KpiValue => !!x);
   const feeds = await readFeeds(d, src.feeds ?? [], signal, errors).catch(() => [] as KpiValue[]);
-  const all = [...ext, ...feeds, ...boardKpis(board, d.now())];
+  const all = [...ext, ...feeds, ...extra.values, ...boardKpis(board, d.now())];
   // At most KPI_MAX: drop what could not be read first, then board KPIs on target, then other KPIs on target; a KPI that is behind stays.
   const values = all.sort((a, b) => orderOf(a.key) - orderOf(b.key));
   const dropLast = (pred: (v: KpiValue) => boolean): boolean => { for (let i = values.length - 1; i >= 0; i--) if (pred(values[i])) { values.splice(i, 1); return true; } return false; };
@@ -587,7 +644,7 @@ export function noPriorityLine(snap: KpiSnapshot): string {
     : "Every measured KPI is on target; plan from the goals as usual.";
 }
 
-export function snapshotDoc(snap: KpiSnapshot, stamp: string, checks: GoalCheck[], pri: KpiPriority | undefined, missing: string[], prev?: { at: number; values: { key: string; value: number | null }[] }): string {
+export function snapshotDoc(snap: KpiSnapshot, stamp: string, checks: GoalCheck[], pri: KpiPriority | undefined, missing: string[], prev?: { at: number; values: { key: string; value: number | null }[] }, covered?: string): string {
   const was = new Map((prev?.values ?? []).map((v) => [v.key, v.value]));
   const delta = (v: KpiValue) => { const p = was.get(v.key); return typeof p === "number" && typeof v.value === "number" && p !== v.value ? ` (was ${p})` : ""; };
   return [
@@ -599,7 +656,7 @@ export function snapshotDoc(snap: KpiSnapshot, stamp: string, checks: GoalCheck[
     ...snap.values.map((v) => `| ${v.label} | ${v.display.replace(/\|/g, "/")}${delta(v)} | ${v.target.replace(/\|/g, "/")} | ${statusOf(v)} | ${v.source.replace(/\|/g, "/")} |`),
     `## Goals vs reality (Company goals document)\n${checks.length ? checks.map((c) => `- ${c.line}`).join("\n") : "- The goals document has no KPI table or Measure lines to compare."}`,
     `## Today's priority\n${pri ? pri.line : noPriorityLine(snap)}`,
-    missing.length ? `## Not measurable yet\nNo read-only source for: ${missing.join(", ")}. One setup ask is in the owner's daily digest.` : "",
+    missing.length ? `## Not measurable yet\nNo read-only source for: ${missing.join(", ")}. ${covered ? `No owner sign-in is asked for: the operator wires this (${covered}).` : "One setup ask is in the owner's daily digest."}` : "",
     snap.errors.length ? `## Read notes\n${snap.errors.slice(0, 8).map((e) => `- ${e}`).join("\n")}` : "",
   ].filter(Boolean).join("\n\n");
 }

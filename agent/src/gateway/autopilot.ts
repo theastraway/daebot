@@ -5,7 +5,7 @@
 //   POST /autopilot/enable             {cycle?: cron, report?: cron, tz?} creates or turns on the two routines on the CEO bot
 //   POST /autopilot/disable            turns both off (nothing is deleted)
 //   POST /autopilot/run                {mode?: "cycle"|"report"|"scorecard", force?: true} runs one now (recorded like any routine run)
-//   PUT  /autopilot/config             {goalsDocId?, perCycle?, ownerGroup?, kpi?: {sites?, health?, flags?: [{label, url}], repos?: ["owner/name"], missing?: [..]}}
+//   PUT  /autopilot/config             {goalsDocId?, perCycle?, ownerGroup?, kpi?: {sites?, health?, flags?, feeds?: [{label, url}], repos?: ["owner/name"], missing?: [..], exports?: true, covered?: ["topic: how"]}}
 //                                      (ownerGroup, v4: the companies of one owner share ONE setup ask per topic; "" leaves the group)
 //                                      (the measure step's read-only KPI sources; public https URLs only)
 //   POST /autopilot/approvals/<todo>   {decision: "approve"|"reject", note?} records the owner's decision (the next cycle acts on it)
@@ -25,7 +25,7 @@ import { OwnerGroups, cleanGroup } from "../autopilot/owner.ts";
 import { BatchStore, batchConfig, batchTick } from "../autopilot/batch.ts";
 import type { BatchConfig, Bounced, CompanyDecisions } from "../autopilot/batch.ts";
 import type { GroupCtx } from "../autopilot/cycle.ts";
-import { classifyApproval, setupTopic } from "../autopilot/core.ts";
+import { classifyApproval, coveredTopics, setupTopic } from "../autopilot/core.ts";
 import type { RoutineRunner, TurnResult } from "../routines/runner.ts";
 import { RoutineError } from "../routines/store.ts";
 import type { RoutineHub, Routine } from "../routines/store.ts";
@@ -222,7 +222,11 @@ export function createAutopilot(d: AutopilotDeps) {
     const decisions = all.filter((e) => e.theme !== "setup");
     const children: Record<string, { action: string; to?: string }[]> = {};
     for (const i of board) if (i.auto.packet && Array.isArray(i.auto.children)) children[i.id] = i.auto.children.map((c) => ({ action: c.action, to: c.to }));
-    return { date: st.digestDate ?? "", top: decisions.slice(0, 5), setup: all.filter((e) => e.theme === "setup"), rest: decisions.slice(5), ownerOpen: decisions.length, docId: st.digestDocId ?? null, children };
+    // Dec 13 2026 (to-do b284c037): a setup ask whose topic the operator already wired (kpi.covered) is never listed as a sign-in for the
+    // owner; the next cycle closes it on the board with the reason.
+    const cov = coveredTopics(st.kpi?.covered, []);
+    const setup = all.filter((e) => e.theme === "setup" && !cov.has(setupTopic(e.title.replace(APPROVAL_PREFIX, ""))));
+    return { date: st.digestDate ?? "", top: decisions.slice(0, 5), setup, rest: decisions.slice(5), ownerOpen: decisions.length, docId: st.digestDocId ?? null, children };
   }
 
   /** Registers the company's open setup asks (one per topic, oldest first) as its group's asks; returns the topics now held. */
