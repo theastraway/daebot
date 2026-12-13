@@ -1108,11 +1108,17 @@ export class Cycle {
       const add = live ? withHonesty(have.item.description, pri.honesty) : undefined;
       if (add && await this.d.mind("todos", { action: "update", todo_id: have.item.id, description: add }, signal).then(() => true, () => false)) { have.item.description = add; changed = true; }
       this.report.kpiItem = `${have.item.title} (${live ? "already on the board" : have.item.status === "done" ? "already worked in the last 20 hours" : "prepared; waiting on the owner's approval"})`;
+      this.report.kpiItemState = "kept";
       return changed;
     }
     if (have?.action === "await") {
-      const steps = waitingSteps(board, have.item).map((a) => a.title.replace(/^Approval needed:\s*/i, "")).slice(0, 2);
+      const all = waitingSteps(board, have.item).map((a) => a.title.replace(/^Approval needed:\s*/i, ""));
+      const steps = all.slice(0, 2);
       this.report.kpiItem = `${have.item.title} (plan passed the gate at ${have.item.auto.grade?.score ?? "?"}/10; its step waits on the owner's approval: ${steps.join("; ") || "queued"}; no new plan until the owner decides or a week passes)`;
+      this.report.kpiItemState = "awaiting";
+      const now2 = new Set(this.report.queuedForApproval.map((t) => t.replace(/^Approval needed:\s*/i, "")));
+      const earlier = all.filter((t) => !now2.has(t)).slice(0, 5);
+      if (earlier.length) this.report.waitingEarlier = earlier;
       return false;
     }
     if (have?.action === "reopen") {
@@ -1130,6 +1136,7 @@ export class Cycle {
       if (desc) i.description = desc;
       this.kpiMust = i.id;
       this.report.kpiItem = `${i.title} (${gated ? "held by the quality gate; reopened for a revision" : "blocked on an input; reopened to do the work possible without it"})`;
+      this.report.kpiItemState = "reopened";
       return true;
     }
     // Cards out of attempts that still read as open work are closed, so the fresh card is the one the board and the cycle work on.
@@ -1151,6 +1158,7 @@ export class Cycle {
     this.kpiMust = idOf(made);
     this.report.created.push(pri.task);
     this.report.kpiItem = cleanTitle(pri.task);
+    this.report.kpiItemState = "planned";
     return true;
   }
 

@@ -600,12 +600,21 @@ export function blockedFallbackPrompt(task: string, why: string): string {
   ].join("\n");
 }
 
+/**
+ * Dec 13 2026, Astra AI's decision memo (held draft 1cbed607, card 54fbe6a8): "LinkedIn verified at 174 followers" and "X @theastraway,
+ * 82 posts" came from the company MIND, whose graph keeps every past reading of a profile side by side (LinkedIn 174 as of Nov 29, then
+ * 176, 177, 178, 179; X 78, 82, 90 posts). The writer picked old ones, the rework "checked" them against the same MIND, and the grader,
+ * reading the live pages, held the memo twice at 6/10. A live count on a public page is read from the page in the same turn, or left out.
+ */
+export const LIVE_COUNT_RULE = "Live counts on a public page (followers, subscribers, posts, likes, views, stars, reviews, members) change every day, and the company MIND holds past readings of them, often several that disagree. Never take such a count from MIND or from an earlier draft: open the page itself in this turn (web_fetch) and write that URL and today's date next to the number, or leave the number out. Most items do not need the count at all.";
+
 export const RULES = [
   "Rules for this work (they are not optional):",
   "- Internal work only: research, analysis, plans, drafts, content, checklists, organizing knowledge. You may read the company MIND with mind_query mind:\"main\" and the web with web_search / web_fetch.",
   "- NEVER send, post, publish, email, message, call, buy, pay, sign or deploy anything, and never contact a real person. Anything like that becomes an APPROVAL NEEDED block in your reply; the owner decides. The autopilot never runs it for you.",
   "- Use only this company's own material. Never another company's, never secrets.",
   "- Do not invent facts or numbers. Mark anything you could not verify as UNKNOWN.",
+  `- ${LIVE_COUNT_RULE}`,
   "- Source every claim the owner would rely on: each number, date, price, fee, plan tier or proper name you state as fact gets its source (a URL you opened in this turn, or the MIND document) right next to it. If you could not check it, write UNVERIFIED next to it or leave it out. An independent grader checks these claims and holds the deliverable for any unsourced one: a few sourced figures beat many unsourced ones.",
   "- If part of the definition of done cannot be produced as text in this turn (images or visuals, accounts, sign-ups, payments, a real person's answer), deliver the whole text part that stands in for it (the brief, the generation prompts, the spec, the checklist) and name the rest as an owner step. Never claim it was done.",
   "- Fact-check legal and tax numbers: every figure with legal, tax or regulatory meaning (state taxes, filing and annual-report fees, penalties, deadlines, statutory limits) must be checked in this turn against a primary source, the government agency's or the statute's own page (for example a .gov site), with that URL written right next to the figure. If you cannot reach a primary source, write UNVERIFIED next to the figure. Never quote such a figure from memory or from a blog.",
@@ -880,6 +889,7 @@ export function reworkBrief(target: BoardItem, draft: string): string {
     "Rules for the rework:",
     "- Each factual error: use the corrected value with its source next to it, or remove the claim.",
     "- Each number, date, price, fee, name, file name or count you keep: check it in this turn against the company MIND (mind_query mind:\"main\") or a page you open (web_fetch), and write the source right next to it. Anything you cannot check: mark it UNKNOWN or leave it out. Do not add new unsourced claims.",
+    `- ${LIVE_COUNT_RULE}`,
     "- Deliver the WHOLE corrected deliverable, every section in full, not a list of changes and not a description of the work.",
     "- If it cannot reach the bar without the owner (a fact only the owner has, an account or paid data source, a real image or recording), do not guess: reply RESULT: blocked with SUMMARY: NEEDS OWNER: <exactly what is needed>.",
   ].join("\n\n");
@@ -993,6 +1003,10 @@ export interface CycleReport {
   kpiCount?: number;
   kpiPriority?: string;
   kpiItem?: string;
+  /** Dec 13 2026: what the measure step did with the KPI item (the summary said "1 KPI priority item planned" even when a passing plan was awaited) */
+  kpiItemState?: KpiItemState;
+  /** Dec 13 2026: steps queued in EARLIER cycles that still wait on the owner and hold this cycle's KPI plan (the waiting list only named this cycle's) */
+  waitingEarlier?: string[];
   /** Dec 12 2026: the KPI priority card this cycle had to delegate (the must-delegate rule), and whether it was delegated */
   kpiCard?: string; kpiDelegated?: boolean;
   summary: string;
@@ -1020,11 +1034,19 @@ export interface CycleReport {
   execStats?: import("./execute.ts").ExecStats;
 }
 
+export type KpiItemState = "planned" | "kept" | "awaiting" | "reopened";
+const KPI_ITEM_PHRASE: Record<KpiItemState, string> = {
+  planned: "1 KPI priority item planned",
+  kept: "KPI priority item already on the board",
+  awaiting: "KPI plan kept: its step waits on the owner",
+  reopened: "KPI priority item reopened for a revision",
+};
+
 export function summarize(r: CycleReport): string {
   if (r.skipped) return `skipped: ${r.skipped}`;
   const parts: string[] = [];
   if (r.goalsDrafted) parts.push("drafted the company goals (proposed)");
-  if (typeof r.kpiCount === "number") parts.push(`KPI snapshot: ${r.kpiCount} KPI${r.kpiCount === 1 ? "" : "s"} read${r.kpiDocError ? ", snapshot doc NOT saved" : ""}${r.kpiItem ? ", 1 KPI priority item planned" : ""}`);
+  if (typeof r.kpiCount === "number") parts.push(`KPI snapshot: ${r.kpiCount} KPI${r.kpiCount === 1 ? "" : "s"} read${r.kpiDocError ? ", snapshot doc NOT saved" : ""}${r.kpiItem ? `, ${KPI_ITEM_PHRASE[r.kpiItemState ?? "planned"]}` : ""}`);
   if (r.created.length) parts.push(`added ${r.created.length} item${r.created.length === 1 ? "" : "s"} to the board`);
   const done = r.items.filter((i) => i.status === "done").length;
   if (r.items.length) parts.push(`delegated ${r.items.length} (${done} done, ${r.items.filter((i) => i.status === "partial").length} partial, ${r.items.filter((i) => i.status === "blocked" || i.status === "error").length} blocked${r.items.some((i) => i.status === "grader_error") ? `, ${r.items.filter((i) => i.status === "grader_error").length} grader error${r.items.filter((i) => i.status === "grader_error").length === 1 ? "" : "s"} (graded again next cycle)` : ""}${r.items.some((i) => i.status === "ungraded") ? `, ${r.items.filter((i) => i.status === "ungraded").length} ungraded (raw grader reply recorded, not held)` : ""})`);
@@ -1061,6 +1083,7 @@ export function cycleLog(company: string, r: CycleReport): string {
     r.items.some((i) => i.rework) ? "Rework items: a \"rework the lowest-graded deliverable\" item is not a deliverable of its own. Its work is the reworked deliverable, graded under that deliverable's title (the new grade replaces the old one on the board, so it counts once in the weekly average, failures included). A rework that needs the owner's input is blocked with the reason and never shipped." : "",
     r.executed?.length ? `Executed (v5 execution lane):\n${r.executed.map((x) => `- ${x.lane === "approved" ? "owner-approved" : "internal"} ${x.kind}: ${x.title}${x.ref ? ` (${x.ref})` : ""}, from ${x.source}`).join("\n")}` : "",
     r.queuedForApproval.length ? `Waiting on the owner (approval queue, project ${PROJECT_TITLE}): ${r.queuedForApproval.join("; ")}.` : "",
+    r.waitingEarlier?.length ? `Still waiting on the owner from earlier cycles (they hold the KPI plan): ${r.waitingEarlier.join("; ")}.` : "",
     "Nothing outward was sent, posted or spent by the autopilot.",
   ].filter(Boolean).join("\n\n");
 }
