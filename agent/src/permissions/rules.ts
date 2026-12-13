@@ -438,6 +438,25 @@ export function describeCall(f: CallFacts, args: Record<string, unknown>): { tit
     if (text(args.stage, 40)) rows.push({ label: "Stage", value: text(args.stage, 40) });
     if (text(args.note, 400)) rows.push({ label: "Add note", value: text(args.note, 400) });
   }
+  else if (f.tool === "send_email") {
+    // The card shows exactly what goes out, to whom, and from which account or route was asked for.
+    const op = typeof args.action === "string" && args.action.trim() ? args.action.trim().toLowerCase() : "draft";
+    const text = (v: unknown, n: number): string => (typeof v === "string" ? clip(oneLine(v), n) : "");
+    const addrs = (v: unknown): string => (Array.isArray(v) ? clip(v.map((x) => oneLine(String(x))).join(", "), 200) : text(v, 200));
+    const body = ["body_text", "body", "text", "message", "content"].map((k) => args[k]).find((v) => typeof v === "string" && v.trim());
+    title = op === "send" ? "Send an email" : op === "draft" ? "Save an email draft" : "Check how you can send email";
+    if (op === "send" || op === "draft") {
+      const via = text(args.via, 40);
+      rows.push({ label: "From", value: text(args.from, 120) || (via && via !== "auto" ? via : "your default mailbox (Daebot says which one it used)") });
+      if (addrs(args.to)) rows.push({ label: "To", value: addrs(args.to) });
+      if (addrs(args.cc)) rows.push({ label: "Cc", value: addrs(args.cc) });
+      if (addrs(args.bcc)) rows.push({ label: "Bcc", value: addrs(args.bcc) });
+      if (text(args.subject, 160)) rows.push({ label: "Subject", value: text(args.subject, 160) });
+      rows.push({ label: "Message", value: clip(String(body ?? "").replace(/[ \t]+/g, " ").trim(), 1500) });
+      if (addrs(args.attachments)) rows.push({ label: "Attachments", value: addrs(args.attachments) });
+      if (text(args.reply_to_message_id, 80) && !/^(none|null)$/i.test(text(args.reply_to_message_id, 80))) rows.push({ label: "Replying to", value: text(args.reply_to_message_id, 80) });
+    }
+  }
   else if (f.tool === "mind_mail") {
     // The card for a send shows exactly what goes out and to whom, in plain words.
     const op = typeof args.action === "string" ? args.action.trim().toLowerCase() : "inbox";

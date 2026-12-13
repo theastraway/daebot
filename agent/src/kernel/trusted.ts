@@ -100,6 +100,8 @@ const actionOf = (args: Record<string, unknown>): string => (typeof args.action 
 export function trustedTarget(tool: Pick<Tool, "spec" | "mcp">, args: Record<string, unknown>): TrustedTarget | undefined {
   const name = tool.spec.name;
   if (name === "mind_mail" && actionOf(args) === "send") return { cls: "reply_existing_thread" };
+  // send_email: a send (explicit action) is the same reply class. It is decided on the MIND mailbox route only (see decide below).
+  if (name === "send_email" && actionOf(args) === "send") return { cls: "reply_existing_thread" };
   if (name === "mind_todos_write") return { cls: "mind_todos_write" };
   if (tool.mcp && isGithubHost(tool.mcp.host) && TRUSTED_GITHUB_TOOLS.has(tool.mcp.tool)) return { cls: "repo_push_own", via: "github_tool", owner: args.owner, repo: args.repo };
   if (name === "bash" || name === "process" || name === "terminal") {
@@ -211,6 +213,14 @@ export async function decideTrusted(policy: TrustedPolicy, tool: Pick<Tool, "spe
     if (!all.length || all.some((a) => !a)) return { ...refuse(all.length ? "every recipient must be a plain email address" : "the send names no recipients (to)"), fixable: true };
     const missing = ["subject", "body_text"].filter((k) => typeof args[k] !== "string" || !(args[k] as string).trim());
     if (missing.length) return { ...refuse(`the send has no ${missing.join(" and no ")}`), fixable: true };
+    if (tool.spec.name === "send_email") {
+      // Only the owner's primary MIND mailbox can be checked against the thread, so a trusted send_email never names another account or
+      // route, and never Bccs (a Bcc recipient is a contact nobody on the thread sees).
+      const bccs = list(args.bcc).filter(Boolean);
+      if (bccs.length) return refuse("a trusted reply never Bccs anyone; save a draft instead");
+      const via = typeof args.via === "string" ? args.via.trim().toLowerCase() : "";
+      if ((via && via !== "auto" && via !== "mind") || (typeof args.from === "string" && args.from.trim())) return refuse("a trusted reply goes only from the owner's primary mailbox; save a draft for any other account");
+    }
     const replyTo = typeof args.reply_to_message_id === "string" ? args.reply_to_message_id.trim() : "";
     if (!replyTo) return refuse("this is a new email, not a reply on an existing thread; a trusted send only replies (save a draft for a new email)");
     const msg = await deps.mailMessage(replyTo).catch(() => undefined);

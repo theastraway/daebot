@@ -124,7 +124,8 @@ test("classes: reads are read, a saved draft is a write, a send and an added eve
 
 test("hosted allowlist: the new tools are allowed on the hosted deployment; a lookalike is not", () => {
   for (const n of ["mind_apps", "mind_mail", "mind_calendar", "mind_contacts"]) assert.equal(hostedToolAllowed(n), true, n);
-  for (const n of ["send_email", "mail", "bash", "mind-mail", "calendar"]) assert.equal(hostedToolAllowed(n), false, n);
+  for (const n of ["send_mail", "mail", "bash", "mind-mail", "calendar"]) assert.equal(hostedToolAllowed(n), false, n);
+  assert.equal(hostedToolAllowed("send_email"), true, "send_email runs as the signed-in user (their MIND key, their Resend, their desktop)");
   const all = createAppTools({ clientFor: () => stubClient() });
   assert.deepEqual(filterHostedTools(all).map((t) => t.spec.name), all.map((t) => t.spec.name));
 });
