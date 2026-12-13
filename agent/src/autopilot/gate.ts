@@ -6,7 +6,9 @@
 // asks, and Astra HQ memos cited "MIND entry #1324", which is not a MIND id. A decision the owner cannot act on stalls the company.
 //
 // Every decision now passes this gate before it is posted to an owner batch:
-//   1. no unfilled placeholders in the draft or recipient ([Name], {{x}}, N/A, TBD, "this task remains open", "[The plan above]")
+//   1. no unfilled placeholders in the draft or recipient ([Name], {{x}}, N/A, TBD, "this task remains open", "[The plan above]",
+//      and since Dec 13 2026 (to-do 7f0b778d) "<owner to name the account>"; HTML in a draft is not a placeholder, and a question to the
+//      owner may carry <fill-ins> because they are what he answers)
 //   2. a named recipient: not empty, not a placeholder, not the company's own bot team ("coo", "EarthMind CEO")
 //   3. a concrete action: a draft with real content (or the steps of a merged decision); a bare pointer ("Form changes above") is not
 //   4. no record ids that are not MIND ids ("MIND entry #1324", "document #1324")
@@ -40,7 +42,37 @@ export type Verdict = { ok: true } | { ok: false; rule: "placeholder" | "recipie
 // [Name], [CEO Name], [Owner's Name], [The plan above], [insert link] - but not a markdown link "[text](url)" or a checkbox "[x]".
 const BRACKET = /\[(?!\s*[xX ]?\s*\])([^\]\n]{2,60})\](?!\()/;
 const MUSTACHE = /\{\{[^}]{1,60}\}\}|<<[^>]{1,60}>>/;
-const FILLER = /\b(TBD|TODO|lorem ipsum|placeholder|insert (?:name|link|date|here)|your name here|xx+)\b/i;
+const FILLER = /\b(TBD|TODO|lorem ipsum|placeholder(?!\s*=)|insert (?:name|link|date|here)|your name here|xx+)\b/i;
+// <owner to name the account>, <registered entity name, state, type>, <street, city, state, ZIP>: a fill-in in single angle brackets.
+// Only multi-word spans count, so HTML and markup in a draft pass (<br>, <div class="x">, <a href=...>, <form ...>, </p>, <!-- -->),
+// as do autolinks (<https://...>, <a@b.com>), single words (<secret> in a curl line, <Button>) and comparisons ("a < b and c > d").
+const ANGLE = /<(?=\w)([^<>\n]{2,80}?)>/g;
+const HTML_TAGS = new Set(("a abbr address area article aside audio b base bdi bdo blockquote body br button canvas caption cite code col colgroup data datalist dd " +
+  "del details dfn dialog div dl dt em embed fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe img input ins kbd " +
+  "label legend li link main map mark menu meta meter nav noscript object ol optgroup option output p param picture pre progress q rp rt ruby s samp script " +
+  "search section select slot small source span strong style sub summary sup svg table tbody td template textarea tfoot th thead time title tr track u ul " +
+  "var video wbr path g circle rect line polyline polygon use defs").split(" "));
+// name="x", name='x', name={x}, name=x, a bare boolean attribute (required, disabled, data-foo), or an elided "..." (<form ...>)
+const ATTRS = /^(?:\s+(?:\.\.\.|…|\{\.\.\.\w+\})|\s+[a-zA-Z_:@][\w:.@-]*(?:\s*=\s*(?:"[^"]*"|'[^']*'|\{[^}]*\}|[^\s"'=<>`]+))?)*\s*\/?$/;
+// HTML boolean attributes: "<input required>" is markup, "<source file>" or "<select the plan>" is a fill-in
+const BOOL_ATTRS = new Set("allowfullscreen async autofocus autoplay checked controls default defer disabled formnovalidate hidden inert ismap loop multiple muted nomodule novalidate open playsinline readonly required reversed selected".split(" "));
+const bareAttrsOk = (rest: string): boolean => /=/.test(rest) || rest.trim().split(/\s+/).filter(Boolean).every((w) => BOOL_ATTRS.has(w.toLowerCase()) || /^(data|aria)-[\w-]+$/i.test(w) || /^(\.\.\.|…|\{\.\.\.\w+\})$/.test(w) || w === "/");
+/** A single-angle-bracket fill-in in a text ("<owner to name the account>"), or undefined. HTML, markup and autolinks are not fill-ins. */
+export function angleFillIn(text: string | undefined): string | undefined {
+  for (const m of String(text ?? "").matchAll(ANGLE)) {
+    const inner = m[1]!;
+    if (!/\s/.test(inner.trim())) continue; // one word: a tag (<br>, <Button>), an autolink (<https://x>, <a@b.com>) or a key name
+    if (/^[a-z][\w+.-]*:\/\/|^mailto:/i.test(inner)) continue; // autolink
+    const tag = /^([a-zA-Z][\w.-]*)/.exec(inner)?.[1] ?? "";
+    const rest = inner.slice(tag.length);
+    // HTML/JSX: a known element, a custom element (<my-widget>), or a component (<Card.Body>), followed by attributes only;
+    // any name="value" attribute also marks it as markup ("<owner to name the account>" is words, not attributes of an <owner> tag)
+    const known = HTML_TAGS.has(tag.toLowerCase()) || tag.includes("-") || /^[A-Z][a-z]+[A-Z.]/.test(tag) || /=/.test(rest);
+    if (tag && known && ATTRS.test(rest) && bareAttrsOk(rest)) continue;
+    return m[0].slice(0, 60);
+  }
+  return undefined;
+}
 const STUB = /\b(this task remains open|until manual completion|no draft (?:needed|available|yet)|draft (?:to follow|pending)|to be (?:written|drafted|determined))\b/i;
 const NA = /^\W*(n\/?a|none|null|undefined|nil|-+|\.+|empty|see above|see below|as above)\W*$/i;
 // A short draft that only points at text the owner cannot see ("Form changes above ready", "Combined CTA updates above").
@@ -52,8 +84,11 @@ const FAKE_ID = /\b(?:MIND(?:\s+(?:entry|doc(?:ument)?|record|memo|note))?|entry
 
 const contentWords = (s: string): number => normTitle(s.replace(/https?:\/\/\S+/g, " ").replace(/[*_>#`|]+/g, " ")).split(" ").filter((w) => w.length > 1).length;
 
-/** The first unfilled placeholder in a text, as written, or undefined. */
-export function placeholderIn(text: string | undefined): string | undefined {
+/**
+ * The first unfilled placeholder in a text, as written, or undefined. `fillIns: true` lets single-angle-bracket fill-ins through:
+ * a question to the owner ("Supply the entity line: <name, state, type>") is the form he answers, not an unfilled draft.
+ */
+export function placeholderIn(text: string | undefined, o: { fillIns?: boolean } = {}): string | undefined {
   const t = String(text ?? "");
   if (!t.trim()) return undefined;
   if (NA.test(t.replace(/```/g, ""))) return t.trim().slice(0, 40);
@@ -61,7 +96,7 @@ export function placeholderIn(text: string | undefined): string | undefined {
     const m = re.exec(t);
     if (m) return m[0].slice(0, 60);
   }
-  return undefined;
+  return o.fillIns ? undefined : angleFillIn(t);
 }
 
 /** A record id the text cites that is not a MIND id ("MIND entry #1324"), or undefined. */
@@ -99,9 +134,10 @@ export function checkDecision(x: GateInput, company = ""): Verdict {
   if (!steps.length && isMetaAsk(title)) return { ok: false, rule: "meta", reason: "it is an ask about the approval queue itself, not a decision; the owner batch already carries the items" };
   // 1. placeholders, in the draft, the recipient or the ask itself
   for (const [where, text] of [["draft", draft], ["recipient", x.to], ["ask", title], ...steps.map((s, n) => [`step ${n + 1}`, `${s.action} ${s.to ?? ""}`])] as [string, string | undefined][]) {
-    const p = placeholderIn(text);
+    // a question to the owner may carry <fill-ins> for him to answer; an approval may not (the team fills them in from MIND, or asks)
+    const p = placeholderIn(text, { fillIns: x.entry.theme === "questions" && where !== "recipient" });
     // a "N/A" recipient is a missing recipient (rule 2), not a placeholder; an empty draft is rule 3
-    if (p && !(where === "recipient" && NA.test(String(text)))) return { ok: false, rule: "placeholder", reason: `the ${where} has an unfilled placeholder (${p}); fill it in or drop the ask` };
+    if (p && !(where === "recipient" && NA.test(String(text)))) return { ok: false, rule: "placeholder", reason: `the ${where} has an unfilled placeholder (${p}); fill it in${p.startsWith("<") ? " from MIND, or ask the owner for it as a question (\"Supply ...\")," : ""} or drop the ask` };
   }
   // 4. record ids that are not MIND ids
   for (const text of [draft, title, x.entry.recommend.why, ...steps.map((s) => s.action)]) {
