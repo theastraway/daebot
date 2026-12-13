@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { runCycle } from "../../src/autopilot/cycle.ts";
 import type { TurnOut } from "../../src/autopilot/cycle.ts";
 import { AutopilotStore } from "../../src/autopilot/store.ts";
-import { KPI_MOVE_MS, kpiCardFor, waitingSteps } from "../../src/autopilot/core.ts";
+import { KPI_MOVE_MS, cycleLog, kpiCardFor, summarize, waitingSteps } from "../../src/autopilot/core.ts";
 import type { AutoSpec, BoardItem, BotLite } from "../../src/autopilot/core.ts";
 import { gradePrompt, measuredSection } from "../../src/autopilot/quality.ts";
 
@@ -132,4 +132,26 @@ test("cycle: once the owner has decided the step, the next cycle plans a fresh m
   await cycle(s);
   const cards = [...s.f.todos.values()].filter((t) => t.spec?.autopilot?.kpi === DKEY);
   assert.equal(cards.length, 2, "a fresh plan for the KPI");
+});
+
+// Dec 13 2026 PM (to-do ede4afaf): the cycle summary said "1 KPI priority item planned" while the plan was only awaited, and the
+// waiting list named only steps queued in this cycle, so the step that held the KPI plan (queued the day before) was not listed.
+test("cycle: an awaited plan is not summarized as a new KPI item, and its earlier-cycle step is on the waiting list", async () => {
+  const s = await setup();
+  const r = await cycle(s);
+  assert.equal(r.kpiItemState, "awaiting");
+  const sum = summarize(r);
+  assert.doesNotMatch(sum, /1 KPI priority item planned/);
+  assert.match(sum, /KPI plan kept: its step waits on the owner/);
+  assert.deepEqual(r.waitingEarlier, ["Send the three memos to the owner"]);
+  assert.match(cycleLog("Co", r), /Still waiting on the owner from earlier cycles \(they hold the KPI plan\): Send the three memos to the owner\./);
+});
+
+test("cycle: a fresh KPI plan is still summarized as planned, with no earlier-cycle waiting line", async () => {
+  const s = await setup({ decided: "rejected", decidedBy: "owner" });
+  const r = await cycle(s);
+  assert.equal(r.kpiItemState, "planned");
+  assert.match(summarize(r), /1 KPI priority item planned/);
+  assert.equal(r.waitingEarlier, undefined);
+  assert.doesNotMatch(cycleLog("Co", r), /from earlier cycles/);
 });
