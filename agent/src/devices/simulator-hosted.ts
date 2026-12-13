@@ -11,7 +11,9 @@
 
 import type { RemoteHub, RemoteJob } from "../remote/hub.ts";
 import type { AgentEvent, Tool, ToolClass, ToolResult } from "../types.ts";
-import { pairedMac, REMOTE_SIM_ACTIONS } from "./simulator-remote.ts";
+import { pairedMac, REMOTE_SIM_ACTIONS, TAB_SIM_ACTIONS } from "./simulator-remote.ts";
+import { catalogFromList, sanitizeCatalog } from "./simulator-catalog.ts";
+import type { SimCatalog } from "./simulator-catalog.ts";
 import type { PairedMac } from "./simulator-remote.ts";
 import { fail } from "../tools/util.ts";
 import { quoteUntrusted } from "../tools/untrusted.ts";
@@ -92,7 +94,7 @@ export interface HostedSimRouter {
 export async function runOnHost(hub: Pick<RemoteHub, "enqueue">, host: SimHost, req: { sessionId: string; action: string; args: Record<string, unknown> }, o: { timeoutMs?: number; signal?: AbortSignal } = {}): Promise<ToolResult> {
   const action = req.action;
   if (action === "erase") return fail("Erasing a simulator is irreversible, so it is never sent from the web. Do it in the Daebot Mac app.");
-  if (!REMOTE_SIM_ACTIONS.includes(action as (typeof REMOTE_SIM_ACTIONS)[number])) return fail(`unknown simulator action: ${String(action).slice(0, 40)}`);
+  if (!TAB_SIM_ACTIONS.includes(action)) return fail(`unknown simulator action: ${String(action).slice(0, 40)}`);
   if (!host.mac.online) return fail(host.shared ? "The shared Mac build host is offline right now." : MSG_HOST_OFFLINE(host.mac.name));
   // install takes a .app on the host Mac's disk: only the user's own Mac. A shared host never installs a path someone names.
   if (action === "install" && host.shared) return fail("Installing an app is only possible on your own Mac. Sign in to the Daebot Mac app with this MIND account.");
@@ -104,11 +106,34 @@ export async function runOnHost(hub: Pick<RemoteHub, "enqueue">, host: SimHost, 
   return resultFromEvents(r, host.mac, host.shared);
 }
 
+/**
+ * The Simulator tab's catalog from the user's Mac. A Mac app from before the tab (0.3.98 and older) does not know `catalog`:
+ * then its `list` lines give the devices, and the tab says the lineup needs an update.
+ */
+export async function catalogOnHost(hub: Pick<RemoteHub, "enqueue">, host: SimHost, sessionId: string, o: { timeoutMs?: number } = {}): Promise<SimCatalog | { error: string }> {
+  if (!host.mac.online) return { error: host.shared ? "The shared Mac build host is offline right now." : MSG_HOST_OFFLINE(host.mac.name) };
+  const job = hub.enqueue(host.owner, {
+    deviceId: host.mac.id, sessionId, botSlug: "", surface: "web", title: "iOS Simulator", text: "simulator catalog",
+    simulator: { action: "catalog", args: {} },
+  });
+  const r = await awaitSimJob(job.id, o.timeoutMs ?? 45_000);
+  if (r.timedOut) return { error: `The simulator list did not come back in time from ${host.shared ? "the shared Mac build host" : `your Mac "${host.mac.name}"`}.` };
+  const notice = [...r.events].reverse().find((e) => e.type === "notice") as (AgentEvent & { text?: string }) | undefined;
+  if (!r.error && notice?.text) {
+    try { const c = sanitizeCatalog(JSON.parse(notice.text)); if (c) return c; } catch { /* not JSON: fall through */ }
+  }
+  if (r.error && !/action must be/i.test(r.error)) return { error: String(r.error).slice(0, 300) };
+  const list = await runOnHost(hub, host, { sessionId, action: "list", args: {} }, { timeoutMs: o.timeoutMs ?? 45_000 });
+  if (!list.ok) return { error: list.output.slice(0, 300) };
+  return catalogFromList(devicesFromList(list.output));
+}
+
 /** Devices from the Mac's `list` output lines ("<udid>  <state>  <name>  <runtime>"). */
 export function devicesFromList(text: string): { udid: string; state: string; name: string; runtime: string }[] {
   const out: { udid: string; state: string; name: string; runtime: string }[] = [];
   for (const line of String(text).split("\n")) {
-    const m = /^\s*([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})\s+(\S+)\s+(.+?)\s{2,}(\S.*)$/.exec(line);
+    // The relayed output is quoted as untrusted text ("> " before each line).
+    const m = /^\s*(?:>\s?)?\s*([0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12})\s+(\S+)\s+(.+?)\s{2,}(\S.*)$/.exec(line);
     if (m) out.push({ udid: m[1], state: m[2], name: m[3].trim().slice(0, 80), runtime: m[4].trim().slice(0, 80) });
     if (out.length >= 100) break;
   }

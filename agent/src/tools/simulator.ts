@@ -32,12 +32,13 @@ export function createSimulatorTool(opts: { service?: SimulatorService; platform
         "screenshot {udid|name}; record {udid|name, op:start|stop} saves a clip under Daebot's media folder; " +
         "tap {udid|name, x, y | label}; type {udid|name, text}; swipe {udid|name, x, y, to_x, to_y}; describe {udid|name}. " +
         "Tap, type, swipe and describe use idb when it is installed. Without idb, a coordinate tap or type clicks the Simulator window, which moves the mouse and needs Accessibility permission, and the result says so. " +
+        "home {udid|name} presses Home; rotate {udid|name} turns the device; appearance {udid|name, mode:light|dark}. " +
         "erase {udid|name} deletes the simulator's data and is irreversible. " +
         "If Xcode or an iOS runtime is missing, the result is the install step. Do not use the computer tool on the Simulator instead.",
       parameters: {
         type: "object",
         properties: {
-          action: { type: "string", enum: ["list", "boot", "shutdown", "install", "launch", "terminate", "openurl", "screenshot", "record", "tap", "type", "swipe", "describe", "erase"] },
+          action: { type: "string", enum: ["list", "boot", "shutdown", "install", "launch", "terminate", "openurl", "screenshot", "record", "tap", "type", "swipe", "describe", "home", "rotate", "appearance", "erase"] },
           udid: { type: "string", description: "The simulator's udid from list. Required when more than one device matches the name." },
           name: { type: "string", description: "The simulator's name from list, such as iPhone 16." },
           app: { type: "string", description: "install: a local .app bundle inside your home directory or this chat's folder" },
@@ -50,6 +51,7 @@ export function createSimulatorTool(opts: { service?: SimulatorService; platform
           to_y: { type: "number", description: "swipe: end y" },
           label: { type: "string", description: "tap: an accessibility label, when idb is installed" },
           text: { type: "string", description: "type: the characters to enter" },
+          mode: { type: "string", enum: ["light", "dark"], description: "appearance: light or dark" },
         },
         required: ["action"],
       },
@@ -79,5 +81,6 @@ export async function runSimulatorJob(
   const shot = r.images?.find((u) => u.startsWith("data:image/jpeg;base64,") && u.length < 3_000_000);
   emit({ type: "toolEnd", receiptId: "sim", tool: "simulator", ok: r.ok, preview: r.output.slice(0, 240), ...(shot ? { images: [shot] } : {}) });
   if (!r.ok) throw new Error(r.output.slice(0, 300));
-  emit({ type: "notice", level: "info", text: r.output.slice(0, 2000) });
+  // The Simulator tab's device catalog is JSON (every simulator on this Mac); everything else is a short sentence.
+  emit({ type: "notice", level: "info", text: r.output.slice(0, sim.action === "catalog" ? 400_000 : 2000) });
 }

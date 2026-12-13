@@ -1,0 +1,920 @@
+{
+ "devices": {
+  "com.apple.CoreSimulator.SimRuntime.iOS-26-5": [
+   {
+    "udid": "DAEA47DF-9625-4C01-B781-825942555930",
+    "name": "My Test Phone",
+    "state": "Shutdown",
+    "isAvailable": true,
+    "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"
+   },
+   {
+    "udid": "7B6E12C1-AEE8-4EAE-B677-C11D8D188266",
+    "name": "iPhone 17 Pro",
+    "state": "Shutdown",
+    "isAvailable": true,
+    "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro"
+   },
+   {
+    "udid": "849E48D3-B303-4448-84C0-66A8BF892A9B",
+    "name": "iPhone 17 Pro Max",
+    "state": "Shutdown",
+    "isAvailable": true,
+    "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max"
+   },
+   {
+    "udid": "203A4868-A823-4BFE-8752-787ECA12B9B6",
+    "name": "iPhone 17e",
+    "state": "Shutdown",
+    "isAvailable": true,
+    "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17e"
+   },
+   {
+    "udid": "F99110C3-9789-48E4-AFBE-672E27459C85",
+    "name": "iPhone Air",
+    "state": "Shutdown",
+    "isAvailable": true,
+    "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-Air"
+   },
+   {
+    "udid": "606BCCF7-45CB-4FBB-BE09-DE8DE44AC20B",
+    "name": "iPhone 17",
+    "state": "Shutdown",
+    "isAvailable": true,
+    "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17"
+   },
+   {
+    "udid": "C219AD95-F1D1-4B88-B074-8E12F83AF77E",
+    "name": "iPad Pro 13-inch (M5)",
+    "state": "Shutdown",
+    "isAvailable": true,
+    "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB"
+   },
+   {
+    "udid": "54640E63-7D58-4E47-A032-AC265947111B",
+    "name": "iPad Pro 11-inch (M5)",
+    "state": "Shutdown",
+    "isAvailable": true,
+    "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB"
+   },
+   {
+    "udid": "B29734E5-B284-4462-A68C-A4FB7129D2A0",
+    "name": "iPad mini (A17 Pro)",
+    "state": "Shutdown",
+    "isAvailable": true,
+    "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-mini-A17-Pro"
+   },
+   {
+    "udid": "5F815BF9-0BF3-4F7B-B14C-4D34D12109FA",
+    "name": "iPad Air 13-inch (M4)",
+    "state": "Shutdown",
+    "isAvailable": true,
+    "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-13-inch-M4"
+   },
+   {
+    "udid": "0F8A3080-9C9C-42F8-A07A-90518C85E750",
+    "name": "iPad Air 11-inch (M4)",
+    "state": "Shutdown",
+    "isAvailable": true,
+    "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M4"
+   },
+   {
+    "udid": "91C4DC65-4B84-4F3C-838D-30072A1117BC",
+    "name": "iPad (A16)",
+    "state": "Shutdown",
+    "isAvailable": true,
+    "deviceTypeIdentifier": "com.apple.CoreSimulator.SimDeviceType.iPad-A16"
+   }
+  ]
+ },
+ "runtimes": [
+  {
+   "identifier": "com.apple.CoreSimulator.SimRuntime.iOS-26-5",
+   "name": "iOS 26.5",
+   "platform": "iOS",
+   "version": "26.5",
+   "buildversion": "23F77",
+   "isAvailable": true,
+   "supportedDeviceTypes": [
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro",
+     "name": "iPhone 17 Pro",
+     "productFamily": "iPhone"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max",
+     "name": "iPhone 17 Pro Max",
+     "productFamily": "iPhone"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17e",
+     "name": "iPhone 17e",
+     "productFamily": "iPhone"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-Air",
+     "name": "iPhone Air",
+     "productFamily": "iPhone"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17",
+     "name": "iPhone 17",
+     "productFamily": "iPhone"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro",
+     "name": "iPhone 16 Pro",
+     "productFamily": "iPhone"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro-Max",
+     "name": "iPhone 16 Pro Max",
+     "productFamily": "iPhone"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16e",
+     "name": "iPhone 16e",
+     "productFamily": "iPhone"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16",
+     "name": "iPhone 16",
+     "productFamily": "iPhone"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Plus",
+     "name": "iPhone 16 Plus",
+     "productFamily": "iPhone"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro",
+     "name": "iPhone 15 Pro",
+     "productFamily": "iPhone"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro-Max",
+     "name": "iPhone 15 Pro Max",
+     "productFamily": "iPhone"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-15",
+     "name": "iPhone 15",
+     "productFamily": "iPhone"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-15-Plus",
+     "name": "iPhone 15 Plus",
+     "productFamily": "iPhone"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-16GB",
+     "name": "iPad Pro 13-inch (M5) (16GB)",
+     "productFamily": "iPad"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB",
+     "name": "iPad Pro 13-inch (M5)",
+     "productFamily": "iPad"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-16GB",
+     "name": "iPad Pro 11-inch (M5) (16GB)",
+     "productFamily": "iPad"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB",
+     "name": "iPad Pro 11-inch (M5)",
+     "productFamily": "iPad"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M4-16GB",
+     "name": "iPad Pro 11-inch (M4) (16GB)",
+     "productFamily": "iPad"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M4-8GB",
+     "name": "iPad Pro 11-inch (M4)",
+     "productFamily": "iPad"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4-16GB",
+     "name": "iPad Pro 13-inch (M4) (16GB)",
+     "productFamily": "iPad"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4-8GB",
+     "name": "iPad Pro 13-inch (M4)",
+     "productFamily": "iPad"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-13-inch-M4",
+     "name": "iPad Air 13-inch (M4)",
+     "productFamily": "iPad"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M4",
+     "name": "iPad Air 11-inch (M4)",
+     "productFamily": "iPad"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-A16",
+     "name": "iPad (A16)",
+     "productFamily": "iPad"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-13-inch-M3",
+     "name": "iPad Air 13-inch (M3)",
+     "productFamily": "iPad"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M3",
+     "name": "iPad Air 11-inch (M3)",
+     "productFamily": "iPad"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M2",
+     "name": "iPad Air 11-inch (M2)",
+     "productFamily": "iPad"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-13-inch-M2",
+     "name": "iPad Air 13-inch (M2)",
+     "productFamily": "iPad"
+    },
+    {
+     "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-mini-A17-Pro",
+     "name": "iPad mini (A17 Pro)",
+     "productFamily": "iPad"
+    }
+   ]
+  }
+ ],
+ "devicetypes": [
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro",
+   "name": "iPhone 17 Pro",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "26.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1703936,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17-Pro-Max",
+   "name": "iPhone 17 Pro Max",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "26.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1703936,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17e",
+   "name": "iPhone 17e",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "26.3.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1704704,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-Air",
+   "name": "iPhone Air",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "26.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1703936,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-17",
+   "name": "iPhone 17",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "26.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1703936,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro",
+   "name": "iPhone 16 Pro",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "18.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1179648,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Pro-Max",
+   "name": "iPhone 16 Pro Max",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "18.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1179648,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16e",
+   "name": "iPhone 16e",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "18.3.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1180416,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16",
+   "name": "iPhone 16",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "18.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1179648,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-16-Plus",
+   "name": "iPhone 16 Plus",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "18.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1179648,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro",
+   "name": "iPhone 15 Pro",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "17.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1114112,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-15-Pro-Max",
+   "name": "iPhone 15 Pro Max",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "17.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1114112,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-15",
+   "name": "iPhone 15",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "17.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1114112,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-15-Plus",
+   "name": "iPhone 15 Plus",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "17.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1114112,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-SE",
+   "name": "iPhone SE (1st generation)",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "9.3.0",
+   "maxRuntimeVersionString": "15.255.255",
+   "minRuntimeVersion": 590592,
+   "maxRuntimeVersion": 1048575
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-6s",
+   "name": "iPhone 6s",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "9.0.0",
+   "maxRuntimeVersionString": "15.255.255",
+   "minRuntimeVersion": 589824,
+   "maxRuntimeVersion": 1048575
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPhone-6s-Plus",
+   "name": "iPhone 6s Plus",
+   "productFamily": "iPhone",
+   "minRuntimeVersionString": "9.0.0",
+   "maxRuntimeVersionString": "15.255.255",
+   "minRuntimeVersion": 589824,
+   "maxRuntimeVersion": 1048575
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-16GB",
+   "name": "iPad Pro 13-inch (M5) (16GB)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "26.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1703936,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M5-12GB",
+   "name": "iPad Pro 13-inch (M5)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "26.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1703936,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-16GB",
+   "name": "iPad Pro 11-inch (M5) (16GB)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "26.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1703936,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M5-12GB",
+   "name": "iPad Pro 11-inch (M5)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "26.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1703936,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M4-16GB",
+   "name": "iPad Pro 11-inch (M4) (16GB)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "17.4.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1115136,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-11-inch-M4-8GB",
+   "name": "iPad Pro 11-inch (M4)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "17.4.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1115136,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4-16GB",
+   "name": "iPad Pro 13-inch (M4) (16GB)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "17.4.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1115136,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro-13-inch-M4-8GB",
+   "name": "iPad Pro 13-inch (M4)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "17.4.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1115136,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-13-inch-M4",
+   "name": "iPad Air 13-inch (M4)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "26.3.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1704704,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M4",
+   "name": "iPad Air 11-inch (M4)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "26.3.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1704704,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-A16",
+   "name": "iPad (A16)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "18.3.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1180416,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-13-inch-M3",
+   "name": "iPad Air 13-inch (M3)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "18.3.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1180416,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M3",
+   "name": "iPad Air 11-inch (M3)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "18.3.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1180416,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-11-inch-M2",
+   "name": "iPad Air 11-inch (M2)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "17.4.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1115136,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-13-inch-M2",
+   "name": "iPad Air 13-inch (M2)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "17.4.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1115136,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-mini-A17-Pro",
+   "name": "iPad mini (A17 Pro)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "18.1.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1179904,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Pro",
+   "name": "iPad Pro (12.9-inch) (1st generation)",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "9.1.0",
+   "maxRuntimeVersionString": "16.9.0",
+   "minRuntimeVersion": 590080,
+   "maxRuntimeVersion": 1050880
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-Air-2",
+   "name": "iPad Air 2",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "8.0.0",
+   "maxRuntimeVersionString": "15.255.255",
+   "minRuntimeVersion": 524288,
+   "maxRuntimeVersion": 1048575
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.iPad-mini-4",
+   "name": "iPad mini 4",
+   "productFamily": "iPad",
+   "minRuntimeVersionString": "9.0.0",
+   "maxRuntimeVersionString": "15.255.255",
+   "minRuntimeVersion": 589824,
+   "maxRuntimeVersion": 1048575
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-TV-4K-3rd-generation-4K",
+   "name": "Apple TV 4K (3rd generation)",
+   "productFamily": "Apple TV",
+   "minRuntimeVersionString": "16.1.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1048832,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-TV-4K-3rd-generation-1080p",
+   "name": "Apple TV 4K (3rd generation) (at 1080p)",
+   "productFamily": "Apple TV",
+   "minRuntimeVersionString": "16.1.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1048832,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-TV-4K-2nd-generation-4K",
+   "name": "Apple TV 4K (2nd generation)",
+   "productFamily": "Apple TV",
+   "minRuntimeVersionString": "14.5.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 918784,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-TV-4K-2nd-generation-1080p",
+   "name": "Apple TV 4K (2nd generation) (at 1080p)",
+   "productFamily": "Apple TV",
+   "minRuntimeVersionString": "14.5.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 918784,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-TV-4K-4K",
+   "name": "Apple TV 4K",
+   "productFamily": "Apple TV",
+   "minRuntimeVersionString": "11.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 720896,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-TV-4K-1080p",
+   "name": "Apple TV 4K (at 1080p)",
+   "productFamily": "Apple TV",
+   "minRuntimeVersionString": "11.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 720896,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-TV-1080p",
+   "name": "Apple TV",
+   "productFamily": "Apple TV",
+   "minRuntimeVersionString": "9.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 589824,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-11-46mm",
+   "name": "Apple Watch Series 11 (46mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "26.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1703936,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-11-42mm",
+   "name": "Apple Watch Series 11 (42mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "26.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1703936,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-10-46mm",
+   "name": "Apple Watch Series 10 (46mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "11.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 720896,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-10-42mm",
+   "name": "Apple Watch Series 10 (42mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "11.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 720896,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-9-45mm",
+   "name": "Apple Watch Series 9 (45mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "10.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 655360,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-9-41mm",
+   "name": "Apple Watch Series 9 (41mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "10.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 655360,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Ultra-3-49mm",
+   "name": "Apple Watch Ultra 3 (49mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "26.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1703936,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Ultra-2-49mm",
+   "name": "Apple Watch Ultra 2 (49mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "10.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 655360,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-SE-3-44mm",
+   "name": "Apple Watch SE 3 (44mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "26.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1703936,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-SE-3-40mm",
+   "name": "Apple Watch SE 3 (40mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "26.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 1703936,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-8-45mm",
+   "name": "Apple Watch Series 8 (45mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "9.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 589824,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-8-41mm",
+   "name": "Apple Watch Series 8 (41mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "9.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 589824,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Ultra-49mm",
+   "name": "Apple Watch Ultra (49mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "9.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 589824,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-SE-44mm-2nd-generation",
+   "name": "Apple Watch SE (44mm) (2nd generation)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "9.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 589824,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-SE-40mm-2nd-generation",
+   "name": "Apple Watch SE (40mm) (2nd generation)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "9.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 589824,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-7-45mm",
+   "name": "Apple Watch Series 7 (45mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "8.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 524288,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-7-41mm",
+   "name": "Apple Watch Series 7 (41mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "8.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 524288,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-6-44mm",
+   "name": "Apple Watch Series 6 (44mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "6.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 393216,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-6-40mm",
+   "name": "Apple Watch Series 6 (40mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "6.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 393216,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-SE-44mm",
+   "name": "Apple Watch SE (44mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "7.0.0",
+   "maxRuntimeVersionString": "10.99.0",
+   "minRuntimeVersion": 458752,
+   "maxRuntimeVersion": 680704
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-SE-40mm",
+   "name": "Apple Watch SE (40mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "7.0.0",
+   "maxRuntimeVersionString": "10.99.0",
+   "minRuntimeVersion": 458752,
+   "maxRuntimeVersion": 680704
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-5-44mm",
+   "name": "Apple Watch Series 5 (44mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "6.0.0",
+   "maxRuntimeVersionString": "10.99.0",
+   "minRuntimeVersion": 393216,
+   "maxRuntimeVersion": 680704
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-5-40mm",
+   "name": "Apple Watch Series 5 (40mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "6.0.0",
+   "maxRuntimeVersionString": "10.99.0",
+   "minRuntimeVersion": 393216,
+   "maxRuntimeVersion": 680704
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-4-44mm",
+   "name": "Apple Watch Series 4 (44mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "5.0.0",
+   "maxRuntimeVersionString": "10.99.0",
+   "minRuntimeVersion": 327680,
+   "maxRuntimeVersion": 680704
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-4-40mm",
+   "name": "Apple Watch Series 4 (40mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "5.0.0",
+   "maxRuntimeVersionString": "10.99.0",
+   "minRuntimeVersion": 327680,
+   "maxRuntimeVersion": 680704
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-3-42mm",
+   "name": "Apple Watch Series 3 (42mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "4.0.0",
+   "maxRuntimeVersionString": "8.255.255",
+   "minRuntimeVersion": 262144,
+   "maxRuntimeVersion": 589823
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-3-38mm",
+   "name": "Apple Watch Series 3 (38mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "4.0.0",
+   "maxRuntimeVersionString": "8.255.255",
+   "minRuntimeVersion": 262144,
+   "maxRuntimeVersion": 589823
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-2-42mm",
+   "name": "Apple Watch Series 2 (42mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "3.0.0",
+   "maxRuntimeVersionString": "6.255.255",
+   "minRuntimeVersion": 196608,
+   "maxRuntimeVersion": 458751
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Watch-Series-2-38mm",
+   "name": "Apple Watch Series 2 (38mm)",
+   "productFamily": "Apple Watch",
+   "minRuntimeVersionString": "3.0.0",
+   "maxRuntimeVersionString": "6.255.255",
+   "minRuntimeVersion": 196608,
+   "maxRuntimeVersion": 458751
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Vision-Pro-4K",
+   "name": "Apple Vision Pro",
+   "productFamily": "Apple Vision",
+   "minRuntimeVersionString": "3.0.0",
+   "maxRuntimeVersionString": "65535.255.255",
+   "minRuntimeVersion": 196608,
+   "maxRuntimeVersion": 4294967295
+  },
+  {
+   "identifier": "com.apple.CoreSimulator.SimDeviceType.Apple-Vision-Pro",
+   "name": "Apple Vision Pro (at 2732x2048)",
+   "productFamily": "Apple Vision",
+   "minRuntimeVersionString": "1.0.0",
+   "maxRuntimeVersionString": "2.99.0",
+   "minRuntimeVersion": 65536,
+   "maxRuntimeVersion": 156416
+  }
+ ]
+}
