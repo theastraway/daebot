@@ -13,6 +13,8 @@
 //   POST repos {name} | repos/:id/link {owner,name,branch?} | repos/:id/pull | repos/:id/push {message}    PUT repos/:id/file {path, content}
 //   POST repos/:id/create-github {name?, private?, description?}   a new EMPTY GitHub repo (private unless asked), linked; files go up on push
 //   GET  repos/:id/log?limit= | repos/:id/branches                the linked branch's history and the repo's branches
+//   GET  github/repos?q=&limit=                                   the repos of the GitHub connected in MIND ({connected:false} when it is not)
+//   POST github/import {repo:"owner/name", branch?}               a new MIND repo linked to that GitHub repo, pulled
 //   Sheets: GET sheets | sheets/:id?offset=   POST sheets {name, columns?} | sheets/:id/columns {name,type,options?} | sheets/:id/rows {cells}
 //           PATCH sheets/:id/rows/:row {cells}   DELETE sheets/:id/rows/:row
 //   Forms:  GET forms | forms/:id | forms/:id/submissions   POST forms {name, description?, fields}  (made UNPUBLISHED)
@@ -114,6 +116,19 @@ export function createMindWorkApi(d: MindWorkDeps) {
           }
           if (idOk(sub[1]) && sub[2] === "publish" && method === "POST") { sendJson(res, 200, await w.shareDoc(sub[1], sig)); return true; }
           return bad("unknown docs request");
+        }
+        // ---- the GitHub the user connected in MIND: its repos (to import or link), and one-step import into a new MIND repo
+        if (sub[0] === "github" && sub[1] === "repos" && sub.length === 2 && method === "GET") {
+          sendJson(res, 200, await w.githubRepos(str(query.get("q"), 100), Math.floor(Number(query.get("limit")) || 100), sig)); return true;
+        }
+        if (sub[0] === "github" && sub[1] === "import" && sub.length === 2 && method === "POST") {
+          const b = await body();
+          const full = str(b.repo, 201);
+          const m = /^([A-Za-z0-9-]{1,100})\/([A-Za-z0-9._-]{1,100})$/.exec(full);
+          if (!m) return bad("pick a GitHub repo (owner/name)");
+          const branch = str(b.branch, 200);
+          if (branch && !/^[A-Za-z0-9._\/-]{1,200}$/.test(branch)) return bad("that branch name is not valid");
+          sendJson(res, 200, await w.importGithub({ owner: m[1], name: m[2], branch: branch || undefined }, sig)); return true;
         }
         // ---- repos
         if (sub[0] === "repos") {

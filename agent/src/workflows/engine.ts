@@ -13,13 +13,16 @@ import type { MindClient } from "../types.ts";
 import { effectOf, isSensitive, order, MIND_APP_NODES, type WfNode, type WorkflowDef } from "./model.ts";
 
 export const NODE_TIMEOUT_MS = 30_000;
-export const RUN_TIMEOUT_MS = 120_000;
-export const OUTPUT_PREVIEW_CHARS = 2_000;
+export const RUN_TIMEOUT_MS = 300_000;
+/** A mind_query step that has MIND write the answer (its LLM) gets longer than a plain read. */
+export const ANSWER_TIMEOUT_MS = 170_000;
+const WOULD: Record<string, string> = { write: "save this in your MIND", send: "send", post: "post", pay: "pay", delete: "delete" };
+export const OUTPUT_PREVIEW_CHARS = 4_000;
 const MAX_VALUE_CHARS = 200_000;
 const HTTP_MAX_BYTES = 1_000_000;
 
 export type StepStatus = "ok" | "error" | "skipped";
-export interface StepRecord { id: string; type: string; status: StepStatus; ms: number; preview?: string; error?: string }
+export interface StepRecord { id: string; type: string; status: StepStatus; ms: number; preview?: string; error?: string; name?: string; /** test run: this outward step was shown, not done */ dry?: boolean }
 export type RunStatus = "ok" | "error" | "timeout" | "stopped" | "blocked";
 export interface RunRecord {
   id: string;
@@ -32,6 +35,8 @@ export interface RunRecord {
   error?: string;
   /** The last node's output, previewed (what a "run" call shows). */
   result?: string;
+  /** A test run: every step ran except the ones that send, post, pay or delete, which only show what they would do. */
+  dryRun?: boolean;
 }
 
 export interface SafeHttp { (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }): Promise<Response> }
@@ -54,6 +59,8 @@ export interface RunOptions {
   input?: unknown;
   /** The user approved this workflow's sensitive nodes (approval hash matches). */
   approved: boolean;
+  /** Test run: sensitive nodes (send, post, pay, delete) are NOT executed; their step shows what they would have done. */
+  dryRun?: boolean;
   signal?: AbortSignal;
 }
 
@@ -86,10 +93,10 @@ export function credentialRefs(wf: WorkflowDef): string[] {
 export async function runWorkflow(wf: WorkflowDef, deps: EngineDeps, opts: RunOptions): Promise<RunRecord> {
   const now = deps.now ?? Date.now;
   const sleep = deps.sleep ?? ((ms, signal) => new Promise<void>((res, rej) => { const t = setTimeout(res, ms); signal?.addEventListener("abort", () => { clearTimeout(t); rej(new StepError("stopped")); }, { once: true }); }));
-  const rec: RunRecord = { id: "wr_" + randomBytes(6).toString("hex"), workflow: wf.name, source: opts.source, status: "ok", startedAt: now(), finishedAt: 0, steps: [] };
+  const rec: RunRecord = { id: "wr_" + randomBytes(6).toString("hex"), workflow: wf.name, source: opts.source, status: "ok", startedAt: now(), finishedAt: 0, steps: [], ...(opts.dryRun ? { dryRun: true } : {}) };
   const o = order(wf);
   if (!o.ok) return { ...rec, status: "error", error: o.error, finishedAt: now() };
-  if (!opts.approved) {
+  if (!opts.approved && !opts.dryRun) {
     const sens = wf.nodes.filter(isSensitive);
     if (sens.length) return { ...rec, status: "blocked", finishedAt: now(), error: `needs your approval first: ${sens.map((n) => `${n.name ?? n.id} (${effectOf(n)})`).join(", ")} act outside Daebot. Approve them in Workspace > Workflows.` };
   }
@@ -110,6 +117,7 @@ export async function runWorkflow(wf: WorkflowDef, deps: EngineDeps, opts: RunOp
   async function resolveRef(path: string): Promise<unknown> {
     const parts = path.split(".");
     if (parts[0] === "now") return new Date(now()).toISOString();
+    if (parts[0] === "today") return todayIn(wf.trigger.tz ?? "America/New_York", now());
     if (parts[0] === "creds") {
       const name = parts[1] ?? "";
       if (!secrets.has(name)) {
@@ -143,7 +151,22 @@ export async function runWorkflow(wf: WorkflowDef, deps: EngineDeps, opts: RunOp
     switch (n.type) {
       case "trigger": return { at: new Date(now()).toISOString(), source: opts.source, body: opts.input ?? null };
       case "set": return await tpl(p.fields ?? {});
-      case "text": return { text: await text(p.template) };
+      case "text": {
+        // With list: one rendered line per item ({{item.field}}), at most max (default 25), under the optional template as a header.
+        if (p.list !== undefined) {
+          const list = await tpl(p.list);
+          const arr = Array.isArray(list) ? list : list && typeof list === "object" ? Object.values(list as Record<string, unknown>).find(Array.isArray) as unknown[] | undefined : undefined;
+          if (!arr) throw new StepError("list did not resolve to a list");
+          const max = Math.max(1, Math.min(200, Math.floor(Number(p.max) || 25)));
+          const itemTpl = typeof p.item === "string" && p.item ? p.item : "- {{item}}";
+          const lines: string[] = [];
+          for (const it of arr.slice(0, max)) lines.push(itemTpl.replace(TEMPLATE, (_m, ref: string) => { const ps = ref.split("."); return ps[0] === "item" ? asText(dig(it, ps.slice(1))).replace(/\s+/g, " ").slice(0, 160) : _m; }).slice(0, 360));
+          const head = p.template !== undefined ? await text(p.template) : "";
+          const body = lines.length ? lines.join("\n") : (typeof p.empty === "string" ? p.empty : "(none)");
+          return { text: (head ? `${head}\n${body}` : body).slice(0, MAX_VALUE_CHARS), count: Math.min(arr.length, max) };
+        }
+        return { text: await text(p.template) };
+      }
       case "if": {
         const left = await tpl(p.left), right = await tpl(p.right);
         const res = compare(left, String(p.op), right);
@@ -161,10 +184,14 @@ export async function runWorkflow(wf: WorkflowDef, deps: EngineDeps, opts: RunOp
       case "wait": { await sleep(Math.min(30, Math.max(1, Number(p.seconds) || 1)) * 1000, signal); return { waited: Number(p.seconds) }; }
       case "mind_query": {
         if (!deps.mind) throw new StepError("MIND is not connected: sign in with MIND");
-        const q = (await text(p.query)).slice(0, 4000);
+        const q = (await text(p.query)).slice(0, 9500);
         if (!q.trim()) throw new StepError("query is empty");
         const mode = typeof p.mode === "string" && ["mix", "hybrid", "naive", "local", "global"].includes(p.mode) ? p.mode : undefined;
-        return { text: await deps.mind.query(q, { ...(mode ? { mode } : {}), maxContextTokens: 8000, signal }) };
+        const instructions = p.instructions !== undefined ? (await text(p.instructions)).slice(0, 4000) : "";
+        const answer = answers(n);
+        // Writing: the step's own input carries the data, so MIND's fast retrieval with a small context is enough (hybrid + 8k took
+        // over 110 s on a real briefing; naive + 1.5k answers in about 30 s). A step can still ask for another mode.
+        return { text: await deps.mind.query(q, { ...(mode ? { mode } : answer ? { mode: "naive" } : {}), maxContextTokens: answer ? 1500 : 8000, signal, ...(answer ? { answer: true, ...(instructions.trim() ? { instructions } : {}) } : {}) }) };
       }
       case "mind_remember": {
         if (!deps.mind) throw new StepError("MIND is not connected: sign in with MIND");
@@ -191,7 +218,7 @@ export async function runWorkflow(wf: WorkflowDef, deps: EngineDeps, opts: RunOp
         headers["user-agent"] ??= "Daebot-Workflows/1 (+https://daebot.live)";
         const res = await deps.http(url, { method, headers, body, signal });
         const buf = await res.text();
-        const out: Record<string, unknown> = { status: res.status, body: buf.slice(0, HTTP_MAX_BYTES) };
+        const out: Record<string, unknown> = { status: res.status, url, body: buf.slice(0, HTTP_MAX_BYTES) };
         try { out.json = JSON.parse(buf); } catch { /* not JSON */ }
         if (res.status >= 400) throw new StepError(`HTTP ${res.status}: ${buf.replace(/\s+/g, " ").slice(0, 200)}`);
         return out;
@@ -219,12 +246,22 @@ export async function runWorkflow(wf: WorkflowDef, deps: EngineDeps, opts: RunOp
       const active = n.type === "trigger" || ins.some((e) => ran.has(e.from) && (e.when === undefined || String(branch.get(e.from)) === e.when));
       if (!active) { rec.steps.push({ id, type: n.type, status: "skipped", ms: 0 }); continue; }
       if (run.signal.aborted) throw run.signal.reason instanceof Error ? run.signal.reason : new StepError("stopped");
+      if (opts.dryRun && effectOf(n) !== "none" && effectOf(n) !== "read") {
+        // Test run: every step that only reads runs for real; a step that would save, send, post, pay or delete shows exactly what it
+        // would do and is NOT done, so testing (again and again) never changes anything, in MIND or outside it.
+        const would = mask(asText({ effect: effectOf(n), type: n.type, params: await tpl(n.params).catch((e) => `could not fill in: ${(e as Error).message}`) })).slice(0, OUTPUT_PREVIEW_CHARS);
+        outputs.set(id, { dryRun: true, text: "" });
+        ran.add(id);
+        rec.steps.push({ id, type: n.type, status: "ok", ms: 0, dry: true, ...(n.name ? { name: n.name } : {}), preview: `Test run: not done. It would ${WOULD[effectOf(n)] ?? effectOf(n)}: ${would}` });
+        continue;
+      }
       if (isSensitive(n) && !opts.approved) throw new StepError("not approved"); // unreachable after the gate above; kept as a second lock
       const t0 = now();
+      const limitMs = n.type === "mind_query" && answers(n) ? Math.max(deps.nodeTimeoutMs ?? NODE_TIMEOUT_MS, ANSWER_TIMEOUT_MS) : (deps.nodeTimeoutMs ?? NODE_TIMEOUT_MS);
       const step = new AbortController();
       const onRun = () => step.abort(run.signal.reason);
       run.signal.addEventListener("abort", onRun, { once: true });
-      const timer = setTimeout(() => step.abort(new StepError(`timed out after ${Math.round((deps.nodeTimeoutMs ?? NODE_TIMEOUT_MS) / 1000)} s`)), deps.nodeTimeoutMs ?? NODE_TIMEOUT_MS);
+      const timer = setTimeout(() => step.abort(new StepError(`timed out after ${Math.round(limitMs / 1000)} s`)), limitMs);
       try {
         const out = await Promise.race([
           exec(n, step.signal),
@@ -232,10 +269,10 @@ export async function runWorkflow(wf: WorkflowDef, deps: EngineDeps, opts: RunOp
         ]);
         outputs.set(id, out);
         ran.add(id);
-        rec.steps.push({ id, type: n.type, status: "ok", ms: now() - t0, preview: mask(asText(out)).slice(0, OUTPUT_PREVIEW_CHARS) });
+        rec.steps.push({ id, type: n.type, status: "ok", ms: now() - t0, ...(n.name ? { name: n.name } : {}), preview: mask(asText(out)).slice(0, OUTPUT_PREVIEW_CHARS) });
       } catch (e) {
         const msg = mask(String((e as Error)?.message ?? e).split("\n")[0]).slice(0, 400);
-        rec.steps.push({ id, type: n.type, status: "error", ms: now() - t0, error: msg });
+        rec.steps.push({ id, type: n.type, status: "error", ms: now() - t0, ...(n.name ? { name: n.name } : {}), error: msg });
         throw new StepError(`${n.name ?? id}: ${msg}`);
       } finally { clearTimeout(timer); run.signal.removeEventListener("abort", onRun); }
     }
@@ -251,6 +288,20 @@ export async function runWorkflow(wf: WorkflowDef, deps: EngineDeps, opts: RunOp
   }
   rec.finishedAt = now();
   return rec;
+}
+
+/** A mind_query step has MIND write the answer when answer is true, or when it gives instructions and answer is not false. */
+export function answers(n: WfNode): boolean {
+  const a = n.params.answer;
+  if (a === true || a === "true") return true;
+  if (a === false || a === "false") return false;
+  return typeof n.params.instructions === "string" && !!n.params.instructions.trim();
+}
+
+/** YYYY-MM-DD of an instant in a time zone ({{today}}). */
+export function todayIn(tz: string, ms: number): string {
+  try { return new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(ms)); }
+  catch { return new Date(ms).toISOString().slice(0, 10); }
 }
 
 function compare(left: unknown, op: string, right: unknown): boolean {

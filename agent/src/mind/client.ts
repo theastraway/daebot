@@ -185,7 +185,8 @@ export function createMindClient(cfg: Config, fetchImpl?: typeof fetch, opts: Mi
     },
     async query(query, o) {
       const mt = Math.max(1000, o?.maxContextTokens ?? 4000); // API rejects < 1000
-      const route = routeFor("query", { query, mode: o?.mode ?? "hybrid", retrieve_only: true, max_context_tokens: mt });
+      const route = routeFor("query", { query, mode: o?.mode ?? "hybrid", retrieve_only: !o?.answer, max_context_tokens: mt, ...(o?.answer && o.instructions ? { instructions: o.instructions.slice(0, 4000) } : {}) });
+      if (o?.answer) route.timeoutMs = Math.max(route.timeoutMs ?? 0, 180_000); // MIND's writer takes longer than a retrieval
       return textOf("query", parse(await request("query", route, o?.signal)));
     },
     async remember(a, signal) {
