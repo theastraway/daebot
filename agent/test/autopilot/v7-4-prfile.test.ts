@@ -12,7 +12,7 @@ import { AutopilotStore } from "../../src/autopilot/store.ts";
 import { REPLY_FORMAT, parseResult } from "../../src/autopilot/core.ts";
 import type { BotLite } from "../../src/autopilot/core.ts";
 import { executionLane, parseExecute } from "../../src/autopilot/execute.ts";
-import { CITATION_MARK, checkSyntax, isNotFound, looksLikeProse, parseFileContents, parseFiles, validatePrFile } from "../../src/autopilot/prfile.ts";
+import { CITATION_MARK, checkSyntax, isNotFound, looksLikeProse, nodeForCheck, parseFileContents, parseFiles, validatePrFile } from "../../src/autopilot/prfile.ts";
 
 // ------------------------------------------------------------------------------------------------ the two real bad payloads
 const EARTHMIND_33 = "Step 1 of 8 from the adopted Auth System Direction (Decision - Auth System Direction - 2026-12-03, MIND✓ #c20). Validates X-MIND-Key header against MIND_API_KEY env var. No OAuth, no Neon, no endpoint protection yet. Response pattern follows api/_lib/http.js (SURFACE✓ #c22): res.status().send(JSON.stringify(...)). Header lookup follows api/_lib/meter.js (SURFACE✓ #c23): h['x-mind-key']. Creates branch feat/auth-middleware from main (no such branch existed per SURFACE✓ #c18). No auth.js existed in api/_lib/ (SURFACE✓ #c21).";
@@ -107,6 +107,16 @@ test("v7.4 guard: real code and config parse and pass; broken or prose code is r
   }
   const py = "def f(:\n  pass\n";
   if (checkSyntax("x.py", py).skipped !== true) assert.match((validatePrFile({ path: "x.py", content: py }) as { why: string }).why, /not valid Python/);
+});
+
+test("v7.4 guard: the syntax check runs a real node under any runtime (bun test, the bun-compiled binary) and never spawns itself", () => {
+  const isBun = typeof (process.versions as Record<string, string | undefined>).bun === "string";
+  assert.equal(nodeForCheck(), isBun ? "node" : process.execPath);
+  // the same verdicts whichever runtime runs this file
+  assert.deepEqual(checkSyntax("api/_lib/auth.js", AUTH_JS), { ok: true });
+  assert.equal(checkSyntax("src/a.js", "export function f( {\n  return 1;\n").ok, false);
+  assert.deepEqual(checkSyntax("src/a.ts", "export interface A { n: number }\nexport const f = (a: A): number => a.n * 2;\n"), { ok: true });
+  assert.equal(checkSyntax("src/a.ts", "export const f = (a: number => a;\n").ok, false);
 });
 
 test("v7.4 guard: shrink rules: >70% cut or under 5 lines refused unless the task says delete / stub", () => {
