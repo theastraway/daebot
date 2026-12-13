@@ -7,7 +7,7 @@
 // The mac build also compiles daebot-calendar (the universal EventKit helper behind Apple Calendar) into the same folder.
 // Needs `bun` on PATH (bun.sh). bun cross-compiles every target from any host.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync } from "node:fs";
+import { mkdirSync, rmSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildCalendarHelper } from "./build-calendar-helper.mjs";
@@ -29,7 +29,7 @@ export function targetsFor(platform) {
   return TARGETS[platform];
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
   const targets = targetsFor(process.argv[2] ?? "host");
   if (!targets) { console.error("usage: stage-bin.mjs mac|win|linux|host"); process.exit(1); }
   rmSync(outdir, { recursive: true, force: true });

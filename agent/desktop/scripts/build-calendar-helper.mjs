@@ -5,7 +5,7 @@
 //   node scripts/build-calendar-helper.mjs --out DIR       -> DIR/daebot-calendar
 // Needs swiftc and lipo (Xcode or the Command Line Tools) on a Mac. scripts/stage-bin.mjs runs it for the mac build.
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, existsSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, existsSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -62,7 +62,7 @@ export function buildCalendarHelper({ outDir = join(here, "..", "build", "bin"),
   }
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
   const i = process.argv.indexOf("--out");
   const outDir = i > 0 ? process.argv[i + 1] : undefined;
   try {

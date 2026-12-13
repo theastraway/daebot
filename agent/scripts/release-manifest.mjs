@@ -4,7 +4,7 @@
 // Files are matched by the names the electron-builder config produces. A file that is not in the folder keeps an empty
 // url, so its button stays on "Coming soon". Upload the files to <base>/ yourself; this script only reads them.
 import { createHash } from "node:crypto";
-import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, writeFileSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -41,7 +41,7 @@ export function fillManifest(manifest, version, dir, base = DEFAULT_BASE) {
   return out;
 }
 
-if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
+if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1])) {
   const [dir, version] = process.argv.slice(2).filter((a) => !a.startsWith("--") && a !== process.argv[process.argv.indexOf("--base") + 1]);
   const bi = process.argv.indexOf("--base");
   if (!dir || !version) { console.error("usage: release-manifest.mjs <artifactsDir> <version> [--base URL]"); process.exit(1); }
