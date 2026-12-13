@@ -462,13 +462,15 @@ ipcMain.on("desktop:notify", (e, payload) => {
 });
 
 // ---------- sign-in (first run): one pasted MIND API key ----------
+/** X-MIND-Client for the desktop app's own calls to MIND (the engine it starts sends the same surface): MIND's integration scoreboard. */
+const mindClient = () => `daebot-desktop@${app.getVersion()}`;
 const mindBaseUrl = () => (process.env.MIND_BASE_URL || migrateMindBaseUrl(readConfigJson(join(desktopHome(), "config.json")).mindBaseUrl) || DEFAULT_MIND_BASE_URL).replace(/\/+$/, "");
 
 /** Asks MIND whether the key works. Resolves { ok } or { ok:false, error }; the key is never echoed in the error. */
 async function checkKey(key) {
   if (!looksLikeMindKey(key)) return { ok: false, error: "That does not look like a MIND API key. It starts with mind_." };
   try {
-    const r = await fetch(`${mindBaseUrl()}/profile`, { headers: { "X-API-Key": key.trim(), accept: "application/json" }, signal: AbortSignal.timeout(15_000) });
+    const r = await fetch(`${mindBaseUrl()}/profile`, { headers: { "X-API-Key": key.trim(), accept: "application/json", "X-MIND-Client": mindClient() }, signal: AbortSignal.timeout(15_000) });
     if (r.status === 401 || r.status === 403) return { ok: false, error: "MIND did not accept that key." };
     if (!r.ok) return { ok: false, error: "MIND could not check that key right now. Try again in a moment." };
     const j = await r.json().catch(() => ({}));
@@ -592,7 +594,7 @@ ipcMain.handle("setup:signin-mind", async (e) => {
 ipcMain.handle("setup:signin-key", async (e, key) => (fromSetup(e) && setupMode === "first" && typeof key === "string" ? signedInWith(key) : { ok: false, error: setupMode !== "first" ? "To use another account, choose Switch account in the account menu." : "Sign-in failed." }));
 ipcMain.handle("setup:models", async (e) => {
   if (!fromSetup(e)) return { local: [], cloud: [] };
-  return setupModels({ key: mindKey ?? accounts.active()?.key ?? readKey(), mindBaseUrl: mindBaseUrl() });
+  return setupModels({ key: mindKey ?? accounts.active()?.key ?? readKey(), mindBaseUrl: mindBaseUrl(), client: mindClient() });
 });
 ipcMain.handle("setup:save", async (e, patch) => {
   if (!fromSetup(e) || !patch || typeof patch !== "object") return { ok: false };

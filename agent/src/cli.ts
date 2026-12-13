@@ -18,6 +18,7 @@ import type { AgentEvent, AgentSession, Config, Runtime } from "./types.ts";
 import { engineerAllowed } from "./engineer/portal-engineer.ts";
 import { applyDesktopChoice, maskKey, readDesktopChoice } from "./desktop-settings.ts";
 import { envName, envOf } from "./env-names.ts";
+import { installMindClientHeader } from "./mind/client-header.ts";
 
 function version(): string {
   const baked = embeddedVersion(); // a compiled binary has no package.json next to it
@@ -358,6 +359,9 @@ export async function main(argv: string[]): Promise<number> {
     } catch { /* the default server (OLLAMA_HOST or 127.0.0.1:11434) */ }
   }
   let cfg = loadConfig();
+  // Every call to MIND says which Daebot surface made it (X-MIND-Client: daebot-web | daebot-desktop | daebot-cli @version), for MIND's
+  // integration scoreboard. One wrapper on fetch, installed before anything talks to MIND: src/mind/client-header.ts.
+  installMindClientHeader({ hosted: hostedEnv, version: version(), mindBaseUrl: cfg.mindBaseUrl });
   const cmd = rest[0] ?? "chat";
   if (cmd === "help" || flags.has("--help") || flags.has("-h")) { process.stdout.write(HELP); return 0; }
   if (cmd === "update") return update(flags.has("--force"));

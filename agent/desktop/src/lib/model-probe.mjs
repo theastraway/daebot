@@ -48,10 +48,11 @@ export async function localModels({ fetchImpl = fetch, env = process.env, server
 }
 
 /** The MIND models for this key. [] when MIND cannot be reached (setup still offers local models and Daebot's default). */
-export async function cloudModels({ key, mindBaseUrl, fetchImpl = fetch, timeoutMs = 10_000 } = {}) {
+/** `client` is the X-MIND-Client value (e.g. "daebot-desktop@0.3.98") so MIND can attribute the call to the desktop app. */
+export async function cloudModels({ key, mindBaseUrl, fetchImpl = fetch, timeoutMs = 10_000, client } = {}) {
   if (!key || !mindBaseUrl) return [];
   try {
-    const j = await getJson(fetchImpl, `${mindBaseUrl.replace(/\/+$/, "")}/profile/models`, { headers: { "X-API-Key": key, accept: "application/json" } }, timeoutMs);
+    const j = await getJson(fetchImpl, `${mindBaseUrl.replace(/\/+$/, "")}/profile/models`, { headers: { "X-API-Key": key, accept: "application/json", ...(client ? { "X-MIND-Client": client } : {}) } }, timeoutMs);
     const list = Array.isArray(j?.models) ? j.models : [];
     return list.filter((m) => m && typeof m.id === "string" && MODEL_ID.test(m.id)).slice(0, 300).map((m) => {
       const free = /:free$/.test(m.id) || m.id === "openrouter/free" || String(m.tier ?? "").toLowerCase() === "free";
