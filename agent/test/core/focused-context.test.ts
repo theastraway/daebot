@@ -218,3 +218,17 @@ test("agenda questions load the to-do and calendar tools (a 45 s blind search be
   }
   assert.ok(groupsForMessage("What's on my plate today?").has("mail"), "plate -> calendar too");
 });
+
+// Dec 13 2026: "okay I like it - send it" after a drafted letter got no mail tools, so the model drove a signed-out browser and gave up.
+test("computeFocus: 'send it' and other follow-ups on a draft keep the mail tools", () => {
+  const mk = (name: string): any => ({ spec: { name, description: `${name} tool` }, class: "read", run: async () => ({ ok: true, output: "" }) });
+  const all = [mk("mind_query"), mk("mind_mail"), mk("mind_apps"), mk("computer"), mk("bot_manage")];
+  assert.ok(computeFocus(all, "okay I like it - send it", []).toolNames.has("mind_mail"), "send it");
+  assert.ok(computeFocus(all, "reply to him and say yes", []).toolNames.has("mind_mail"), "reply");
+  assert.ok(computeFocus(all, "forward that to Gino", []).toolNames.has("mind_mail"), "forward");
+  const prev = "Draft v2 of the counter-offer letter to Zack is on the canvas. Say the word to send or adjust.";
+  assert.ok(computeFocus(all, "yes do it", [], [], prev).toolNames.has("mind_mail"), "a bare go after a drafted letter");
+  assert.ok(computeFocus(all, "looks good, go ahead with that", [], [], prev).toolNames.has("mind_mail"), "a follow-up referring back");
+  assert.ok(!computeFocus(all, "Hello, how are you?", [], [], "").toolNames.has("mind_mail"), "a greeting still gets no mail tools");
+  assert.ok(!computeFocus(all, "what is the capital of France and why", [], [], prev).toolNames.has("mind_mail"), "a new subject does not inherit the previous reply");
+});
