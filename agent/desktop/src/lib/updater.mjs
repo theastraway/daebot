@@ -60,6 +60,26 @@ export function makeWhenIdle({ idleSeconds, gateway, fetchImpl = globalThis.fetc
 }
 
 /**
+ * Can a staged update install with nobody at the machine? On Windows an install under a folder this user cannot write (C:\\Program Files, an
+ * all-users install) makes the NSIS installer ask for admin rights on the secure desktop. With nobody there that prompt waits forever, and Daebot
+ * has already quit (Dec 10 2026: a client's always-on Windows box quit 0.3.95 into the 0.3.96 installer and sat behind an unanswered UAC prompt for two days, bots
+ * offline). So the idle install only runs when the install folder takes a test file; otherwise the update waits for Restart now or quit, when a
+ * person is there to answer the prompt. macOS and Linux: always unattended-safe here (the bundle or AppImage is swapped in place).
+ */
+export function canInstallUnattended({ platform, execPath, fs, path }) {
+  if (platform !== "win32") return { ok: true };
+  const dir = path.dirname(execPath);
+  const probe = path.join(dir, `.daebot-write-probe-${process.pid}`);
+  try {
+    fs.writeFileSync(probe, "");
+    try { fs.unlinkSync(probe); } catch { /* best effort */ }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, reason: `install folder ${dir} needs admin rights (${e?.code ?? e?.message ?? e}); the update installs on Restart now or quit` };
+  }
+}
+
+/**
  * Before a relaunch: push queued session sync now (POST /sync/now, bounded) so nothing waits in memory. What cannot go now is not lost: the
  * sessions and pending deletes are on disk, and the first full round after launch finds every session that differs from daebot.live again.
  */
@@ -93,6 +113,8 @@ export function createUpdater({
   idleInstall = () => false,
   whenIdle = async () => ({ idle: false, reason: "no idle check" }),
   idlePollMs = IDLE_POLL_MS,
+  // unattended(): { ok, reason } — false when installing would stop on a prompt nobody can answer (see canInstallUnattended).
+  unattended = () => ({ ok: true }),
 }) {
   const disabledReason = updaterDisabledReason({ isPackaged, smoke, platform, env });
   const enabled = disabledReason === null;
@@ -104,6 +126,7 @@ export function createUpdater({
   let intervalTimer = null;
   let idleTimer = null;
   let idleChecking = false;
+  let unattendedNoted = null; // the version we already logged "needs admin rights" for (log once, not every 5 minutes)
   let staged = null; // the version sitting downloaded in the updater cache (survives a re-check that finds nothing newer)
   const state = { status: enabled ? "idle" : "disabled", currentVersion: version, nextVersion: null, percent: 0, error: null, lastCheckedAt: null };
 
@@ -204,6 +227,12 @@ export function createUpdater({
     let on = false;
     try { on = !!idleInstall(); } catch { on = false; }
     if (!on) return false;
+    let u;
+    try { u = unattended(); } catch (e) { u = { ok: false, reason: String(e?.message ?? e) }; }
+    if (!u?.ok) {
+      if (unattendedNoted !== state.nextVersion) { unattendedNoted = state.nextVersion; log(`idle install of ${state.nextVersion} skipped: ${u?.reason ?? "not unattended-safe"}`); }
+      return false;
+    }
     idleChecking = true;
     try {
       let r;

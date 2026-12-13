@@ -3,7 +3,7 @@
 import { app, BrowserWindow, WebContentsView, Tray, Menu, powerSaveBlocker, globalShortcut, Notification, ipcMain, shell, nativeImage, nativeTheme, screen, session, dialog, systemPreferences, desktopCapturer, powerMonitor, protocol, clipboard } from "electron";
 import { createRequire } from "node:module";
 import { spawn, execFileSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { hostname, tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -30,7 +30,7 @@ import { isOverlayPlatform, windowChromeOptions, titleBarOverlayFor, shortcutAct
 import { buildLoadUrl, classifyUrl, originOf, redactUrl } from "./lib/allowlist.mjs";
 import { buildConfirmNotification, createRateLimiter, shouldNotify, validateNotifyPayload } from "./lib/notify.mjs";
 import { ConfirmWatcher } from "./lib/watcher.mjs";
-import { createUpdater, flushSyncBeforeRelaunch, idleInstallEnabled, makeWhenIdle } from "./lib/updater.mjs";
+import { canInstallUnattended, createUpdater, flushSyncBeforeRelaunch, idleInstallEnabled, makeWhenIdle } from "./lib/updater.mjs";
 import { ScreenCapture } from "./lib/screen-capture.mjs";
 import { createMacScreenGrab } from "./lib/screen-grab-mac.mjs";
 import { createSurfaceGuard } from "./lib/surface-guard.mjs";
@@ -892,6 +892,8 @@ const updater = createUpdater({
   // once nothing is running and nobody has used the machine for a while (lib/updater.mjs).
   idleInstall: () => !SMOKE && idleInstallEnabled({ keepWorking: config.keepWorking, env: process.env }),
   whenIdle: makeWhenIdle({ idleSeconds: () => powerMonitor.getSystemIdleTime(), gateway: () => gatewayInfo }),
+  // An all-users install (Program Files) needs a UAC click: never quit into that with nobody there; Restart now / quit still install it.
+  unattended: () => canInstallUnattended({ platform: process.platform, execPath: process.execPath, fs: { writeFileSync, unlinkSync }, path: { dirname, join } }),
   onChange: (s) => { refreshTray(); applyAppMenu(); sendUpdateState(s); },
 });
 
