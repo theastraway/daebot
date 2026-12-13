@@ -283,6 +283,11 @@ async function readCommits(d: KpiDeps, repos: string[], signal: AbortSignal, err
   return { key: "commits", label: "Commits shipped, last 7 days", value: total, display: `${total} (${per.join("; ")})`, target: `${BARS.commits7d}+ per week`, ok: total >= BARS.commits7d, behindBy: total < BARS.commits7d ? `${BARS.commits7d - total} short` : undefined, source: "GitHub via the company MIND (read-only)" };
 }
 
+/** The owner decisions waiting on the board: the "decisions" KPI counts exactly these (and the decision-memo grader is given them, cycle.ts). */
+export function decisionsWaiting(board: BoardItem[]): BoardItem[] {
+  return board.filter((i) => isApproval(i) && i.status !== "done" && !i.auto.decided && !i.auto.dismissed && !i.auto.handled && i.auto.theme !== "setup" && !i.auto.coveredBy);
+}
+
 /** KPIs from the company's own board (always available): deliverables shipped and graded this week, owner decisions waiting. */
 export function boardKpis(board: BoardItem[], now: number): KpiValue[] {
   const week = now - 7 * DAY;
@@ -290,7 +295,7 @@ export function boardKpis(board: BoardItem[], now: number): KpiValue[] {
   const shipped = work.filter((i) => i.status === "done" && (i.updatedAt ?? 0) >= week && i.auto.kind === "work");
   const graded = work.filter((i) => i.auto.grade && typeof i.auto.grade.score === "number" && (i.updatedAt ?? 0) >= week);
   const avg = graded.length ? Math.round(graded.reduce((s, i) => s + i.auto.grade!.score, 0) / graded.length * 10) / 10 : null;
-  const waiting = board.filter((i) => isApproval(i) && i.status !== "done" && !i.auto.decided && !i.auto.dismissed && !i.auto.handled && i.auto.theme !== "setup" && !i.auto.coveredBy);
+  const waiting = decisionsWaiting(board);
   const out: KpiValue[] = [
     { key: "deliverables", label: "Deliverables shipped, last 7 days", value: shipped.length, display: String(shipped.length), target: `${BARS.deliverables7d}+ per week`, ok: shipped.length >= BARS.deliverables7d, behindBy: shipped.length < BARS.deliverables7d ? `${BARS.deliverables7d - shipped.length} short` : undefined, source: "Company Autopilot board" },
     avg === null

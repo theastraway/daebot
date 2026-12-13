@@ -24,8 +24,8 @@ import type { OwnerGroups } from "./owner.ts";
 import { PACKET_MAX, THEME_LABEL, actionSig, digestDoc, digestEntries, kpiOfApproval, kpiRecommend, packetOk, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, splitPacket, triage } from "./decisions.ts";
 import type { PacketChild, Theme, Triage } from "./decisions.ts";
 import { anchorRegrade, changedLines, checkCitations, citedSources, idsIn, correctable, correctionPrompt, enforceGate, gradeNote, formatReminderPrompt, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt, type PendingStep } from "./quality.ts";
-import type { CitationCheck, DocRef, Grade, Measured } from "./quality.ts";
-import { applyGoalTargets, compareGoals, ghRead, githubServer, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc, toolText } from "./kpi.ts";
+import type { CitationCheck, DocRef, Grade, Measured, QueueItem } from "./quality.ts";
+import { applyGoalTargets, compareGoals, decisionsWaiting, ghRead, githubServer, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc, toolText } from "./kpi.ts";
 import type { KpiDeps, KpiPriority } from "./kpi.ts";
 import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
 import type { Snap } from "./scorecard.ts";
@@ -243,6 +243,8 @@ export class Cycle {
   private titles = new Set<string>();
   /** The measure step's brief for the planning CEO (empty when the step is off or failed). */
   private kpiText = "";
+  /** Dec 13 2026: the board as last read this cycle (board()): its to-do ids are the company's own records for the citation check. */
+  private lastBoard: BoardItem[] = [];
   /** Dec 11 2026: the company's document ids and titles, read once per cycle for the grader's citation check (quality.ts checkCitations). */
   private docIndex?: Promise<DocRef[] | undefined>;
   /** Dec 12 2026: the company's folder ids, read once per cycle (a deliverable may cite a MIND folder by id, e.g. a Leads folder). */
@@ -482,12 +484,12 @@ export class Cycle {
   private async board(signal: AbortSignal): Promise<BoardItem[]> {
     const j = await this.d.mind("todos", { action: "list", project_id: this.projectId, limit: BOARD_LIMIT }, signal);
     const main = listOf(j, "todos", "items").map(toBoardItem).filter((x): x is BoardItem => !!x);
-    if (!this.launchId || this.launchId === this.projectId) return main;
+    if (!this.launchId || this.launchId === this.projectId) return (this.lastBoard = main);
     // The launch checklist: a failed read leaves the board as it was (the checklist is extra work, never a reason to stop a cycle).
     let launch: BoardItem[] = [];
     try { launch = listOf(await this.d.mind("todos", { action: "list", project_id: this.launchId, limit: BOARD_LIMIT }, signal), "todos", "items").map(toBoardItem).filter((x): x is BoardItem => !!x); } catch { /* skip it this cycle */ }
     const seen = new Set(main.map((i) => i.id));
-    return [...main, ...launch.filter((i) => !seen.has(i.id))];
+    return (this.lastBoard = [...main, ...launch.filter((i) => !seen.has(i.id))]);
   }
 
   // ---------------------------------------------------------------- goals
@@ -1405,6 +1407,10 @@ export class Cycle {
     // Dec 12 2026 (Company C 08:00 ET, card 0863a4a8): ids named in the card, the KPI snapshot or the goals document are the
     // company's own records citing them (the snapshot names the to-do that proposed the target), so citing them again is not unverified.
     for (const id of idsIn([i.description ?? "", this.kpiDoc, this.company.goals ?? ""].join("\n"))) filed.add(id);
+    // Dec 13 2026 (YSF, AC2, AstraHQ decision memos held 6-7.5/10): the memos name the board's own to-dos by their 8-character short id,
+    // and the direct to-do lookup below only resolves a full id, so real board items counted as sources the company MIND lacks. A cited id
+    // that is (the start of) a to-do on the board read this cycle is the company's own record.
+    for (const id of cited.ids) { const t = this.lastBoard.find((b) => b.id.toLowerCase().startsWith(id)); if (t) filed.add(t.id); }
     const first = checkCitations(cited, docs, filed);
     const extra: DocRef[] = [];
     for (const id of first.missing.filter((x) => /^[0-9a-f-]{8,36}$/.test(x)).slice(0, 6)) {
@@ -1499,13 +1505,20 @@ export class Cycle {
     return [`This cycle: ${this.kpiText}`, planned ? `When the item was planned: ${planned}${doc ? ` (${doc})` : ""}` : ""].filter(Boolean).join("\n");
   }
 
+  /** Dec 13 2026: the owner decisions waiting on the board, for the grader of an "Owner decisions waiting" KPI card (quality.ts queueSection). */
+  private decisionQueue(i: BoardItem): { items: QueueItem[]; total: number } | undefined {
+    if (i.auto.kpi !== "kpi:decisions" || !this.lastBoard.length) return undefined;
+    const w = decisionsWaiting(this.lastBoard);
+    return { items: w.map((x) => ({ id: x.id, status: x.status, title: x.title })), total: w.length };
+  }
+
   /** One grader turn (the CEO bot, its own thread per item). A reply without a verdict is retried once. */
   private async grade(i: BoardItem, body: string, flags: string[], signal: AbortSignal, attempt = 1, why: { error?: string; setAside?: number; graderError?: boolean; raw?: string } = {}, prev?: { grade: Grade; before: string }, pending: PendingStep[] = []): Promise<Grade | undefined> {
     const ceo = findCeo(this.d.bots());
     if (!ceo) return undefined;
     // v6: the re-grade is anchored to the first grade (quality.ts regradeSection / anchorRegrade); the bar itself is unchanged.
     const citations = await this.citationCheck(i, body, signal);
-    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: doneFor(i), body, flags, pending, facts: this.measuredFacts(i), citations, ...(prev ? { previous: { grade: prev.grade, changed: changedLines(prev.before, body) } } : {}) });
+    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: doneFor(i), body, flags, pending, facts: this.measuredFacts(i), citations, queue: this.decisionQueue(i), ...(prev ? { previous: { grade: prev.grade, changed: changedLines(prev.before, body) } } : {}) });
     // Dec 11 2026: whatever the grader wrote, a cited source the company MIND lacks is unverified and contradicting forecasts fail Consistent.
     const anchor = (g: Grade | undefined): Grade | undefined => {
       if (!g) return g;
