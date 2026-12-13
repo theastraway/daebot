@@ -91,6 +91,25 @@ export type SyntaxCheck = (path: string, content: string) => SyntaxResult;
 
 const firstLine = (s: string) => s.split("\n").map((l) => l.trim()).find((l) => /error/i.test(l)) ?? s.trim().split("\n")[0] ?? "";
 
+/** True when this process is bun (bun test, bun run, or the `bun build --compile` daebot binary), not node. */
+const isBun = typeof (process.versions as Record<string, string | undefined>).bun === "string";
+
+/**
+ * The binary that runs `--check`. Under node it is this process. Under bun it must be the `node` on PATH: bun has no node-style
+ * `--check`, and in the compiled daebot binary process.execPath is daebot itself, so spawning it would start the CLI. Every valid
+ * file was refused that way (`bun test` failed "v7.4 guard: real code and config parse" from PR #622 on). No node on PATH: the
+ * spawn fails and the check is skipped, not failed.
+ */
+export const nodeForCheck = (): string => (isBun ? "node" : process.execPath);
+
+/** bun's transpiler as a TypeScript type-stripper (throws on a parse error), or undefined outside bun. */
+const bunStripTypes = (): ((s: string) => string) | undefined => {
+  const B = (globalThis as { Bun?: { Transpiler: new (o: { loader: string }) => { transformSync: (s: string) => string } } }).Bun;
+  if (!B?.Transpiler) return undefined;
+  const t = new B.Transpiler({ loader: "ts" });
+  return (s) => t.transformSync(s);
+};
+
 /**
  * Parses the file with the real tools on this machine: `node --check` for JavaScript (TypeScript first stripped of its types by node's
  * own stripTypeScriptTypes), `python3 -m py_compile` for Python, JSON.parse, and a YAML shape check. A language we cannot parse here,
@@ -106,6 +125,9 @@ export const checkSyntax: SyntaxCheck = (path, content) => {
     // node:module stripTypeScriptTypes (node >= 22.13). Unavailable: skipped, not failed.
     let strip: ((s: string) => string) | undefined;
     try { strip = (process as unknown as { getBuiltinModule?: (n: string) => { stripTypeScriptTypes?: (s: string) => string } }).getBuiltinModule?.("node:module")?.stripTypeScriptTypes; } catch { strip = undefined; }
+    // Under bun (bun test, or the bun-compiled daebot binary) node:module has no stripTypeScriptTypes: bun's own transpiler strips the
+    // types instead and throws on a parse error, the same contract.
+    if (!strip) strip = bunStripTypes();
     if (!strip) return { ok: true, skipped: true };
     try { src = strip(content); } catch (err) { return { ok: false, why: `not valid TypeScript (${String((err as Error).message).split("\n")[0].slice(0, 120)})` }; }
   }
@@ -125,7 +147,7 @@ export const checkSyntax: SyntaxCheck = (path, content) => {
     for (const k of kinds) {
       const f = join(dir, `check.${k}`);
       writeFileSync(f, src);
-      const r = spawnSync(process.execPath, ["--check", f], { encoding: "utf8", timeout: 15_000 });
+      const r = spawnSync(nodeForCheck(), ["--check", f], { encoding: "utf8", timeout: 15_000 });
       if (r.error) return { ok: true, skipped: true };
       if (r.status === 0) return { ok: true };
       why ||= firstLine(r.stderr || r.stdout);
