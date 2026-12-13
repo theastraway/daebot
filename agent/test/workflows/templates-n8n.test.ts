@@ -103,9 +103,11 @@ test("a test run never does an outward step: the post is shown, not made, and ne
   const post = r.steps.find((s) => s.id === "post")!;
   assert.equal(post.dry, true);
   assert.match(post.preview!, /Test run: not done\. It would post/);
+  assert.match(r.steps.find((s) => s.id === "save")!.preview!, /Test run: not done\. It would save this in your MIND/);
   assert.match(post.preview!, /written: What have I worked on/);
   assert.ok(!calls.some((c) => c.kind === "mind_social"), "nothing was posted");
-  assert.ok(calls.some((c) => c.kind === "remember"), "the draft was still saved (a write to the user's own MIND)");
+  assert.ok(!calls.some((c) => c.kind === "remember"), "a test run saves nothing either");
+  assert.ok(calls.some((c) => c.kind === "query"), "reads (MIND writing the draft) run for real");
 });
 
 test("answers(): instructions mean MIND writes; answer:false keeps retrieval; {{today}} follows the trigger's time zone", () => {

@@ -7,7 +7,7 @@
 //   Runs           every recent run, each step with its output.
 //   Import         an n8n export pasted in, converted for the steps Daebot has; the rest listed plainly.
 // Opening a workflow shows the graph editor (move and connect steps, edit a step's settings, add or remove steps), its runs, Test run
-// (never sends, posts, pays or deletes: those steps show what they would do), Run now, on/off, and the approval of outward steps.
+// (steps that read run for real; anything that would save, send, post, pay or delete shows what it would do instead), Run now, on/off, and the approval of outward steps.
 // Approvals are the user's own click on the exact steps shown (the server checks the hash). Credentials are typed here and never shown.
 // Built with createElement and textContent only.
 
@@ -267,7 +267,7 @@ export function initWorkflows({ $, h, json, ask, connectApp }) {
     }
     row("Uses", needs);
     if (t.output) row("Result", t.output);
-    if (t.sensitive?.length) row("Asks first", `Its ${t.sensitive.join(", ")} step waits for your approval; a test run never does it.`);
+    if (t.sensitive?.length) row("Asks first", `Its ${t.sensitive.join(", ")} step waits for your approval; a test run only shows it.`);
     card.append(dl);
     const steps = h("details", "wf-card-steps"); steps.append(h("summary", "", `${t.steps?.length ?? t.nodes - 1} steps`));
     const ol = h("ol", ""); for (const s of t.steps || []) ol.append(h("li", "", s)); steps.append(ol); card.append(steps);
@@ -417,7 +417,7 @@ export function initWorkflows({ $, h, json, ask, connectApp }) {
   const meta = h("p", "mw-sub wf-meta"); meta.hidden = true;
   const approveBox = h("div", "wf-approve"); approveBox.hidden = true;
   const testBtn = btn("Test run", "btn-primary mw-btn"), run = btn("Run now"), onoff = btn("Turn on"), save = btn("Save"), credsBtn = btn("Credentials"), remove = btn("Delete");
-  testBtn.title = "Runs every step except the ones that send, post, pay or delete: those show what they would do.";
+  testBtn.title = "Steps that read run for real. Anything that would save, send, post, pay or delete shows what it would do and is not done.";
   const actions = h("div", "wf-acts wf-eacts"); actions.append(testBtn, run, onoff, save, credsBtn, remove);
   const testIn = h("details", "wf-testin"); testIn.hidden = true;
   const testArea = h("textarea", "mw-input mono"); testArea.rows = 4; testArea.spellcheck = false; testArea.setAttribute("aria-label", "Test body (JSON) for the webhook");
@@ -567,7 +567,7 @@ export function initWorkflows({ $, h, json, ask, connectApp }) {
 
   function paintRuns(runs, openFirst) {
     runsBox.replaceChildren(h("h3", "wf-ih", "Runs"));
-    if (!runs?.length) { runsBox.append(h("p", "mw-sub", "No runs yet. Test run shows what each step does, without sending, posting, paying or deleting anything.")); return; }
+    if (!runs?.length) { runsBox.append(h("p", "mw-sub", "No runs yet. Test run shows what each step does without changing anything.")); return; }
     runsBox.append(runList(runs.slice(0, 8), openFirst));
   }
 
@@ -590,7 +590,7 @@ export function initWorkflows({ $, h, json, ask, connectApp }) {
 
   async function testRun(sample) {
     if (!W.cur) return;
-    testBtn.disabled = true; testBtn.textContent = "Testing…"; status(enote, "Test run: every step runs except the ones that send, post, pay or delete. MIND steps can take up to a minute.");
+    testBtn.disabled = true; testBtn.textContent = "Testing…"; status(enote, "Test run: reads run for real; saves, sends and posts are only shown. MIND steps can take up to a minute.");
     let input = null;
     if (W.view_?.trigger.type === "webhook") {
       if (sample && !testArea.value.trim()) testArea.value = JSON.stringify(sample, null, 2);

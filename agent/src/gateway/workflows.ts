@@ -10,7 +10,7 @@
 //   GET    /ws/workflows/wf/:name                 one workflow (definition laid out for the canvas, sensitive steps, approval hash, runs)
 //   PUT    /ws/workflows/wf/:name                 {workflow}  save edits (a rename removes the old name)
 //   DELETE /ws/workflows/wf/:name
-//   POST   /ws/workflows/wf/:name/run             {input?, test?}   test: a test run (never sends, posts, pays or deletes)
+//   POST   /ws/workflows/wf/:name/run             {input?, test?}   test: a test run (reads run; saves, sends, posts, payments and deletes are shown, not done)
 //   POST   /ws/workflows/wf/:name/approve         {hash}   the user's own yes to the sensitive steps exactly as shown (hash must match)
 //   POST   /ws/workflows/wf/:name/revoke
 //   POST   /ws/workflows/wf/:name/enable          {on: boolean}

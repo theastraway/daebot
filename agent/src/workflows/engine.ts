@@ -16,6 +16,7 @@ export const NODE_TIMEOUT_MS = 30_000;
 export const RUN_TIMEOUT_MS = 300_000;
 /** A mind_query step that has MIND write the answer (its LLM) gets longer than a plain read. */
 export const ANSWER_TIMEOUT_MS = 170_000;
+const WOULD: Record<string, string> = { write: "save this in your MIND", send: "send", post: "post", pay: "pay", delete: "delete" };
 export const OUTPUT_PREVIEW_CHARS = 4_000;
 const MAX_VALUE_CHARS = 200_000;
 const HTTP_MAX_BYTES = 1_000_000;
@@ -245,12 +246,13 @@ export async function runWorkflow(wf: WorkflowDef, deps: EngineDeps, opts: RunOp
       const active = n.type === "trigger" || ins.some((e) => ran.has(e.from) && (e.when === undefined || String(branch.get(e.from)) === e.when));
       if (!active) { rec.steps.push({ id, type: n.type, status: "skipped", ms: 0 }); continue; }
       if (run.signal.aborted) throw run.signal.reason instanceof Error ? run.signal.reason : new StepError("stopped");
-      if (isSensitive(n) && opts.dryRun) {
-        // Test run: show exactly what this step would do, and do NOT do it.
+      if (opts.dryRun && effectOf(n) !== "none" && effectOf(n) !== "read") {
+        // Test run: every step that only reads runs for real; a step that would save, send, post, pay or delete shows exactly what it
+        // would do and is NOT done, so testing (again and again) never changes anything, in MIND or outside it.
         const would = mask(asText({ effect: effectOf(n), type: n.type, params: await tpl(n.params).catch((e) => `could not fill in: ${(e as Error).message}`) })).slice(0, OUTPUT_PREVIEW_CHARS);
         outputs.set(id, { dryRun: true, text: "" });
         ran.add(id);
-        rec.steps.push({ id, type: n.type, status: "ok", ms: 0, dry: true, ...(n.name ? { name: n.name } : {}), preview: `Test run: not done. It would ${effectOf(n)}: ${would}` });
+        rec.steps.push({ id, type: n.type, status: "ok", ms: 0, dry: true, ...(n.name ? { name: n.name } : {}), preview: `Test run: not done. It would ${WOULD[effectOf(n)] ?? effectOf(n)}: ${would}` });
         continue;
       }
       if (isSensitive(n) && !opts.approved) throw new StepError("not approved"); // unreachable after the gate above; kept as a second lock
