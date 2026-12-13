@@ -2204,10 +2204,22 @@ const board = initBoard({
 });
 // The canvas: what Daebot built and showed (canvas_show), hosted in the Workspace (web/canvas.js). Created first: the Workspace adopts its panel.
 canvas = initCanvas({ $, h, json, renderMarkdown });
-// Maps, Docs and Code: the user's own MIND apps in the Workspace (web/mindwork.js). Created before the Workspace adopts their panels.
-mindWork = initMindWork({ $, h, json, renderMarkdown });
+// ask: a request the user typed in a Workspace tab ("Describe it and Daebot builds it", "Try it") goes to the chat as their message.
+// connectApp: the Apps card's own MIND-app connect flow (the same handler as its Connect button), then `after` when they come back.
+const askDaebot = (text) => { if (matchMedia("(max-width: 700px)").matches) board.close(); return sendMessage(text); };
+const connectApp = (p, after, opts) => {
+  const ctl = { busy() {}, say(t) { if (t) apps.say(t); } };
+  void apps.mind.handlers.onConnect({ id: p.provider, name: p.name, auth: p.auth }, ctl, opts);
+  if (after) window.addEventListener("focus", () => after(), { once: true });
+};
+const disconnectApp = (p, after) => {
+  const ctl = { busy() {}, say(t) { if (t) apps.say(t); } };
+  return Promise.resolve(apps.mind.handlers.onDisconnect({ id: p.provider, name: p.name }, ctl)).then(() => after && after());
+};
+// Maps, Docs, Code and Apps: the user's own MIND apps in the Workspace (web/mindwork.js). Created before the Workspace adopts their panels.
+mindWork = initMindWork({ $, h, json, renderMarkdown, ask: askDaebot, connectApp, disconnectApp, openAppsCard: () => apps.open() });
 // Workflows: the user's own automation workflows in the Workspace (web/workflows.js).
-workflowsTab = initWorkflows({ $, h, json });
+workflowsTab = initWorkflows({ $, h, json, ask: askDaebot, connectApp });
 // The Workspace: one panel for the canvas, the board (past jobs under Done), the browser, the simulator, the terminal and Safety (web/workspace.js).
 // The account menu's Settings group. Opened after the current click has finished bubbling (the menu's own close-on-outside-click
 // would shut it at once), with the sidebar brought out first on a phone.

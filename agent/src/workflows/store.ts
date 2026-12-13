@@ -29,7 +29,7 @@ export interface StoredWorkflow {
   /** Webhook secret (trigger webhook only). */
   hookSecret?: string;
   nextDueAt?: number;
-  lastRun?: { id: string; status: RunRecord["status"]; at: number };
+  lastRun?: { id: string; status: RunRecord["status"]; at: number; error?: string; test?: boolean };
   /** The living copy of this workflow in the user's own MIND (a private document, updated on every save). */
   mindDocId?: string;
   createdAt: number;
@@ -156,7 +156,7 @@ export class WorkflowBook {
     this.data.runs.push(r);
     if (this.data.runs.length > MAX_RUNS_KEPT) this.data.runs.splice(0, this.data.runs.length - MAX_RUNS_KEPT);
     const w = this.get(r.workflow);
-    if (w) w.lastRun = { id: r.id, status: r.status, at: r.startedAt };
+    if (w) w.lastRun = { id: r.id, status: r.status, at: r.startedAt, ...(r.error ? { error: r.error.slice(0, 200) } : {}), ...(r.dryRun ? { test: true } : {}) };
     await this.flush();
   }
   runs(workflow?: string, limit = 20): RunRecord[] { return this.data.runs.filter((r) => !workflow || r.workflow === workflow).slice(-limit).reverse(); }

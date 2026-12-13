@@ -259,6 +259,29 @@ export function mindWork(rest: Rest) {
       const j = (await rest({ method: "GET", path: `/folders/${enc(id)}/repo/log`, query: { limit: String(Math.max(1, Math.min(100, limit))) }, timeoutMs: 30_000 }, signal)) as any;
       return { branch: str(j?.branch, 200), commits: (Array.isArray(j?.commits) ? j.commits : []).map((c: any) => ({ sha: str(c.sha, 64), message: str(c.message, 2000), author: str(c.author, 100), date: c.date || undefined, url: c.url || undefined, synced: !!c.synced })) };
     },
+    /** The repos of the GitHub the user connected in MIND (owner/name, private, default branch), newest first as MIND lists them.
+     *  connected:false when GitHub is not connected in MIND. */
+    async githubRepos(q = "", limit = 100, signal?: AbortSignal): Promise<{ connected: boolean; total: number; repos: { full: string; owner: string; name: string; private: boolean; branch: string; url: string }[] }> {
+      let j: any;
+      try { j = await rest({ method: "GET", path: "/integrations/github/resources", query: { kind: "files", ...(q ? { q: str(q, 100) } : {}), limit: String(Math.max(1, Math.min(200, limit))) }, timeoutMs: 30_000 }, signal); }
+      catch (e) {
+        const st = Number((e as { status?: number })?.status);
+        if (st === 409 || st === 400 || (st === 404 && !routeMissing(e)) || /not connected|connect it/i.test(String((e as Error)?.message))) return { connected: false, total: 0, repos: [] };
+        throw e;
+      }
+      const repos = (Array.isArray(j?.resources) ? j.resources : []).filter((r: any) => typeof r?.id === "string" && r.id.includes("/")).map((r: any) => {
+        const [owner, name] = String(r.id).split("/");
+        return { full: `${owner}/${name}`, owner: str(owner, 100), name: str(name, 100), private: r.private !== false, branch: str(r.default_branch, 200) || "main", url: `https://github.com/${enc(owner)}/${enc(name)}` };
+      });
+      return { connected: true, total: Number(j?.total) || repos.length, repos };
+    },
+    /** A GitHub repo brought into MIND: a new repo folder, linked to owner/name (its default branch unless given), then pulled. */
+    async importGithub(a: { owner: string; name: string; branch?: string; folderName?: string }, signal?: AbortSignal): Promise<{ repo: RepoSummary; pull: { status: string; result?: any; error?: string } }> {
+      const repo = await api.createRepo(a.folderName || a.name, signal);
+      await api.link(repo.id, { owner: a.owner, name: a.name, branch: a.branch }, signal);
+      const pull = await api.pull(repo.id, signal);
+      return { repo: { ...repo, linked: true, repo: { owner: a.owner, name: a.name, branch: a.branch } }, pull };
+    },
     async branches(id: string, signal?: AbortSignal): Promise<{ branch: string; defaultBranch?: string; branches: { name: string; sha: string; current: boolean; default: boolean; protected: boolean }[] }> {
       const j = (await rest({ method: "GET", path: `/folders/${enc(id)}/repo/branches`, timeoutMs: 30_000 }, signal)) as any;
       return { branch: str(j?.branch, 200), defaultBranch: j?.default_branch || undefined, branches: (Array.isArray(j?.branches) ? j.branches : []).map((b: any) => ({ name: str(b.name, 200), sha: str(b.sha, 64), current: !!b.current, default: !!b.default, protected: !!b.protected })) };

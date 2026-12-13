@@ -261,7 +261,9 @@ export interface Violation {
 // ---------- MIND ----------
 export interface MindClient {
   context(sections?: string[], forTask?: string, signal?: AbortSignal): Promise<string>;
-  query(query: string, opts?: { mode?: string; maxContextTokens?: number; signal?: AbortSignal }): Promise<string>;
+  /** answer: MIND's own LLM writes the answer from what it retrieved (spends the user's MIND credits); default: the retrieved context only.
+   *  instructions: how MIND's writer should answer (shape, length), only with answer. */
+  query(query: string, opts?: { mode?: string; maxContextTokens?: number; signal?: AbortSignal; answer?: boolean; instructions?: string }): Promise<string>;
   remember(a: { type?: "entry" | "document"; title: string; content: string; tags?: string[]; source?: string; supersedes?: string[]; origin?: MemoryOrigin }, signal?: AbortSignal): Promise<string>;
   call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<string>; // generic /developer/v1/<tool>; signal aborts the HTTP request
   /** One REST call on /developer/v1 with this client's key, parsed JSON back (the Studio Projects board, gateway/work.ts). Absent on fakes. */
