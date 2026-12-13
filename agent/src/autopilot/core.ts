@@ -34,7 +34,7 @@ export interface AutoSpec {
   key?: string;             // dedupe key of the approval
   decided?: "approved" | "rejected";
   handled?: boolean;        // an approved item was handed back to its bot
-  dismissed?: "noop" | "internal" | "duplicate" | "meta" | "expired" | "merged" | "gated";   // closed by the autopilot: it never needed the owner
+  dismissed?: "noop" | "internal" | "duplicate" | "meta" | "expired" | "merged" | "gated" | "connected";   // closed by the autopilot: it never needed the owner
   gateWhy?: string;
   waitWhy?: string;         // Dec 12 2026: why the owner batch left this open decision on the board today ("cap: ..." or "packet: ...")         // Dec 12 2026: why the owner batch quality gate sent this decision back to the team (gate.ts)
   // decision load (v3)
@@ -405,6 +405,52 @@ export function setupTopic(action: string): string {
   if (/\bgithub\b/.test(t)) return "github";
   if (/\bcrm\b/.test(t)) return "crm";
   return `other:${normTitle(action).split(" ").slice(0, 6).join(" ")}`;
+}
+
+/**
+ * Dec 13 2026 (to-do b284c037): a setup ask is only for a connection that does NOT exist yet. Before an ask is filed or listed, the cycle
+ * checks the company's live MIND connections (apps and MCP servers) and the operator's `kpi.covered` notes against these providers. A
+ * topic that is covered never reaches the owner as a "sign-in only you can do".
+ */
+export const SETUP_PROVIDERS: Record<string, RegExp> = {
+  github: /^github$/,
+  "support-mailbox": /^(gmail|google|google-mail|microsoft|outlook|office365|microsoft365|m365)$/,
+  "finance-data": /^stripe$/,
+  analytics: /^(vercel|posthog|plausible|google-analytics|ga4)$/,
+  "community-channel": /^(blotato|buffer|linkedin|twitter|x|instagram|discord|slack)$/,
+  "dev-monitoring": /^(sentry|render|vercel)$/,
+  crm: /^(hubspot|salesforce|pipedrive)$/,
+};
+
+/** A setup topic named by the operator in `kpi.covered` ("finance-data: weekly Stripe aggregate export") or a topic word it maps to. */
+export function coveredEntry(line: string): { topic: string; note: string } | undefined {
+  const m = /^\s*([a-z][a-z-]{1,30})\s*:\s*(.{3,})$/i.exec(line);
+  if (!m) return undefined;
+  const topic = m[1].toLowerCase();
+  if (!(topic in SETUP_PROVIDERS)) return undefined;
+  return { topic, note: m[2].trim().slice(0, 160) };
+}
+
+/**
+ * Setup topics that are already connected, with the reason: the operator's covered notes first, then every connected MIND app or enabled MCP
+ * server whose provider answers a topic (a connection that needs a reconnect does not count: that is a real ask).
+ */
+export function coveredTopics(covered: string[] | undefined, live: { provider: string; ok: boolean; mail?: boolean }[]): Map<string, string> {
+  const out = new Map<string, string>();
+  for (const l of covered ?? []) { const e = coveredEntry(l); if (e && !out.has(e.topic)) out.set(e.topic, e.note); }
+  for (const c of live) {
+    if (!c.ok) continue;
+    const p = c.provider.toLowerCase();
+    for (const [topic, re] of Object.entries(SETUP_PROVIDERS)) {
+      // The analytics ask comes from the KPI measure step, which reads only feeds and operator exports: a Vercel or PostHog app in MIND does
+      // not give it a number, so only an operator note covers analytics.
+      if (topic === "analytics") continue;
+      // A Google or Microsoft app connected for calendar or files only is not a mailbox.
+      if (topic === "support-mailbox" && c.mail === false) continue;
+      if (re.test(p) && !out.has(topic)) out.set(topic, `${c.provider} is connected to the company MIND`);
+    }
+  }
+  return out;
 }
 
 /** What each setup topic asks the owner for, in a few words (the owner-wide ask's title). */
@@ -929,6 +975,10 @@ export interface CycleReport {
   unwound?: number;
   ownerOpen?: number;
   setupOpen?: number;
+  /** Dec 13 2026: setup asks closed this cycle because the connection already exists (coveredTopics). */
+  setupCovered?: number;
+  /** Dec 13 2026: the analytics ask the measure step did NOT file, because this covers it. */
+  kpiCovered?: string;
   /** v4: other companies' setup requests added to this company's owner-wide asks as notes this cycle */
   setupNoted?: number;
   /** v4: decisions marked covered by the owner-wide decision of their theme this cycle */

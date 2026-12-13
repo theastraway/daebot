@@ -15,8 +15,9 @@ import {
   APPROVAL_PREFIX, AUTO_TAG, BOARD_LIMIT, GOALS_TITLE, classifyApproval, normTitle, sameWork, setupTopic, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
   FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
   blockedFallbackPrompt, heldRetryLine, isApproval, ownerInputs, waitingSteps, spentKpiCards, isOpenWork, kpiCardFor, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
-  continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch, REPLY_FORMAT, isOwnerAskItem, MAX_ATTEMPTS,
+  continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch, REPLY_FORMAT, isOwnerAskItem, MAX_ATTEMPTS, coveredTopics,
 } from "./core.ts";
+import { normalizeProviders } from "../mind/integrations.ts";
 import type { AutopilotMode, Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
 import type { AutopilotStore } from "./store.ts";
 import { CREDIT_MARK } from "./store.ts";
@@ -25,8 +26,8 @@ import { PACKET_MAX, THEME_LABEL, actionSig, digestDoc, digestEntries, kpiOfAppr
 import type { PacketChild, Theme, Triage } from "./decisions.ts";
 import { anchorRegrade, changedLines, checkCitations, citedSources, idsIn, correctable, correctionPrompt, enforceGate, gradeNote, formatReminderPrompt, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt, type PendingStep } from "./quality.ts";
 import type { CitationCheck, DocRef, Grade, Measured, QueueItem } from "./quality.ts";
-import { applyGoalTargets, compareGoals, decisionsWaiting, ghRead, githubServer, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc, toolText } from "./kpi.ts";
-import type { KpiDeps, KpiPriority } from "./kpi.ts";
+import { applyGoalTargets, compareGoals, decisionsWaiting, exportStamp, exportValues, ghRead, githubServer, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc, toolText } from "./kpi.ts";
+import type { KpiDeps, KpiPriority, KpiValue } from "./kpi.ts";
 import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
 import type { Snap } from "./scorecard.ts";
 import { EXEC_PER_CYCLE, HANDBACK_RETRIES, INSTRUCTION_CHANGES_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execKind, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute, prContent } from "./execute.ts";
@@ -243,6 +244,47 @@ export class Cycle {
   private titles = new Set<string>();
   /** The measure step's brief for the planning CEO (empty when the step is off or failed). */
   private kpiText = "";
+  /** Setup topics already connected this cycle (coveredTopics: operator notes + live MIND apps and MCP servers). Loaded once per cycle. */
+  private coveredMap?: Map<string, string>;
+
+  /**
+   * Dec 13 2026 (to-do b284c037): what is already connected, so no "sign-in only you can do" is filed or kept for it. Reads the company's
+   * MIND apps (GET /integrations) and MCP servers (GET /mcp/servers) with the company key; a read that fails counts as nothing connected.
+   */
+  private async loadCovered(signal: AbortSignal): Promise<Map<string, string>> {
+    if (this.coveredMap) return this.coveredMap;
+    const live: { provider: string; ok: boolean; mail?: boolean }[] = [];
+    if (this.d.mindRest) {
+      try {
+        for (const p of normalizeProviders(await this.d.mindRest("GET", "/integrations", undefined, signal)).providers) live.push({ provider: p.provider, ok: p.connected && !p.needsReconnect, mail: p.caps.includes("mail") });
+      } catch { /* none */ }
+      try {
+        const j = await this.d.mindRest("GET", "/mcp/servers", undefined, signal) as Record<string, unknown>;
+        for (const x of (Array.isArray(j?.servers) ? j.servers : []) as Record<string, unknown>[]) {
+          const name = String(x.integration ?? x.name ?? "");
+          if (name) live.push({ provider: name, ok: x.enabled !== false && x.status !== "error" && x.needs_reauth !== true });
+        }
+      } catch { /* none */ }
+    }
+    this.coveredMap = coveredTopics(this.d.store.data.kpi?.covered, live);
+    return this.coveredMap;
+  }
+
+  /** The newest operator KPI export doc of this company (kpi.exports), as KPI values. Never throws. */
+  private async readExports(signal: AbortSignal): Promise<{ values: KpiValue[]; errors: string[] }> {
+    const errors: string[] = [];
+    const company = cleanTitle(this.d.company);
+    let best: { id: string; at: string } | undefined;
+    for (let page = 1; page <= 3; page++) {
+      let j: unknown;
+      try { j = await this.d.mind("documents", { action: "list", page, page_size: 100 }, signal); } catch { break; }
+      const docs = listOf(j, "documents") as Record<string, unknown>[];
+      for (const x of docs) { const at = exportStamp(String(x.title ?? ""), company); if (at && (!best || at > best.at)) best = { id: String(x.id ?? x.document_id), at }; }
+      if (docs.length < 100) break;
+    }
+    if (!best) return { values: [], errors: ["export: no \"KPI export\" document yet"] };
+    return { values: exportValues(await this.docText(best.id, signal), best.at, this.d.now(), errors), errors };
+  }
   /** Dec 13 2026: the board as last read this cycle (board()): its to-do ids are the company's own records for the citation check. */
   private lastBoard: BoardItem[] = [];
   /** Dec 11 2026: the company's document ids and titles, read once per cycle for the grader's citation check (quality.ts checkCitations). */
@@ -681,6 +723,7 @@ export class Cycle {
    * Only pending items are touched; anything the owner already decided is left alone. Returns true when it changed the board.
    */
   private async tidyApprovals(board: BoardItem[], bots: BotLite[], signal: AbortSignal): Promise<boolean> {
+    const covered = await this.loadCovered(signal).catch(() => new Map<string, string>());
     const pending = board.filter((i) => isApproval(i) && i.status !== "done" && !i.auto.decided && !i.auto.handled && !i.auto.dismissed)
       .sort((x, y) => (x.createdAt ?? 0) - (y.createdAt ?? 0));
     const kept = new Map<string, BoardItem>();
@@ -809,6 +852,9 @@ export class Cycle {
         }
       }
       if (t.kind === "setup") {
+        // Dec 13 2026 (to-do b284c037): the connection already exists, so this is not a sign-in for the owner. Closed with the reason.
+        const have = covered.get(t.topic);
+        if (have) { await close(a, "connected", `already connected, no sign-in needed: ${have}`); this.report.setupCovered = (this.report.setupCovered ?? 0) + 1; continue; }
         const k = `setup:${t.topic}`;
         const first = kept.get(k);
         if (first) { await close(a, "duplicate", `same ask as "${first.title}" (to-do ${first.id}), which stays in the queue`); continue; }
@@ -974,7 +1020,7 @@ export class Cycle {
   }
 
   private async queueApproval(source: BoardItem, bot: BotLite, a: Approval, signal: AbortSignal): Promise<boolean> {
-    const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId, group: this.d.group }, { id: source.id, title: source.title }, bot, a, this.report.key, signal);
+    const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId, group: this.d.group, covered: this.coveredMap }, { id: source.id, title: source.title }, bot, a, this.report.key, signal);
     if (id) this.report.queuedForApproval.push(a.action);
     return !!id;
   }
@@ -995,18 +1041,20 @@ export class Cycle {
     const timer = setTimeout(stop, KPI_STEP_MS);
     let snap;
     try {
-      snap = await measure({ fetch: this.d.fetchImpl ?? ((...a) => fetch(...a)), mindRest: this.d.mindRest, resolve: this.d.resolve, feedSecret: this.d.feedSecret, now: this.d.now }, this.d.company, src, board, ac.signal);
+      const extra = src.exports ? await this.readExports(ac.signal).catch(() => ({ values: [], errors: ["export: could not be read"] })) : undefined;
+      snap = await measure({ fetch: this.d.fetchImpl ?? ((...a) => fetch(...a)), mindRest: this.d.mindRest, resolve: this.d.resolve, feedSecret: this.d.feedSecret, now: this.d.now }, this.d.company, src, board, ac.signal, extra);
     } finally { clearTimeout(timer); signal.removeEventListener("abort", stop); }
     // Business KPIs from feeds are held to the goals document's targets before anything reads them (snapshot, priority, plan brief).
     snap = applyGoalTargets(snap, this.company.goals);
     const checks = compareGoals(snap, this.company.goals);
     const pri = priorityOf(snap, checks);
     const missing = missingOf(src, checks);
+    const covered = await this.loadCovered(signal).catch(() => new Map<string, string>());
     const z = zoned(this.d.now(), this.d.tz);
     const stamp = `${z.date} ${String(z.hour).padStart(2, "0")}:${String(z.minute).padStart(2, "0")}`;
     // The snapshot doc is best-effort (the plan still runs on the values), but a lost doc must not be silent: retry once, then say so in the summary.
     const snapTitle = `KPI snapshot ${cleanTitle(this.d.company)} ${stamp}`;
-    const snapBody = snapshotDoc(snap, `${stamp} ${this.d.tz}`, checks, pri, missing, st.data.kpiLast);
+    const snapBody = snapshotDoc(snap, `${stamp} ${this.d.tz}`, checks, pri, missing, st.data.kpiLast, covered.get("analytics"));
     let docErr = "";
     let docId: string | undefined;
     for (let attempt = 0; attempt < 2 && !docId && !signal.aborted; attempt++) {
@@ -1024,7 +1072,9 @@ export class Cycle {
     let changed = false;
     const ceo = findCeo(bots);
     // Missing business sources: one setup ask (topic "analytics"), deduped for good by the approval key. Never a blocker.
-    if (missing.length && ceo && this.projectId) {
+    // Dec 13 2026: an analytics source the operator already wired (an export named in kpi.covered) is never asked for again.
+    if (missing.length && covered.has("analytics")) r.kpiCovered = covered.get("analytics");
+    if (missing.length && ceo && this.projectId && !covered.has("analytics")) {
       const ask = { action: setupAskAction(this.d.company, missing), to: "", draft: "", why: `The company goals need ${missing.join(", ")}, and no read-only source for them is connected, so the autopilot cannot check those goals against reality. Until then it measures what it can (see the KPI snapshot).` };
       // An analytics setup ask may already be open (worded by a bot, e.g. "Connect a Stripe or analytics data source"): the KPI needs go
       // on it as one note instead of a second ask. If the remembered ask was closed, the key is dropped and the ask is queued fresh.
@@ -1038,7 +1088,7 @@ export class Cycle {
       } else {
         const setupKey = approvalKey({ action: "setup:analytics", to: "", draft: "", why: "" }, "setup");
         if (st.hasApproval(setupKey)) st.forgetApproval(setupKey);
-        const id = await queueApprovalTodo({ mind: this.d.mind, store: st, projectId: this.projectId, group: this.d.group }, { id: "kpi-measure", title: "the KPI measure step" }, ceo, ask, r.key, signal).catch(() => undefined);
+        const id = await queueApprovalTodo({ mind: this.d.mind, store: st, projectId: this.projectId, group: this.d.group, covered }, { id: "kpi-measure", title: "the KPI measure step" }, ceo, ask, r.key, signal).catch(() => undefined);
         if (id) { r.queuedForApproval.push(ask.action); changed = true; }
       }
     }
@@ -1591,7 +1641,7 @@ export class Cycle {
       const approvedStep = src.title.startsWith(APPROVAL_PREFIX);
       const v = executionLane(st, { ownRepos: this.d.store.data.kpi?.repos, company: this.d.company, approvedStep });
       if (v.lane === "approval") {
-        const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId, group: this.d.group }, src, bot, { action: st.title, to: st.to ?? "", draft: st.body.slice(0, 3000), why: `The execution lane did not run this itself: ${v.why}.` }, this.report.key, signal).catch(() => undefined);
+        const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId, group: this.d.group, covered: this.coveredMap }, src, bot, { action: st.title, to: st.to ?? "", draft: st.body.slice(0, 3000), why: `The execution lane did not run this itself: ${v.why}.` }, this.report.key, signal).catch(() => undefined);
         if (id) { this.report.queuedForApproval.push(st.title); this.report.execToApproval = (this.report.execToApproval ?? 0) + 1; }
         continue;
       }
@@ -1701,7 +1751,7 @@ export class Cycle {
         return r?.url ? { ...base, ref: r.url, result: `draft PR ${r.url} (the autopilot never merges it)` } : undefined;
       }
       case "draft": {
-        const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId, group: this.d.group }, src, bot, { action: st.title, to: st.to ?? "", draft: st.body.slice(0, 3000), why: "A draft the team prepared; queued for the owner by the execution lane. Nothing is sent until the owner approves it." }, this.report.key, signal);
+        const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId, group: this.d.group, covered: this.coveredMap }, src, bot, { action: st.title, to: st.to ?? "", draft: st.body.slice(0, 3000), why: "A draft the team prepared; queued for the owner by the execution lane. Nothing is sent until the owner approves it." }, this.report.key, signal);
         if (!id) return undefined;
         this.report.queuedForApproval.push(st.title);
         return { ...base, ref: id, result: `queued for the owner's approval (to-do ${id}); nothing was sent` };
@@ -1985,7 +2035,7 @@ export class Cycle {
  * or undefined when it was already queued or could not be made.
  */
 export async function queueApprovalTodo(
-  d: { mind: CycleDeps["mind"]; store: AutopilotStore; projectId: string; group?: GroupCtx },
+  d: { mind: CycleDeps["mind"]; store: AutopilotStore; projectId: string; group?: GroupCtx; covered?: Map<string, string> },
   source: { id: string; title: string }, bot: BotLite, a: Approval, cycle: string, signal?: AbortSignal,
 ): Promise<string | undefined> {
   const cls = classifyApproval(a);
@@ -2000,6 +2050,9 @@ export async function queueApprovalTodo(
     if (wid) d.store.noteApproval(wkey, wid);
     return undefined;
   }
+  // Dec 13 2026 (to-do b284c037): never ask the owner to connect what is already connected (live MIND apps and MCP servers when the cycle
+  // loaded them, else the operator's kpi.covered notes).
+  if (cls === "setup" && (d.covered ?? coveredTopics(d.store.data.kpi?.covered, [])).has(setupTopic(a.action))) return undefined;
   // A setup ask (connect a mailbox, GitHub, a community channel) is one queue item per topic, whoever asks and however it is worded.
   const key = cls === "setup" ? approvalKey({ action: `setup:${setupTopic(a.action)}`, to: "", draft: "", why: "" }, "setup") : approvalKey(a, source.id);
   if (cls === "setup" && await setupGuard(d, setupTopic(a.action), key, bot, a, signal)) return undefined;
