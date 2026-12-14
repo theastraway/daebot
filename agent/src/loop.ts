@@ -511,7 +511,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
           const said = withServedModel(messages[0].content, { model: servedFor.get(useModel) ?? useModel, chosen: modelNow(), ...(deps.identity ?? {}) });
           if (said !== messages[0].content) messages[0] = { role: "system", content: said };
         }
-        for await (const ev of abortableStream(provider.stream({ model: useModel, messages: [...sendMessages], tools: specs, signal, ...(useEffort ? { effort: useEffort } : {}) }) as AsyncIterable<StreamEvent>, signal)) {
+        for await (const ev of abortableStream(provider.stream({ model: useModel, messages: [...sendMessages], tools: specs, signal, ...(useEffort ? { effort: useEffort } : {}), ...(turnLane === "autopilot" ? { background: true } : {}) }) as AsyncIterable<StreamEvent>, signal)) {
           if (ev.type === "text") { text += ev.delta; if (ev.delta) yield { type: "text", delta: ev.delta }; }
           else if (ev.type === "thinking") { if (ev.delta) yield { type: "thinking", delta: ev.delta }; } // inner voice: shown, never part of `text`
           else if (ev.type === "toolCall") toolCalls.push(ev.call);
