@@ -562,7 +562,7 @@ export function compareGoals(snap: KpiSnapshot, goalsText: string): GoalCheck[] 
 }
 
 // ------------------------------------------------------------------------------------------------ priority
-export interface KpiPriority { key: string; line: string; task: string; done: string; role: string; /** feed KPIs: the data-honesty brief the card carries (feedHonesty) */ honesty?: string }
+export interface KpiPriority { key: string; line: string; task: string; done: string; role: string; /** feed and decisions KPIs: the data-honesty brief the card carries (feedHonesty, decisionsHonesty) */ honesty?: string }
 
 const TASK: Record<string, (v: KpiValue) => { task: string; done: string; role: string }> = {
   site: (v) => ({ task: `Diagnose why a public site is down (${v.behindBy ?? v.display}) and write the exact fix steps`, done: "A diagnosis note in the company MIND: what is down, the likely cause from the company's own deploy records, the exact fix steps and who does them.", role: "cto" }),
@@ -596,6 +596,22 @@ export function feedHonesty(v: KpiValue): string {
   ].filter(Boolean).join(" ");
 }
 
+/**
+ * Dec 14 2026 (the decision-memo card, cycle 08:00 ET): AC2's CEO memo (dd766b8f) was held at 6/10 on Dec 13 for $199 instead of $249,
+ * 480 ms instead of the snapshot's 577 ms, and two contact emails not in the AC2 CRM; on Dec 14 it passed at 8.5 but still named an
+ * email "not stored in CRM", and the same card was held at MIND (330f56d0, 7.5/10: an unsourced backlog figure and a fee schedule) and
+ * YSF (b4669fbb, 8.5/10: an unsourced date and a two-week claim on a 7-day snapshot; first draft 5.5/10, memo counts not adding up).
+ * The memo card now carries the same kind of sourcing brief as the feed card.
+ */
+export function decisionsHonesty(v: KpiValue): string {
+  return [
+    `The KPI snapshot holds the ONLY measured numbers for this goal: ${v.label}: ${v.display}; target ${v.target}${v.behindBy ? `; gap ${v.behindBy}` : ""}. Quote them exactly so.`,
+    "Every other figure in a memo (a price, fee, load time, storage size, count, date, past backlog size or a trend over more than the snapshot's window) must come from the KPI snapshot, or from a MIND document, CRM record or live page you open in this turn, and is cited next to it. A figure from an earlier draft, memo or older MIND note is re-checked against its source in this turn, never copied. A figure you cannot source in this turn is left out or written as \"unknown, owner to confirm\".",
+    "Name a person's email, phone number or handle only when the company CRM record you opened in this turn holds it; otherwise write \"contact: not in the CRM\" and do not look one up elsewhere.",
+    "Counts must add up: the total the memos claim to clear equals the sum of the counts in each memo, and none is counted twice.",
+  ].join(" ");
+}
+
 /** The measuring window a feed label names ("Home page visits, last 7 days" -> "last 7 days"), or "" when it names none. */
 export function windowOf(label: string): string {
   const m = /last (\d+) (days?)$/i.exec(label.trim());
@@ -610,7 +626,7 @@ export function priorityOf(snap: KpiSnapshot, checks: GoalCheck[]): KpiPriority 
   if (v) {
     const t = TASK[kind(v.key)](v);
     const goal = checks.find((c) => c.kpi?.key === v.key);
-    return { key: `kpi:${v.key}`, line: `${goal ? `Goal "${goal.row.kpi}"` : v.label} is behind: measured ${v.display} against a target of ${v.target}${v.behindBy ? ` (gap: ${v.behindBy})` : ""}, so today's priority is: ${t.task}.`, ...t, ...(kind(v.key) === "feed" ? { honesty: feedHonesty(v) } : {}) };
+    return { key: `kpi:${v.key}`, line: `${goal ? `Goal "${goal.row.kpi}"` : v.label} is behind: measured ${v.display} against a target of ${v.target}${v.behindBy ? ` (gap: ${v.behindBy})` : ""}, so today's priority is: ${t.task}.`, ...t, ...(kind(v.key) === "feed" ? { honesty: feedHonesty(v) } : v.key === "decisions" ? { honesty: decisionsHonesty(v) } : {}) };
   }
   const gap = checks.find((c) => c.needsSource);
   if (gap) {
