@@ -4,7 +4,8 @@
 // ?mode=boot      the main window's loading screen while the gateway starts (main swaps the page when Daebot is ready)
 // DOM is built with createElement + textContent only. No key ever reaches this page after it is submitted.
 import "./brand/mbot.js";
-import { groupModels, normalizeModels, shortName, LOCAL_GROUP } from "./models.js";
+import { groupModels, normalizeModels, shortName, prettyModel, isLocalModel, LOCAL_GROUP } from "./models.js";
+import { initialModel, modelToSave as saveRule, stepTarget } from "./model-pick.js";
 
 const $ = (id) => document.getElementById(id);
 const api = window.daebotSetup;
@@ -13,7 +14,7 @@ const STEPS = ["account", "model", "data", "terminal"];
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 const sleep = (ms) => new Promise((r) => setTimeout(r, reduced ? Math.min(ms, 120) : ms));
 
-const st = { step: "account", signedIn: false, model: "", home: "cloud", models: null, installed: false };
+const st = { step: "account", signedIn: false, model: "", saved: "", touched: false, home: "cloud", models: null, installed: false };
 
 // ---------------- boot ----------------
 const bootBot = $("boot-bot");
@@ -109,15 +110,19 @@ $("next-account").addEventListener("click", () => go("model"));
 // 2. model
 // The same lineup, names and company groups as the chat's model menu: ./models.js is a byte-for-byte copy of agent/web/models.js
 // (test/setup.test.mjs fails if they differ), and the rows come from MIND exactly as the gateway's /models builds them (model-probe.mjs).
-const pickSelected = (id) => {
-  st.model = id;
-  for (const x of document.querySelectorAll(".model")) {
-    const on = x.dataset.id === st.model;
-    x.setAttribute("aria-checked", String(on));
-    x.tabIndex = on ? 0 : -1;
-  }
-};
 const visibleRows = () => [...document.querySelectorAll("#models .model")].filter((r) => !r.hidden && !r.disabled && !r.closest(".mgroup")?.hidden);
+/** One Tab stop for the whole list: the first visible copy of the choice (a model can show twice), else the first visible row. */
+function syncTabStops() {
+  const rows = visibleRows();
+  const stop = rows.find((r) => r.dataset.id === st.model) || rows[0];
+  for (const x of document.querySelectorAll("#models .model")) x.tabIndex = x === stop ? 0 : -1;
+}
+const pickSelected = (id, byUser = true) => {
+  st.model = id;
+  if (byUser) st.touched = true;
+  for (const x of document.querySelectorAll("#models .model")) x.setAttribute("aria-checked", String(x.dataset.id === st.model));
+  syncTabStops();
+};
 /** The Recommended rows name the company ("DeepSeek V4 Flash"); company groups drop it, since the header already says it. */
 const fullName = (name, provider) => { const s = shortName(name, provider); return provider && provider !== LOCAL_GROUP && provider !== "Auto" && !s.toLowerCase().startsWith(provider.toLowerCase()) ? `${provider} ${s}` : s; };
 
@@ -126,7 +131,7 @@ function modelRow(r, { name, desc, note, def }) {
   b.type = "button"; b.className = "model"; b.setAttribute("role", "radio"); b.dataset.id = r.id;
   b.dataset.search = `${name} ${r.provider} ${desc} ${r.id}`.toLowerCase();
   b.setAttribute("aria-checked", String(r.id === st.model));
-  b.tabIndex = r.id === st.model ? 0 : -1;
+  b.tabIndex = -1;
   if (r.allowed === false) { b.disabled = true; note = "Not on your plan"; }
   if (r.priceHint) b.title = r.priceHint;
   const radio = document.createElement("span"); radio.className = "radio";
@@ -140,10 +145,11 @@ function modelRow(r, { name, desc, note, def }) {
   return b;
 }
 function group(title, sub, rows) {
-  const g = document.createElement("div"); g.className = "mgroup"; g.setAttribute("role", "group"); g.setAttribute("aria-label", title);
+  // Each group is its own radio group, so a model listed in Recommended and under its company is never two checked radios in one group.
+  const g = document.createElement("div"); g.className = "mgroup";
   const h = document.createElement("h3"); h.textContent = title;
   if (sub) { const s = document.createElement("small"); if (sub === "count") s.dataset.count = ""; else s.textContent = sub; h.append(s); }
-  const list = document.createElement("div"); list.className = "mlist";
+  const list = document.createElement("div"); list.className = "mlist"; list.setAttribute("role", "radiogroup"); list.setAttribute("aria-label", title);
   rows.forEach((row, i) => { row.style.animationDelay = `${Math.min(i, 8) * 30}ms`; list.append(row); });
   g.append(h, list);
   return g;
@@ -156,16 +162,23 @@ async function renderModels() {
   }
   const { local = [], cloud = [], recommended = [], fallback } = st.models;
   const def = st.models.default || fallback || "";
-  const src = cloud.length ? cloud : fallback ? [{ id: fallback, name: "Daebot's default", desc: "Sign in to see every MIND model.", allowed: true }] : [];
+  const src = cloud.length ? cloud : fallback ? [{ id: fallback, name: "Daebot's default", desc: "MIND's model list didn't load just now. Reopen this from Settings to see every model.", allowed: true }] : [];
   const info = new Map([...src, ...local].map((m) => [m.id, m]));
   // Same shape the chat menu gets from GET /models: MIND's rows first, then this computer's (grouped first by groupModels).
   const { rows } = normalizeModels({ models: [...src, ...local].map((m) => ({ id: m.id, name: m.name, free: !!m.free, allowed: m.allowed !== false, price_hint: m.price_hint })) });
   const byId = new Map(rows.map((r) => [r.id, r]));
   const descOf = (r) => (r.provider === LOCAL_GROUP ? `Runs on this computer with ${info.get(r.id)?.server || "a local server"} · Free and private` : info.get(r.id)?.desc || "");
-  if (!st.model || !byId.has(st.model)) {
-    st.model = [def, ...recommended.map((x) => x.id)].find((id) => byId.get(id)?.allowed) || rows.find((r) => r.allowed)?.id || "";
-  }
+  // A choice made in this window wins; else the saved model (kept even when the list can't show it right now), else the default.
+  if (!st.touched || !st.model) st.model = initialModel({ saved: st.saved, def, recommended: recommended.map((x) => x.id), rows });
+  $("model-lede").textContent = st.saved && st.model === st.saved
+    ? "Your current model is selected: press Continue to keep it, or choose another. You can switch any time from the model menu in a chat."
+    : "The recommended pick is selected: press Continue, or choose another. You can switch any time from the model menu in a chat.";
   const groups = [];
+  if (st.model && !byId.has(st.model)) {
+    const cur = { id: st.model, name: prettyModel(st.model), provider: isLocalModel(st.model) ? LOCAL_GROUP : "", allowed: true };
+    const why = isLocalModel(st.model) ? "Not running on this computer right now. Keep it, or pick another below." : "Not in the list right now. Keep it, or pick another below.";
+    groups.push(group("Your current model", "", [modelRow(cur, { name: shortName(cur.name, cur.provider), desc: why })]));
+  }
   const rec = recommended.map((x) => ({ r: byId.get(x.id), why: x.why })).filter((x) => x.r);
   if (rec.length) {
     groups.push(group("Recommended", "", rec.map(({ r, why }) => modelRow(r, { name: fullName(r.name, r.provider), desc: why, note: r.id === def ? "Default" : "", def: r.id === def }))));
@@ -180,6 +193,7 @@ async function renderModels() {
   const none = document.createElement("p"); none.className = "empty"; none.id = "models-none"; none.hidden = true;
   box.replaceChildren(...(groups.length ? groups : [Object.assign(document.createElement("p"), { className: "empty", textContent: "Sign in to see your MIND models." })]), none);
   filterModels();
+  pickSelected(st.model, false);
 }
 function filterModels() {
   const q = $("model-search").value.trim().toLowerCase();
@@ -194,6 +208,7 @@ function filterModels() {
   }
   const none = $("models-none");
   if (none) { none.hidden = !q || shown > 0; none.textContent = `No model matches "${$("model-search").value.trim()}".`; }
+  syncTabStops();
 }
 $("model-search").addEventListener("input", filterModels);
 $("model-search").addEventListener("keydown", (e) => {
@@ -207,15 +222,14 @@ $("models").addEventListener("keydown", (e) => {
   const rows = visibleRows();
   const i = rows.indexOf(document.activeElement);
   if (i < 0) return;
-  const to = e.key === "ArrowDown" || e.key === "ArrowRight" ? Math.min(i + 1, rows.length - 1)
-    : e.key === "ArrowUp" || e.key === "ArrowLeft" ? Math.max(i - 1, 0) : e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : -1;
+  const to = stepTarget(rows.map((r) => r.dataset.id), i, e.key);
   if (to >= 0) { e.preventDefault(); const r = rows[to]; pickSelected(r.dataset.id); r.focus(); r.scrollIntoView({ block: "nearest" }); return; }
   if (e.key === "Enter") { e.preventDefault(); pickSelected(rows[i].dataset.id); go("data"); return; }
   if (e.key === "/" || (e.key.length === 1 && /\S/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey)) { e.preventDefault(); const s = $("model-search"); s.focus(); if (e.key !== "/") { s.value += e.key; filterModels(); } }
 });
 $("next-model").addEventListener("click", () => go("data"));
 // Keeping Daebot's default saves no model at all, so a later change to the default reaches this computer too (same as before setup).
-const modelToSave = () => (st.model && st.model !== (st.models?.default || "") ? st.model : null);
+const modelToSave = () => saveRule(st.model, st.models?.default || st.models?.fallback || "");
 
 // 3. data
 for (const c of document.querySelectorAll(".choice")) {
@@ -270,7 +284,7 @@ $("btn-finish").addEventListener("click", async () => {
 function applyState(s) {
   if (!s) return;
   if (s.computerName) $("home-computer-name").textContent = `This computer (${s.computerName})`;
-  if (s.setup?.model) st.model = s.setup.model;
+  if (s.setup?.model) st.saved = s.setup.model;
   if (s.setup?.home) st.home = s.setup.home;
   for (const x of document.querySelectorAll(".choice")) x.setAttribute("aria-checked", String(x.dataset.home === st.home));
   if (s.signedIn) showSignedIn(s.accountName);

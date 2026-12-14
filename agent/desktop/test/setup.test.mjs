@@ -11,6 +11,7 @@ import { buildSpawnPlan } from "../src/lib/launcher.mjs";
 import { cloudModels, localModels, setupModels, describeModel, RECOMMENDED, FREE_AUTO_ID, FREE_AUTO_NAME, DAEBOT_DEFAULT_MODEL } from "../src/lib/model-probe.mjs";
 import { createModelCatalog } from "../../src/models.ts";
 import { groupModels, normalizeModels } from "../src/setup/models.js";
+import { initialModel, modelToSave, stepTarget } from "../src/setup/model-pick.js";
 import { resolveAppPath } from "../src/lib/app-protocol.mjs";
 import { chooseDir, installTerminalCommand, rcFilesFor, recordCliPath, shimText, terminalStatus, SHIM_MARK, RC_MARK } from "../src/lib/terminal-cmd.mjs";
 
@@ -287,5 +288,39 @@ test("setup page: Recommended on top with the default preselected, search box, n
   assert.match(js, /group\("Recommended"/);
   assert.match(js, /modelToSave\(\)/);
   assert.doesNotMatch(css, /\.model \.tag/, "no pill tags on model rows");
-  assert.doesNotMatch(js, /local\[0\]\?\.id \|\|/, "a local model is never preselected over Daebot's default");
+  assert.match(js, /from "\.\/model-pick\.js"/);
+});
+
+test("model step choice: default preselected, a saved model survives an outage, a locked one gives way, default saves as no override", () => {
+  const rows = [{ id: "openrouter/free" }, { id: "deepseek/deepseek-v4-flash" }, { id: "anthropic/claude-sonnet-5.5" }, { id: "anthropic/claude-opus-5.5", allowed: false }, { id: "ollama/llama3.1:latest" }];
+  const def = "deepseek/deepseek-v4-flash", recommended = ["deepseek/deepseek-v4-flash", "anthropic/claude-sonnet-5.5", "openrouter/free"];
+  // new user: Daebot's default, never the first local model
+  assert.equal(initialModel({ def, recommended, rows }), def);
+  // saved and still offered: kept
+  assert.equal(initialModel({ saved: "anthropic/claude-sonnet-5.5", def, recommended, rows }), "anthropic/claude-sonnet-5.5");
+  // saved but missing right now (MIND down, Ollama stopped): kept, never reset to the default
+  assert.equal(initialModel({ saved: "anthropic/claude-sonnet-5.5", def, recommended, rows: [{ id: def }] }), "anthropic/claude-sonnet-5.5");
+  assert.equal(initialModel({ saved: "ollama/qwen3:14b", def, recommended, rows }), "ollama/qwen3:14b");
+  // saved but the plan no longer allows it: the default is shown selected instead
+  assert.equal(initialModel({ saved: "anthropic/claude-opus-5.5", def, recommended, rows }), def);
+  // default missing: first allowed Recommended, then the first allowed row
+  assert.equal(initialModel({ def: "x/gone", recommended: recommended.slice(1), rows }), "anthropic/claude-sonnet-5.5");
+  assert.equal(initialModel({ def: "x/gone", recommended: [], rows }), "openrouter/free");
+  assert.equal(initialModel({ rows: [] }), "");
+  // saving: the default saves no override; anything else saves its id; a kept saved model saves itself unchanged
+  assert.equal(modelToSave(def, def), null);
+  assert.equal(modelToSave("", def), null);
+  assert.equal(modelToSave("anthropic/claude-sonnet-5.5", def), "anthropic/claude-sonnet-5.5");
+  assert.equal(modelToSave("ollama/qwen3:14b", def), "ollama/qwen3:14b");
+});
+
+test("model step keys: arrows step over a model repeated in Recommended and its company group; Home/End jump", () => {
+  const ids = ["a", "b", "free", "free", "c", "d"]; // Recommended ends with Free Auto, the Auto group starts with it
+  assert.equal(stepTarget(ids, 2, "ArrowDown"), 4);
+  assert.equal(stepTarget(ids, 3, "ArrowUp"), 1);
+  assert.equal(stepTarget(ids, 0, "ArrowUp"), 0);
+  assert.equal(stepTarget(ids, 5, "ArrowDown"), 5);
+  assert.equal(stepTarget(ids, 3, "Home"), 0);
+  assert.equal(stepTarget(ids, 0, "End"), 5);
+  assert.equal(stepTarget(ids, 0, "Tab"), -1);
 });
