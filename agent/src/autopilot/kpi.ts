@@ -600,7 +600,7 @@ export function feedHonesty(v: KpiValue): string {
  * Dec 14 2026 (the decision-memo card, cycle 08:00 ET): AC2's CEO memo (dd766b8f) was held at 6/10 on Dec 13 for $199 instead of $249,
  * 480 ms instead of the snapshot's 577 ms, and two contact emails not in the AC2 CRM; on Dec 14 it passed at 8.5 but still named an
  * email "not stored in CRM", and the same card was held at MIND (330f56d0, 7.5/10: an unsourced backlog figure and a fee schedule) and
- * YSF (b4669fbb, 8.5/10: an unsourced date and a two-week claim on a 7-day snapshot; first draft 5.5/10, memo counts not adding up).
+^ * a client team (b4669fbb, 8.5/10: an unsourced date and a two-week claim on a 7-day snapshot; first draft 5.5/10, memo counts not adding up).
  * The memo card now carries the same kind of sourcing brief as the feed card.
  */
 export function decisionsHonesty(v: KpiValue): string {
