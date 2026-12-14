@@ -4,6 +4,7 @@
 // ?mode=boot      the main window's loading screen while the gateway starts (main swaps the page when Daebot is ready)
 // DOM is built with createElement + textContent only. No key ever reaches this page after it is submitted.
 import "./brand/mbot.js";
+import { groupModels, normalizeModels, shortName, LOCAL_GROUP } from "./models.js";
 
 const $ = (id) => document.getElementById(id);
 const api = window.daebotSetup;
@@ -106,31 +107,44 @@ $("key-form").addEventListener("submit", async (ev) => {
 $("next-account").addEventListener("click", () => go("model"));
 
 // 2. model
-function modelRow(m, group) {
+// The same lineup, names and company groups as the chat's model menu: ./models.js is a byte-for-byte copy of agent/web/models.js
+// (test/setup.test.mjs fails if they differ), and the rows come from MIND exactly as the gateway's /models builds them (model-probe.mjs).
+const pickSelected = (id) => {
+  st.model = id;
+  for (const x of document.querySelectorAll(".model")) {
+    const on = x.dataset.id === st.model;
+    x.setAttribute("aria-checked", String(on));
+    x.tabIndex = on ? 0 : -1;
+  }
+};
+const visibleRows = () => [...document.querySelectorAll("#models .model")].filter((r) => !r.hidden && !r.disabled && !r.closest(".mgroup")?.hidden);
+/** The Recommended rows name the company ("DeepSeek V4 Flash"); company groups drop it, since the header already says it. */
+const fullName = (name, provider) => { const s = shortName(name, provider); return provider && provider !== LOCAL_GROUP && provider !== "Auto" && !s.toLowerCase().startsWith(provider.toLowerCase()) ? `${provider} ${s}` : s; };
+
+function modelRow(r, { name, desc, note, def }) {
   const b = document.createElement("button");
-  b.type = "button"; b.className = "model"; b.setAttribute("role", "radio"); b.dataset.id = m.id;
-  b.setAttribute("aria-checked", String(m.id === st.model));
-  if (m.allowed === false) { b.disabled = true; b.title = "Not on your MIND plan"; }
+  b.type = "button"; b.className = "model"; b.setAttribute("role", "radio"); b.dataset.id = r.id;
+  b.dataset.search = `${name} ${r.provider} ${desc} ${r.id}`.toLowerCase();
+  b.setAttribute("aria-checked", String(r.id === st.model));
+  b.tabIndex = r.id === st.model ? 0 : -1;
+  if (r.allowed === false) { b.disabled = true; note = "Not on your plan"; }
+  if (r.priceHint) b.title = r.priceHint;
   const radio = document.createElement("span"); radio.className = "radio";
-  const name = document.createElement("span"); name.className = "mname"; name.textContent = m.name || m.id;
-  const tag = document.createElement("span"); tag.className = `tag${group === "local" ? " local" : ""}`;
-  tag.textContent = group === "local" ? `free · ${m.server || "local"}` : m.allowed === false ? "upgrade" : m.hint || m.tier || "";
-  b.append(radio, name);
-  if (tag.textContent) b.append(tag);
-  b.addEventListener("click", () => {
-    st.model = m.id;
-    for (const x of document.querySelectorAll(".model")) x.setAttribute("aria-checked", String(x.dataset.id === st.model));
-    $("rail-bot").flash?.(group === "local" ? "happy" : "wink", 500);
-  });
+  const main = document.createElement("span"); main.className = "mmain";
+  const nm = document.createElement("span"); nm.className = "mname"; nm.textContent = name;
+  main.append(nm);
+  if (desc) { const d = document.createElement("span"); d.className = "mdesc"; d.textContent = desc; main.append(d); }
+  b.append(radio, main);
+  if (note) { const n = document.createElement("span"); n.className = `mnote${def ? " def" : ""}`; n.textContent = note; b.append(n); }
+  b.addEventListener("click", () => { pickSelected(r.id); $("rail-bot").flash?.(r.provider === LOCAL_GROUP ? "happy" : "wink", 500); });
   return b;
 }
-function group(title, sub, rows, kind, emptyText) {
-  const g = document.createElement("div"); g.className = "mgroup";
+function group(title, sub, rows) {
+  const g = document.createElement("div"); g.className = "mgroup"; g.setAttribute("role", "group"); g.setAttribute("aria-label", title);
   const h = document.createElement("h3"); h.textContent = title;
-  if (sub) { const s = document.createElement("small"); s.textContent = sub; h.append(s); }
+  if (sub) { const s = document.createElement("small"); if (sub === "count") s.dataset.count = ""; else s.textContent = sub; h.append(s); }
   const list = document.createElement("div"); list.className = "mlist";
-  if (rows.length) rows.forEach((m, i) => { const r = modelRow(m, kind); r.style.animationDelay = `${Math.min(i, 8) * 35}ms`; list.append(r); });
-  else { const e = document.createElement("p"); e.className = "empty"; e.textContent = emptyText; list.append(e); }
+  rows.forEach((row, i) => { row.style.animationDelay = `${Math.min(i, 8) * 30}ms`; list.append(row); });
   g.append(h, list);
   return g;
 }
@@ -140,15 +154,68 @@ async function renderModels() {
     box.replaceChildren(Object.assign(document.createElement("p"), { className: "hint", textContent: "Looking for models on this computer and in MIND…" }));
     try { st.models = await api.models(); } catch { st.models = { local: [], cloud: [] }; }
   }
-  const { local = [], cloud = [], fallback } = st.models;
-  if (!st.model) st.model = local[0]?.id || cloud.find((m) => m.allowed !== false)?.id || fallback || "";
-  const cloudRows = cloud.length ? cloud : fallback ? [{ id: fallback, name: "Daebot's default (MIND)", allowed: true }] : [];
-  box.replaceChildren(
-    group("This computer", "· private, free", local, "local", "No local models found. Install Ollama (ollama.com) and pull a model, then reopen this from Settings."),
-    group("MIND models", "· your MIND plan", cloudRows, "cloud", "Sign in to see your MIND models."),
-  );
+  const { local = [], cloud = [], recommended = [], fallback } = st.models;
+  const def = st.models.default || fallback || "";
+  const src = cloud.length ? cloud : fallback ? [{ id: fallback, name: "Daebot's default", desc: "Sign in to see every MIND model.", allowed: true }] : [];
+  const info = new Map([...src, ...local].map((m) => [m.id, m]));
+  // Same shape the chat menu gets from GET /models: MIND's rows first, then this computer's (grouped first by groupModels).
+  const { rows } = normalizeModels({ models: [...src, ...local].map((m) => ({ id: m.id, name: m.name, free: !!m.free, allowed: m.allowed !== false, price_hint: m.price_hint })) });
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  const descOf = (r) => (r.provider === LOCAL_GROUP ? `Runs on this computer with ${info.get(r.id)?.server || "a local server"} · Free and private` : info.get(r.id)?.desc || "");
+  if (!st.model || !byId.has(st.model)) {
+    st.model = [def, ...recommended.map((x) => x.id)].find((id) => byId.get(id)?.allowed) || rows.find((r) => r.allowed)?.id || "";
+  }
+  const groups = [];
+  const rec = recommended.map((x) => ({ r: byId.get(x.id), why: x.why })).filter((x) => x.r);
+  if (rec.length) {
+    groups.push(group("Recommended", "", rec.map(({ r, why }) => modelRow(r, { name: fullName(r.name, r.provider), desc: why, note: r.id === def ? "Default" : "", def: r.id === def }))));
+  }
+  for (const g of groupModels(rows)) {
+    groups.push(group(g.provider, g.provider === LOCAL_GROUP ? "· private, free" : "count", g.models.map((r) => modelRow(r, { name: shortName(r.name, r.provider), desc: descOf(r), note: r.id === def ? "Default" : "", def: r.id === def }))));
+  }
+  if (!local.length && cloud.length) {
+    const tip = document.createElement("p"); tip.className = "hint"; tip.textContent = "To run models free on this computer, install Ollama (ollama.com), pull a model, then reopen this from Settings.";
+    groups.push(tip);
+  }
+  const none = document.createElement("p"); none.className = "empty"; none.id = "models-none"; none.hidden = true;
+  box.replaceChildren(...(groups.length ? groups : [Object.assign(document.createElement("p"), { className: "empty", textContent: "Sign in to see your MIND models." })]), none);
+  filterModels();
 }
+function filterModels() {
+  const q = $("model-search").value.trim().toLowerCase();
+  const words = q.split(/\s+/).filter(Boolean);
+  let shown = 0;
+  for (const g of document.querySelectorAll("#models .mgroup")) {
+    let any = false;
+    for (const r of g.querySelectorAll(".model")) { const ok = words.every((w) => r.dataset.search.includes(w)); r.hidden = !ok; any ||= ok; if (ok) shown++; }
+    g.hidden = !any;
+    const n = g.querySelector("h3 small[data-count]");
+    if (n) n.textContent = `· ${[...g.querySelectorAll(".model")].filter((r) => !r.hidden).length}`;
+  }
+  const none = $("models-none");
+  if (none) { none.hidden = !q || shown > 0; none.textContent = `No model matches "${$("model-search").value.trim()}".`; }
+}
+$("model-search").addEventListener("input", filterModels);
+$("model-search").addEventListener("keydown", (e) => {
+  const rows = visibleRows();
+  if (e.key === "ArrowDown" && rows.length) { e.preventDefault(); const r = rows.find((x) => x.dataset.id === st.model) || rows[0]; pickSelected(r.dataset.id); r.focus(); r.scrollIntoView({ block: "nearest" }); }
+  else if (e.key === "Enter" && rows.length) { e.preventDefault(); const r = rows.find((x) => x.dataset.id === st.model) || rows[0]; pickSelected(r.dataset.id); r.focus(); r.scrollIntoView({ block: "nearest" }); }
+  else if (e.key === "Escape" && e.target.value) { e.preventDefault(); e.target.value = ""; filterModels(); }
+});
+// Arrow keys move the choice (a radio group), Home/End jump, Enter continues with it, typing a letter or "/" goes to search.
+$("models").addEventListener("keydown", (e) => {
+  const rows = visibleRows();
+  const i = rows.indexOf(document.activeElement);
+  if (i < 0) return;
+  const to = e.key === "ArrowDown" || e.key === "ArrowRight" ? Math.min(i + 1, rows.length - 1)
+    : e.key === "ArrowUp" || e.key === "ArrowLeft" ? Math.max(i - 1, 0) : e.key === "Home" ? 0 : e.key === "End" ? rows.length - 1 : -1;
+  if (to >= 0) { e.preventDefault(); const r = rows[to]; pickSelected(r.dataset.id); r.focus(); r.scrollIntoView({ block: "nearest" }); return; }
+  if (e.key === "Enter") { e.preventDefault(); pickSelected(rows[i].dataset.id); go("data"); return; }
+  if (e.key === "/" || (e.key.length === 1 && /\S/.test(e.key) && !e.metaKey && !e.ctrlKey && !e.altKey)) { e.preventDefault(); const s = $("model-search"); s.focus(); if (e.key !== "/") { s.value += e.key; filterModels(); } }
+});
 $("next-model").addEventListener("click", () => go("data"));
+// Keeping Daebot's default saves no model at all, so a later change to the default reaches this computer too (same as before setup).
+const modelToSave = () => (st.model && st.model !== (st.models?.default || "") ? st.model : null);
 
 // 3. data
 for (const c of document.querySelectorAll(".choice")) {
@@ -157,7 +224,7 @@ for (const c of document.querySelectorAll(".choice")) {
     for (const x of document.querySelectorAll(".choice")) x.setAttribute("aria-checked", String(x.dataset.home === st.home));
   });
 }
-$("next-data").addEventListener("click", async () => { await api.save({ model: st.model || null, home: st.home }); go("terminal"); });
+$("next-data").addEventListener("click", async () => { await api.save({ model: modelToSave(), home: st.home }); go("terminal"); });
 
 // 4. terminal
 function termState(t) {
@@ -195,7 +262,7 @@ for (const c of document.querySelectorAll(".copy")) {
 }
 $("btn-finish").addEventListener("click", async () => {
   const b = $("btn-finish"); b.disabled = true; b.textContent = "Starting…";
-  await api.save({ model: st.model || null, home: st.home, done: true });
+  await api.save({ model: modelToSave(), home: st.home, done: true });
   api.finish();
 });
 
