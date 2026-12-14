@@ -130,17 +130,21 @@ export function createOpenRouterProvider(cfg: Config, fetchImpl: typeof fetch = 
   const url = opts.url ?? OPENROUTER_URL;
   const cacheMarker = (opts.name ?? "openrouter") === "openrouter" || opts.name === "mind";
 
-  async function open(model: string, req: { messages: Message[]; tools: ToolSpec[]; signal?: AbortSignal; bot?: string; effort?: Effort; noReasoning?: boolean }): Promise<Response> {
+  async function open(model: string, req: { messages: Message[]; tools: ToolSpec[]; signal?: AbortSignal; bot?: string; effort?: Effort; noReasoning?: boolean; background?: boolean }): Promise<Response> {
     const body: Record<string, unknown> = {
       model,
       // Never put an image in front of a text-only model: OpenRouter answers 404 "No endpoints found that support image input".
       messages: toWireMessages(acceptsImages(model) ? req.messages : stripImages(req.messages)),
       stream: true,
       usage: { include: true },
-      // Chat is live: of the endpoints allowed (ZDR keeps its own provider keys beside this one), take the fastest to first token.
-      // Live on the sandbox Dec 9 2026 the first model round waited 3-20 s before its first token on a 30k-token prompt.
-      provider: { sort: "latency" },
     };
+    // Chat is live: of the endpoints allowed (ZDR keeps its own provider keys beside this one), take the fastest to first token.
+    // Live on the sandbox Dec 9 2026 the first model round waited 3-20 s before its first token on a 30k-token prompt.
+    // Background work (autopilot: nobody is watching the tokens arrive) sends no sort, so the router's own price order applies.
+    // Through MIND's proxy that means its provider policy (DeepSeek v4 flash -> Cohere/DeepInfra, cache reads 2-3x cheaper than
+    // the fastest endpoint, Relace). The proxy only applies that policy when the caller sent no `provider` object at all.
+    // Dec 13 2026: the latency sort kept 88% of autopilot calls on Relace ($15 of the key's $21 day). ZDR still adds its keys.
+    if (!req.background) body.provider = { sort: "latency" };
     // Claude needs an explicit cache marker (DeepSeek, OpenAI and Gemini cache on their own). One top-level marker is
     // OpenRouter's automatic caching: the breakpoint sits on the last block and moves forward, so every later round of a
     // turn reads the whole earlier prompt at 0.1x input price instead of paying for it again (Bedrock included).
