@@ -51,7 +51,9 @@ export interface Provider {
   readonly name: string;
   /** pinModel: use exactly req.model, with no tier swap and no fallback list (a vision call must not land on a text-only chat model). effort: reasoning effort for this call (router). */
   /** noReasoning: ask the model to answer straight away (OpenRouter `reasoning.enabled: false`): latency-bound calls such as the speech writer. */
-  stream(req: { model: string; messages: Message[]; tools: ToolSpec[]; signal?: AbortSignal; pinModel?: boolean; bot?: string; effort?: Effort; noReasoning?: boolean }): AsyncIterable<StreamEvent>;
+  /** background: no person is waiting on this call (an autopilot turn). OpenRouter-style providers then drop the latency sort, so
+   *  routing picks the cheaper endpoint (MIND's proxy: Cohere/DeepInfra cache reads for DeepSeek, to-do 29667ac8). */
+  stream(req: { model: string; messages: Message[]; tools: ToolSpec[]; signal?: AbortSignal; pinModel?: boolean; bot?: string; effort?: Effort; noReasoning?: boolean; background?: boolean }): AsyncIterable<StreamEvent>;
 }
 
 /** The model tiers the router chooses between (provider/policy.ts has the table; cheapest first). */

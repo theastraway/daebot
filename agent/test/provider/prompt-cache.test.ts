@@ -63,3 +63,14 @@ test("usage carries cachedTokens from prompt_tokens_details, and leaves it out w
   const evs2 = await drain(createOpenRouterProvider(baseCfg(), miss.fetchImpl).stream({ model: "deepseek/deepseek-v4-flash", pinModel: true, messages: [{ role: "user", content: "hi" }], tools: [] }));
   assert.deepEqual((evs2.find((e) => e.type === "done") as any).usage, { promptTokens: 10, completionTokens: 2, costUsd: 0 });
 });
+
+
+test("provider sort: a live call asks for the fastest endpoint; a background (autopilot) call sends no provider object", async () => {
+  const { sent, fetchImpl } = capture();
+  const p = createOpenRouterProvider(baseCfg(), fetchImpl, { name: "mind", url: "https://mind.example/llm/chat/completions", headers: () => ({}) });
+  await drain(p.stream({ model: "deepseek/deepseek-v4-flash", pinModel: true, messages: [{ role: "user", content: "hi" }], tools: [] }));
+  await drain(p.stream({ model: "deepseek/deepseek-v4-flash", pinModel: true, background: true, messages: [{ role: "user", content: "hi" }], tools: [] }));
+  assert.deepEqual(sent[0].provider, { sort: "latency" });
+  // MIND's proxy applies its cheaper provider order (Cohere, DeepInfra) only when the caller sent no `provider` at all.
+  assert.equal("provider" in sent[1], false);
+});
