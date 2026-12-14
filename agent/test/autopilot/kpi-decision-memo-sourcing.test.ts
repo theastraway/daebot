@@ -17,7 +17,11 @@ test("the decisions brief quotes the snapshot and requires sourced figures, CRM-
   assert.match(h, /only when the company CRM record you opened in this turn holds it/);
   assert.match(h, /"contact: not in the CRM"/);
   assert.match(h, /Counts must add up/);
-  assert.ok(h.length < 1500, "fits the 5000-char card description with room to spare");
+  // Dec 14 16:00 ET holds: AC2 4575d9c6 ("~230 MB/month", "335-hour-old blocker"), Astra AI e0038bb0 (queue items with no to-do id)
+  assert.match(h, /Ages, durations and rates are figures too/);
+  assert.match(h, /computed from a created_at or a reading in a record you opened in this turn/);
+  assert.match(h, /Name a queue or board item only with its to-do id/);
+  assert.ok(h.length < 2000, "fits the 5000-char card description with room to spare");
 });
 
 test("priorityOf gives the decisions KPI card its brief; a grade card gets none", () => {
