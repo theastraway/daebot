@@ -54,11 +54,12 @@
     </div>
 
     <!-- 2. model -->
-    <div class="pane" data-pane="model" hidden>
+    <div class="pane pane-models" data-pane="model" hidden>
       <p class="eyebrow">Step 2 of 4</p>
       <h2>Choose your model</h2>
-      <p class="lede">Models on this computer run free and private. MIND models run in the cloud on your MIND plan.</p>
-      <div class="models" id="models" role="radiogroup" aria-label="Model">
+      <p class="lede" id="model-lede">The recommended pick is selected: press Continue, or choose another. You can switch any time from the model menu in a chat.</p>
+      <div class="msearch"><input id="model-search" type="search" placeholder="Search models" aria-label="Search models" aria-controls="models" autocomplete="off" spellcheck="false"></div>
+      <div class="models mscroll" id="models" aria-label="Models">
         <p class="hint" id="models-loading">Looking for models on this computer and in MIND…</p>
       </div>
       <div class="nav"><button class="btn ghost back" type="button">Back</button><button id="next-model" class="btn primary" type="button">Continue</button></div>

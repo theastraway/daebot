@@ -8,7 +8,10 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { normalizeConfig, normalizeSetup, saveSetup, loadConfig } from "../src/lib/config.mjs";
 import { buildSpawnPlan } from "../src/lib/launcher.mjs";
-import { cloudModels, localModels } from "../src/lib/model-probe.mjs";
+import { cloudModels, localModels, setupModels, describeModel, RECOMMENDED, FREE_AUTO_ID, FREE_AUTO_NAME, DAEBOT_DEFAULT_MODEL } from "../src/lib/model-probe.mjs";
+import { createModelCatalog } from "../../src/models.ts";
+import { groupModels, normalizeModels } from "../src/setup/models.js";
+import { initialModel, modelToSave, stepTarget } from "../src/setup/model-pick.js";
 import { resolveAppPath } from "../src/lib/app-protocol.mjs";
 import { chooseDir, installTerminalCommand, rcFilesFor, recordCliPath, shimText, terminalStatus, SHIM_MARK, RC_MARK } from "../src/lib/terminal-cmd.mjs";
 
@@ -199,4 +202,125 @@ test("one-line installer present: Install terminal command leaves the standalone
   const r2 = await installTerminalCommand({ env, platform: "darwin", run, canWrite: () => false });
   assert.equal(r2.standalone, undefined);
   assert.ok(readFileSync(r2.path, "utf8").includes(SHIM_MARK));
+});
+
+// ---- Setup's model step uses the chat picker's lineup (Dec 14 2026: "this list is not our current list", "it doesnt organize models").
+const mindRows = [
+  { id: "deepseek/deepseek-chat-v3.1", name: "DeepSeek: Chat V3.1", tier: "budget", speed: "fast", best_for: ["Chat", "Coding"], provider: "DeepSeek", input_cost_per_million: 0.25, output_cost_per_million: 0.95 },
+  { id: "deepseek/deepseek-v4-pro", name: "DeepSeek: V4 Pro", tier: "standard", speed: "medium", best_for: ["Long documents", "Complex coding"], provider: "DeepSeek", input_cost_per_million: 0.45, output_cost_per_million: 1.54 },
+  { id: "deepseek/deepseek-v4-flash", name: "DeepSeek: V4 Flash", tier: "budget", speed: "fast", best_for: ["Long documents", "Fast responses"], provider: "DeepSeek", input_cost_per_million: 0.0798, output_cost_per_million: 0.1596 },
+  { id: "anthropic/claude-sonnet-5.5", name: "Anthropic: Claude Sonnet 5.5", tier: "premium", speed: "medium", best_for: ["Coding", "Writing"], provider: "Anthropic", input_cost_per_million: 2, output_cost_per_million: 10 },
+  { id: "anthropic/claude-opus-5.5", name: "Anthropic: Claude Opus 5.5", tier: "premium", speed: "medium", best_for: ["Complex reasoning"], provider: "Anthropic", input_cost_per_million: 4, output_cost_per_million: 20 },
+  { id: "openai/gpt-6-luna", name: "OpenAI: GPT-6 Luna", tier: "budget", speed: "fast", best_for: ["Fast responses"], provider: "OpenAI", input_cost_per_million: 0.1, output_cost_per_million: 0.5 },
+  { id: "qwen/qwen3.8-flash", name: "Qwen: Qwen3.8 Flash", tier: "budget", speed: "fast", best_for: [], provider: "Qwen", input_cost_per_million: 0.15, output_cost_per_million: 0.47 },
+  { id: "openrouter/free", name: "Free Auto — best free model", tier: "free", speed: "medium", best_for: ["Everyday chat", "Unlimited use"], provider: "Auto", input_cost_per_million: 0, output_cost_per_million: 0 },
+  { id: "google/gemma-4-31b-it:free", name: "Google: Gemma 4 31B (free)", tier: "free", speed: "medium", best_for: ["Everyday chat"], provider: "Google" },
+];
+const mindAt = (rows, base = "https://m/dev") => async (url) => (url === `${base}/profile/models` ? new Response(JSON.stringify({ models: rows }), { status: 200 }) : (() => { throw new Error("refused"); })());
+
+test("setup's model module is the chat picker's own file (agent/web/models.js), byte for byte", () => {
+  const web = readFileSync(join(here, "..", "..", "web", "models.js"));
+  const setup = readFileSync(join(here, "..", "src", "setup", "models.js"));
+  assert.ok(web.equals(setup), "agent/desktop/src/setup/models.js differs from agent/web/models.js: copy it over (cp agent/web/models.js agent/desktop/src/setup/models.js)");
+});
+
+test("setup's lineup constants match the gateway's (Free Auto in agent/src/models.ts, the default in agent/src/config.ts)", () => {
+  const models = readFileSync(join(here, "..", "..", "src", "models.ts"), "utf8");
+  const config = readFileSync(join(here, "..", "..", "src", "config.ts"), "utf8");
+  assert.ok(models.includes(`export const FREE_AUTO_ID = "${FREE_AUTO_ID}";`), "FREE_AUTO_ID drifted from agent/src/models.ts");
+  assert.ok(models.includes(`export const FREE_AUTO_NAME = "${FREE_AUTO_NAME}";`), "FREE_AUTO_NAME drifted from agent/src/models.ts");
+  assert.ok(config.includes(`defaultModel: "${DAEBOT_DEFAULT_MODEL}",`), "DAEBOT_DEFAULT_MODEL drifted from DEFAULTS.defaultModel in agent/src/config.ts");
+});
+
+test("setup lists exactly the MIND models the chat picker lists, in the same order (one source: MIND /profile/models)", async () => {
+  const fetchImpl = mindAt(mindRows);
+  const setup = await setupModels({ key: "mind_k", mindBaseUrl: "https://m/dev", fetchImpl, env: {}, servers: [] });
+  const cat = createModelCatalog({ cfg: { mindBaseUrl: "https://m/dev", freeModel: "openrouter/free", models: { default: DAEBOT_DEFAULT_MODEL, cheap: DAEBOT_DEFAULT_MODEL, fallback: [] } }, fetchImpl });
+  const picker = await cat.list("mind_k", false);
+  assert.equal(picker.source, "mind");
+  assert.deepEqual(setup.cloud.map((r) => r.id), picker.models.map((r) => r.id));
+  assert.deepEqual(setup.cloud.map((r) => r.name), picker.models.map((r) => r.name));
+  assert.equal(setup.cloud[0].id, FREE_AUTO_ID, "Free Auto first, as in the chat picker");
+});
+
+test("setup without Free Auto from MIND still offers it first, like the chat picker", async () => {
+  const setup = await setupModels({ key: "mind_k", mindBaseUrl: "https://m/dev", fetchImpl: mindAt(mindRows.filter((r) => r.id !== "openrouter/free")), env: {}, servers: [] });
+  assert.equal(setup.cloud[0].id, FREE_AUTO_ID);
+  assert.equal(setup.cloud[0].name, FREE_AUTO_NAME);
+  assert.equal(setup.cloud.filter((r) => r.id === FREE_AUTO_ID).length, 1);
+});
+
+test("Recommended: the default first, only models really in the list, never Opus", async () => {
+  assert.equal(RECOMMENDED[0].id, DAEBOT_DEFAULT_MODEL);
+  assert.ok(!RECOMMENDED.some((r) => /opus/i.test(r.id)), "Opus is never recommended (Atlas Daebot never runs on Opus)");
+  const all = await setupModels({ key: "mind_k", mindBaseUrl: "https://m/dev", fetchImpl: mindAt(mindRows), env: {}, servers: [] });
+  assert.deepEqual(all.recommended.map((r) => r.id), ["deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro", "anthropic/claude-sonnet-5.5", "openrouter/free"]);
+  assert.equal(all.default, DAEBOT_DEFAULT_MODEL);
+  assert.equal(all.fallback, undefined);
+  const fewer = await setupModels({ key: "mind_k", mindBaseUrl: "https://m/dev", fetchImpl: mindAt(mindRows.filter((r) => r.id !== "deepseek/deepseek-v4-pro")), env: {}, servers: [] });
+  assert.ok(!fewer.recommended.some((r) => r.id === "deepseek/deepseek-v4-pro"), "a model MIND dropped leaves Recommended too");
+  const down = await setupModels({ key: "mind_k", mindBaseUrl: "https://m/dev", fetchImpl: async () => { throw new Error("down"); }, env: {}, servers: [] });
+  assert.deepEqual([down.cloud, down.recommended, down.fallback], [[], [], DAEBOT_DEFAULT_MODEL]);
+});
+
+test("each MIND model gets one plain line: good for, speed, cost; and a price", async () => {
+  assert.equal(describeModel(mindRows[2]), "Long documents, fast responses · Fast · Low cost");
+  assert.equal(describeModel(mindRows[3]), "Coding, writing · Balanced speed · Higher cost");
+  assert.equal(describeModel(mindRows[6]), "Fast · Low cost");
+  assert.equal(describeModel(mindRows[8]), "Everyday chat · Balanced speed · Free");
+  const rows = await cloudModels({ key: "mind_k", mindBaseUrl: "https://m/dev", fetchImpl: mindAt(mindRows) });
+  assert.equal(rows.find((r) => r.id === "anthropic/claude-sonnet-5.5").price_hint, "$2 / $10 per 1M tokens");
+  assert.equal(rows.find((r) => r.id === "openrouter/free").price_hint, undefined);
+});
+
+test("setup groups by LLM company with the chat picker's own grouping", async () => {
+  const s = await setupModels({ key: "mind_k", mindBaseUrl: "https://m/dev", fetchImpl: mindAt(mindRows), env: {}, servers: [] });
+  const { rows } = normalizeModels({ models: s.cloud.map((m) => ({ id: m.id, name: m.name, free: m.free, allowed: m.allowed })) });
+  assert.deepEqual(groupModels(rows).map((g) => g.provider), ["Auto", "OpenAI", "Anthropic", "Google", "DeepSeek", "Qwen"]);
+});
+
+test("setup page: Recommended on top with the default preselected, search box, no pill tags, default saves as no override", () => {
+  const html = readFileSync(join(here, "..", "src", "setup", "index.html"), "utf8");
+  const js = readFileSync(join(here, "..", "src", "setup", "setup.js"), "utf8");
+  const css = readFileSync(join(here, "..", "src", "setup", "setup.css"), "utf8");
+  assert.match(html, /id="model-search"/);
+  assert.match(js, /from "\.\/models\.js"/);
+  assert.match(js, /group\("Recommended"/);
+  assert.match(js, /modelToSave\(\)/);
+  assert.doesNotMatch(css, /\.model \.tag/, "no pill tags on model rows");
+  assert.match(js, /from "\.\/model-pick\.js"/);
+});
+
+test("model step choice: default preselected, a saved model survives an outage, a locked one gives way, default saves as no override", () => {
+  const rows = [{ id: "openrouter/free" }, { id: "deepseek/deepseek-v4-flash" }, { id: "anthropic/claude-sonnet-5.5" }, { id: "anthropic/claude-opus-5.5", allowed: false }, { id: "ollama/llama3.1:latest" }];
+  const def = "deepseek/deepseek-v4-flash", recommended = ["deepseek/deepseek-v4-flash", "anthropic/claude-sonnet-5.5", "openrouter/free"];
+  // new user: Daebot's default, never the first local model
+  assert.equal(initialModel({ def, recommended, rows }), def);
+  // saved and still offered: kept
+  assert.equal(initialModel({ saved: "anthropic/claude-sonnet-5.5", def, recommended, rows }), "anthropic/claude-sonnet-5.5");
+  // saved but missing right now (MIND down, Ollama stopped): kept, never reset to the default
+  assert.equal(initialModel({ saved: "anthropic/claude-sonnet-5.5", def, recommended, rows: [{ id: def }] }), "anthropic/claude-sonnet-5.5");
+  assert.equal(initialModel({ saved: "ollama/qwen3:14b", def, recommended, rows }), "ollama/qwen3:14b");
+  // saved but the plan no longer allows it: the default is shown selected instead
+  assert.equal(initialModel({ saved: "anthropic/claude-opus-5.5", def, recommended, rows }), def);
+  // default missing: first allowed Recommended, then the first allowed row
+  assert.equal(initialModel({ def: "x/gone", recommended: recommended.slice(1), rows }), "anthropic/claude-sonnet-5.5");
+  assert.equal(initialModel({ def: "x/gone", recommended: [], rows }), "openrouter/free");
+  assert.equal(initialModel({ rows: [] }), "");
+  // saving: the default saves no override; anything else saves its id; a kept saved model saves itself unchanged
+  assert.equal(modelToSave(def, def), null);
+  assert.equal(modelToSave("", def), null);
+  assert.equal(modelToSave("anthropic/claude-sonnet-5.5", def), "anthropic/claude-sonnet-5.5");
+  assert.equal(modelToSave("ollama/qwen3:14b", def), "ollama/qwen3:14b");
+});
+
+test("model step keys: arrows step over a model repeated in Recommended and its company group; Home/End jump", () => {
+  const ids = ["a", "b", "free", "free", "c", "d"]; // Recommended ends with Free Auto, the Auto group starts with it
+  assert.equal(stepTarget(ids, 2, "ArrowDown"), 4);
+  assert.equal(stepTarget(ids, 3, "ArrowUp"), 1);
+  assert.equal(stepTarget(ids, 0, "ArrowUp"), 0);
+  assert.equal(stepTarget(ids, 5, "ArrowDown"), 5);
+  assert.equal(stepTarget(ids, 3, "Home"), 0);
+  assert.equal(stepTarget(ids, 0, "End"), 5);
+  assert.equal(stepTarget(ids, 0, "Tab"), -1);
 });
