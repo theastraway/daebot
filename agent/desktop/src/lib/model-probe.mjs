@@ -55,7 +55,7 @@ export const FREE_AUTO_NAME = "Free Auto — best free model";
 export const DAEBOT_DEFAULT_MODEL = "deepseek/deepseek-v4-flash";
 /**
  * The short "Recommended" group at the top of setup's model step, default first. Only ids that are in the live list are shown, so a
- * model MIND drops disappears from here too. No Opus: it is the most expensive model, and Atlas Daebot never runs on it.
+ * model MIND drops disappears from here too. No Opus: it is the most expensive model, and client tenants never run on it.
  */
 export const RECOMMENDED = Object.freeze([
   { id: DAEBOT_DEFAULT_MODEL, why: "Daebot's default. Fast and very low cost, good for most work." },

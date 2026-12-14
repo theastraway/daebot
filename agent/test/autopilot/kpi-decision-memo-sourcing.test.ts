@@ -1,5 +1,5 @@
 // Dec 14 2026: the decision-memo KPI card (owner decisions waiting) carries a sourcing brief: figures only from the KPI snapshot or a
-// record opened this turn, contacts only from the company CRM, counts that add up (AC2 dd766b8f, MIND 330f56d0, YSF b4669fbb).
+// record opened this turn, contacts only from the company CRM, counts that add up (AC2 dd766b8f, MIND 330f56d0, client b4669fbb).
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { withHonesty } from "../../src/autopilot/cycle.ts";
