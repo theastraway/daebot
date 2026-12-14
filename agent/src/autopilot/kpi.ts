@@ -602,11 +602,17 @@ export function feedHonesty(v: KpiValue): string {
  * email "not stored in CRM", and the same card was held at MIND (330f56d0, 7.5/10: an unsourced backlog figure and a fee schedule) and
 ^ * a client team (b4669fbb, 8.5/10: an unsourced date and a two-week claim on a 7-day snapshot; first draft 5.5/10, memo counts not adding up).
  * The memo card now carries the same kind of sourcing brief as the feed card.
+ * Dec 14 2026 (cycle 16:00 ET): the brief reached every memo card and MIND 330f56d0 passed at 9/10, but AC2 4575d9c6 (7.5/10: "~230 MB/month
+ * growth rate", a "335-hour-old blocker") and Astra AI e0038bb0 (8.5/10: four queue items named and described with no to-do id, "staged since
+ * Nov 29") were held for DERIVED figures and board items the bot had not opened. Ages, durations and rates are figures too, and a named queue
+ * item needs its to-do id.
  */
 export function decisionsHonesty(v: KpiValue): string {
   return [
     `The KPI snapshot holds the ONLY measured numbers for this goal: ${v.label}: ${v.display}; target ${v.target}${v.behindBy ? `; gap ${v.behindBy}` : ""}. Quote them exactly so.`,
     "Every other figure in a memo (a price, fee, load time, storage size, count, date, past backlog size or a trend over more than the snapshot's window) must come from the KPI snapshot, or from a MIND document, CRM record or live page you open in this turn, and is cited next to it. A figure from an earlier draft, memo or older MIND note is re-checked against its source in this turn, never copied. A figure you cannot source in this turn is left out or written as \"unknown, owner to confirm\".",
+    "Ages, durations and rates are figures too (\"335 hours old\", \"staged since Nov 29\", \"230 MB a month\"): state one only when it is computed from a created_at or a reading in a record you opened in this turn, cited next to it; otherwise leave it out.",
+    "Name a queue or board item only with its to-do id from a list or record you opened in this turn, and describe it only in that record's own words.",
     "Name a person's email, phone number or handle only when the company CRM record you opened in this turn holds it; otherwise write \"contact: not in the CRM\" and do not look one up elsewhere.",
     "Counts must add up: the total the memos claim to clear equals the sum of the counts in each memo, and none is counted twice.",
   ].join(" ");
