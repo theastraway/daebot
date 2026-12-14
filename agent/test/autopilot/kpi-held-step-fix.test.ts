@@ -20,9 +20,9 @@ const item = (id: string, title: string, status: BoardItem["status"], auto: Part
   id, title, status, createdAt: NOW - ageH * H, description, auto: auto as AutoSpec, spec: { autopilot: auto },
 });
 const kpiCard = (ageH = 8) => item(KPI_ID, "Grow home page visits toward the goal", "done", { kind: "work", kpi: KEY, attempts: 1, grade: { score: 8.5, errors: 0, unverified: 0, reasons: [], attempt: 1, passed: true } }, ageH);
-const gatedApproval = (extra: Partial<AutoSpec> = {}) => item(APPROVAL_ID, "Approval needed: Post the LinkedIn founder-intro to Andrew's personal profile", "done", { kind: "approval", source: KPI_ID, dismissed: "gated", handled: true, ...extra });
+const gatedApproval = (extra: Partial<AutoSpec> = {}) => item(APPROVAL_ID, "Approval needed: Post the LinkedIn founder-intro to the founder's personal profile", "done", { kind: "approval", source: KPI_ID, dismissed: "gated", handled: true, ...extra });
 // The fix card as the live gateway made it on Dec 13 (no fixOf, no kpi; the approval id only in the description).
-const legacyFix = (status: BoardItem["status"] = "open", attempts = 0) => item("bd145ff2-0000-4000-8000-000000000000", `${FIX_PREFIX}Post the LinkedIn founder-intro to Andrew's personal profile`, status,
+const legacyFix = (status: BoardItem["status"] = "open", attempts = 0) => item("bd145ff2-0000-4000-8000-000000000000", `${FIX_PREFIX}Post the LinkedIn founder-intro to the founder's personal profile`, status,
   { kind: "work", role: "wick-marketing", attempts, value: 3, effort: 2, outward: false }, 7,
   `The owner batch quality gate sent this ask back (approval to-do ${APPROVAL_ID}): the draft ("See Piece 1 in the deliverable") is too thin.\nOriginal ask: Post the LinkedIn founder-intro`);
 

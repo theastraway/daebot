@@ -252,7 +252,7 @@ test("setup without Free Auto from MIND still offers it first, like the chat pic
 
 test("Recommended: the default first, only models really in the list, never Opus", async () => {
   assert.equal(RECOMMENDED[0].id, DAEBOT_DEFAULT_MODEL);
-  assert.ok(!RECOMMENDED.some((r) => /opus/i.test(r.id)), "Opus is never recommended (Atlas Daebot never runs on Opus)");
+  assert.ok(!RECOMMENDED.some((r) => /opus/i.test(r.id)), "Opus is never recommended (client tenants never run on Opus)");
   const all = await setupModels({ key: "mind_k", mindBaseUrl: "https://m/dev", fetchImpl: mindAt(mindRows), env: {}, servers: [] });
   assert.deepEqual(all.recommended.map((r) => r.id), ["deepseek/deepseek-v4-flash", "deepseek/deepseek-v4-pro", "anthropic/claude-sonnet-5.5", "openrouter/free"]);
   assert.equal(all.default, DAEBOT_DEFAULT_MODEL);
