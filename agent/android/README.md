@@ -1,11 +1,11 @@
 # Daebot Android
 
-Capacitor shell around https://daebot.live (twin of `agent/ios`). Sideloaded APK plus Play AAB, same upload key.
+Capacitor shell around hosted Daebot (https://daebot.m-i-n-d.ai first, https://daebot.live fallback) (twin of `agent/ios`). Sideloaded APK plus Play AAB, same upload key.
 
 Self-update: `window.DaebotAndroid.getVersion()` (JSON string) and
 `window.DaebotAndroid.downloadAndInstall(url, sha256)`; progress arrives as the
 `daebot-update-progress` window event `{pct, state, message}`. Only active on the
-https://daebot.live origin; downloads only from https://download.m-i-n-d.ai/.
+hosted Daebot origins (daebot.m-i-n-d.ai, daebot.live, *.daebot.live); downloads only from https://download.m-i-n-d.ai/.
 
 ## Build (signed)
     source ~/.local/jdk/android-env.sh
