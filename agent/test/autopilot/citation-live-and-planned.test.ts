@@ -3,7 +3,8 @@
 // file was planned and not yet created. Neither is a company document the deliverable rests on. The lines are verbatim from the held drafts.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { RUBRIC, citedSources } from "../../src/autopilot/quality.ts";
+import { QUEUE_MAX, RUBRIC, citedSources, queueSection } from "../../src/autopilot/quality.ts";
+import { withReading } from "../../src/autopilot/cycle.ts";
 
 const FEEDS = [
   "| Standard electron-updater feed | `download.m-i-n-d.ai/download/latest-mac.yml` | **HTTP 404** \u2014 file does not exist | [#c22] |",
@@ -35,4 +36,21 @@ test("the gate still catches invented sources", () => {
 
 test("rubric: a claim about the present state is checked at the live source, not taken from an old MIND record", () => {
   assert.ok(RUBRIC.includes("A MIND record only proves what was true on its date"));
+});
+
+// Same cycle, MIND decision memo dfefc2eb: passed 9/10 while asking the owner to bulk-approve two packets the board had split and closed on
+// Dec 12, and reporting 131 waiting when the snapshot read 126 (the reopened card still carried the older "KPI:" line).
+test("queue: a packet that is not on the waiting list is an error; a cut list asks for a lookup first", () => {
+  const row = { id: "969bf73c-5016-4eb6-9094-d958c6df5e9e", status: "blocked", title: "Other decisions: clear blocked - 2 items" };
+  assert.match(queueSection([row]), /not waiting here was closed, split or decided[^\n]*list it as an error/);
+  assert.ok(!/this list is cut/.test(queueSection([row])));
+  assert.match(queueSection(Array.from({ length: QUEUE_MAX + 1 }, () => row)), /after looking it up on the board, because this list is cut/);
+});
+
+test("withReading: a reopened card carries this cycle's number and snapshot, and only those lines change", () => {
+  const card = "KPI: Owner decisions waiting is behind: measured 131 against 5.\n\nKPI snapshot: MIND document 50376956-7977-4ccb-bcac-c16c3d2cb1e8.\n\nDefinition of done: three memos.";
+  const next = withReading(card, "Owner decisions waiting is behind: measured 126 against 5 ($& kept).", "3c1a17fd-3773-4364-9fe2-423b16233cf0")!;
+  assert.equal(next, "KPI: Owner decisions waiting is behind: measured 126 against 5 ($& kept).\n\nKPI snapshot: MIND document 3c1a17fd-3773-4364-9fe2-423b16233cf0.\n\nDefinition of done: three memos.");
+  assert.equal(withReading(next, "Owner decisions waiting is behind: measured 126 against 5 ($& kept).", "3c1a17fd-3773-4364-9fe2-423b16233cf0"), undefined);
+  assert.equal(withReading("An older card with no reading.", "x", "y"), undefined);
 });
