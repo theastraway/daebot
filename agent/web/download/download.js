@@ -108,8 +108,30 @@ async function main() {
 
 if (list) main();
 
+// The one-line install commands name the host this page was loaded from, so a network that filters daebot.live (eero
+// Advanced Security, Dec 2026) gets a command that works there too. Both hosts are the same server. The HTML ships the
+// daebot.live commands, which every other host (and a browser without scripts) keeps.
+export const INSTALL_HOSTS = ["daebot.live", "daebot.m-i-n-d.ai"];
+export function installHost(hostname) {
+  const h = String(hostname ?? "").toLowerCase().replace(/\.$/, "");
+  return INSTALL_HOSTS.includes(h) ? h : "daebot.live";
+}
+export function installCommands(hostname) {
+  const host = installHost(hostname);
+  return { sh: `curl -fsSL https://${host}/install.sh | bash`, ps1: `irm https://${host}/install.ps1 | iex` };
+}
+
 // The terminal section's Copy buttons (the one-line install commands).
 if (typeof document !== "undefined") {
+  const cmds = installCommands(typeof location !== "undefined" ? location.hostname : "");
+  for (const box of document.querySelectorAll(".dl-cmd[data-install]")) {
+    const cmd = cmds[box.dataset.install];
+    if (!cmd) continue;
+    const code = box.querySelector("code");
+    const copy = box.querySelector(".dl-copy");
+    if (code) code.textContent = cmd;
+    if (copy) copy.dataset.copy = cmd;
+  }
   for (const b of document.querySelectorAll(".dl-copy[data-copy]")) {
     b.addEventListener("click", async () => {
       try { await navigator.clipboard.writeText(b.dataset.copy); b.textContent = "Copied"; } catch { b.textContent = "Select and copy"; }
