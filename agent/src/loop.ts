@@ -2,7 +2,7 @@
 // pre_turn, pre_tool, pre_answer and post_turn; this file only routes verdicts, it holds no policy.
 import { createHash } from "node:crypto";
 import { effectiveClass } from "./tool-class.ts";
-import { computeFocus, isAutomatedMessage, type SkillRef, type TurnFocus } from "./focus.ts";
+import { askedSkills, computeFocus, isAutomatedMessage, type SkillRef, type TurnFocus } from "./focus.ts";
 import { CANVAS_NUDGE, CANVAS_PLACED_NUDGE, CANVAS_TRIM_NUDGE, canvasDue, canvasTrimDue, docTitle } from "./skills/deliver.ts";
 import { SECRET_TOOLS, godsEyeLine, godsEyeOffNote, godsEyeOnNote, godsEyeToggle } from "./tools/secret-tools.ts";
 import { nextDigest } from "./provider/router.ts";
@@ -579,7 +579,9 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         // ---- final draft: a deliverable skill's document belongs on the canvas, not in the chat (once per turn; skills/deliver.ts).
         // Also once per turn: the document is already on the canvas but the draft pastes it into the chat again; the chat gets one or two lines.
         if (!canvasNudged && !answerNow) {
-          const due = { skills: deps.skills, active: roundSkills, offered: new Set(offered.map((t) => t.spec.name)), calledThisTurn: state.calls.map((c) => c.tool), draft: text };
+          // Only a deliverable the user ASKED for moves the draft; a skill woken by a tool the model used (every one lists mind_query) does not.
+          const offeredNames = new Set(offered.map((t) => t.spec.name));
+          const due = { skills: deps.skills, active: roundSkills ? askedSkills(deps.skills, turnText, turnContext, offeredNames) : undefined, offered: offeredNames, calledThisTurn: state.calls.map((c) => c.tool), draft: text };
           const move = canvasDue(due);
           if (move || canvasTrimDue(due)) {
             canvasNudged = true;

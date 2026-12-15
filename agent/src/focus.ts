@@ -154,6 +154,19 @@ export function activeSkills(skills: readonly SkillRef[], o: { message: string; 
   return out;
 }
 
+/**
+ * The skills the USER asked for this turn: named, matched by trigger, or in a group the message's own words open (a short follow-up such
+ * as "yes, do it" also counts the previous reply's words). Unlike activeSkills in computeFocus, a tool the model happened to use does not
+ * count: every deliverable skill lists mind_query, so after any MIND lookup all of them were "in play", and the canvas rule
+ * (skills/deliver.ts canvasDue) moved every long answer out of the chat (live on daebot.live Dec 15 2026: the first-run answer).
+ */
+export function askedSkills(skills: readonly SkillRef[] = [], message: string, context = "", toolNames: ReadonlySet<string> = new Set()): Set<string> {
+  const none = new Set<string>();
+  const out = activeSkills(skills, { message, groups: groupsForMessage(message), recent: none, toolNames });
+  if (context && followUp(message)) for (const n of activeSkills(skills, { message: context, groups: groupsForMessage(context), recent: none, toolNames })) out.add(n);
+  return out;
+}
+
 function mcpServerOf(t: Tool): string | undefined {
   if (t.mcp?.server) return t.mcp.server;
   const m = /^([a-z0-9][a-z0-9-]{0,30})__/.exec(t.spec.name);

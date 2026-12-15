@@ -1,12 +1,15 @@
 // The first-run setup's first request (web/onboarding.js firstPrompt) must be answered in the chat.
-// Live on daebot.live Dec 15 2026: its words "this week's email" woke the newsletter skill (output: canvas), so the loop's
-// canvas rule (skills/deliver.ts canvasDue) took the whole first answer out of the chat and put it on the canvas; the chat got
-// one line. These tests run the real prompt through the real skill catalog, the real focus and the real canvas rule.
+// Live on daebot.live Dec 15 2026 the loop's canvas rule (skills/deliver.ts canvasDue) took the whole first answer out of the chat and
+// put it on the canvas; the chat got one line. Two ways in: the words "this week's email" woke the newsletter skill (output: canvas), and
+// the MIND lookup itself woke every deliverable skill (they all list mind_query). These tests run the real prompt through the real
+// skill catalog, the real focus, the real canvas rule and the real loop.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import { loadSkillsFrom } from "../../src/skills/index.ts";
-import { computeFocus } from "../../src/focus.ts";
+import { askedSkills, computeFocus } from "../../src/focus.ts";
+import { createAgentSession } from "../../src/loop.ts";
+import { FakeKernel, FakeProvider, FakeSync, baseCfg, call, collect, fakeTool } from "../core/helpers.ts";
 import { canvasDue, looksLikeDocument } from "../../src/skills/deliver.ts";
 
 const { firstPrompt } = await import(new URL("../../web/onboarding.js", import.meta.url).href);
@@ -70,4 +73,48 @@ test("asking about this week's email is not a newsletter", () => {
     const f = computeFocus(tools, msg, [], skills);
     assert.equal(f.skills.has("newsletter"), false, msg);
   }
+});
+
+test("askedSkills: a tool the model used never makes a deliverable 'asked for'; the user's words and a short follow-up do", () => {
+  const names = new Set(tools.map((t) => t.spec.name));
+  const msg = firstPrompt({ apps: ["Google"] });
+  const deliverables = (set: Set<string>) => canvasSkills().filter((n: string) => set.has(n));
+  assert.deepEqual(deliverables(askedSkills(skills, msg, "", names)), []);
+  assert.ok(askedSkills(skills, "write this month's newsletter", "", names).has("newsletter"));
+  assert.ok(askedSkills(skills, "yes, do it", "Want me to draft this month's newsletter for your customers?", names).has("newsletter"), "a follow-up keeps the ask");
+});
+
+// The real loop, the way it went live: the first round looks things up in MIND, the final draft is a long structured answer.
+function session(provider: FakeProvider, canvas: ReturnType<typeof fakeTool>, id: string) {
+  return createAgentSession({
+    id, surface: "web", provider, kernel: new FakeKernel(), sync: new FakeSync(),
+    tools: [canvas, fakeTool("mind_query", "read", "priorities: three companies", "mind"), fakeTool("mind_calendar", "read", "Tue 1pm double-booked", "mind")],
+    cfg: baseCfg(), cwd: process.cwd(), systemPrompt: "SYS", bootContext: "BOOT", focus: true, skills,
+  });
+}
+
+test("loop: after a MIND lookup, the first-run answer stays in the chat (no retract, no canvas)", async () => {
+  const canvas = fakeTool("canvas_show", "read", "Shown on the canvas");
+  const provider = new FakeProvider([
+    { calls: [call("c1", "mind_query", { query: "priorities" }), call("c2", "mind_calendar", { action: "list" })] },
+    { text: ANSWER },
+  ]);
+  const ev = await collect(session(provider, canvas, "ob1").send(firstPrompt({ apps: ["Google", "Microsoft 365", "Apple Calendar", "Dropbox", "GitHub"] })));
+  assert.equal(ev.filter((e: any) => e.type === "retract").length, 0, "nothing taken back");
+  assert.equal(canvas.calls.length, 0, "nothing put on the canvas");
+  const done = ev.find((e: any) => e.type === "done") as { finalText: string };
+  assert.equal(done.finalText.trim(), ANSWER.trim(), "the whole answer is the chat reply");
+});
+
+test("loop: a question answered after a MIND lookup stays in the chat; a deliverable the user asked for still goes on the canvas", async () => {
+  const c1 = fakeTool("canvas_show", "read", "Shown on the canvas");
+  const p1 = new FakeProvider([{ calls: [call("c1", "mind_query", { query: "week" })] }, { text: ANSWER }]);
+  const e1 = await collect(session(p1, c1, "ob2").send("what does my week look like and what can you take off my plate?"));
+  assert.equal(c1.calls.length, 0);
+  assert.equal(e1.filter((e: any) => e.type === "retract").length, 0);
+
+  const c2 = fakeTool("canvas_show", "read", "Shown on the canvas");
+  const p2 = new FakeProvider([{ calls: [call("c1", "mind_query", { query: "wins" })] }, { text: ANSWER }, { text: "The newsletter is on the canvas." }]);
+  await collect(session(p2, c2, "ob3").send("write this month's newsletter for our customers"));
+  assert.equal(c2.calls.length, 1, "an asked-for newsletter is still placed on the canvas");
 });
