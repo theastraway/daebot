@@ -1,0 +1,201 @@
+// LIFE engineer: polls MIND with the account's own key, takes only to-dos queued for THIS account's Daebot, claims atomically (409 = skip),
+// runs Claude Code, and ends at /ready (never complete) or a question on the to-do. Off by default.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { mkdtempSync, readFileSync, writeFileSync, mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { LifeEngineer, isMine, lifeOutcome, pickOrder, lifePrompt, lifeCardId } from "../../src/engineer/life-engineer.ts";
+import type { LifeTodo } from "../../src/engineer/life-engineer.ts";
+import { ClaudeJobs } from "../../src/engineer/claude-code.ts";
+// @ts-expect-error plain browser module
+import { lifeLine } from "../../web/connections.js";
+
+const KEY = "mind_lifetestkey_abcdefghijklmnop";
+const BASE = "https://mind.test/developer/v1";
+const todo = (id: string, spec: Record<string, unknown>, extra: Partial<LifeTodo> = {}): LifeTodo => ({ todo_id: id, title: `Fix ${id}`, description: "make it work", project_id: "p1", project_title: "Garden", status: "open", spec, ...extra });
+const daebotSpec = (who = "daebot_test_free", at = "2026-12-15T10:00:00Z") => ({ dispatch: "daebot", work_executor: "daebot", work_account: who, owner: `${who}'s Daebot - do not dispatch`, needs_verify: true, work_state: "queued", queued_at: at });
+
+interface Call { method: string; path: string; body?: any }
+function mind(o: { todos: LifeTodo[]; claim?: Record<string, number>; ready?: number; get?: Record<string, LifeTodo>; profile?: number }) {
+  const calls: Call[] = [];
+  const f = (async (url: string, init: RequestInit = {}) => {
+    const path = String(url).replace(BASE, "");
+    const method = String(init.method ?? "GET");
+    assert.equal((init.headers as Record<string, string>)["X-API-Key"], KEY, "every call uses the account's own key");
+    calls.push({ method, path, body: init.body ? JSON.parse(String(init.body)) : undefined });
+    const j = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+    if (path === "/profile") return j(o.profile ?? 200, { username: "daebot_test_free" });
+    if (path.startsWith("/todos?")) return j(200, { todos: o.todos, total: o.todos.length });
+    const m = /^\/todos\/([^/]+)\/(claim|ready|comments)$/.exec(path);
+    if (m && m[2] === "claim") { const s = o.claim?.[m[1]] ?? 200; return j(s, s === 200 ? { todo_id: m[1], status: "in_progress", spec: { ...daebotSpec(), work_state: "working" } } : { detail: { code: "already_claimed" } }); }
+    if (m && m[2] === "ready") return j(o.ready ?? 200, { todo_id: m[1] });
+    if (m && m[2] === "comments") return j(201, { comment_id: "c1" });
+    const g = /^\/todos\/([^/?]+)$/.exec(path);
+    if (g && o.get?.[g[1]]) return j(200, o.get[g[1]]);
+    return j(404, {});
+  }) as unknown as typeof fetch;
+  return { f, calls };
+}
+
+function harness(o: { todos: LifeTodo[]; claim?: Record<string, number>; ready?: number; summary?: string; runOk?: boolean; enabled?: boolean; dir?: string; get?: Record<string, LifeTodo>; eligible?: boolean; otherBusy?: boolean }) {
+  const dir = o.dir ?? mkdtempSync(join(tmpdir(), "life-"));
+  if (o.enabled !== false && !o.dir) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "state.json"), JSON.stringify({ enabled: true })); }
+  const m = mind(o);
+  const said: Array<{ id: string; role: string; text: string }> = [];
+  const cards: Array<Record<string, unknown>> = [];
+  const runs: Array<{ dir: string; prompt: string; env: NodeJS.ProcessEnv }> = [];
+  const jobs = new ClaudeJobs({ run: async (a) => {
+    runs.push({ dir: a.dir, prompt: a.prompt, env: a.env });
+    a.onLine(JSON.stringify({ type: "system", subtype: "init" }));
+    return { ok: o.runOk !== false, summary: o.summary ?? `Built it.\nREADY {"what_done": "Added the garden page", "how_to_test": "Open https://garden.test and click Grow", "live_url": "https://garden.test", "prs": ["theastraway/garden#7"]}` };
+  } });
+  let n = 0;
+  const eng = new LifeEngineer({
+    dir, mindBaseUrl: BASE, fetchImpl: m.f, jobs, device: "Test Mac", log: () => {},
+    eligibility: async () => ({ ok: o.eligible !== false, ...(o.eligible === false ? { reason: "Claude Code not installed" } : {}) }),
+    preflight: async () => ({ ok: true }),
+    otherBusy: () => !!o.otherBusy,
+    getAccounts: () => [{ account: "daebot_test_free", key: KEY, active: true }],
+    threads: {
+      ensure: async (existing) => existing ?? `s${++n}`,
+      say: async (id, role, text) => { said.push({ id, role, text }); },
+      turn: async () => ({ ok: true, finalText: "" }),
+      card: async (_id, task) => { cards.push(task as Record<string, unknown>); return true; },
+    },
+  });
+  return { eng, dir, calls: m.calls, said, cards, runs };
+}
+
+test("off by default: no state file means off, and a tick never calls MIND", async () => {
+  const h = harness({ todos: [todo("a", daebotSpec())], enabled: false });
+  assert.equal(h.eng.status().enabled, false);
+  assert.equal(h.eng.status().state, "off");
+  await h.eng.tick();
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.runs.length, 0);
+});
+
+test("on: takes only this account's queued Daebot to-do, oldest first, claims it, runs Claude Code and posts /ready (never complete)", async () => {
+  const h = harness({ todos: [
+    todo("other", daebotSpec("someone_else", "2026-12-15T08:00:00Z")),
+    todo("operator", { dispatch: "parallel", owner: "Operator parallel worker (AJC M5 MAX) - do not dispatch" }),
+    todo("ready", { ...daebotSpec(), work_state: "ready" }),
+    todo("newer", daebotSpec("daebot_test_free", "2026-12-15T11:00:00Z")),
+    todo("older", daebotSpec("DAEBOT_TEST_FREE", "2026-12-15T09:00:00Z")),
+  ] });
+  await h.eng.tick();
+  const claims = h.calls.filter((c) => c.path.endsWith("/claim"));
+  assert.deepEqual(claims.map((c) => c.path), ["/todos/older/claim"]);
+  assert.deepEqual(claims[0].body, { executor: "daebot", label: "Daebot", device: "Test Mac" });
+  const ready = h.calls.filter((c) => c.path.endsWith("/ready"));
+  assert.equal(ready.length, 1);
+  assert.equal(ready[0].path, "/todos/older/ready");
+  assert.deepEqual(ready[0].body, { what_done: "Added the garden page", how_to_test: "Open https://garden.test and click Grow", live_url: "https://garden.test", prs: ["theastraway/garden#7"] });
+  assert.ok(!h.calls.some((c) => c.path.endsWith("/complete")), "never completes");
+  assert.equal(h.runs.length, 1);
+  assert.match(h.runs[0].prompt, /READY \{/);
+  assert.match(h.runs[0].prompt, /Never mark the to-do done/);
+  assert.equal(h.runs[0].env.MIND_API_KEY, undefined, "the MIND key never reaches Claude Code");
+  assert.ok(!JSON.stringify(h.runs[0]).includes(KEY));
+  const job = JSON.parse(readFileSync(join(h.runs[0].dir, "todo.json"), "utf8"));
+  assert.equal(job.todo_id, "older");
+  assert.ok(h.said.every((s) => !s.text.includes(KEY)), "the key is never written to the thread");
+  assert.ok(h.said.some((s) => /Ready to test in MIND/.test(s.text)));
+  assert.equal(h.cards.at(-1)?.status, "ready_to_test");
+  assert.equal(h.cards[0].id, lifeCardId("older"));
+  const st = h.eng.status();
+  assert.equal(st.state, "idle");
+  assert.equal(st.lastResult?.ok, true);
+  assert.equal(JSON.parse(readFileSync(join(h.dir, "state.json"), "utf8")).active, undefined, "nothing left in flight");
+});
+
+test("409 already_claimed: skips to the next queued to-do", async () => {
+  const h = harness({ todos: [todo("a", daebotSpec("daebot_test_free", "2026-12-15T01:00:00Z")), todo("b", daebotSpec("daebot_test_free", "2026-12-15T02:00:00Z"))], claim: { a: 409 } });
+  await h.eng.tick();
+  assert.deepEqual(h.calls.filter((c) => c.path.endsWith("/claim")).map((c) => c.path), ["/todos/a/claim", "/todos/b/claim"]);
+  assert.deepEqual(h.calls.filter((c) => c.path.endsWith("/ready")).map((c) => c.path), ["/todos/b/ready"]);
+});
+
+test("BLOCKED: posts one question on the to-do, no /ready", async () => {
+  const h = harness({ todos: [todo("a", daebotSpec())], summary: "Tried.\nBLOCKED: Which domain should the page live on?" });
+  await h.eng.tick();
+  assert.equal(h.calls.filter((c) => c.path.endsWith("/ready")).length, 0);
+  const q = h.calls.filter((c) => c.path.endsWith("/comments"));
+  assert.equal(q.length, 1);
+  assert.equal(q[0].body.kind, "question");
+  assert.equal(q[0].body.needs_reply, true);
+  assert.match(q[0].body.body, /Which domain/);
+  assert.equal(h.cards.at(-1)?.status, "stopped");
+  assert.equal(h.eng.status().lastResult?.ok, false);
+});
+
+test("Claude Code fails without a READY line: a question, not Ready to test", async () => {
+  const h = harness({ todos: [todo("a", daebotSpec())], runOk: false, summary: "npm test failed in 3 places" });
+  await h.eng.tick();
+  assert.equal(h.calls.filter((c) => c.path.endsWith("/ready")).length, 0);
+  assert.match(h.calls.find((c) => c.path.endsWith("/comments"))!.body.body, /npm test failed/);
+});
+
+test("not eligible (no Claude Code), or the portal engineer busy: never claims", async () => {
+  const a = harness({ todos: [todo("a", daebotSpec())], eligible: false });
+  await a.eng.tick();
+  assert.equal(a.eng.status().state, "not_eligible");
+  assert.equal(a.calls.length, 0);
+  const b = harness({ todos: [todo("a", daebotSpec())], otherBusy: true });
+  await b.eng.tick();
+  assert.equal(b.calls.length, 0);
+});
+
+test("a to-do claimed before the app closed is run again while MIND still shows it working; dropped when it moved on", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "life-resume-"));
+  writeFileSync(join(dir, "state.json"), JSON.stringify({ enabled: true, active: { todoId: "x", account: "daebot_test_free", todo: "Fix x", project: "Garden", startedAt: 1, attempts: 1, claimedAt: 1 } }));
+  const working = todo("x", { ...daebotSpec(), work_state: "working" }, { status: "in_progress" });
+  const h = harness({ todos: [], dir, get: { x: working } });
+  await h.eng.tick();
+  assert.equal(h.calls.filter((c) => c.path.endsWith("/claim")).length, 0, "it still holds the claim");
+  assert.deepEqual(h.calls.filter((c) => c.path.endsWith("/ready")).map((c) => c.path), ["/todos/x/ready"]);
+
+  const dir2 = mkdtempSync(join(tmpdir(), "life-resume2-"));
+  writeFileSync(join(dir2, "state.json"), JSON.stringify({ enabled: true, active: { todoId: "y", account: "daebot_test_free", todo: "Fix y", project: "Garden", startedAt: 1, attempts: 1, claimedAt: 1 } }));
+  const h2 = harness({ todos: [], dir: dir2, get: { y: todo("y", { ...daebotSpec(), work_state: "ready" }, { status: "in_progress" }) } });
+  await h2.eng.tick();
+  assert.equal(h2.runs.length, 0);
+  assert.equal(JSON.parse(readFileSync(join(dir2, "state.json"), "utf8")).active, undefined);
+
+  const dir3 = mkdtempSync(join(tmpdir(), "life-resume3-"));
+  writeFileSync(join(dir3, "state.json"), JSON.stringify({ enabled: true, active: { todoId: "z", account: "daebot_test_free", todo: "Fix z", project: "Garden", startedAt: 1, attempts: 2, claimedAt: 1 } }));
+  const h3 = harness({ todos: [], dir: dir3, get: { z: todo("z", { ...daebotSpec(), work_state: "working" }, { status: "in_progress" }) } });
+  await h3.eng.tick();
+  assert.equal(h3.runs.length, 0, "gives up after two interruptions");
+  assert.match(h3.calls.find((c) => c.path.endsWith("/comments"))!.body.body, /interrupted 2 times/);
+});
+
+test("a key MIND refuses: rejected, backs off, no claim", async () => {
+  const h2 = harness({ todos: [todo("a", daebotSpec())] });
+  const m = mind({ todos: [todo("a", daebotSpec())], profile: 401 });
+  (h2.eng as unknown as { d: { fetchImpl: typeof fetch } }).d.fetchImpl = m.f;
+  await h2.eng.tick();
+  assert.equal(m.calls.length, 1);
+  assert.equal(h2.eng.status().accounts?.[0].state, "rejected");
+});
+
+test("helpers: isMine, pickOrder, lifeOutcome, lifePrompt carries the send-back note, lifeLine", () => {
+  assert.equal(isMine(todo("a", daebotSpec()), "daebot_test_free"), true);
+  assert.equal(isMine(todo("a", daebotSpec(), { status: "in_progress" }), "daebot_test_free"), false);
+  assert.equal(isMine(todo("a", { ...daebotSpec(), dispatch: "parallel" }), "daebot_test_free"), false);
+  assert.equal(isMine(todo("a", daebotSpec("bob")), "daebot_test_free"), false);
+  assert.equal(isMine(todo("a", {}), "daebot_test_free"), false);
+  assert.deepEqual(pickOrder([todo("b", daebotSpec("x", "2")), todo("a", daebotSpec("x", "1"))]).map((t) => t.todo_id), ["a", "b"]);
+  const r = lifeOutcome('ok\n```\nREADY {"what_done":"w","how_to_test":"h","live_url":"nope","prs":["o/r#1"]}\n```', true);
+  assert.deepEqual(r, { kind: "ready", what_done: "w", how_to_test: "h", prs: ["o/r#1"] });
+  const f = lifeOutcome("Shipped https://github.com/theastraway/x/pull/12 live at https://x.test/page", true);
+  assert.equal(f.kind, "ready");
+  assert.deepEqual(f.prs, ["theastraway/x#12"]);
+  assert.equal(f.live_url, "https://x.test/page");
+  assert.equal(lifeOutcome("nope", false).kind, "blocked");
+  assert.match(lifePrompt(todo("a", { ...daebotSpec(), send_back_note: "button is still blue" }), "Mac", "me"), /SENT BACK after testing\. Fix exactly this first: button is still blue/);
+  assert.equal(lifeLine({ available: true, enabled: false }), "Off. This computer does not pick up your MIND to-dos.");
+  assert.match(lifeLine({ available: true, enabled: true, signedIn: true, state: "working", job: { todo: "Fix a", project: "Garden" } }), /Working on "Fix a" in Garden/);
+  assert.match(lifeLine({ available: true, enabled: true, signedIn: true, state: "idle", lastResult: { ok: true, todo: "Fix a" } }), /Ready to test/);
+});
