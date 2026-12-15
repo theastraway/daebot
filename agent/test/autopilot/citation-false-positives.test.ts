@@ -88,7 +88,7 @@ async function run(deliverable: string, o: { repos?: string[] } = {}) {
       const a = body?.arguments ?? {};
       if (body?.name === "get_file_contents") {
         ghCalls.push(`${a.owner}/${a.repo}/${a.path}`);
-        if (a.repo === "earthmind" && ["app/landing.html", "app/index.html"].includes(a.path)) return { text: "successfully downloaded text file (SHA: 4ed1b43d)\n<html></html>" };
+        if (a.repo === "earthmind" && ["app/landing.html", "app/index.html", ".github/workflows/tests.yml"].includes(a.path)) return { text: "successfully downloaded text file (SHA: 4ed1b43d)\n<html></html>" };
         return { is_error: true, text: "Not Found" };
       }
       return { text: '{"total_count": 0}' };
@@ -141,4 +141,12 @@ test("cycle: without company repos no GitHub read is made", async () => {
   const grades = await run(body("Landing page: app/landing.html"));
   assert.equal(grades.ghCalls.length, 0);
   assert.match(grades[0], /NOT in the company MIND: "app\/landing.html"/);
+});
+
+// Dec 15 2026 (Company K 16:00 ET, card 4e4ba28f): an entry titled "GitHub Actions on main: only tests.yml and claims-prebuild.yml exist".
+test("cycle: a bare workflow name is found in .github/workflows; one in no repo stays unverified", async () => {
+  const grades = await run(body("Duplicate entry: GitHub Actions on main: only tests.yml and ghost-build.yml exist"), { repos: ["theastraway/earthmind"] });
+  const g = grades[0].slice(grades[0].indexOf("CITED SOURCES. The")).split("\n\n")[0];
+  assert.match(g, /Found: [^\n]*"tests.yml"/);
+  assert.match(g, /NOT in the company MIND: "ghost-build.yml"/);
 });

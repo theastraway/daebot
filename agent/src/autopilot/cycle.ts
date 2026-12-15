@@ -223,6 +223,18 @@ export function withHonesty(description: string | undefined, honesty: string | u
   return `${d}\n\n${honesty}`.slice(0, 5000);
 }
 
+/**
+ * A KPI card's description with its "KPI:" and "KPI snapshot:" lines set to this cycle's reading, or undefined when nothing changes. A card
+ * that never had those lines is left alone.
+ */
+export function withReading(description: string | undefined, line: string, docId: string | undefined): string | undefined {
+  const d = description ?? "";
+  let next = d.replace(/^KPI: .+$/m, () => `KPI: ${line}`);
+  if (docId) next = next.replace(/^KPI snapshot: MIND document [\w-]+\.?$/m, () => `KPI snapshot: MIND document ${docId}.`);
+  next = next.slice(0, 5000);
+  return next === d ? undefined : next;
+}
+
 function idOf(j: unknown): string | undefined {
   if (typeof j === "string") { const m = /\b(?:saved (?:document|entry) )?([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}|[0-9a-f]{24,})\b/i.exec(j); return m?.[1]; }
   const r = j as Record<string, unknown> | null;
@@ -1106,7 +1118,8 @@ export class Cycle {
       const live = have.item.status === "open" || have.item.status === "in_progress";
       if (live) this.kpiMust = have.item.id;
       // A live card planned before the data-honesty brief existed gets it now (EarthMind, forced cycle Dec 11 17:35 ET).
-      const add = live ? withHonesty(have.item.description, pri.honesty) : undefined;
+      const brief = live ? withHonesty(have.item.description, pri.honesty) : undefined;
+      const add = live ? withReading(brief ?? have.item.description, pri.line, docId) ?? brief : undefined;
       if (add && await this.d.mind("todos", { action: "update", todo_id: have.item.id, description: add }, signal).then(() => true, () => false)) { have.item.description = add; changed = true; }
       this.report.kpiItem = `${have.item.title} (${live ? "already on the board" : have.item.status === "done" ? "already worked in the last 20 hours" : "prepared; waiting on the owner's approval"})`;
       this.report.kpiItemState = "kept";
@@ -1135,7 +1148,10 @@ export class Cycle {
       const gated = !!i.auto.grade;
       // A card planned before the data-honesty brief existed gets it on reopen (Hook's forced cycle Dec 11 17:25 ET: the reopened card
       // had no brief and was held at 6/10 again).
-      const desc = withHonesty(i.description, pri.honesty);
+      // Dec 15 2026 (MIND 16:00 ET, card dfefc2eb): the brief was refreshed to 126 but the card's own "KPI:" line still said 131 from the cycle
+      // that planned it, so the memo reported the old count as the current state. Both lines now carry this cycle's reading.
+      const brief = withHonesty(i.description, pri.honesty);
+      const desc = withReading(brief ?? i.description, pri.line, docId) ?? brief;
       const ok = await this.d.mind("todos", { action: "update", todo_id: i.id, status: "in_progress", ...(desc ? { description: desc } : {}), notes: `Reopened by the measure step: the KPI is still behind (${pri.line.slice(0, 300)}). ${gated ? "The held draft goes back to its author with the grader's findings." : "Its bot was blocked on an input; it now does the no-spend work possible without it and files the input as an owner ask."}`.slice(0, 2000), spec: { ...i.spec, autopilot: { ...i.auto, last } } }, signal).then(() => true, () => false);
       if (!ok) { this.report.kpiItem = `${i.title} (already on the board; reopening it failed)`; return false; }
       await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Reopened for a revision: ${pri.line}${docId ? ` KPI snapshot: MIND document ${docId}.` : ""}`.slice(0, 4000) }, signal).catch(() => undefined);
@@ -1509,7 +1525,8 @@ export class Cycle {
     // Folder paths first: a bare file name ("index.html" beside "app/index.html") is then matched by the repo file already found.
     for (const p of [...paths].sort((a, b) => Number(b.includes("/")) - Number(a.includes("/"))).slice(0, 4)) {
       if (!p.includes("/") && extra.some((x) => x.id.startsWith("repo:") && x.title.toLowerCase().endsWith(`/${p.toLowerCase()}`))) continue;
-      if (await this.repoHas(p, signal)) extra.push({ id: `repo:${p}`, title: p });
+      // Dec 15 2026 (Company K 16:00 ET, card 4e4ba28f): "tests.yml and claims-prebuild.yml" are GitHub workflow files, named without their folder.
+      if (await this.repoHas(p, signal) || (/^[\w.-]+\.ya?ml$/i.test(p) && await this.repoHas(`.github/workflows/${p}`, signal))) extra.push({ id: `repo:${p}`, title: p });
     }
     return checkCitations(cited, [...docs, ...extra], filed);
   }
