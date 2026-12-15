@@ -2,6 +2,7 @@
 // pre_turn, pre_tool, pre_answer and post_turn; this file only routes verdicts, it holds no policy.
 import { createHash } from "node:crypto";
 import { effectiveClass } from "./tool-class.ts";
+import { FIRST_RUN_ANSWER_NOW, FIRST_RUN_NOTICE, FIRST_RUN_READ_MS, FIRST_RUN_READ_ONLY, FIRST_RUN_TOOL_ROUNDS, firstRunNote, firstRunReads, isFirstRun } from "./first-run.ts";
 import { askedSkills, computeFocus, isAutomatedMessage, type SkillRef, type TurnFocus } from "./focus.ts";
 import { CANVAS_NUDGE, CANVAS_PLACED_NUDGE, CANVAS_TRIM_NUDGE, canvasDue, canvasTrimDue, docTitle } from "./skills/deliver.ts";
 import { SECRET_TOOLS, godsEyeLine, godsEyeOffNote, godsEyeOnNote, godsEyeToggle } from "./tools/secret-tools.ts";
@@ -126,6 +127,10 @@ export interface SessionDeps {
   router?: (input: { message: string; digest?: TurnDigest; hasPhoto: boolean; canBuild: boolean; hint?: ModelTier }) => RouteDecision | undefined;
   /** Consult-before-done (provider/router.ts consultBeforeDone): standard and large builds need an advisor pass before the final answer. */
   consultBeforeDone?: boolean;
+  /** The fast model for a first-run request (first-run.ts), read per turn; undefined = the session's own model (a pinned model, the free plan). */
+  firstRunModel?: () => string | undefined;
+  /** First-run reads to leave out (a source known not to be connected: no red "failed" row in the user's first answer). */
+  firstRunSkip?: () => readonly string[];
   /** The learning scope of this session ("workspace:<owner/repo>", "bot:<slug>" or "person:<user>"): lessons are filed under it and recalled by it. */
   scope?: () => string | undefined;
   /** Focused context: per-turn volatile block (relevant MIND items, matching mistakes) for a typed human message. Injected AFTER the user message so the cached prefix is unchanged. */
@@ -316,6 +321,10 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
   let roundModel: string | undefined;      // the model serving the current round (ToolContext.model)
   let turnInteractive = false;
   let turnCaps: string[] = [];
+  // The first request of a new user (first-run.ts): fast model, read-only, the runtime's own reads first, then one more round at most.
+  let turnFirstRun = false;
+  // Reads started before their turn's handleToolCall (first-run reads run at once, not one after another): call id -> result.
+  const prefetched = new Map<string, Promise<ToolResult>>();
   let turnDevice: DeviceBridge | undefined;
   // Router state: what the last turn looked like (never message text), the decision for this turn, and what actually served it (the proof card).
   let digest: TurnDigest | undefined;
@@ -347,6 +356,8 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     // (no confirmation grant, no feed-post unlock, no attribution exemption for the receipt gate).
     state.userMessage = origin === "bot" ? "" : userMessage;
     state.userMessages = origin === "bot" ? [] : priorUser.slice(-40);
+    turnFirstRun = isFirstRun(caps, origin, priorUser.length) && !messages.some((m) => m.role === "assistant");
+    state.briefing = turnFirstRun;
     if (origin !== "bot") { priorUser.push(userMessage); if (priorUser.length > 60) priorUser.shift(); }
     state.calls = [];
     turnOrigin = origin;
@@ -387,7 +398,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     // ---- model route for this turn (once, at the user-turn boundary). A human turn is routed on its message; a delegated piece (a peer turn
     // carrying a handoff card's tier) is routed on that hint; a routine or automated turn keeps the configured model.
     turnRoute = undefined; repeatHitsThisTurn = 0;
-    if (deps.router && surface !== "routine" && !isAutomatedMessage(userMessage) && (origin === "user" || routeHint)) {
+    if (deps.router && !turnFirstRun && surface !== "routine" && !isAutomatedMessage(userMessage) && (origin === "user" || routeHint)) {
       try {
         refreshDynamic();
         turnRoute = deps.router({ message: userMessage, digest, hasPhoto: /\[photo p\d+:/.test(userMessage), canBuild: visible(liveTools).some((t) => BUILD_TOOLS.has(t.spec.name)), ...(routeHint ? { hint: routeHint } : {}) });
@@ -436,7 +447,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
       const n = safe(() => turnNote(state), undefined);
       if (n) { sourceNote = { role: "system", content: n }; messages.push(sourceNote); }
     }
-    if (turnFocused && deps.turnContext) {
+    if (turnFocused && deps.turnContext && !turnFirstRun) {
       const c = await deps.turnContext(userMessage).catch(() => undefined);
       if (c) { ctxNote = { role: "system", content: c }; messages.push(ctxNote); }
     }
@@ -465,6 +476,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     let canvasNudged = false;
 
     try {
+      if (turnFirstRun) yield* firstRunReadsNow(signal);
       for (let round = 0; cfg.maxToolRoundsPerTurn === undefined || round < cfg.maxToolRoundsPerTurn; round++) {
         if (signal?.aborted) throw abortErr();
         for (const m of takeSteer()) messages.push(m);
@@ -492,9 +504,11 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         }
         // A spoken turn (the user is on a voice call, waiting in silence): after SPOKEN_TOOL_ROUNDS rounds of lookups the model must answer
         // with what it has. No tools, and a transient note that never enters the transcript.
-        const answerNow = turnCaps.includes("spoken") && spokenToolRounds >= SPOKEN_TOOL_ROUNDS;
+        // A first-run request gets FIRST_RUN_TOOL_ROUNDS rounds after the runtime's own reads, and only read tools (first-run.ts).
+        const answerNow = (turnCaps.includes("spoken") && spokenToolRounds >= SPOKEN_TOOL_ROUNDS) || (turnFirstRun && spokenToolRounds >= FIRST_RUN_TOOL_ROUNDS);
+        if (turnFirstRun) offered = offered.filter((t) => t.class === "read");
         const specs = answerNow ? [] : offered.map((t) => t.spec);
-        const sendMessages = answerNow ? [...messages, { role: "user" as const, content: "(Voice call: the user is waiting. Answer now in one to three spoken sentences from what you already have; offer to dig deeper.)" }] : messages;
+        const sendMessages = answerNow ? [...messages, { role: "user" as const, content: turnFirstRun ? FIRST_RUN_ANSWER_NOW : "(Voice call: the user is waiting. Answer now in one to three spoken sentences from what you already have; offer to dig deeper.)" }] : messages;
 
         // ---- provider call. Text streams to the client as it arrives; if pre_answer then withholds the draft,
         // a `retract` event tells every surface to take it back before the regenerated text streams.
@@ -502,7 +516,8 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         const toolCalls: ToolCall[] = [];
         let usage: Usage | undefined;
         // The router's model and effort apply only when it is enforced; in shadow mode the decision is on the proof card and the configured model runs.
-        const useModel = turnRoute?.applied ? turnRoute.model : modelNow();
+        const fast = turnFirstRun ? safe(() => deps.firstRunModel?.(), undefined) : undefined;
+        const useModel = fast ?? (turnRoute?.applied ? turnRoute.model : modelNow());
         roundModel = useModel;
         const useEffort = turnRoute?.applied ? turnRoute.effort : undefined;
         let servedBy = useModel;
@@ -578,7 +593,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
 
         // ---- final draft: a deliverable skill's document belongs on the canvas, not in the chat (once per turn; skills/deliver.ts).
         // Also once per turn: the document is already on the canvas but the draft pastes it into the chat again; the chat gets one or two lines.
-        if (!canvasNudged && !answerNow) {
+        if (!canvasNudged && !answerNow && !turnFirstRun) {
           // Only a deliverable the user ASKED for moves the draft; a skill woken by a tool the model used (every one lists mind_query) does not.
           const offeredNames = new Set(offered.map((t) => t.spec.name));
           const due = { skills: deps.skills, active: roundSkills ? askedSkills(deps.skills, turnText, turnContext, offeredNames) : undefined, offered: offeredNames, calledThisTurn: state.calls.map((c) => c.tool), draft: text };
@@ -774,6 +789,45 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     if (estimateTokens(messages) > window * 0.85) clipToolOutputs(messages);
   }
 
+  // The first-run reads (first-run.ts): a notice at once, then open to-dos, the week's calendar and unread email, all started together
+  // and each bounded by FIRST_RUN_READ_MS, then shown and recorded one by one through handleToolCall (tool rows, receipts, gates).
+  // Only a read the kernel offers this session, that no deny rule of the user's covers, is started early (on a booted session); every gate
+  // in handleToolCall still runs, and a call it refuses has its early result dropped unseen.
+  async function* firstRunReadsNow(signal?: AbortSignal): AsyncGenerator<AgentEvent> {
+    yield { type: "notice", level: "info", text: FIRST_RUN_NOTICE };
+    const now = (deps.now ?? Date.now)();
+    const usable = (n: string) => { const t = hiddenNow().has(n) ? undefined : byName.get(n); return !!t && hasCap(t) && !blockedToolsThisTurn.has(n) && safe(() => kernel.allowedTools(state, [t]), [t]).length > 0; };
+    const skip = new Set(safe(() => deps.firstRunSkip?.() ?? [], [] as readonly string[]));
+    const calls = firstRunReads((n) => usable(n) && !skip.has(n), now).filter((c) => effectiveClass(byName.get(c.name)!, c.args) === "read");
+    messages.push({ role: "system", content: firstRunNote(now, { read: calls.map((c) => c.name), notConnected: [...skip] }) });
+    if (!calls.length) return;
+    const denied = (c: ToolCall): boolean => {
+      const perms = deps.permissions;
+      if (!perms) return false;
+      const f = safe(() => factsOf(c.name, "read", c.args, cwd), undefined);
+      return !!f && safe(() => perms.evaluate(f).effect === "deny", true);
+    };
+    try {
+      if (state.booted) {
+        for (const c of calls) {
+          if (denied(c)) continue;
+          prefetched.set(c.id, Promise.race([
+            execute(byName.get(c.name)!, c.args),
+            new Promise<ToolResult>((r) => { const t = setTimeout(() => r({ ok: false, output: `${c.name}: not read in time (${Math.round(FIRST_RUN_READ_MS / 1000)} s); answer without it` }), FIRST_RUN_READ_MS); (t as { unref?: () => void }).unref?.(); }),
+          ]));
+        }
+      }
+      messages.push({ role: "assistant", content: "", toolCalls: calls });
+      for (let i = 0; i < calls.length; i++) {
+        // Stopped mid-read: every call in the message gets a result, or the next request is refused by the provider (tool call without result).
+        if (signal?.aborted) { pushToolResults(messages, calls.slice(i), "aborted by user"); throw abortErr(); }
+        yield* handleToolCall(calls[i]);
+      }
+    } finally {
+      for (const c of calls) prefetched.delete(c.id);
+    }
+  }
+
   // Runs one tool call through pre_tool. Yields events; returns "confirm" when the turn must end.
   async function* handleToolCall(call: ToolCall): AsyncGenerator<AgentEvent, "ok" | "confirm"> {
     const tool = hiddenNow().has(call.name) ? undefined : byName.get(call.name);
@@ -788,6 +842,13 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     }
     if (typeof call.args?._invalidJson === "string") {
       messages.push(toolMsg(call, `${call.name}: arguments were not valid JSON; resend the call with a valid JSON object`));
+      return "ok";
+    }
+    // A first-run request only reads: anything else is refused in plain words to the model, with no gate card for the user (first-run.ts).
+    if (turnFirstRun && effectiveClass(tool, call.args ?? {}) !== "read") {
+      // The model tried to act: its answer may now claim it did. The receipt gate's briefing rule is off for the rest of this turn.
+      state.briefing = false;
+      messages.push(toolMsg(call, FIRST_RUN_READ_ONLY));
       return "ok";
     }
 
@@ -967,7 +1028,9 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
       if (pending.length >= 200) pending.shift();
       pending.push({ type: "notice", level: "info", text: t }); wake?.();
     };
-    void execute(tool, args, progress, notice).then((r) => { settled = r; wake?.(); });
+    const early = prefetched.get(call.id);
+    if (early) prefetched.delete(call.id);
+    void (early ?? execute(tool, args, progress, notice)).then((r) => { settled = r; wake?.(); });
     while (settled === undefined) {
       if (!pending.length) await new Promise<void>((r) => { wake = r; if (pending.length || settled !== undefined) r(); });
       wake = undefined;
