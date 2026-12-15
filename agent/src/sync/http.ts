@@ -23,7 +23,7 @@ export function describeFailure(status: number, text: string, host: string, verb
   return { message: `HTTP ${status}: ${t.replace(/\s+/g, " ").slice(0, 120)}`, edge: true };
 }
 
-export interface SyncHttpOptions { baseUrl: string; key: string; fetchImpl?: typeof fetch; timeoutMs?: number; /** how long to wait out a daebot.live deploy (default 90 s) */ retryBudgetMs?: number; sleep?: (ms: number) => Promise<void> }
+export interface SyncHttpOptions { baseUrl: string; /** tried in order when baseUrl cannot be reached at all (DNS, TLS, refused); the first that answers sticks */ fallbackUrls?: string[]; key: string; fetchImpl?: typeof fetch; timeoutMs?: number; /** how long to wait out a daebot.live deploy (default 90 s) */ retryBudgetMs?: number; sleep?: (ms: number) => Promise<void> }
 
 /** daebot.live keeps its data on a Render disk, so a deploy stops the old server before the new one is up: for 30-60 s Render's edge
  *  answers 502/503/504 with its own HTML page. Such a request never reached Daebot, so it is safe to send again, even a POST. */
@@ -34,6 +34,7 @@ const edgeBackoff = (attempt: number): number => Math.min(500 * 2 ** attempt, 30
 
 export class SyncHttp {
   private base: string;
+  private fallbacks: string[];
   private key: string;
   private f: typeof fetch;
   private timeoutMs: number;
@@ -41,6 +42,7 @@ export class SyncHttp {
   private sleep: (ms: number) => Promise<void>;
   constructor(o: SyncHttpOptions) {
     this.base = o.baseUrl.replace(/\/+$/, "");
+    this.fallbacks = (o.fallbackUrls ?? []).map((u) => u.replace(/\/+$/, "")).filter((u) => u && u !== this.base);
     this.key = o.key;
     this.f = o.fetchImpl ?? fetch;
     this.timeoutMs = o.timeoutMs ?? 20_000;
@@ -51,10 +53,21 @@ export class SyncHttp {
   private async send(make: () => Promise<Response>, signal?: AbortSignal): Promise<Response> {
     const start = Date.now();
     for (let attempt = 0; ; attempt++) {
-      const res = await make();
+      const res = await this.reach(make, signal);
       if (!isEdgeError(res.status, res.headers.get("content-type")) || signal?.aborted || Date.now() - start + edgeBackoff(attempt) > this.retryBudgetMs) return res;
       await res.body?.cancel().catch(() => {});
       await this.sleep(edgeBackoff(attempt));
+    }
+  }
+  /** make() once; when the host cannot be reached at all (a network error, not an HTTP answer), move to the next fallback origin
+   *  for good and try again. A filtered network (daebot.live blocked by a router) then still syncs through the other host. */
+  private async reach(make: () => Promise<Response>, signal?: AbortSignal): Promise<Response> {
+    for (;;) {
+      try { return await make(); } catch (e) {
+        const name = (e as Error)?.name;
+        if (signal?.aborted || name === "TimeoutError" || name === "AbortError" || this.fallbacks.length === 0) throw e;
+        this.base = this.fallbacks.shift()!;
+      }
     }
   }
   get url(): string { return this.base; }

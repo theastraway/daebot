@@ -4,7 +4,7 @@
   "webDir": "www",
   "backgroundColor": "#0c0b0a",
   "server": {
-    "url": "https://daebot.live",
+    "url": "https://daebot.m-i-n-d.ai",
     "cleartext": false,
     "allowNavigation": [
       "daebot.live",

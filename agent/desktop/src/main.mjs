@@ -405,7 +405,7 @@ ipcMain.handle("desktop:account-switch", async (e, id) => (fromOurUi(e) && typeo
 ipcMain.handle("desktop:account-add", async (e) => (fromOurUi(e) ? addAccount() : { ok: false }));
 // The Portfolio (lib/portfolio.mjs): every saved account's counts, each asked with its own key, and "Open" in a window of its own.
 // Neither ever switches the active account (the Daebot Engineer dispatches into whichever account is active).
-ipcMain.handle("desktop:accounts-portfolio", async (e) => (fromOurUi(e) ? fetchPortfolio({ store: accounts, base: (process.env.DAEBOT_SYNC_URL ?? "").trim() || "https://daebot.live" }) : []));
+ipcMain.handle("desktop:accounts-portfolio", async (e) => (fromOurUi(e) ? fetchPortfolio({ store: accounts, base: (process.env.DAEBOT_SYNC_URL ?? "").trim() || "https://daebot.m-i-n-d.ai" }) : []));
 const portfolioWins = new Map();
 ipcMain.handle("desktop:account-open", (e, id) => {
   if (!fromOurUi(e) || typeof id !== "string") return { ok: false };
