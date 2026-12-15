@@ -52,14 +52,26 @@ export function firstRunReads(has: (name: string) => boolean, at: number, tz = F
   return out;
 }
 
-/** The system note for the first request: the date said plainly (the answer once called "Tuesday" tomorrow on a Tuesday), and the rules. */
-export function firstRunNote(at: number, tz = FIRST_RUN_TZ): string {
+const READ_WORDS: Record<string, string> = { mind_todos: "their open to-dos", mind_calendar: "their calendar for the next 7 days", mind_mail: "their unread email" };
+const SOURCE_WORDS: Record<string, string> = { mind_todos: "to-dos", mind_calendar: "calendar", mind_mail: "email" };
+
+function joinWords(w: string[]): string {
+  return w.length <= 1 ? (w[0] ?? "") : `${w.slice(0, -1).join(", ")} and ${w[w.length - 1]}`;
+}
+
+/** The system note for the first request: the date said plainly (the answer once called "Tuesday" tomorrow on a Tuesday), what was read
+ *  and what is not connected (so the model does not spend its one lookup on it), and the rules. */
+export function firstRunNote(at: number, o: { read?: readonly string[]; notConnected?: readonly string[] } = {}, tz = FIRST_RUN_TZ): string {
   const today = isoDateIn(at, tz);
   const tomorrow = addDaysIso(today, 1);
+  const read = (o.read ?? []).map((n) => READ_WORDS[n]).filter(Boolean);
+  const missing = (o.notConnected ?? []).map((n) => SOURCE_WORDS[n]).filter(Boolean);
   return [
     "[first run] This is the user's first request after setting up Daebot. They are waiting; answer fast.",
     `Today is ${weekdayOf(today)} (${today}, ${tz}). Tomorrow is ${weekdayOf(tomorrow)} (${tomorrow}). Say "today" or "tomorrow" only for those dates; name the weekday for any other day.`,
-    "The runtime has already read their open to-dos, their calendar for the next 7 days and their unread email (the tool results above), and their MIND context is loaded. Answer from those. Make at most one more lookup, and only if something essential is missing.",
+    `Their MIND context (identity, priorities, recent notes) is already loaded above${read.length ? `, and the runtime has already read ${joinWords(read)} (the tool results above)` : ""}. Answer from those; do not read them again.`,
+    ...(missing.length ? [`No ${joinWords(missing)} is connected in MIND: say so in one short clause and do not look it up.`] : []),
+    "Make at most one more lookup, and only if something essential is missing. Do not narrate what you are doing; write the answer.",
     "This request only reads: do not create, change, send or save anything. Put anything worth doing in the three things you offer.",
     "Write plain sentences for a person on a phone. No receipt lines, no MIND✓ or SURFACE✓ marks, no #c references, no tables.",
     "When a record says work is finished, say what the record says (\"the to-do says it shipped\") instead of claiming it yourself.",
