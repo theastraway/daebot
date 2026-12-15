@@ -260,7 +260,13 @@ function renderMarkdown(src) {
     if (h) { flushPara(); flushList(); const e = document.createElement(h[1].length <= 2 ? "h3" : "h4"); inline(e, h[2]); frag.append(e); }
     else if (li) {
       flushPara();
-      if (!list) { list = document.createElement(/^\s*\d+\./.test(line) ? "ol" : "ul"); frag.append(list); }
+      if (!list) {
+        const num = /^\s*(\d+)\./.exec(line);
+        list = document.createElement(num ? "ol" : "ul");
+        // "1. ...\n\n2. ...": a blank line between items starts a new list; it keeps its own number instead of showing "1." again.
+        if (num && Number(num[1]) > 1) list.start = Number(num[1]);
+        frag.append(list);
+      }
       const item = document.createElement("li"); inline(item, li[1]); list.append(item);
     } else if (line.trim() === "") { flushPara(); flushList(); }
     else { flushList(); para.push(line); }

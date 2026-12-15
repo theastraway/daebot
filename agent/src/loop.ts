@@ -129,6 +129,8 @@ export interface SessionDeps {
   consultBeforeDone?: boolean;
   /** The fast model for a first-run request (first-run.ts), read per turn; undefined = the session's own model (a pinned model, the free plan). */
   firstRunModel?: () => string | undefined;
+  /** First-run reads to leave out (a source known not to be connected: no red "failed" row in the user's first answer). */
+  firstRunSkip?: () => readonly string[];
   /** The learning scope of this session ("workspace:<owner/repo>", "bot:<slug>" or "person:<user>"): lessons are filed under it and recalled by it. */
   scope?: () => string | undefined;
   /** Focused context: per-turn volatile block (relevant MIND items, matching mistakes) for a typed human message. Injected AFTER the user message so the cached prefix is unchanged. */
@@ -795,7 +797,8 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     const now = (deps.now ?? Date.now)();
     messages.push({ role: "system", content: firstRunNote(now) });
     const usable = (n: string) => { const t = hiddenNow().has(n) ? undefined : byName.get(n); return !!t && hasCap(t) && !blockedToolsThisTurn.has(n); };
-    const calls = firstRunReads(usable, now).filter((c) => effectiveClass(byName.get(c.name)!, c.args) === "read");
+    const skip = new Set(safe(() => deps.firstRunSkip?.() ?? [], [] as readonly string[]));
+    const calls = firstRunReads((n) => usable(n) && !skip.has(n), now).filter((c) => effectiveClass(byName.get(c.name)!, c.args) === "read");
     if (!calls.length) return;
     for (const c of calls) {
       const tool = byName.get(c.name)!;

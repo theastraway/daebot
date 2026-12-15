@@ -19,7 +19,7 @@ function slowTool(name: string, cls: Tool["class"], out: string, ms: number) {
   return t;
 }
 
-function setup(caps: string[]) {
+function setup(caps: string[], extra: Record<string, unknown> = {}) {
   const todos = slowTool("mind_todos", "read", "In progress: Olympus photo grid fix (the to-do says it shipped Dec 14). Gusto payroll due Wed.", 150);
   const calendar = slowTool("mind_calendar", "read", "2026-12-15 13:00 DMC call; 2026-12-16 12:00 Ilyven weekly", 150);
   const mail = slowTool("mind_mail", "read", "From linda@narla.example: Zoom invite for the Narla call", 150);
@@ -34,7 +34,7 @@ function setup(caps: string[]) {
   ]);
   const s = createAgentSession({
     id: "s1", surface: "web", provider, kernel: kernel as any, tools: [todos, calendar, mail, query, write], sync: new FakeSync(), cfg: baseCfg(),
-    cwd: "/", systemPrompt: "SYS", bootContext: "booted", model: "deepseek/deepseek-v4-pro", now: () => TUESDAY, firstRunModel: () => "deepseek/deepseek-v4-flash",
+    cwd: "/", systemPrompt: "SYS", bootContext: "booted", model: "deepseek/deepseek-v4-pro", now: () => TUESDAY, firstRunModel: () => "deepseek/deepseek-v4-flash", ...extra,
   } as any);
   return { s, provider, todos, calendar, mail, query, write, kernel };
 }
@@ -150,4 +150,12 @@ test("receipt gate: a briefing still checks facts against the reads and still re
   assert.equal(receiptGate.preAnswer!(st(READS, true), invented)?.action, "block");
   const phantom = "The Olympus fix is live (MIND✓ #c9).";
   assert.match(receiptGate.preAnswer!(st(READS, true), phantom)?.reason ?? "", /#c9 is not a call from this chat/);
+});
+
+test("no mailbox connected: the first request does not read mail (no red 'failed' row in the first answer, sandbox walk Dec 15)", async () => {
+  const { s, todos, mail, calendar } = setup(["first_run"], { firstRunSkip: () => ["mind_mail"] });
+  const evs = await turn(s, "first day", ["first_run"]);
+  assert.equal(mail.calls.length, 0);
+  assert.equal(todos.calls.length, 1); assert.equal(calendar.calls.length, 1);
+  assert.deepEqual(evs.filter((e) => e.type === "toolStart").slice(0, 2).map((e) => e.tool), ["mind_todos", "mind_calendar"]);
 });
