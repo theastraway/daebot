@@ -24,6 +24,7 @@
 // kernel, which holds every outward call for the owner's own "send it").
 import { isOwnerAsk } from "./core.ts";
 import { normPath, parseFiles } from "./prfile.ts";
+import { liftUnconfirmed } from "./unconfirmed.ts";
 
 export type ExecKind = "doc" | "todo" | "routine" | "routine_change" | "instructions" | "pr" | "draft";
 export const EXEC_KINDS: readonly ExecKind[] = ["doc", "todo", "routine", "routine_change", "instructions", "pr", "draft"];
@@ -123,10 +124,11 @@ const FIELD = (name: string) => new RegExp(`^\\s*[-*]?\\s*\\**${name}\\**\\s*:\\
 const NAMES = ["kind", "title", "to", "repo", "path", "schedule", "routine", "enabled", "bot", "body"] as const;
 
 /** Every EXECUTE block of a reply (the fenced trailer, or the reply itself). A block without a kind or a title is dropped. */
-export function parseExecute(text: string): ExecStep[] {
+export function parseExecute(reply: string): ExecStep[] {
   const out: ExecStep[] = [];
+  const text = liftUnconfirmed(reply ?? "").text;   // a document or a PR file never carries the receipt gate's marks
   // v7.4: FILE blocks carry a PR's whole file, apart from the trailer (and taken out first, so a file's own lines are never fields)
-  const { files, rest } = parseFiles(text ?? "");
+  const { files, rest } = parseFiles(text);
   const parts = rest.split(/^\s*#*\s*\**EXECUTE\**:?\s*$/im).slice(1);
   for (const p of parts) {
     const f: Record<string, string> = {};
