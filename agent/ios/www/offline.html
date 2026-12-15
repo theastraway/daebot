@@ -22,19 +22,24 @@
   <button id="retry" type="button">Try again</button>
 </main>
 <script>
-  // Shown by Capacitor (server.errorPath) when https://daebot.live fails to load, instead of a blank screen.
-  // Polls the live site and opens it the moment it answers.
+  // Shown by Capacitor (server.errorPath) when hosted Daebot fails to load, instead of a blank screen.
+  // Polls both hosts of the same service and opens the first that answers: daebot.m-i-n-d.ai first, then daebot.live
+  // (some network filters block one name but not the other).
   (function () {
-    var URL_LIVE = "https://daebot.live/";
+    var HOSTS = ["https://daebot.m-i-n-d.ai/", "https://daebot.live/"];
     var busy = false;
-    function go() { location.replace(URL_LIVE); }
+    function go(url) { location.replace(url || HOSTS[0]); }
+    function tryHost(i) {
+      if (i >= HOSTS.length) { busy = false; return; }
+      fetch(HOSTS[i] + "health", { mode: "no-cors", cache: "no-store" })
+        .then(function () { go(HOSTS[i]); }, function () { tryHost(i + 1); });
+    }
     function check() {
       if (busy) return;
       busy = true;
-      fetch(URL_LIVE + "health", { mode: "no-cors", cache: "no-store" })
-        .then(go, function () { busy = false; });
+      tryHost(0);
     }
-    document.getElementById("retry").addEventListener("click", go);
+    document.getElementById("retry").addEventListener("click", function () { busy = false; check(); });
     document.addEventListener("visibilitychange", function () { if (!document.hidden) check(); });
     window.addEventListener("online", check);
     setInterval(check, 4000);

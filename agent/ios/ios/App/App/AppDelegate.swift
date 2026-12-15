@@ -43,13 +43,21 @@ class AppDelegate: UIResponder, UIApplicationDelegate {
     }
 }
 
-// MARK: - Daebot WebView: microphone only for daebot.live
+// MARK: - Daebot WebView: microphone only for Daebot's own hosts
 
 import WebKit
 import AuthenticationServices
 
+/// The hosts that serve hosted Daebot (one Render service): daebot.live and its subdomains, and daebot.m-i-n-d.ai exactly
+/// (MIND's own domain, reachable on networks whose filters block daebot.live). No other m-i-n-d.ai host is trusted.
+func isDaebotHost(_ raw: String) -> Bool {
+    let host = raw.lowercased()
+    if host == "daebot.live" || host == "daebot.m-i-n-d.ai" { return true }
+    return host.hasSuffix(".daebot.live") && host.count > ".daebot.live".count
+}
+
 /// Forwards every WKUIDelegate message to Capacitor's own handler, except media-capture
-/// permission, which is granted for daebot.live (and its subdomains) only.
+/// permission, which is granted for Daebot's own hosts (isDaebotHost) only.
 final class DaebotUIDelegate: NSObject, WKUIDelegate {
     private weak var inner: WKUIDelegate?
     init(inner: WKUIDelegate?) { self.inner = inner }
@@ -67,9 +75,7 @@ final class DaebotUIDelegate: NSObject, WKUIDelegate {
                  initiatedByFrame frame: WKFrameInfo,
                  type: WKMediaCaptureType,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-        let host = origin.host.lowercased()
-        let ok = host == "daebot.live" || host.hasSuffix(".daebot.live")
-        decisionHandler(ok ? .grant : .deny)
+        decisionHandler(isDaebotHost(origin.host) ? .grant : .deny)
     }
 }
 
@@ -90,10 +96,10 @@ final class DaebotAuthHandler: NSObject, WKScriptMessageHandlerWithReply, ASWebA
                                replyHandler: @escaping (Any?, String?) -> Void) {
         let origin = message.frameInfo.securityOrigin
         let originHost = origin.host.lowercased()
-        guard origin.protocol == "https", originHost == "daebot.live" || originHost.hasSuffix(".daebot.live"),
+        guard origin.protocol == "https", isDaebotHost(originHost),
               let body = message.body as? [String: Any], let raw = body["url"] as? String, let url = URL(string: raw),
               url.scheme == "https", let host = url.host?.lowercased(),
-              host == "daebot.live" || host.hasSuffix(".daebot.live"),
+              isDaebotHost(host),
               url.path == "/auth/mind/start" else {
             replyHandler(nil, "BAD_URL")
             return

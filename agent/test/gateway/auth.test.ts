@@ -36,7 +36,7 @@ interface Rig {
   close(): Promise<void>;
 }
 
-async function rig(o: { env?: Record<string, string>; users?: boolean; dir?: string; secret?: string; oauth?: boolean } = {}): Promise<Rig> {
+async function rig(o: { env?: Record<string, string>; users?: boolean; dir?: string; secret?: string; oauth?: boolean; hosts?: string[] } = {}): Promise<Rig> {
   const keys = { alice: "mind_" + rnd(), bob: "mind_" + rnd(), boss: "mind_" + rnd() };
   const fake = await startFakeMind({ [keys.alice]: "alice", [keys.bob]: "bob", [keys.boss]: "boss" });
   const st = tmpStatic();
@@ -45,7 +45,7 @@ async function rig(o: { env?: Record<string, string>; users?: boolean; dir?: str
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "daebot-auth-"));
   const secret = o.secret ?? rnd() + rnd();
   const provider = new FakeProvider([{ text: "hi there" }]);
-  const hostedOpts = { token, allowedHosts: ["daebot.live", "localhost"] };
+  const hostedOpts = { token, allowedHosts: o.hosts ?? ["daebot.live", "localhost"] };
   const cfg = baseCfg({ mindBaseUrl: fake.base, mindApiKey: "server-owner-key-" + rnd() });
   const globalCap = new DailyCostCap(50);
   const sessionStore = createFileStore(dir);
@@ -247,6 +247,40 @@ test("API key sign-in is rate limited by IP, and DAEBOT_ALLOWED_USERS gates acco
     let last = 0;
     for (let i = 0; i < 12; i++) last = (await keyLogin(r, "mind_" + rnd())).status;
     assert.equal(last, 429);
+  } finally { await r.close(); }
+});
+
+test("MIND OAuth: a sign-in started on a second host (daebot.m-i-n-d.ai) comes back to that host, never through daebot.live", async () => {
+  const r = await rig({ hosts: ["daebot.live", "daebot.m-i-n-d.ai", "localhost"] });
+  try {
+    r.fake.consentUser = "alice";
+    const H2 = { host: "daebot.m-i-n-d.ai", "x-forwarded-proto": "https" };
+    const start = await http(r.gw.url, "GET", "/auth/mind/start", { headers: H2 });
+    assert.equal(start.status, 302);
+    const loc = new URL(String(start.headers.location));
+    assert.equal(loc.searchParams.get("redirect_uri"), "https://daebot.m-i-n-d.ai/auth/mind/callback");
+    assert.deepEqual(r.fake.registered.at(-1)?.redirect_uris, ["https://daebot.m-i-n-d.ai/auth/mind/callback"], "its own client for the new host");
+    const bound = String(([] as string[]).concat(start.headers["set-cookie"] as string[])[0]).split(";")[0];
+    const consent = await fetch(loc, { redirect: "manual" });
+    const cb = new URL(consent.headers.get("location")!);
+    assert.equal(cb.origin + cb.pathname, "https://daebot.m-i-n-d.ai/auth/mind/callback");
+    const done = await http(r.gw.url, "GET", cb.pathname + cb.search, { headers: { ...H2, cookie: bound } });
+    assert.equal(done.status, 200, done.body);
+    const me = JSON.parse((await http(r.gw.url, "GET", "/auth/me", { headers: { ...H2, cookie: cookieOf(done) } })).body);
+    assert.equal(me.username, "alice");
+
+    // daebot.live keeps its original redirect and client; a second start on the new host reuses its client.
+    const before = r.fake.registered.length;
+    const live = new URL(String((await http(r.gw.url, "GET", "/auth/mind/start", { headers: H })).headers.location));
+    assert.equal(live.searchParams.get("redirect_uri"), "https://daebot.live/auth/mind/callback");
+    assert.notEqual(live.searchParams.get("client_id"), loc.searchParams.get("client_id"));
+    const again = new URL(String((await http(r.gw.url, "GET", "/auth/mind/start", { headers: H2 })).headers.location));
+    assert.equal(again.searchParams.get("client_id"), loc.searchParams.get("client_id"));
+    assert.equal(r.fake.registered.length, before + 1, "only daebot.live registered (first use); the new host reused its client");
+
+    // A host that is not allowlisted never becomes a redirect target.
+    const bad = await http(r.gw.url, "GET", "/auth/mind/start", { headers: { host: "evil.example", "x-forwarded-proto": "https" } });
+    assert.equal(bad.status, 403);
   } finally { await r.close(); }
 });
 

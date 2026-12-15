@@ -128,6 +128,7 @@ import { SyncAgent } from "../sync/agent.ts";
 import { RoutineSyncService } from "../sync/routines.ts";
 import { upgradeChatScopes } from "../mind/scope-upgrade.ts";
 import { SyncHttp, SyncHttpError } from "../sync/http.ts";
+import { cloudFallbacks, cloudUrl } from "../cloud.ts";
 import { BotSyncService } from "../sync/bots.ts";
 import { RemoteAgent, loadDeviceId } from "../sync/remote-agent.ts";
 import { CLOUD_ENV, canonEnv, cleanLabel, envViews, isLocalHome, normalizeEnv, osLabel, readHardwareModel } from "../env.ts";
@@ -716,7 +717,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   const syncKey = opts.sync?.key ?? opts.cfg?.mindApiKey ?? "";
   const syncAgent = !hosted && storeOk && opts.sync?.enabled === true && syncKey
     ? new SyncAgent({
-        baseUrl: opts.sync?.url ?? ((process.env.DAEBOT_SYNC_URL ?? "").trim() || "https://daebot.live"),
+        baseUrl: opts.sync?.url ?? cloudUrl(),
+        fallbackUrls: opts.sync?.url ? [] : cloudFallbacks(),
         key: syncKey,
         store: fullStore!,
         bots: () => manager.runtimeOf(OWNER.id).bots,
@@ -873,7 +875,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       try {
         const res = await (sync.fetchImpl ?? fetch)(`${sync.url.replace(/\/$/, "")}/api/sync/simulator`, {
           method: "POST",
-          headers: { "content-type": "application/json", "x-mind-key": sync.key, host: "daebot.live", "x-forwarded-proto": "https" },
+          headers: { "content-type": "application/json", "x-mind-key": sync.key, "x-forwarded-proto": "https" },
           body: JSON.stringify({ sessionId, action, args }),
         });
         const body = await res.json().catch(() => ({})) as { error?: string; deviceName?: string };
@@ -912,7 +914,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   }
   const remoteAgent = syncAgent
     ? new RemoteAgent({
-        http: new SyncHttp({ baseUrl: opts.sync?.url ?? ((process.env.DAEBOT_SYNC_URL ?? "").trim() || "https://daebot.live"), key: syncKey, fetchImpl: opts.sync?.fetchImpl }),
+        http: new SyncHttp({ baseUrl: opts.sync?.url ?? cloudUrl(), fallbackUrls: opts.sync?.url ? [] : cloudFallbacks(), key: syncKey, fetchImpl: opts.sync?.fetchImpl }),
         deviceId: opts.sync?.deviceId ?? loadDeviceId(join(daebotHome(), "device-id")),
         deviceName: opts.sync?.deviceName ?? (opts.runtime.ownEnv?.().name || hostname() || "Desktop"),
         deviceKind: ((k) => (k === "server" ? "server" : "machine"))(opts.runtime.ownEnv?.().kind),
@@ -1141,6 +1143,16 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     const xfh = headerOne(req, "x-forwarded-host");
     if (xfh === undefined) return true;
     return xfh.split(",").every((x) => allowedHosts.has(hostnameOf(x.trim().toLowerCase())));
+  }
+
+  /** https://<the host this request came in on>, when hosted and that host is allowlisted (not loopback or a bare IP); else undefined.
+   *  Lets sign-in and connect callbacks return to the same host the user is on (daebot.m-i-n-d.ai stays on daebot.m-i-n-d.ai). */
+  function requestOrigin(req: IncomingMessage): string | undefined {
+    if (!hosted || !hostOk(req)) return undefined;
+    const raw = (headerOne(req, "x-forwarded-host")?.split(",")[0] ?? req.headers.host ?? "").trim().toLowerCase();
+    const name = hostnameOf(raw);
+    if (!name || name === "localhost" || name.startsWith("[") || /^[\d.]+$/.test(name) || !allowedHosts.has(name)) return undefined;
+    return `https://${name}`;
   }
 
   function originOk(origin: string | undefined): boolean {
@@ -1480,7 +1492,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     const cc = query.get("cc");
     if (fromApp && !isValidChallenge(cc)) return appReturn(res, { error: "bad_request" });
     try {
-      const { url, state } = await auth.oauth.start();
+      const { url, state } = await auth.oauth.start(requestOrigin(req));
       if (fromApp) appHandoff.beginFlow(state, cc as string);
       res.writeHead(302, { location: url, "cache-control": "no-store", "set-cookie": fromApp ? [`${OAUTH_COOKIE}=${state}; ${oauthCookieAttrs(600)}`, `${OAUTH_APP_COOKIE}=1; ${oauthCookieAttrs(600)}`] : `${OAUTH_COOKIE}=${state}; ${oauthCookieAttrs(600)}` });
       return void res.end();
@@ -2455,7 +2467,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   const mcpCookieAttrs = (maxAge: number): string => `HttpOnly; Secure; SameSite=Lax; Path=/mcp/oauth; Max-Age=${maxAge}`;
   function mcpRedirectUri(req: IncomingMessage): string {
     const pub = (process.env.DAEBOT_PUBLIC_URL ?? "").trim().replace(/\/+$/, "");
-    if (hosted) return `${pub || `https://${[...allowedHosts][0]}`}/mcp/oauth/callback`;
+    if (hosted) return `${requestOrigin(req) ?? (pub || `https://${[...allowedHosts][0]}`)}/mcp/oauth/callback`;
     return `http://${hostnameOf(String(req.headers.host ?? "127.0.0.1"))}${(/:(\d+)$/.exec(String(req.headers.host ?? "")) ?? [])[0] ?? ""}/mcp/oauth/callback`;
   }
   function mcpFail(res: ServerResponse, e: unknown): void {
@@ -4117,7 +4129,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (!me) return;
     return api(req, res, rest, query, req.method ?? "GET", undefined, undefined, me);
   }
-  const cloudShare = !hosted && syncAgent ? { base: (opts.sync?.url ?? ((process.env.DAEBOT_SYNC_URL ?? "").trim() || "https://daebot.live")).replace(/\/+$/, ""), key: syncKey, fetchImpl: opts.sync?.fetchImpl ?? opts.fetchImpl ?? fetch } : undefined;
+  const cloudShare = !hosted && syncAgent ? { base: (opts.sync?.url ?? syncAgent.http.url).replace(/\/+$/, ""), key: syncKey, fetchImpl: opts.sync?.fetchImpl ?? opts.fetchImpl ?? fetch } : undefined;
   let cloudSharedIds: { at: number; ids: Set<string> } | undefined;
   /** Is this thread one daebot.live lists as shared with this person? (read at most every few seconds) */
   async function cloudHasShared(id: string): Promise<boolean> {

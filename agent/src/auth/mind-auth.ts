@@ -51,7 +51,7 @@ export interface OAuthSettings {
 }
 
 interface Endpoints { authorize: string; token: string; register?: string }
-interface Pending { verifier: string; expires: number }
+interface Pending { verifier: string; expires: number; redirectUri: string }
 
 export const CALLBACK_PATH = "/auth/mind/callback";
 const PENDING_TTL_MS = 10 * 60 * 1000;
@@ -67,6 +67,8 @@ export class MindOAuth {
   private f: typeof fetch;
   private endpoints?: Endpoints;
   private clientId?: string;
+  /** Client ids registered for the other public hosts (e.g. daebot.m-i-n-d.ai), keyed by redirect URI. */
+  private hostClients = new Map<string, string>();
   private pending = new Map<string, Pending>();
   private now: () => number;
 
@@ -95,14 +97,28 @@ export class MindOAuth {
     return ep;
   }
 
-  private clientFile(): string { return join(this.s.dataDir, "daebot-oauth-client.json"); }
+  private clientFile(redirectUri: string = this.redirectUri): string {
+    if (redirectUri === this.redirectUri) return join(this.s.dataDir, "daebot-oauth-client.json");
+    const host = new URL(redirectUri).host.replace(/[^a-z0-9.-]/gi, "_");
+    return join(this.s.dataDir, `daebot-oauth-client-${host}.json`);
+  }
 
-  /** The OAuth client id: env, else cached from an earlier registration, else a fresh RFC 7591 registration. */
-  async ensureClient(): Promise<string> {
-    if (this.clientId) return this.clientId;
+  /** The redirect URI for a sign-in that started on `origin` (https://<allowed host>), or the default one. */
+  redirectUriFor(origin?: string): string {
+    const o = (origin ?? "").replace(/\/+$/, "");
+    return o && o !== this.s.publicUrl ? `${o}${CALLBACK_PATH}` : this.redirectUri;
+  }
+
+  /** The OAuth client id: env, else cached from an earlier registration, else a fresh RFC 7591 registration.
+   *  Each public host gets its own client (MIND matches the redirect URI exactly); the default host keeps its old file and env id. */
+  async ensureClient(redirectUri: string = this.redirectUri): Promise<string> {
+    const isDefault = redirectUri === this.redirectUri;
+    const have = isDefault ? this.clientId : this.hostClients.get(redirectUri);
+    if (have) return have;
+    const remember = (id: string): string => { if (isDefault) this.clientId = id; else this.hostClients.set(redirectUri, id); return id; };
     try {
-      const saved = JSON.parse(readFileSync(this.clientFile(), "utf8"));
-      if (saved?.redirectUri === this.redirectUri && saved?.baseUrl === this.s.baseUrl && typeof saved.clientId === "string") return (this.clientId = saved.clientId);
+      const saved = JSON.parse(readFileSync(this.clientFile(redirectUri), "utf8"));
+      if (saved?.redirectUri === redirectUri && saved?.baseUrl === this.s.baseUrl && typeof saved.clientId === "string") return remember(saved.clientId);
     } catch { /* none yet */ }
     const ep = await this.discover();
     if (!ep.register) throw new MindAuthError("MIND OAuth is not set up for Daebot yet (no client id and no registration endpoint).", 503);
@@ -112,7 +128,7 @@ export class MindOAuth {
         method: "POST",
         headers: { "content-type": "application/json", Accept: "application/json" },
         body: JSON.stringify({
-          client_name: "Daebot", client_uri: this.s.publicUrl, redirect_uris: [this.redirectUri],
+          client_name: "Daebot", client_uri: isDefault ? this.s.publicUrl : new URL(redirectUri).origin, redirect_uris: [redirectUri],
           grant_types: ["authorization_code", "refresh_token"], response_types: ["code"],
           token_endpoint_auth_method: "none", scope: "mind:full",
         }),
@@ -121,12 +137,12 @@ export class MindOAuth {
     } catch { throw new MindAuthError("Could not reach MIND to start sign-in.", 502); }
     const body: any = await r.json().catch(() => ({}));
     if (!r.ok || typeof body?.client_id !== "string") throw new MindAuthError("MIND refused Daebot's sign-in registration.", 502);
-    this.clientId = body.client_id;
+    const id = remember(body.client_id);
     try {
       mkdirSync(this.s.dataDir, { recursive: true, mode: 0o700 });
-      writeFileSync(this.clientFile(), JSON.stringify({ clientId: this.clientId, redirectUri: this.redirectUri, baseUrl: this.s.baseUrl }), { mode: 0o600 });
+      writeFileSync(this.clientFile(redirectUri), JSON.stringify({ clientId: id, redirectUri, baseUrl: this.s.baseUrl }), { mode: 0o600 });
     } catch { /* cache is best effort */ }
-    return this.clientId!;
+    return id;
   }
 
   private sweep(): void {
@@ -135,17 +151,20 @@ export class MindOAuth {
     while (this.pending.size > MAX_PENDING) this.pending.delete(this.pending.keys().next().value as string);
   }
 
-  /** Builds the MIND consent URL. `state` is bound to the browser by the caller via a cookie. */
-  async start(): Promise<{ url: string; state: string }> {
-    const [ep, clientId] = [await this.discover(), await this.ensureClient()];
+  /** Builds the MIND consent URL. `state` is bound to the browser by the caller via a cookie.
+   *  `origin` is the public origin the user started on (an allowed host); MIND sends them back to that same host, so a
+   *  sign-in started on daebot.m-i-n-d.ai never passes through daebot.live (which some network filters block). */
+  async start(origin?: string): Promise<{ url: string; state: string }> {
+    const redirectUri = this.redirectUriFor(origin);
+    const [ep, clientId] = [await this.discover(), await this.ensureClient(redirectUri)];
     this.sweep();
     const state = randomBytes(24).toString("base64url");
     const verifier = randomBytes(48).toString("base64url");
-    this.pending.set(state, { verifier, expires: this.now() + PENDING_TTL_MS });
+    this.pending.set(state, { verifier, expires: this.now() + PENDING_TTL_MS, redirectUri });
     const u = new URL(ep.authorize);
     u.searchParams.set("response_type", "code");
     u.searchParams.set("client_id", clientId);
-    u.searchParams.set("redirect_uri", this.redirectUri);
+    u.searchParams.set("redirect_uri", redirectUri);
     u.searchParams.set("state", state);
     u.searchParams.set("code_challenge", pkceChallenge(verifier));
     u.searchParams.set("code_challenge_method", "S256");
@@ -179,8 +198,8 @@ export class MindOAuth {
     this.pending.delete(state); // single use, success or fail
     if (!p || p.expires <= this.now()) throw new MindAuthError("That sign-in link expired. Start again.", 400);
     if (!code || code.length > 2000) throw new MindAuthError("Missing authorization code.", 400);
-    const clientId = await this.ensureClient();
-    const t = await this.tokenCall({ grant_type: "authorization_code", code, redirect_uri: this.redirectUri, client_id: clientId, code_verifier: p.verifier });
+    const clientId = await this.ensureClient(p.redirectUri);
+    const t = await this.tokenCall({ grant_type: "authorization_code", code, redirect_uri: p.redirectUri, client_id: clientId, code_verifier: p.verifier });
     return { ...t, clientId };
   }
 

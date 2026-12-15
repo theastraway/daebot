@@ -3,6 +3,7 @@
 // Plain `daebot` on a computer with no sign-in runs setup in the terminal first (src/setup/), then opens chat.
 // On a computer with the Daebot desktop app it runs on what the app's setup chose (account, model, where chats live): desktop-settings.ts.
 import { startKeepAwake } from "./keepawake.ts";
+import { cloudUrl } from "./cloud.ts";
 import { readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
 import { createInterface } from "node:readline";
@@ -203,7 +204,7 @@ async function serve(cfg: ReturnType<typeof loadConfig>, argv: string[], embed?:
   if (hostedRt) await import("./browser/embedded.ts").then((m) => m.startEmbeddedBrowser()).catch((e) => process.stderr.write(`hosted browser: ${String((e as Error)?.message ?? e).slice(0, 200)}\n`));
   const ownerBrowser = hostedRt ? (await import("./browser/remote.ts")).hostedBrowserFor("owner") : undefined;
   const ownerSim = hostedRt ? await import("./devices/simulator-hosted.ts").then((m) => m.createHostedSimulatorTool(m.hostedSimRouterFor({ userId: "owner", admin: true }))) : undefined;
-  const runtime = createRuntime(cfg, { envTag, mcpConnect, hosted: hostedRt ? { ...hostedRt, browser: ownerBrowser, simulator: ownerSim, sharedCap: globalCap, exempt: true, adminKey: cfg.mindApiKey || undefined, username: process.env.DAEBOT_OWNER_USERNAME?.trim() || (process.env.DAEBOT_ADMINS ?? "").split(",")[0]?.trim() || "owner" } : undefined, store: sessionStore, credits, bots, ...(!hosted ? { scopeUpgrade: (key: string) => import("./mind/scope-upgrade.ts").then((m) => m.upgradeViaDaebot({ url: (process.env.DAEBOT_SYNC_URL ?? "").trim() || "https://daebot.live", key })) } : {}) });
+  const runtime = createRuntime(cfg, { envTag, mcpConnect, hosted: hostedRt ? { ...hostedRt, browser: ownerBrowser, simulator: ownerSim, sharedCap: globalCap, exempt: true, adminKey: cfg.mindApiKey || undefined, username: process.env.DAEBOT_OWNER_USERNAME?.trim() || (process.env.DAEBOT_ADMINS ?? "").split(",")[0]?.trim() || "owner" } : undefined, store: sessionStore, credits, bots, ...(!hosted ? { scopeUpgrade: (key: string) => import("./mind/scope-upgrade.ts").then((m) => m.upgradeViaDaebot({ url: cloudUrl(), key })) } : {}) });
   let auth: AuthContext | undefined;
   if (hosted && globalCap) {
     try {

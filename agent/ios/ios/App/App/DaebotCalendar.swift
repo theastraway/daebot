@@ -45,11 +45,10 @@ final class DaebotCalendarHandler: NSObject, WKScriptMessageHandlerWithReply {
 
     // MARK: Origin gate
 
-    /// Pure so it can be checked in a table: https, the default port, daebot.live or *.daebot.live, main frame only.
+    /// Pure so it can be checked in a table: https, the default port, a Daebot host (isDaebotHost), main frame only.
     static func isTrusted(protocol scheme: String, host rawHost: String, port: Int, isMainFrame: Bool) -> Bool {
         guard isMainFrame, scheme.lowercased() == "https", port == 0 || port == 443 else { return false }
-        let host = rawHost.lowercased()
-        return host == "daebot.live" || (host.hasSuffix(".daebot.live") && host.count > ".daebot.live".count)
+        return isDaebotHost(rawHost)
     }
 
     // MARK: WKScriptMessageHandlerWithReply
@@ -435,6 +434,10 @@ extension DaebotViewController {
         let table: [(String, String, String, Int, Bool, Bool)] = [
             ("daebot.live main frame", "https", "daebot.live", 0, true, true),
             ("www.daebot.live main frame", "https", "www.daebot.live", 0, true, true),
+            ("daebot.m-i-n-d.ai main frame", "https", "daebot.m-i-n-d.ai", 0, true, true),
+            ("other m-i-n-d.ai host", "https", "shop.m-i-n-d.ai", 0, true, false),
+            ("m-i-n-d.ai apex", "https", "m-i-n-d.ai", 0, true, false),
+            ("daebot.m-i-n-d.ai.evil.com", "https", "daebot.m-i-n-d.ai.evil.com", 0, true, false),
             ("explicit 443", "https", "daebot.live", 443, true, true),
             ("daebot.live sub-frame", "https", "daebot.live", 0, false, false),
             ("http scheme", "http", "daebot.live", 0, true, false),

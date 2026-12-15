@@ -7,7 +7,7 @@ export const PORTFOLIO_TIMEOUT_MS = 8000;
 const num = (v) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Math.floor(Number(v)) : 0);
 
 /** One row per saved account: { id, name, active, ok, bots, working, needsYou, doneToday, proposed, error }. Never throws. */
-export async function fetchPortfolio({ store, base = "https://daebot.live", fetchImpl = fetch, timeoutMs = PORTFOLIO_TIMEOUT_MS }) {
+export async function fetchPortfolio({ store, base = "https://daebot.m-i-n-d.ai", fetchImpl = fetch, timeoutMs = PORTFOLIO_TIMEOUT_MS }) {
   const d = store.load();
   const root = String(base).replace(/\/+$/, "");
   return Promise.all(d.accounts.map(async (a) => {
@@ -24,7 +24,7 @@ export async function fetchPortfolio({ store, base = "https://daebot.live", fetc
   }));
 }
 
-/** The URL a Portfolio window opens for an account: daebot.live itself (each account signs in once in its own window). */
-export const PORTFOLIO_URL = "https://daebot.live/";
+/** The URL a Portfolio window opens for an account: hosted Daebot itself on daebot.m-i-n-d.ai (each account signs in once in its own window). */
+export const PORTFOLIO_URL = "https://daebot.m-i-n-d.ai/";
 /** One cookie jar per account, so a second account's window never shares the first one's sign-in. */
 export const partitionFor = (id) => `persist:portfolio-${String(id).replace(/[^A-Za-z0-9_-]/g, "").slice(0, 40)}`;
