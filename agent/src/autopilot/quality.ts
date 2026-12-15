@@ -30,6 +30,7 @@ export const RUBRIC = [
   "  - errors: a claim you found WRONG against a source (say what the source says).",
   "  - unverified: a claim the deliverable states AS FACT, that the owner would rely on, which you tried to check and could neither confirm nor refute. NOT unverified: a claim the author marked UNKNOWN or UNVERIFIED (an honest gap; judge it under Complete), a claim whose value you confirmed yourself even if its citation is weak, the author's description of its own process, a record the autopilot itself filed when it is named by its MIND document or to-do id (listed under CITED SOURCES as filed by the autopilot), a forecast or expected number the definition of done asks for when it is labeled as an estimate (judge its basis under Useful), and wording or citation-style quibbles. Put those in reasons if they cost points.",
   "  - A receipt marker (SURFACE✓ #c12, MIND✓ #c3) numbers a tool call in the AUTHOR's own turn, which you cannot see: it is neither proof nor a fabrication, and a #c id missing from your turn is never a finding. Judge the claim beside it: check it yourself as above (fetch the vendor page, query the company MIND) and decide confirmed, wrong or unverified on what you found.",
+  "  - A claim about how something is NOW (a file or key is in a repo, a page is up or down, a routine is failing) is checked at the live source when you can reach it: the repo's default branch, the URL, the routine list. A MIND record only proves what was true on its date. If the live source shows it is no longer so, it is an error.",
   "- Complete: it is the whole deliverable the definition of done asks for, not a description of it, not cut off, no placeholder sections.",
   "  If the definition of done needs output a text bot cannot make (images, accounts, sign-ups, payments), judge the full text deliverable that stands in for it (brief, prompts, spec, checklist) plus an honest hand-off of the rest; that alone is not 'only describes the work'.",
   "- Specific: it uses this company's own facts (its products, prices, customers, records), not generic advice.",
@@ -410,15 +411,39 @@ export function idsIn(text: string): string[] {
  */
 const PROPOSED_TARGET = /(?:\b(?:renam(?:e|es|ed|ing)|mov(?:e|es|ed|ing)|cop(?:y|ies|ied|ying))\b.*\b(?:to|as|into)|\b(?:creat(?:e|es|ed|ing)|add(?:s|ed|ing)?|new file(?: named)?|writ(?:e|es|ing))(?: a(?: new)?(?: file)?)?)\s*[`'"*]*$/i;
 
+/**
+ * Dec 15 2026 (EarthMind 16:00 ET, card bc585994, graded 8.5/10 and held): "File `docs/auth-schema.md` (planned deliverable, not yet
+ * created)". A file the text itself says does not exist yet is not a source it cites. Only words right after the name count.
+ */
+const NOT_YET_CREATED = /^[`'"*]*\s*(?:[(,:\u2013\u2014-]\s*)?(?:(?:is|was|are)\s+)?(?:(?:a\s+)?planned (?:deliverable|file|doc(?:ument)?|output)\b|not (?:yet )?(?:been )?(?:created|written|built)\b|(?:still )?to be (?:created|written)\b|(?:does not|doesn't) exist yet\b)/i;
+
+/**
+ * Dec 15 2026 (MIND 16:00 ET, card 97a8a2ea, graded 10/10 and held): the report tested `download.m-i-n-d.ai/download/latest-mac.yml` and then
+ * called it `latest-mac.yml`. The URL is already left to the grader; its bare file name, said again, is the same live file. Returns the
+ * lower-case file names of every URL in the text.
+ */
+function urlFiles(body: string): Set<string> {
+  const out = new Set<string>();
+  for (const m of body.matchAll(/(?:https?:\/\/|\b(?=[\w.-]+\.(?:com|ai|io|app|org|net|live|co)\/))[^\s`'"<>|)\]]+/gi)) {
+    const path = m[0].replace(/^https?:\/\//i, "").replace(/[?#].*$/, "").replace(/[.,;:*]+$/, "");
+    const name = path.includes("/") ? path.split("/").pop()! : "";
+    if (/\.\w+$/.test(name)) out.add(name.toLowerCase());
+  }
+  return out;
+}
+
 /** The MIND paths and document ids a deliverable cites (web URLs are not MIND sources and are left to the grader). At most 12 each. */
 export function citedSources(body: string): Cited {
   const text = String(body ?? "").replace(/https?:\/\/\S+/g, " ").replace(/\b[\w.-]+\.(?:com|ai|io|app|org|net|live|co)(?:\/\S*)?/gi, " ");
+  const live = urlFiles(String(body ?? ""));
   const paths = new Set<string>();
   for (const m of text.matchAll(PATH_RE)) {
     const p = m[1].replace(/^\.\//, "");
     // The same line up to this mention: a path that only appears as a rename/move/copy target or a file to create is not cited.
     const before = text.slice(text.lastIndexOf("\n", m.index) + 1, m.index).slice(-160);
     if (PROPOSED_TARGET.test(before)) continue;
+    if (NOT_YET_CREATED.test(text.slice(m.index + m[0].length, m.index + m[0].length + 60))) continue;
+    if (!p.includes("/") && live.has(p.toLowerCase())) continue;
     if (p.length >= 4 && !WEB_FILES.test(p)) paths.add(p);
   }
   const ids = new Set<string>();
