@@ -96,6 +96,8 @@ test("on: takes only this account's queued Daebot to-do, oldest first, claims it
   assert.equal(h.runs.length, 1);
   assert.match(h.runs[0].prompt, /READY \{/);
   assert.match(h.runs[0].prompt, /Never mark the to-do done/);
+  assert.match(h.runs[0].prompt, /Do NOT write to MIND with your own MIND tools/);
+  assert.match(h.runs[0].prompt, /different MIND account than "daebot_test_free"/);
   assert.equal(h.runs[0].env.MIND_API_KEY, undefined, "the MIND key never reaches Claude Code");
   assert.ok(!JSON.stringify(h.runs[0]).includes(KEY));
   const job = JSON.parse(readFileSync(join(h.runs[0].dir, "todo.json"), "utf8"));
