@@ -3,6 +3,7 @@
 //   Local model    GET/PUT /settings/local-llm, POST /settings/local-llm/detect -> the server on this computer (desktop and self-host)
 //   Your database  GET /bridges, PUT/DELETE /bridges/db, POST /bridges/db/test|bootstrap|verify-routing -> your own Postgres (MIND's bridge)
 //   Portal to-dos  GET/PUT /settings/engineer, POST /settings/engineer/stop -> this computer works the Astra AI portal to-dos routed to your MIND account
+//   MIND to-dos    GET/PUT /settings/life, POST /settings/life/stop -> "Work my MIND to-dos": this computer works the LIFE to-dos you queued with "Let MIND work on this"
 // DOM is built with createElement + textContent only. Keys and passwords are sent once and never shown again. Pure helpers are exported for tests.
 
 import { writeClipboard } from "./msgmenu.js";
@@ -70,6 +71,20 @@ export function engineerLine(v) {
   return `Idle. Waiting for portal to-dos routed to your MIND account.${last}`;
 }
 
+/** "Work my MIND to-dos" status as one line. */
+export function lifeLine(v) {
+  if (!v) return "";
+  if (!v.available) return "MIND to-dos are worked by the Daebot desktop app.";
+  if (!v.enabled) return "Off. This computer does not pick up your MIND to-dos.";
+  if (!v.signedIn) return "Sign in with MIND to pick up the to-dos you queue with \"Let MIND work on this\".";
+  if (v.state === "not_eligible") return `Can't work MIND to-dos on this computer: ${(v.eligible && v.eligible.reason) || "Claude Code not installed"}.`;
+  if (v.state === "working" && v.job) return `Working on "${v.job.todo}" in ${v.job.project}${v.job.account ? ` for ${v.job.account}` : ""}.`;
+  const bad = (Array.isArray(v.accounts) ? v.accounts : []).find((a) => a.state === "rejected" || a.state === "error");
+  if (bad) return `Idle. ${bad.account}: ${bad.lastError || "cannot reach MIND"}`;
+  const last = v.lastResult ? ` Last: "${v.lastResult.todo}" ${v.lastResult.ok ? "is Ready to test" : "needs you (see the to-do)"}.` : "";
+  return `On. Waiting for to-dos you add in MIND LIFE with "Let MIND work on this".${last}`;
+}
+
 /** One account per item: "anthonyjconti: engineer · acme_adjusters: not an engineer". */
 export function engineerAccountsLine(v) {
   const words = { engineer: "engineer", not_engineer: "not an engineer", rejected: "sign-in rejected", error: "cannot reach the portal", checking: "checking" };
@@ -107,9 +122,9 @@ export function dbFromForm({ host, port, database, user, password, ssl, password
 export function initConnections({ json, h, notify, isHosted, onPick, currentModel }) {
   const $ = (id) => document.getElementById(id);
   const modal = $("conn-modal"), closeBtn = $("conn-close"), open = $("am-conn");
-  const hosts = { llm: $("conn-llm"), local: $("conn-local"), db: $("conn-db"), eng: $("conn-eng") };
+  const hosts = { llm: $("conn-llm"), local: $("conn-local"), db: $("conn-db"), eng: $("conn-eng"), life: $("conn-life") };
   let isOpen = false, lastFocus = null;
-  const gens = { llm: 0, local: 0, db: 0, eng: 0 }; // one in-flight generation per section: a close or a re-mount makes the older paint a no-op
+  const gens = { llm: 0, local: 0, db: 0, eng: 0, life: 0 }; // one in-flight generation per section: a close or a re-mount makes the older paint a no-op
   const fine = (t) => h("p", "drawer-fine", t);
   const fld = (label, el) => { const l = h("label", "cap-f"); l.append(h("span", "fld-label", label), el); return l; };
   const input = (type, placeholder, extra = {}) => { const i = h("input", "fld"); i.type = type; i.placeholder = placeholder; i.autocomplete = extra.autocomplete || "off"; i.spellcheck = false; if (extra.value !== undefined) i.value = extra.value; if (extra.label) i.setAttribute("aria-label", extra.label); return i; };
@@ -359,11 +374,43 @@ export function initConnections({ json, h, notify, isHosted, onPick, currentMode
     });
   }
 
+  // ---- MIND to-dos (the LIFE engineer): "Work my MIND to-dos", off by default
+  async function mountLife(host) {
+    if (!host) return;
+    const my = ++gens.life;
+    host.replaceChildren(fine("Loading…"));
+    let v;
+    try { v = await json("/settings/life"); } catch (e) { host.replaceChildren(fine(`Could not load: ${errText(e)}`)); return; }
+    if (my !== gens.life || !isOpen) return;
+    const line = h("p", "cap-line", lifeLine(v));
+    line.dataset.lifeState = v.state || (v.available ? "" : "unavailable");
+    const sec = host.closest ? host.closest("section") : null;
+    if (!v.available) { if (sec) sec.hidden = true; host.replaceChildren(line); return; }
+    if (sec) sec.hidden = false;
+    const sw = h("button", `u-switch${v.enabled ? " on" : ""}`); sw.type = "button"; sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", String(!!v.enabled)); sw.setAttribute("aria-label", "Work my MIND to-dos"); sw.append(h("i"));
+    const swRow = h("div", "conn-switch"); swRow.append(h("span", "", "Work my MIND to-dos"), sw);
+    const state = status();
+    const acts = h("div", "cap-acts");
+    const stop = h("button", "btn-quiet sm", "Stop this to-do"); stop.type = "button"; stop.hidden = v.state !== "working";
+    acts.append(stop, state);
+    host.replaceChildren(line, swRow, acts, fine("When this is on, the to-dos you add in MIND LIFE with \"Let MIND work on this\" are claimed by this computer: Claude Code does the work with your own Claude Code and GitHub logins, and the to-do lands in Ready to test for you to Verify or Send back. Turn on \"MIND works my to-dos\" in MIND LIFE too. One to-do at a time."));
+    sw.addEventListener("click", async () => {
+      sw.disabled = true; state.textContent = "Saving…";
+      try { await json("/settings/life", { method: "PUT", body: JSON.stringify({ enabled: sw.getAttribute("aria-checked") !== "true" }) }); await mountLife(host); }
+      catch (e) { state.textContent = errText(e); sw.disabled = false; }
+    });
+    stop.addEventListener("click", async () => {
+      stop.disabled = true; state.textContent = "Stopping…";
+      try { await json("/settings/life/stop", { method: "POST", body: "{}" }); notify("The MIND to-do is stopping."); await mountLife(host); }
+      catch (e) { state.textContent = errText(e); stop.disabled = false; }
+    });
+  }
+
   function setOpen(on) {
     if (!modal) return;
     isOpen = on; modal.hidden = !on;
-    if (on) { lastFocus = document.activeElement; void mountLlm(hosts.llm); void mountLocal(hosts.local); void mountDb(hosts.db); void mountEng(hosts.eng); if (closeBtn) closeBtn.focus(); }
-    else { gens.llm++; gens.local++; gens.db++; gens.eng++; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
+    if (on) { lastFocus = document.activeElement; void mountLlm(hosts.llm); void mountLocal(hosts.local); void mountDb(hosts.db); void mountEng(hosts.eng); void mountLife(hosts.life); if (closeBtn) closeBtn.focus(); }
+    else { gens.llm++; gens.local++; gens.db++; gens.eng++; gens.life++; if (lastFocus && lastFocus.focus) lastFocus.focus(); }
   }
   if (open) open.addEventListener("click", () => setOpen(true));
   if (closeBtn) closeBtn.addEventListener("click", () => setOpen(false));
