@@ -795,10 +795,10 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
   async function* firstRunReadsNow(signal?: AbortSignal): AsyncGenerator<AgentEvent> {
     yield { type: "notice", level: "info", text: FIRST_RUN_NOTICE };
     const now = (deps.now ?? Date.now)();
-    messages.push({ role: "system", content: firstRunNote(now) });
     const usable = (n: string) => { const t = hiddenNow().has(n) ? undefined : byName.get(n); return !!t && hasCap(t) && !blockedToolsThisTurn.has(n); };
     const skip = new Set(safe(() => deps.firstRunSkip?.() ?? [], [] as readonly string[]));
     const calls = firstRunReads((n) => usable(n) && !skip.has(n), now).filter((c) => effectiveClass(byName.get(c.name)!, c.args) === "read");
+    messages.push({ role: "system", content: firstRunNote(now, { read: calls.map((c) => c.name), notConnected: [...skip] }) });
     if (!calls.length) return;
     for (const c of calls) {
       const tool = byName.get(c.name)!;

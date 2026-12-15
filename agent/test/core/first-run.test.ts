@@ -63,6 +63,10 @@ test("the first-run note says today and tomorrow by weekday in the user's zone (
   assert.match(n, /Today is Tuesday, December 15, 2026 \(2026-12-15, America\/New_York\)/);
   assert.match(n, /Tomorrow is Wednesday, December 16, 2026/);
   assert.match(n, /No receipt lines, no MIND✓/);
+  const m = firstRunNote(TUESDAY, { read: ["mind_todos", "mind_calendar"], notConnected: ["mind_mail"] });
+  assert.match(m, /already read their open to-dos and their calendar for the next 7 days/);
+  assert.match(m, /No email is connected in MIND: say so in one short clause and do not look it up/);
+  assert.doesNotMatch(m, /unread email/);
 });
 
 test("firstRunReads: to-dos, the week's calendar and unread mail, only for tools the session has", () => {
