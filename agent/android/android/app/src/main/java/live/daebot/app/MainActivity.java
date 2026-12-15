@@ -27,7 +27,6 @@ import java.security.MessageDigest;
 import java.util.Locale;
 
 public class MainActivity extends BridgeActivity {
-    private static final String PAGE_HOST = "daebot.live";
     private static final String DOWNLOAD_HOST = "download.m-i-n-d.ai";
     private static final String UPDATE_FILE = "Daebot-update.apk";
 
@@ -41,7 +40,7 @@ public class MainActivity extends BridgeActivity {
         wv.addJavascriptInterface(new DaebotBridge(), "DaebotAndroid");
     }
 
-    /** True only when the top-level page is https://daebot.live. */
+    /** True only when the top-level page is hosted Daebot (daebot.m-i-n-d.ai or daebot.live, see DaebotHosts). */
     private boolean originAllowed() {
         final boolean[] ok = {false};
         if (Looper.myLooper() == Looper.getMainLooper()) {
@@ -63,7 +62,7 @@ public class MainActivity extends BridgeActivity {
             String url = getBridge().getWebView().getUrl();
             if (url == null) return false;
             Uri u = Uri.parse(url);
-            return "https".equals(u.getScheme()) && PAGE_HOST.equalsIgnoreCase(u.getHost());
+            return DaebotHosts.isTrustedPage(u.getScheme(), u.getHost(), u.getPort());
         } catch (Exception e) {
             return false;
         }
