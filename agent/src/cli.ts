@@ -298,6 +298,7 @@ const HELP = `Usage: daebot [command] [--model <id>]
   daebot serve           run the local gateway (what the desktop app runs)
   --model <id>           use this model for one run    --version   print the version
 Install or reinstall: curl -fsSL https://daebot.live/install.sh | bash   (Windows: irm https://daebot.live/install.ps1 | iex)
+  If your network blocks daebot.live, use daebot.m-i-n-d.ai in its place (same server).
 `;
 
 /** `daebot status`'s Install line: how this command was installed and how it updates. */

@@ -9,7 +9,7 @@ import EventKit
 ///
 /// Ops: status, request, calendars, events, create, update, delete (shapes in the Daebot calendar contract).
 ///
-/// Only the MAIN frame of an https page on daebot.live (or a subdomain) is served; every other page, frame or scheme is refused,
+/// Only the MAIN frame of an https page on a Daebot host (isDaebotHost: daebot.live, its subdomains, daebot.m-i-n-d.ai) is served; every other page, frame or scheme is refused,
 /// so no other site and no embedded frame can read or change the calendar. WebKit cannot scope a handler to an origin, so the
 /// check happens on every message, from the frame's own security origin (not from a URL the page could spoof).
 ///
@@ -59,7 +59,7 @@ final class DaebotCalendarHandler: NSObject, WKScriptMessageHandlerWithReply {
         let reply: (Any) -> Void = { payload in DispatchQueue.main.async { replyHandler(payload, nil) } }
         let origin = message.frameInfo.securityOrigin
         guard Self.isTrusted(protocol: origin.protocol, host: origin.host, port: origin.port, isMainFrame: message.frameInfo.isMainFrame) else {
-            reply(Self.failure("Calendar access is only available to Daebot's own pages on daebot.live."))
+            reply(Self.failure("Calendar access is only available to Daebot's own pages."))
             return
         }
         guard let body = message.body as? [String: Any], let op = body["op"] as? String else {

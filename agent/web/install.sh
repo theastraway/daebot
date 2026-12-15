@@ -26,7 +26,7 @@ die() { printf 'daebot install: %s\n' "$*" >&2; exit 1; }
 case "$(uname -s)" in
   Darwin) OS=darwin ;;
   Linux) OS=linux ;;
-  *) die "this script is for Mac and Linux. On Windows run in PowerShell: irm https://daebot.live/install.ps1 | iex" ;;
+  *) die "this script is for Mac and Linux. On Windows run in PowerShell: irm https://daebot.live/install.ps1 | iex (or daebot.m-i-n-d.ai/install.ps1 if daebot.live is blocked)" ;;
 esac
 case "$(uname -m)" in
   x86_64|amd64) ARCH=x64 ;;
