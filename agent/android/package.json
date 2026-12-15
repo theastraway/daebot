@@ -2,7 +2,7 @@
   "name": "daebot-android",
   "version": "1.0.0",
   "private": true,
-  "description": "Daebot Android app: Capacitor shell around https://daebot.live",
+  "description": "Daebot Android app: Capacitor shell around hosted Daebot (https://daebot.m-i-n-d.ai, fallback https://daebot.live)",
   "scripts": { "sync": "cap sync android" },
   "dependencies": {
     "@capacitor/android": "^8.0.0",
