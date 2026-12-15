@@ -237,6 +237,8 @@ export interface TurnState {
   confirmations: Confirmation[];   // outstanding + granted
   deniedCalls?: string[];          // call signatures the user denied on a card this session: never asked again (no repeat card)
   shadow: boolean;                 // shadow mode: verdicts are logged but never block
+  /** A read-only briefing turn (the first-run request, first-run.ts): status words in the answer report the records it read. */
+  briefing?: boolean;
 }
 
 export interface Confirmation {

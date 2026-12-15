@@ -1,4 +1,5 @@
 // Runtime: wires MindClient, boot, kernel, tools and provider into AgentSessions.
+import { FIRST_RUN_CAP } from "./first-run.ts";
 import { mergeSide, writeAside, type SideBox } from "./orchestrator.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
@@ -1316,6 +1317,13 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         skills: fileSkills,
         // The router sits below the floors: a bot's pinned model, the user's explicit pick for this chat, and the free plan (free models only) all win.
         consultBeforeDone: CONSULT_BEFORE_DONE,
+        // The first request after setup runs on the fast model (first-run.ts); the same floors as the router win: a bot's pinned model,
+        // the user's explicit pick for this chat, and the free plan (free models only).
+        firstRunModel: () => {
+          if ((botId && (botStore?.get(botId)?.model ?? botRec?.model)) || curModel) return undefined;
+          if (mindBilled) { const b = credits?.peek(billingKey()); if (b && b.tier === FREE_TIER && !usesOwnKey(b)) return undefined; }
+          return cfg.models.cheap || undefined;
+        },
         router: ROUTER_MODE === "off" ? undefined : (input) => {
           if ((botId && (botStore?.get(botId)?.model ?? botRec?.model)) || curModel) return undefined;
           if (mindBilled) { const b = credits?.peek(billingKey()); if (b && b.tier === FREE_TIER && !usesOwnKey(b)) return undefined; }
@@ -1434,7 +1442,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           curAgendaFacts = "";
           // Started now, awaited below with the other pre-turn reads (in parallel, bounded): a question about their day waits up to 3 s for it,
           // any other spoken turn only PREP_BUDGET_MS (talk mode never waits on a slow read).
-          const agendaRead = !botId && o?.origin !== "bot" && (curCaps.includes("spoken") || AGENDA_QUESTION.test(msg))
+          // A first-run request (first-run.ts) reads the same to-dos, calendar and mail as its own tool calls: no second read here.
+          const agendaRead = !botId && o?.origin !== "bot" && !curCaps.includes(FIRST_RUN_CAP) && (curCaps.includes("spoken") || AGENDA_QUESTION.test(msg))
             ? within(agendaFactsNow(6_000).then((f) => { curAgendaFacts = f; }), AGENDA_QUESTION.test(msg) ? 3_000 : PREP_BUDGET_MS) : undefined;
           entry.updatedAt = Date.now();
           // The user is replying: whatever was stopped waiting on them goes back to in progress.

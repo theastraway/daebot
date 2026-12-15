@@ -1463,7 +1463,7 @@ async function sendMessage(text, attached = [], quote, opts = {}) {
   const craft = craftOn(craftStore, startKey); // the composer's Chat | Craft switch for this chat, read before the chat gets its id
   const userItem = addItem(startKey, { kind: "user", text, ...(currentMeta()?.shared ? { mine: true } : {}), ...(quote ? { quote: { id: quote.mid, text: quote.text } } : {}), ...(attached.length ? { photos: attached.map((p) => ({ name: p.name, dataUrl: p.dataUrl, width: p.width, height: p.height, ...(p.kind === "document" ? { kind: "document" } : {}) })) } : {}) });
   voice.turnStart();
-  const waiting = addItem(startKey, { kind: "notice", level: "info", text: "Thinking…" });
+  const waiting = addItem(startKey, { kind: "notice", level: "info", text: opts.firstRun ? FIRST_RUN_WAITING : "Thinking…" });
   state.busy.add(startKey); setBusyUi(); stick = true; toBottom(true);
   const dropWaiting = () => {
     const t = transcript(tkey());
@@ -1502,6 +1502,7 @@ async function sendMessage(text, attached = [], quote, opts = {}) {
     const capabilities = [...calendarCapabilities()]; // ["apple_calendar"] inside the iPhone and Mac apps, [] anywhere else
     if (voice.spokenTurn && voice.spokenTurn()) capabilities.push("spoken"); // the answer will be heard: short, fast, one lookup
     if (craft) capabilities.push(CRAFT_CAP); // Craft: the server runs this message as a loop (bar 9) and streams the scorecard
+    if (opts.firstRun) capabilities.push("first_run"); // the first request after setup: fast, read-only, answered in this chat (agent/src/first-run.ts)
     const body = { text, ...(opts.interrupt ? { interrupt: true } : {}), ...(quote ? { quote: { id: quote.mid, text: (quote.full || quote.text).slice(0, 600) } } : {}), ...(attached.length ? { photos: attached.map(({ name, dataUrl }) => ({ name, dataUrl })) } : {}), ...(capabilities.length ? { capabilities } : {}) };
     let res = await api(`/sessions/${encodeURIComponent(id)}/send`, { method: "POST", body: JSON.stringify(body) });
     if (res.status === 404 && (await res.clone().json().catch(() => ({}))).error === "no such session") {
@@ -2384,6 +2385,8 @@ async function boot() {
   maybeOnboard();
 }
 
+// Shown under the first request until the server's first event (the same words as agent/src/first-run.ts FIRST_RUN_NOTICE, which then stays in the chat).
+const FIRST_RUN_WAITING = "Reading your MIND, calendar and email now. This usually takes under a minute. You can leave the app: the answer will be waiting in this chat.";
 // First-run setup (onboarding.js): once per MIND account on this device in the iPhone app, or any browser with ?welcome=1.
 // It ends in a fresh chat that runs one request over the user's MIND and connected apps.
 function maybeOnboard() {
@@ -2399,7 +2402,7 @@ function maybeOnboard() {
       try { if (/[?&]welcome=/.test(location.search)) history.replaceState(null, "", location.pathname); } catch { /* keep the url */ }
       if (!prompt) return;
       newSession();
-      startFromOpening(prompt);
+      void sendMessage(prompt, [], undefined, { firstRun: true });
       if (iosApp) setTimeout(() => els.input.blur(), 0); // the first answer stays in view; no keyboard over it
     },
   }).open();
