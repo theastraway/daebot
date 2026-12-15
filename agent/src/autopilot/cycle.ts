@@ -1509,7 +1509,8 @@ export class Cycle {
     // Folder paths first: a bare file name ("index.html" beside "app/index.html") is then matched by the repo file already found.
     for (const p of [...paths].sort((a, b) => Number(b.includes("/")) - Number(a.includes("/"))).slice(0, 4)) {
       if (!p.includes("/") && extra.some((x) => x.id.startsWith("repo:") && x.title.toLowerCase().endsWith(`/${p.toLowerCase()}`))) continue;
-      if (await this.repoHas(p, signal)) extra.push({ id: `repo:${p}`, title: p });
+      // Dec 15 2026 (Company K 16:00 ET, card 4e4ba28f): "tests.yml and claims-prebuild.yml" are GitHub workflow files, named without their folder.
+      if (await this.repoHas(p, signal) || (/^[\w.-]+\.ya?ml$/i.test(p) && await this.repoHas(`.github/workflows/${p}`, signal))) extra.push({ id: `repo:${p}`, title: p });
     }
     return checkCitations(cited, [...docs, ...extra], filed);
   }
