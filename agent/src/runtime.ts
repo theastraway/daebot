@@ -1324,6 +1324,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           if (mindBilled) { const b = credits?.peek(billingKey()); if (b && b.tier === FREE_TIER && !usesOwnKey(b)) return undefined; }
           return cfg.models.cheap || undefined;
         },
+        // No mailbox connected (MIND says so): the first request does not read mail, so its first answer has no red "failed" row.
+        firstRunSkip: () => { const m = mailStatus.peek(); return m?.kind === "ok" && !m.mailboxes.length ? ["mind_mail"] : []; },
         router: ROUTER_MODE === "off" ? undefined : (input) => {
           if ((botId && (botStore?.get(botId)?.model ?? botRec?.model)) || curModel) return undefined;
           if (mindBilled) { const b = credits?.peek(billingKey()); if (b && b.tier === FREE_TIER && !usesOwnKey(b)) return undefined; }
