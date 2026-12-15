@@ -34,7 +34,8 @@ const edgeBackoff = (attempt: number): number => Math.min(500 * 2 ** attempt, 30
 
 export class SyncHttp {
   private base: string;
-  private fallbacks: string[];
+  /** Every origin this client may use, primary first (baseUrl, then fallbackUrls). */
+  private origins: string[];
   private key: string;
   private f: typeof fetch;
   private timeoutMs: number;
@@ -42,7 +43,7 @@ export class SyncHttp {
   private sleep: (ms: number) => Promise<void>;
   constructor(o: SyncHttpOptions) {
     this.base = o.baseUrl.replace(/\/+$/, "");
-    this.fallbacks = (o.fallbackUrls ?? []).map((u) => u.replace(/\/+$/, "")).filter((u) => u && u !== this.base);
+    this.origins = [this.base, ...(o.fallbackUrls ?? []).map((u) => u.replace(/\/+$/, "")).filter((u) => u && u !== this.base)];
     this.key = o.key;
     this.f = o.fetchImpl ?? fetch;
     this.timeoutMs = o.timeoutMs ?? 20_000;
@@ -59,14 +60,15 @@ export class SyncHttp {
       await this.sleep(edgeBackoff(attempt));
     }
   }
-  /** make() once; when the host cannot be reached at all (a network error, not an HTTP answer), move to the next fallback origin
-   *  for good and try again. A filtered network (daebot.live blocked by a router) then still syncs through the other host. */
+  /** make() once; when the host cannot be reached at all (a network error, not an HTTP answer), try the next origin in turn (wrapping
+   *  around), each at most once per request. The one that answers stays current. A filtered network (daebot.live blocked by a router)
+   *  then still syncs through the other host, and a short outage on one host never strands the client on the other for good. */
   private async reach(make: () => Promise<Response>, signal?: AbortSignal): Promise<Response> {
-    for (;;) {
+    for (let tried = 1; ; tried++) {
       try { return await make(); } catch (e) {
         const name = (e as Error)?.name;
-        if (signal?.aborted || name === "TimeoutError" || name === "AbortError" || this.fallbacks.length === 0) throw e;
-        this.base = this.fallbacks.shift()!;
+        if (signal?.aborted || name === "TimeoutError" || name === "AbortError" || tried >= this.origins.length) throw e;
+        this.base = this.origins[(this.origins.indexOf(this.base) + 1) % this.origins.length];
       }
     }
   }

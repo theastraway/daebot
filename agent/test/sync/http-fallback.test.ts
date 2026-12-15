@@ -32,6 +32,25 @@ test("SyncHttp: a network failure on the primary moves to the fallback for good;
   assert.equal(h2.url, "https://a.example");
   assert.equal(calls, 1);
 
+  // A blip later on the fallback rotates back to the primary (never stranded); when every origin fails, the error surfaces.
+  let primaryUp = true, fallbackUp = true;
+  const seen2: string[] = [];
+  const flaky = (async (url: string) => {
+    seen2.push(url);
+    if ((url.startsWith("https://a.example") && !primaryUp) || (url.startsWith("https://b.example") && !fallbackUp)) throw new TypeError("fetch failed");
+    return new Response('{"ok":true}', { status: 200, headers: { "content-type": "application/json" } });
+  }) as unknown as typeof fetch;
+  const h4 = new SyncHttp({ baseUrl: "https://a.example", fallbackUrls: ["https://b.example"], key: "k", fetchImpl: flaky });
+  primaryUp = false;
+  await h4.json("GET", "/1");
+  assert.equal(h4.url, "https://b.example");
+  primaryUp = true; fallbackUp = false;
+  await h4.json("GET", "/2");
+  assert.equal(h4.url, "https://a.example", "rotated back to the primary");
+  primaryUp = false;
+  await assert.rejects(h4.json("GET", "/3"), TypeError);
+  assert.deepEqual(seen2.slice(-2), ["https://a.example/3", "https://b.example/3"], "each origin tried once per request");
+
   // No fallback configured: the network error surfaces as before.
   const h3 = new SyncHttp({ baseUrl: "https://a.example", key: "k", fetchImpl });
   await assert.rejects(h3.json("GET", "/x"), TypeError);
