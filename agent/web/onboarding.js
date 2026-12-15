@@ -83,12 +83,14 @@ export function aiState(st) {
   return { mode: st.configured ? "own" : "cloud", byoAvailable: true, provider: st.provider || "", last4: st.key_last4 || "" };
 }
 
-/** The first request Daebot runs: it reads MIND and the connected apps and answers with a picture of the work plus three offers. */
+/** The first request Daebot runs: it reads MIND and the connected apps and answers with a picture of the work plus three offers.
+ *  The answer belongs in the chat, so no word here may wake a deliverable skill (output: canvas): "this week's email" woke the newsletter
+ *  skill and the whole first answer was moved to the canvas (live on daebot.live Dec 15 2026; test/skills/onboarding-first-answer.test.ts). */
 export function firstPrompt({ apps = [] } = {}) {
   const where = apps.length ? `my MIND and my connected apps (${apps.slice(0, 5).join(", ")})` : "my MIND";
   return [
-    `This is our first day working together. Look through ${where}: my priorities, open to-dos, recent notes, and if you can, this week's email and calendar.`,
-    "Then tell me, in two or three short sentences, what my work looks like right now.",
+    `This is our first day working together. Look through ${where}: my priorities, open to-dos, recent notes, and if you can, my email and calendar for the week.`,
+    "Then tell me, here in the chat, in two or three short sentences, what my work looks like right now.",
     "After that, list three things you can take off my plate today, each with one line on why now.",
     "Do not send, post or pay for anything; ask me first.",
   ].join(" ");
