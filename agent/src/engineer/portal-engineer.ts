@@ -107,6 +107,8 @@ export interface EngineerDeps {
   preflight?: () => Promise<Eligibility>;
   /** Can this computer run this model for the owner (in the model list, allowed on the plan, local models installed)? A reason when not, undefined when it can. */
   modelCheck?: (model: string) => Promise<string | undefined>;
+  /** Another engineer on this computer is working (the LIFE engineer): claim nothing new until it is done. One Claude Code run at a time. */
+  otherBusy?: () => boolean;
 }
 
 /** The job in flight, saved so a restart can report it cleanly. */
@@ -545,6 +547,8 @@ export class PortalEngineer {
       if (!this.st.eligible!.ok && !this.saved.queue?.length && !this.saved.active) { this.st.state = "not_eligible"; return next; }
       this.st.state = "idle";
       if (this.saved.active && !this.st.job) await this.reportInterrupted(list);
+      // The LIFE engineer is running Claude Code: wait (a claimed job stays queued and runs next).
+      if (this.d.otherBusy?.()) return next;
       // A job already claimed and not started yet runs first, before any new claim.
       if (this.saved.queue?.length) {
         const q = this.saved.queue[0];
@@ -557,14 +561,14 @@ export class PortalEngineer {
         return next;
       }
       for (const a of list) {
-        if (this.busy()) break; // never claim while a job is active, its follow-up included
+        if (this.busy() || this.d.otherBusy?.()) break; // never claim while a job is active (here or in the LIFE engineer), its follow-up included
         const s = this.acct.get(a.account) ?? { account: a.account, state: "checking" as const, nextAt: 0 };
         this.acct.set(a.account, s);
         if (s.nextAt > this.now()) continue;
         const job = await this.pollOne(a, s);
         if (!job) continue;
         this.enqueue(a, job); // persisted BEFORE anything else, so a claim survives a crash or a busy engineer
-        if (!this.busy()) { await this.work(job, a, true); next = 0; }
+        if (!this.busy() && !this.d.otherBusy?.()) { await this.work(job, a, true); next = 0; }
         break; // one job at a time across all accounts; look again right away
       }
       return next;

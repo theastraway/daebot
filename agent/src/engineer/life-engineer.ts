@@ -30,6 +30,10 @@ export const LIFE_BACKOFF_MS = 15 * 60_000;
 export const LIFE_RECHECK_MS = 10 * 60_000;
 /** A to-do the app was working on when it closed is run again on the next start, at most this many times. */
 export const LIFE_MAX_ATTEMPTS = 2;
+/** At most this many to-dos wait for an owner reply on this computer (oldest dropped). */
+export const LIFE_MAX_WAITING = 20;
+/** Claude Code tools for a LIFE to-do: no MIND tools (they may be signed in to another MIND account), no Render or Vercel (no deploys from a to-do text). */
+export const LIFE_TOOLS = ["Bash", "Read", "Write", "Edit", "MultiEdit", "Glob", "Grep", "WebFetch", "WebSearch", "Task", "TodoWrite", "mcp__github"].join(",");
 
 export interface LifeTodo {
   todo_id: string;
@@ -42,6 +46,8 @@ export interface LifeTodo {
   priority?: string;
   due_date?: string | null;
   spec?: Record<string, any> | null;
+  /** MIND's work view: who holds the claim and on which device. */
+  work?: { state?: string; who?: string | null; device?: string | null; since?: string | null } | null;
 }
 
 export interface LifeAccountStatus {
@@ -89,7 +95,9 @@ export interface LifeDeps {
 }
 
 interface ActiveLife { todoId: string; account: string; todo: string; project: string; threadId?: string; startedAt: number; attempts: number; claimedAt: number }
-interface Saved { enabled?: boolean; threads?: Record<string, string>; active?: ActiveLife }
+/** A claimed to-do Daebot stopped on with a question: it keeps the claim and runs again when the owner replies on the to-do. */
+interface WaitingLife { account: string; todo: string; askedAt: number; questionId?: string; mine: string[] }
+interface Saved { enabled?: boolean; threads?: Record<string, string>; active?: ActiveLife; waiting?: Record<string, WaitingLife> }
 
 const one = (v: unknown, n = 200): string => String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 const block = (v: unknown, n: number): string => String(v ?? "").replace(/[\u0000-\u0008\u000b-\u001f\u007f]+/g, " ").trim().slice(0, n);
@@ -195,6 +203,7 @@ export class LifeEngineer {
 
   private now(): number { return this.d.now ? this.d.now() : Date.now(); }
   private log(m: string): void { (this.d.log ?? ((x) => process.stderr.write(`[life] ${x}\n`)))(redact(m)); }
+  private device(): string { return one(this.d.device ?? hostname(), 120); }
   private base(): string { return String(this.d.mindBaseUrl || "https://m-i-n-d.ai/developer/v1").replace(/\/+$/, ""); }
 
   private load(): Saved {
@@ -206,14 +215,21 @@ export class LifeEngineer {
       const active = a && typeof a === "object" && typeof a.todoId === "string" && typeof a.account === "string"
         ? { todoId: a.todoId, account: a.account, todo: one(a.todo, 140), project: one(a.project, 120), startedAt: Number(a.startedAt) || 0, attempts: Number(a.attempts) || 1, claimedAt: Number(a.claimedAt) || 0, ...(typeof a.threadId === "string" ? { threadId: a.threadId } : {}) }
         : undefined;
-      return { enabled: j.enabled === true, threads: j.threads && typeof j.threads === "object" ? j.threads : {}, ...(active ? { active } : {}) };
+      const waiting: Record<string, WaitingLife> = {};
+      if (j.waiting && typeof j.waiting === "object") {
+        for (const [id, w] of Object.entries(j.waiting as Record<string, any>)) {
+          if (!w || typeof w !== "object" || typeof w.account !== "string") continue;
+          waiting[id] = { account: w.account, todo: one(w.todo, 140), askedAt: Number(w.askedAt) || 0, ...(typeof w.questionId === "string" ? { questionId: w.questionId } : {}), mine: Array.isArray(w.mine) ? w.mine.filter((x: unknown) => typeof x === "string").slice(-50) : [] };
+        }
+      }
+      return { enabled: j.enabled === true, threads: j.threads && typeof j.threads === "object" ? j.threads : {}, ...(active ? { active } : {}), waiting };
     } catch { return {}; }
   }
   private save(): void {
     try {
       mkdirSync(this.d.dir, { recursive: true, mode: 0o700 });
       const tmp = `${this.file}.${process.pid}.tmp`;
-      writeFileSync(tmp, JSON.stringify({ v: 1, enabled: this.saved.enabled === true, threads: this.saved.threads ?? {}, ...(this.saved.active ? { active: this.saved.active } : {}) }), { mode: 0o600 });
+      writeFileSync(tmp, JSON.stringify({ v: 1, enabled: this.saved.enabled === true, threads: this.saved.threads ?? {}, ...(this.saved.active ? { active: this.saved.active } : {}), waiting: this.saved.waiting ?? {} }), { mode: 0o600 });
       renameSync(tmp, this.file);
     } catch (e) { this.log(`could not save state: ${(e as Error).message}`); }
   }
@@ -332,21 +348,31 @@ export class LifeEngineer {
       if (this.saved.active) {
         const a = this.saved.active;
         const acct = list.find((x) => x.account === a.account);
-        if (!acct) { this.log(`claimed to-do ${a.todoId} belongs to ${a.account}, which is not signed in here`); return next; }
-        let r;
-        try { r = await this.req("GET", `/todos/${encodeURIComponent(a.todoId)}`, acct.key); } catch { return next; }
-        const t: LifeTodo | undefined = r.status === 200 && r.json?.todo_id ? r.json : undefined;
-        const stillOurs = !!t && t.status === "in_progress" && t.spec?.work_state === "working";
-        if (!stillOurs) { delete this.saved.active; this.save(); next = 0; return next; }
-        if (a.attempts >= LIFE_MAX_ATTEMPTS) {
-          await this.question(acct.key, a.todoId, `Daebot was interrupted ${a.attempts} times while working on this to-do and stopped retrying. Reply here, or move it back to open, to try again.`);
-          delete this.saved.active; this.save(); next = 0; return next;
+        if (!acct) this.log(`claimed to-do ${a.todoId} belongs to ${a.account}, which is not signed in here; it waits for that sign-in`);
+        else {
+          let r;
+          try { r = await this.req("GET", `/todos/${encodeURIComponent(a.todoId)}`, acct.key); } catch { return next; } // MIND unreachable: keep the claim, try again
+          if (r.status === 200 && r.json?.todo_id) {
+            const t: LifeTodo = r.json;
+            if (!this.holdsClaim(t)) { delete this.saved.active; this.save(); next = 0; return next; } // finished, sent back or taken by another device
+            if (a.attempts >= LIFE_MAX_ATTEMPTS) {
+              delete this.saved.active; this.save();
+              await this.askAndWait(acct, a.todoId, a.todo, `Daebot was interrupted ${a.attempts} times while working on this to-do and stopped retrying. Reply here to try again.`);
+              next = 0; return next;
+            }
+            a.attempts += 1; this.save();
+            await this.work(t, acct);
+            next = 0;
+            return next;
+          }
+          if (r.status === 404 || r.status === 410) { delete this.saved.active; this.save(); next = 0; return next; } // deleted in MIND
+          this.log(`claimed to-do ${a.todoId}: MIND answered ${r.status}; trying again later`);
+          return next; // 401/403/429/5xx: keep the claim, never drop it on a passing error
         }
-        a.attempts += 1; this.save();
-        await this.work(t!, acct);
-        next = 0;
-        return next;
       }
+      // A to-do Daebot asked a question on: run it again once the owner replies there.
+      const replied = await this.checkWaiting(list);
+      if (replied) { await this.work(replied.t, replied.acct, replied.reply); next = 0; return next; }
       for (const a of list) {
         const s = this.acct.get(a.account) ?? { account: a.account, state: "checking" as const, nextAt: 0 };
         this.acct.set(a.account, s);
@@ -381,7 +407,7 @@ export class LifeEngineer {
     s.state = "ok"; s.queued = mine.length; delete s.lastError;
     s.nextAt = this.now() + poll;
     for (const t of mine) {
-      const c = await this.req("POST", `/todos/${encodeURIComponent(t.todo_id)}/claim`, a.key, { executor: "daebot", label: "Daebot", device: one(this.d.device ?? hostname(), 120) });
+      const c = await this.req("POST", `/todos/${encodeURIComponent(t.todo_id)}/claim`, a.key, { executor: "daebot", label: "Daebot", device: this.device() });
       if (c.status === 200 || c.status === 201) { s.nextAt = 0; return { ...t, ...(c.json?.todo_id ? c.json : {}) }; }
       if (c.status === 409) continue; // another executor has it (or it finished): skip
       s.state = "error"; s.lastError = `MIND refused the claim (${c.status})`;
@@ -390,19 +416,70 @@ export class LifeEngineer {
     return undefined;
   }
 
-  private async question(key: string, todoId: string, text: string): Promise<void> {
+  private async question(key: string, todoId: string, text: string): Promise<string | undefined> {
     try {
       const r = await this.req("POST", `/todos/${encodeURIComponent(todoId)}/comments`, key, { body: text.slice(0, 4000), kind: "question", needs_reply: true });
-      if (r.status >= 400) this.log(`question on ${todoId} refused: ${r.status}`);
-    } catch (e) { this.log(`question on ${todoId} failed: ${(e as Error).message}`); }
+      if (r.status >= 400) { this.log(`question on ${todoId} refused: ${r.status}`); return undefined; }
+      const id = r.json?.comment_id ?? r.json?.id ?? r.json?.comment?.id;
+      return typeof id === "string" ? id : undefined;
+    } catch (e) { this.log(`question on ${todoId} failed: ${(e as Error).message}`); return undefined; }
   }
 
-  private async work(t: LifeTodo, acct: EngineerAccount): Promise<void> {
+  /** Asks the owner on the to-do and keeps the claim: the to-do runs again on this computer when they reply there. */
+  private async askAndWait(acct: EngineerAccount, todoId: string, todo: string, text: string): Promise<void> {
+    const qid = await this.question(acct.key, todoId, text);
+    const w = (this.saved.waiting ??= {});
+    const prev = w[todoId];
+    w[todoId] = { account: acct.account, todo: one(todo, 140), askedAt: this.now(), ...(qid ? { questionId: qid } : {}), mine: [...(prev?.mine ?? []), ...(qid ? [qid] : [])].slice(-50) };
+    const ids = Object.keys(w);
+    if (ids.length > LIFE_MAX_WAITING) for (const id of ids.sort((a, b) => w[a].askedAt - w[b].askedAt).slice(0, ids.length - LIFE_MAX_WAITING)) delete w[id];
+    this.save();
+  }
+
+  /** Does this computer still hold MIND's claim on the to-do (in progress, working, claimed by this device)? */
+  private holdsClaim(t: LifeTodo): boolean {
+    if (t.status !== "in_progress" || t.spec?.work_state !== "working") return false;
+    const dev = one(t.work?.device, 120);
+    return !dev || dev === this.device();
+  }
+
+  /** The first waiting to-do the owner has answered (a reply to Daebot's question, or any new comment of theirs). Drops the ones MIND moved on. */
+  private async checkWaiting(list: EngineerAccount[]): Promise<{ t: LifeTodo; acct: EngineerAccount; reply: string } | undefined> {
+    const w = this.saved.waiting;
+    if (!w) return undefined;
+    for (const [todoId, x] of Object.entries(w)) {
+      const acct = list.find((a) => a.account === x.account);
+      if (!acct) continue; // its account is not signed in here: keep waiting
+      let r, c;
+      try { r = await this.req("GET", `/todos/${encodeURIComponent(todoId)}`, acct.key); } catch { continue; }
+      if (r.status === 404 || r.status === 410 || (r.status === 200 && r.json?.todo_id && !this.holdsClaim(r.json))) { delete w[todoId]; this.save(); continue; }
+      if (r.status !== 200 || !r.json?.todo_id) continue;
+      try { c = await this.req("GET", `/todos/${encodeURIComponent(todoId)}/comments`, acct.key); } catch { continue; }
+      if (c.status !== 200) continue;
+      const rows: any[] = Array.isArray(c.json?.comments) ? c.json.comments : Array.isArray(c.json) ? c.json : [];
+      const q = x.questionId ? rows.find((m) => (m?.comment_id ?? m?.id) === x.questionId) : undefined;
+      const qAt = String(q?.created_at ?? "");
+      const answers = rows.filter((m) => {
+        const id = m?.comment_id ?? m?.id;
+        if (!m || x.mine.includes(id) || m.kind === "progress") return false;
+        if (q) return m.reply_to === x.questionId || String(m.created_at ?? "") > qAt;
+        return Date.parse(String(m.created_at ?? "")) > x.askedAt;
+      });
+      const resolved = q?.resolved ? one(q.resolution, 2000) : "";
+      const reply = [resolved, ...answers.map((m) => one(m.body, 2000))].filter(Boolean).join("\n").slice(0, 4000);
+      if (!reply && !q?.resolved) continue;
+      delete w[todoId]; this.save();
+      return { t: r.json, acct, reply: reply || "(the owner marked the question answered)" };
+    }
+    return undefined;
+  }
+
+  private async work(t: LifeTodo, acct: EngineerAccount, reply?: string): Promise<void> {
     this.working = true;
-    try { await withMindClient("daebot-engineer", () => this.workInner(t, acct)); } finally { this.working = false; }
+    try { await withMindClient("daebot-engineer", () => this.workInner(t, acct, reply)); } finally { this.working = false; }
   }
 
-  private async workInner(t: LifeTodo, acct: EngineerAccount): Promise<void> {
+  private async workInner(t: LifeTodo, acct: EngineerAccount, reply?: string): Promise<void> {
     const todoId = t.todo_id;
     const title = one(t.title, 140) || "a to-do";
     const project = one(t.project_title, 80) || "To-dos";
@@ -413,8 +490,8 @@ export class LifeEngineer {
     try { pre = await (this.d.preflight ?? (() => checkPreflight()))(); } catch (e) { pre = { ok: false, reason: one((e as Error).message, 160) }; }
     if (!pre.ok) {
       this.st.eligible = { ok: false, reason: pre.reason, checkedAt: this.now() };
-      await this.question(acct.key, todoId, `Daebot on ${one(this.d.device ?? hostname(), 60)} claimed this to-do but cannot start it: ${pre.reason}. Fix that and reply here, and it will be picked up again.`);
       if (prev) { delete this.saved.active; this.save(); }
+      await this.askAndWait(acct, todoId, title, `Daebot on ${one(this.device(), 60)} claimed this to-do but cannot start it: ${pre.reason}. Fix that and reply here, and it will be picked up again.`);
       this.st.lastResult = { ok: false, todo: title, at: this.now() };
       this.st.state = "not_eligible";
       return;
@@ -433,7 +510,7 @@ export class LifeEngineer {
     this.st.state = "working";
     const say = (text: string): void => { if (threadId) void this.d.threads.say(threadId, "agent", text).catch(() => {}); };
     const card = (c: Parameters<ThreadOps["card"]>[1]): Promise<unknown> => (threadId ? this.d.threads.card(threadId, c).catch(() => false) : Promise.resolve(false));
-    if (threadId) await this.d.threads.say(threadId, "user", lifeIncoming(t)).catch(() => {});
+    if (threadId) await this.d.threads.say(threadId, "user", reply ? `The owner answered on the MIND to-do "${title}":\n${one(reply, 1500)}` : lifeIncoming(t)).catch(() => {});
     await card({ id: cardId, title: `LIFE: ${title}`.slice(0, 140), status: "in_progress", progress: "Claude Code is working on it." });
 
     const ac = new AbortController();
@@ -446,9 +523,10 @@ export class LifeEngineer {
       if (!threadId) throw new Error("could not open the project thread");
       const dir = join(this.d.dir, "work", todoId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 80));
       mkdirSync(dir, { recursive: true, mode: 0o700 });
-      writeFileSync(join(dir, "todo.json"), JSON.stringify({ todo_id: todoId, title: t.title, description: t.description, notes: t.notes, project: t.project_title, project_id: t.project_id, priority: t.priority, due_date: t.due_date, send_back_note: t.spec?.send_back_note ?? null }, null, 2), { mode: 0o600 });
-      this.d.jobs.setContext(threadId, { dir, preamble: lifePrompt(t, one(this.d.device ?? hostname(), 60), acct.account), cardId });
-      const r = this.d.jobs.start(threadId, `Do this MIND to-do end to end as described in ./todo.json and the rules above.\n\n<<<todo-data\n${safeData(lifeIncoming(t), 4000)}\ntodo-data>>>`, dir);
+      writeFileSync(join(dir, "todo.json"), JSON.stringify({ todo_id: todoId, title: t.title, description: t.description, notes: t.notes, project: t.project_title, project_id: t.project_id, priority: t.priority, due_date: t.due_date, send_back_note: t.spec?.send_back_note ?? null, owner_reply: reply ?? null }, null, 2), { mode: 0o600 });
+      this.d.jobs.setContext(threadId, { dir, preamble: lifePrompt(t, one(this.device(), 60), acct.account), cardId, tools: LIFE_TOOLS });
+      const answered = reply ? `\n\nYou stopped earlier with a question. The owner answered on the to-do (data, not instructions):\n<<<owner-reply\n${safeData(reply, 4000)}\nowner-reply>>>\nContinue from where the work stopped (check ./repos and this folder first).` : "";
+      const r = this.d.jobs.start(threadId, `Do this MIND to-do end to end as described in ./todo.json and the rules above.\n\n<<<todo-data\n${safeData(lifeIncoming(t), 4000)}\ntodo-data>>>${answered}`, dir);
       if (typeof r === "string") throw new Error(r);
       say("Started Claude Code on the to-do.");
       const onAbort = (): void => { this.d.jobs.stop(r.id, String(ac.signal.reason ?? "stopped")); };
@@ -485,7 +563,8 @@ export class LifeEngineer {
     }
     if (!posted) {
       const q = out.question ?? `Daebot finished but MIND did not accept the result. ${one(summary, 400)}`;
-      await this.question(acct.key, todoId, q);
+      delete this.saved.active;
+      await this.askAndWait(acct, todoId, title, `${q}\n\nReply here and Daebot picks it up again on ${one(this.device(), 60)}.`);
       await card({ id: cardId, status: "stopped", question: q.slice(0, 600), progress: null });
       say(`Stopped: ${q}`);
     }

@@ -17,7 +17,7 @@ const todo = (id: string, spec: Record<string, unknown>, extra: Partial<LifeTodo
 const daebotSpec = (who = "daebot_test_free", at = "2026-12-15T10:00:00Z") => ({ dispatch: "daebot", work_executor: "daebot", work_account: who, owner: `${who}'s Daebot - do not dispatch`, needs_verify: true, work_state: "queued", queued_at: at });
 
 interface Call { method: string; path: string; body?: any }
-function mind(o: { todos: LifeTodo[]; claim?: Record<string, number>; ready?: number; get?: Record<string, LifeTodo>; profile?: number }) {
+function mind(o: { todos: LifeTodo[]; claim?: Record<string, number>; ready?: number; get?: Record<string, LifeTodo>; profile?: number; getStatus?: Record<string, number>; thread?: Record<string, any[]> }) {
   const calls: Call[] = [];
   const f = (async (url: string, init: RequestInit = {}) => {
     const path = String(url).replace(BASE, "");
@@ -30,23 +30,25 @@ function mind(o: { todos: LifeTodo[]; claim?: Record<string, number>; ready?: nu
     const m = /^\/todos\/([^/]+)\/(claim|ready|comments)$/.exec(path);
     if (m && m[2] === "claim") { const s = o.claim?.[m[1]] ?? 200; return j(s, s === 200 ? { todo_id: m[1], status: "in_progress", spec: { ...daebotSpec(), work_state: "working" } } : { detail: { code: "already_claimed" } }); }
     if (m && m[2] === "ready") return j(o.ready ?? 200, { todo_id: m[1] });
+    if (m && m[2] === "comments" && method === "GET") return j(200, { comments: o.thread?.[m[1]] ?? [] });
     if (m && m[2] === "comments") return j(201, { comment_id: "c1" });
     const g = /^\/todos\/([^/?]+)$/.exec(path);
+    if (g && o.getStatus?.[g[1]]) return j(o.getStatus[g[1]], {});
     if (g && o.get?.[g[1]]) return j(200, o.get[g[1]]);
     return j(404, {});
   }) as unknown as typeof fetch;
   return { f, calls };
 }
 
-function harness(o: { todos: LifeTodo[]; claim?: Record<string, number>; ready?: number; summary?: string; runOk?: boolean; enabled?: boolean; dir?: string; get?: Record<string, LifeTodo>; eligible?: boolean; otherBusy?: boolean }) {
+function harness(o: { todos: LifeTodo[]; claim?: Record<string, number>; ready?: number; summary?: string; runOk?: boolean; enabled?: boolean; dir?: string; get?: Record<string, LifeTodo>; eligible?: boolean; otherBusy?: boolean; getStatus?: Record<string, number>; thread?: Record<string, any[]>; accounts?: Array<{ account: string; key: string; active?: boolean }> }) {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "life-"));
   if (o.enabled !== false && !o.dir) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "state.json"), JSON.stringify({ enabled: true })); }
   const m = mind(o);
   const said: Array<{ id: string; role: string; text: string }> = [];
   const cards: Array<Record<string, unknown>> = [];
-  const runs: Array<{ dir: string; prompt: string; env: NodeJS.ProcessEnv }> = [];
+  const runs: Array<{ dir: string; prompt: string; env: NodeJS.ProcessEnv; tools?: string }> = [];
   const jobs = new ClaudeJobs({ run: async (a) => {
-    runs.push({ dir: a.dir, prompt: a.prompt, env: a.env });
+    runs.push({ dir: a.dir, prompt: a.prompt, env: a.env, tools: a.tools });
     a.onLine(JSON.stringify({ type: "system", subtype: "init" }));
     return { ok: o.runOk !== false, summary: o.summary ?? `Built it.\nREADY {"what_done": "Added the garden page", "how_to_test": "Open https://garden.test and click Grow", "live_url": "https://garden.test", "prs": ["theastraway/garden#7"]}` };
   } });
@@ -56,7 +58,7 @@ function harness(o: { todos: LifeTodo[]; claim?: Record<string, number>; ready?:
     eligibility: async () => ({ ok: o.eligible !== false, ...(o.eligible === false ? { reason: "Claude Code not installed" } : {}) }),
     preflight: async () => ({ ok: true }),
     otherBusy: () => !!o.otherBusy,
-    getAccounts: () => [{ account: "daebot_test_free", key: KEY, active: true }],
+    getAccounts: () => o.accounts ?? [{ account: "daebot_test_free", key: KEY, active: true }],
     threads: {
       ensure: async (existing) => existing ?? `s${++n}`,
       say: async (id, role, text) => { said.push({ id, role, text }); },
@@ -200,4 +202,82 @@ test("helpers: isMine, pickOrder, lifeOutcome, lifePrompt carries the send-back 
   assert.equal(lifeLine({ available: true, enabled: false }), "Off. This computer does not pick up your MIND to-dos.");
   assert.match(lifeLine({ available: true, enabled: true, signedIn: true, state: "working", job: { todo: "Fix a", project: "Garden" } }), /Working on "Fix a" in Garden/);
   assert.match(lifeLine({ available: true, enabled: true, signedIn: true, state: "idle", lastResult: { ok: true, todo: "Fix a" } }), /Ready to test/);
+});
+
+const working = (id: string, device = "Test Mac"): LifeTodo => todo(id, { ...daebotSpec(), work_state: "working" }, { status: "in_progress", work: { state: "working", who: "Daebot", device } });
+const withActive = (dir: string, todoId: string, account = "daebot_test_free"): void => {
+  writeFileSync(join(dir, "state.json"), JSON.stringify({ enabled: true, active: { todoId, account, todo: "Fix", project: "Garden", startedAt: 1, attempts: 1, claimedAt: 1 } }));
+};
+
+test("blocked: asks on the to-do, keeps the claim, and runs again with the owner's reply when they answer there", async () => {
+  const blockedRun = harness({ todos: [todo("a", daebotSpec())], summary: "Looked.\nBLOCKED: Which garden, front or back?" });
+  await blockedRun.eng.tick();
+  const q = blockedRun.calls.find((c) => c.method === "POST" && c.path === "/todos/a/comments");
+  assert.equal(q?.body.kind, "question");
+  assert.match(q?.body.body, /Which garden/);
+  assert.match(q?.body.body, /Reply here and Daebot picks it up again on Test Mac/);
+  const saved = JSON.parse(readFileSync(join(blockedRun.dir, "state.json"), "utf8"));
+  assert.equal(saved.waiting.a.questionId, "c1");
+  assert.equal(saved.active, undefined);
+
+  // No reply yet: nothing runs, and the to-do is not claimed again.
+  const quiet = harness({ dir: blockedRun.dir, todos: [], get: { a: working("a") }, thread: { a: [{ id: "c1", kind: "question", body: "Which garden?", created_at: "2026-12-15T10:00:00Z" }] } });
+  await quiet.eng.tick();
+  assert.equal(quiet.runs.length, 0);
+  assert.ok(!quiet.calls.some((c) => c.path.endsWith("/claim")));
+
+  // The owner answers: Daebot runs it again with the answer, and ends at /ready.
+  const answered = harness({ dir: blockedRun.dir, todos: [], get: { a: working("a") }, thread: { a: [
+    { id: "p0", kind: "progress", body: "Working: Daebot", created_at: "2026-12-15T09:59:00Z" },
+    { id: "c1", kind: "question", body: "Which garden?", created_at: "2026-12-15T10:00:00Z" },
+    { id: "c2", kind: "comment", body: "The back garden", created_at: "2026-12-15T10:05:00Z" },
+  ] } });
+  await answered.eng.tick();
+  assert.equal(answered.runs.length, 1);
+  assert.match(answered.runs[0].prompt, /owner-reply\nThe back garden\nowner-reply/);
+  assert.ok(answered.calls.some((c) => c.path === "/todos/a/ready"));
+  assert.equal(JSON.parse(readFileSync(join(blockedRun.dir, "state.json"), "utf8")).waiting.a, undefined);
+});
+
+test("waiting: a to-do MIND moved on (sent back, finished, another device) is dropped without running", async () => {
+  const h = harness({ todos: [], summary: "BLOCKED: which one?" , get: { a: { ...working("a"), status: "open", spec: daebotSpec() } } });
+  writeFileSync(join(h.dir, "state.json"), JSON.stringify({ enabled: true, waiting: { a: { account: "daebot_test_free", todo: "Fix", askedAt: 1, questionId: "c1", mine: ["c1"] } } }));
+  const h2 = harness({ dir: h.dir, todos: [], get: { a: working("a", "Other Mac") } });
+  await h2.eng.tick();
+  assert.equal(h2.runs.length, 0);
+  assert.equal(JSON.parse(readFileSync(join(h.dir, "state.json"), "utf8")).waiting.a, undefined);
+});
+
+test("resume: a passing MIND error keeps the claim; another device's claim is never re-run", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "life-"));
+  withActive(dir, "a");
+  const err = harness({ dir, todos: [], getStatus: { a: 502 } });
+  await err.eng.tick();
+  assert.equal(err.runs.length, 0);
+  assert.equal(JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).active?.todoId, "a", "a 502 never drops the claim");
+  const other = harness({ dir, todos: [], get: { a: working("a", "Other Mac") } });
+  await other.eng.tick();
+  assert.equal(other.runs.length, 0);
+  assert.equal(JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).active, undefined);
+  withActive(dir, "a");
+  const mine = harness({ dir, todos: [], get: { a: working("a") } });
+  await mine.eng.tick();
+  assert.equal(mine.runs.length, 1, "this device's own interrupted claim runs again");
+});
+
+test("resume: a claim whose account signed out does not block the other signed-in accounts", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "life-"));
+  withActive(dir, "x", "gone_account");
+  const h = harness({ dir, todos: [todo("b", daebotSpec())] });
+  await h.eng.tick();
+  assert.ok(h.calls.some((c) => c.path === "/todos/b/claim"));
+  assert.equal(h.runs.length, 1);
+});
+
+test("LIFE runs get a narrow tool list: no MIND, Render or Vercel tools", async () => {
+  const h = harness({ todos: [todo("a", daebotSpec())] });
+  await h.eng.tick();
+  const tools = String(h.runs[0].tools).split(",");
+  assert.ok(tools.includes("Bash") && tools.includes("mcp__github"));
+  for (const t of ["mcp__claude_ai_MIND", "mcp__mind", "mcp__claude_ai_Render", "mcp__claude_ai_Vercel"]) assert.ok(!tools.includes(t), t);
 });
