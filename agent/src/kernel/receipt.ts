@@ -510,6 +510,11 @@ export function unconfirmedClaims(s: TurnState, draft: string): string[] {
   return [...out, ...(v?.unconfirmed ?? [])];
 }
 
+/** A briefing turn whose calls this turn all read, and that read something. */
+export function briefingOnly(s: TurnState): boolean {
+  return s.briefing === true && s.calls.length > 0 && s.calls.every((c) => c.class === "read");
+}
+
 function receiptVerdict(s: TurnState, draft: string, all = false): GateVerdict | undefined {
   const earlier = (s.allCalls ?? []).filter((c) => !s.calls.includes(c));
   const block = (reason: string, unconfirmed: string[]): GateVerdict => ({ gate: "receipt", action: "block", reason, unconfirmed });
@@ -524,6 +529,10 @@ function receiptVerdict(s: TurnState, draft: string, all = false): GateVerdict |
   const outputs = okCalls.map((c) => callText(c));
   let claims = findClaims(draft, { userMessage: s.userMessage, userMessages: s.userMessages, grounded, outputs, prices: groundedPrices([...s.calls, ...earlier]) });
   if (claims.some((c) => c.kind === "completion") && showsProducedMedia(draft, s.calls)) claims = claims.filter((c) => c.kind !== "completion");
+  // A read-only briefing (the first-run summary, first-run.ts) changed nothing and did nothing: its "done", "live" or "shipped" can only
+  // report what the records it read this turn say, and its "no meetings" what those reads returned. Facts (emails, ids, phones, $ and %)
+  // are still checked against the reads. Any write in the turn, or a turn that read nothing, and the full gate applies.
+  if (briefingOnly(s)) claims = claims.filter((c) => c.kind === "fact");
   if (claims.length === 0) return undefined;
   const receipts = validReceipts(draft, s.calls, earlier);
   const good = receipts.filter((r) => r.valid);

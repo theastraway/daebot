@@ -6,8 +6,9 @@ import { randomUUID } from "node:crypto";
 import type { AgentEvent, DeviceBridge, DeviceReply } from "../types.ts";
 
 /** Capabilities a client may list on a send. Anything else is dropped. */
-export const CLIENT_CAPABILITIES: ReadonlySet<string> = new Set(["apple_calendar", "spoken", "craft", "desktop"]);
-/** The capabilities that need a device relay (the others only shape the turn, e.g. "spoken": the answer will be read aloud; "craft": the composer's Craft switch, the message runs as a loop).
+export const CLIENT_CAPABILITIES: ReadonlySet<string> = new Set(["apple_calendar", "spoken", "craft", "desktop", "first_run"]);
+/** The capabilities that need a device relay (the others only shape the turn, e.g. "spoken": the answer will be read aloud; "craft": the composer's Craft switch, the message runs as a loop;
+ *  "first_run": the first request after setup, fast and read-only, honored on a chat's first message only (first-run.ts)).
  *  "desktop": the turn was sent from the Daebot desktop app, whose own gateway runs the desktop_* tools (shell, files, screen, computer) on the user's computer. */
 export const DEVICE_CAPABILITIES: ReadonlySet<string> = new Set(["apple_calendar", "desktop"]);
 /** Device capabilities that DO reach back through a desktop's MIND Cloud window: the desktop's own gateway streams the cloud turn and answers its device calls. */
