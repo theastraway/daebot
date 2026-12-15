@@ -27,6 +27,8 @@ export const SYNC_OWNER = "owner";
 
 export interface SyncAgentDeps {
   baseUrl: string;
+  /** Origins tried when baseUrl cannot be reached at all (see src/cloud.ts). */
+  fallbackUrls?: string[];
   key: string;
   store: SessionStore;
   bots(): BotsApi | undefined;
@@ -102,7 +104,7 @@ export class SyncAgent {
 
   constructor(deps: SyncAgentDeps) {
     this.deps = deps;
-    this.http = new SyncHttp({ baseUrl: deps.baseUrl, key: deps.key, fetchImpl: deps.fetchImpl });
+    this.http = new SyncHttp({ baseUrl: deps.baseUrl, fallbackUrls: deps.fallbackUrls, key: deps.key, fetchImpl: deps.fetchImpl });
     this.tombs = deps.tombstones ?? new TombstoneBook();
     if (deps.routines) this.routineAgent = new RoutineSyncAgent({ http: this.http, hub: deps.routines, owner: SYNC_OWNER, bots: () => deps.bots(), tombstones: deps.routineTombstones ?? new TombstoneBook(), log: deps.log });
     this.botAgent = new BotSyncAgent({ http: this.http, bots: () => deps.bots(), settings: () => deps.settings?.(), log: deps.log });
