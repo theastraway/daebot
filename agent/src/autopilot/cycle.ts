@@ -1248,7 +1248,7 @@ export class Cycle {
     let revisionCut = "";    // v7.5: the revision turn ran past its limit: not a content hold either
     if (this.d.gate && res.status !== "blocked" && res.body.length >= 300) {
       const gw: { error?: string; setAside?: number; graderError?: boolean; raw?: string } = {};
-      grade = await this.grade(i, res.body, flags, signal, 1, gw, undefined, pendingOf(out.finalText));
+      grade = await this.grade(i, res.body, flags, signal, 1, gw, undefined, pendingOf(out.finalText), res.unconfirmed);
       if (grade && !passes(grade)) {
         const first = { grade, before: res.body };
         await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Quality gate, attempt 1: ${gradeNote(grade)}\nSent back to ${bot.name} once with these reasons.`.slice(0, 4000) }, signal).catch(() => undefined);
@@ -1266,7 +1266,7 @@ export class Cycle {
           out = again;
           res = { ...r2, approvals: r2.approvals.length ? r2.approvals : res.approvals, kernelStopped: r2.kernelStopped || res.kernelStopped };
           flags = factCheckFlags(res.body);
-          grade = await this.grade(i, res.body, flags, signal, 2, gw, first, pendingOf(again.finalText));
+          grade = await this.grade(i, res.body, flags, signal, 2, gw, first, pendingOf(again.finalText), res.unconfirmed);
           if (gw.setAside) row.regradeSetAside = gw.setAside;
           // v7.2 correction pass: held only for 1-3 factual errors the grader already corrected, nothing unverified -> one narrow fix, graded again.
           if (grade && correctable(grade) && !signal.aborted) {
@@ -1276,7 +1276,7 @@ export class Cycle {
             const fix = await this.finishCut(bot.id, threadFor(i.title), cp, await this.timedTurn(bot.id, threadFor(i.title), cp, signal, this.revisionLimit(workMs, REVISION_TURN_FACTOR)), signal, this.revisionLimit(CONTINUE_TURN_MS, REVISION_CONTINUE_FACTOR));
             const r3 = fix.ok ? parseResult(fix.finalText) : undefined;
             if (r3 && r3.status !== "blocked" && r3.body.length >= 300) {
-              const g3 = await this.grade(i, r3.body, factCheckFlags(r3.body), signal, 3, gw, second, pendingOf(fix.finalText));
+              const g3 = await this.grade(i, r3.body, factCheckFlags(r3.body), signal, 3, gw, second, pendingOf(fix.finalText), r3.unconfirmed);
               if (g3) {
                 row.corrected = true;
                 out = fix;
@@ -1596,12 +1596,12 @@ export class Cycle {
   }
 
   /** One grader turn (the CEO bot, its own thread per item). A reply without a verdict is retried once. */
-  private async grade(i: BoardItem, body: string, flags: string[], signal: AbortSignal, attempt = 1, why: { error?: string; setAside?: number; graderError?: boolean; raw?: string } = {}, prev?: { grade: Grade; before: string }, pending: PendingStep[] = []): Promise<Grade | undefined> {
+  private async grade(i: BoardItem, body: string, flags: string[], signal: AbortSignal, attempt = 1, why: { error?: string; setAside?: number; graderError?: boolean; raw?: string } = {}, prev?: { grade: Grade; before: string }, pending: PendingStep[] = [], unconfirmed: string[] = []): Promise<Grade | undefined> {
     const ceo = findCeo(this.d.bots());
     if (!ceo) return undefined;
     // v6: the re-grade is anchored to the first grade (quality.ts regradeSection / anchorRegrade); the bar itself is unchanged.
     const citations = await this.citationCheck(i, body, signal);
-    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: doneFor(i), body, flags, pending, facts: this.measuredFacts(i), citations, queue: this.decisionQueue(i), ...(prev ? { previous: { grade: prev.grade, changed: changedLines(prev.before, body) } } : {}) });
+    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: doneFor(i), body, flags, pending, facts: this.measuredFacts(i), citations, queue: this.decisionQueue(i), unconfirmed, ...(prev ? { previous: { grade: prev.grade, changed: changedLines(prev.before, body) } } : {}) });
     // Dec 11 2026: whatever the grader wrote, a cited source the company MIND lacks is unverified and contradicting forecasts fail Consistent.
     const anchor = (g: Grade | undefined): Grade | undefined => {
       if (!g) return g;

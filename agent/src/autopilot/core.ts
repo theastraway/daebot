@@ -8,6 +8,7 @@
 import { createHash } from "node:crypto";
 import { parseFiles } from "./prfile.ts";
 import type { ExecRecord } from "./execute.ts";
+import { liftUnconfirmed, unconfirmedNote } from "./unconfirmed.ts";
 
 export type TodoStatus = "open" | "in_progress" | "blocked" | "done";
 
@@ -99,7 +100,7 @@ export interface PlannedItem { title: string; description: string; done: string;
 
 export interface Approval { action: string; to: string; draft: string; why: string }
 
-export interface WorkResult { status: "done" | "partial" | "blocked"; summary: string; body: string; approvals: Approval[]; kernelStopped: boolean }
+export interface WorkResult { status: "done" | "partial" | "blocked"; summary: string; body: string; approvals: Approval[]; kernelStopped: boolean; /** sentences the receipt gate marked (unconfirmed.ts) */ unconfirmed?: string[] }
 
 export const MAX_ATTEMPTS = 3;
 export const PLAN_MAX = 5;
@@ -482,10 +483,12 @@ export function parseApprovals(text: string): Approval[] {
       if ((m = FIELD("draft").exec(l))) { draft = m[1] ? [m[1]] : []; inDraft = true; continue; }
       if (inDraft) draft.push(l);
     }
-    const a = line(action.replace(/^[\s*#>-]+/, ""), 200);
-    const dest = line(to.replace(/^[\s*#>-]+/, ""), 200);
+    const a = line(liftUnconfirmed(action).text.replace(/^[\s*#>-]+/, ""), 200);
+    const dest = line(liftUnconfirmed(to).text.replace(/^[\s*#>-]+/, ""), 200);
     if (!a || internalOnly(a) || classifyApproval({ action: a, to: dest }) === "noop") continue;
-    out.push({ action: a, to: dest, draft: block(draft.join("\n"), 3000), why: line(why, 400) });
+    // The receipt gate's marks never stay in copy the owner may send; what they flagged goes into the Why (first, so a long Why keeps it).
+    const d = liftUnconfirmed(draft.join("\n"));
+    out.push({ action: a, to: dest, draft: block(d.text, 3000), why: line([unconfirmedNote(d.claims), liftUnconfirmed(why).text].filter(Boolean).join(" "), 400) });
     if (out.length >= 5) break;
   }
   return out;
@@ -496,7 +499,9 @@ const KERNEL_STOP = /needs your explicit go|needs-confirmation|awaiting (your )?
 /** A worker's final reply, read: RESULT line, SUMMARY line, the approvals it asked for, and whether the kernel stopped an outward call. */
 export function parseResult(text: string): WorkResult {
   // v7.4: a pr's FILE blocks are the file to commit, not part of the deliverable (or of the trailer)
-  const full = parseFiles(text ?? "").rest;
+  const marked = parseFiles(text ?? "").rest;
+  const lifted = liftUnconfirmed(marked);
+  const full = lifted.text;
   // The trailer lives in a fenced ```autopilot block (fences keep the kernel's receipt gate from reading "RESULT: done" or a draft's
   // figures as claims). An unfenced trailer is still read.
   const fence = /```autopilot[^\n]*\n([\s\S]*?)(?:```|$)/i.exec(full);
@@ -510,7 +515,7 @@ export function parseResult(text: string): WorkResult {
   const h = plain.search(/^#\s/m);                                   // working notes before the first heading are not the deliverable
   const body = fencedDraft(rest) ?? (h > 0 ? plain.slice(h) : plain);
   const summary = line(s ? s[1] : body.split("\n").find((x) => x.trim()) ?? "", 300) || (status === "blocked" ? "no result" : "");
-  return { status, summary, body, approvals: parseApprovals(full), kernelStopped: KERNEL_STOP.test(full) };
+  return { status, summary, body, approvals: parseApprovals(marked), kernelStopped: KERNEL_STOP.test(full), ...(lifted.claims.length ? { unconfirmed: lifted.claims } : {}) };
 }
 
 /** One approval is one item in the queue however many cycles propose it again. */
