@@ -1032,6 +1032,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         getAccounts: () => opts.engineer?.accounts ? opts.engineer.accounts() : readDesktopAccounts(daebotHome(), { key: appsKeyFor(OWNER) }),
         modelCheck: async (model) => { const bad = await modelProblem(OWNER, model); return bad ? String(bad.body.message ?? bad.body.error ?? "not available") : undefined; },
         threads: engineerThreads,
+        otherBusy: (): boolean => life?.busy() ?? false,
       })
     : undefined;
   // ---- LIFE engineer (desktop only, Settings > "Work my MIND to-dos", off by default): works the MIND to-dos this account queued with
