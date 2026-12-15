@@ -666,9 +666,16 @@ export function noPriorityLine(snap: KpiSnapshot): string {
     : "Every measured KPI is on target; plan from the goals as usual.";
 }
 
-export function snapshotDoc(snap: KpiSnapshot, stamp: string, checks: GoalCheck[], pri: KpiPriority | undefined, missing: string[], prev?: { at: number; values: { key: string; value: number | null }[] }, covered?: string): string {
+/** The last snapshot's values, for the " (was N)" a changed KPI shows (snapshotDoc and kpiBrief must say the same thing). */
+export interface PrevKpi { at: number; values: { key: string; value: number | null }[] }
+
+function deltaOf(prev?: PrevKpi): (v: KpiValue) => string {
   const was = new Map((prev?.values ?? []).map((v) => [v.key, v.value]));
-  const delta = (v: KpiValue) => { const p = was.get(v.key); return typeof p === "number" && typeof v.value === "number" && p !== v.value ? ` (was ${p})` : ""; };
+  return (v) => { const p = was.get(v.key); return typeof p === "number" && typeof v.value === "number" && p !== v.value ? ` (was ${p})` : ""; };
+}
+
+export function snapshotDoc(snap: KpiSnapshot, stamp: string, checks: GoalCheck[], pri: KpiPriority | undefined, missing: string[], prev?: PrevKpi, covered?: string): string {
+  const delta = deltaOf(prev);
   return [
     `# KPI snapshot - ${snap.company} - ${stamp}`,
     "Read-only measure step of the company autopilot. Nothing was written to any data source; this document is the only write.",
@@ -683,11 +690,16 @@ export function snapshotDoc(snap: KpiSnapshot, stamp: string, checks: GoalCheck[
   ].filter(Boolean).join("\n\n");
 }
 
-/** What the planning CEO reads: the snapshot in a few lines and today's priority. */
-export function kpiBrief(snap: KpiSnapshot, pri: KpiPriority | undefined, docId?: string): string {
+/**
+ * What the planning CEO reads (and the KPI card's grader, as MEASURED FACTS): the snapshot in a few lines and today's priority.
+ * Dec 15 2026 (MIND decision memo dfefc2eb, held 7.5/10): the snapshot document says "131 (was 134)", the memo quoted it, and the grader,
+ * whose MEASURED block came from this brief without the "(was N)", marked "was 134" unverified. Both now carry the same delta.
+ */
+export function kpiBrief(snap: KpiSnapshot, pri: KpiPriority | undefined, docId?: string, prev?: PrevKpi): string {
+  const delta = deltaOf(prev);
   return [
     `KPI snapshot${docId ? ` (MIND document ${docId})` : ""}, read this cycle:`,
-    ...snap.values.map((v) => `- ${v.label}: ${v.display}; target ${v.target}${v.ok === false ? `; BEHIND${v.behindBy ? ` by ${v.behindBy}` : ""}` : v.ok === true ? "; on target" : ""}`),
+    ...snap.values.map((v) => `- ${v.label}: ${v.display}${delta(v)}; target ${v.target}${v.ok === false ? `; BEHIND${v.behindBy ? ` by ${v.behindBy}` : ""}` : v.ok === true ? "; on target" : ""}`),
     pri ? `Today's KPI priority: ${pri.line}` : noPriorityLine(snap),
   ].join("\n");
 }

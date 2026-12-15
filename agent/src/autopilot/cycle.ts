@@ -1054,7 +1054,8 @@ export class Cycle {
     const stamp = `${z.date} ${String(z.hour).padStart(2, "0")}:${String(z.minute).padStart(2, "0")}`;
     // The snapshot doc is best-effort (the plan still runs on the values), but a lost doc must not be silent: retry once, then say so in the summary.
     const snapTitle = `KPI snapshot ${cleanTitle(this.d.company)} ${stamp}`;
-    const snapBody = snapshotDoc(snap, `${stamp} ${this.d.tz}`, checks, pri, missing, st.data.kpiLast, covered.get("analytics"));
+    const prevKpi = st.data.kpiLast;
+    const snapBody = snapshotDoc(snap, `${stamp} ${this.d.tz}`, checks, pri, missing, prevKpi, covered.get("analytics"));
     let docErr = "";
     let docId: string | undefined;
     for (let attempt = 0; attempt < 2 && !docId && !signal.aborted; attempt++) {
@@ -1067,7 +1068,7 @@ export class Cycle {
     r.kpiDocId = docId;
     r.kpiCount = snap.values.length;
     r.kpiPriority = pri?.line;
-    this.kpiText = kpiBrief(snap, pri, docId);
+    this.kpiText = kpiBrief(snap, pri, docId, prevKpi);
     this.kpiDoc = snapBody;
     let changed = false;
     const ceo = findCeo(bots);
