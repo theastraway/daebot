@@ -403,12 +403,22 @@ export function idsIn(text: string): string[] {
   return [...out];
 }
 
+/**
+ * Dec 15 2026 (EarthMind 08:12 ET, card b1f572b6, graded 10/10 and held for one "unverified" source): the plan said "rename `landing.html`
+ * to `index.html` and `index.html` to `viewer.html`". viewer.html is the file the plan would CREATE, not a source it cites, so it can never
+ * be in the company MIND or repo. The target of a rename, move or copy, and a file the text says it will create or add, is not a citation.
+ */
+const PROPOSED_TARGET = /(?:\b(?:renam(?:e|es|ed|ing)|mov(?:e|es|ed|ing)|cop(?:y|ies|ied|ying))\b.*\b(?:to|as|into)|\b(?:creat(?:e|es|ed|ing)|add(?:s|ed|ing)?|new file(?: named)?|writ(?:e|es|ing))(?: a(?: new)?(?: file)?)?)\s*[`'"*]*$/i;
+
 /** The MIND paths and document ids a deliverable cites (web URLs are not MIND sources and are left to the grader). At most 12 each. */
 export function citedSources(body: string): Cited {
   const text = String(body ?? "").replace(/https?:\/\/\S+/g, " ").replace(/\b[\w.-]+\.(?:com|ai|io|app|org|net|live|co)(?:\/\S*)?/gi, " ");
   const paths = new Set<string>();
   for (const m of text.matchAll(PATH_RE)) {
     const p = m[1].replace(/^\.\//, "");
+    // The same line up to this mention: a path that only appears as a rename/move/copy target or a file to create is not cited.
+    const before = text.slice(text.lastIndexOf("\n", m.index) + 1, m.index).slice(-160);
+    if (PROPOSED_TARGET.test(before)) continue;
     if (p.length >= 4 && !WEB_FILES.test(p)) paths.add(p);
   }
   const ids = new Set<string>();
