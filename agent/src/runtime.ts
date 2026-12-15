@@ -1445,7 +1445,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           // Started now, awaited below with the other pre-turn reads (in parallel, bounded): a question about their day waits up to 3 s for it,
           // any other spoken turn only PREP_BUDGET_MS (talk mode never waits on a slow read).
           // A first-run request (first-run.ts) reads the same to-dos, calendar and mail as its own tool calls: no second read here.
-          const agendaRead = !botId && o?.origin !== "bot" && !curCaps.includes(FIRST_RUN_CAP) && (curCaps.includes("spoken") || AGENDA_QUESTION.test(msg))
+          const agendaRead = !botId && o?.origin !== "bot" && !(curCaps.includes(FIRST_RUN_CAP) && !entry.recorder.events().some((h) => h.type === "user")) && (curCaps.includes("spoken") || AGENDA_QUESTION.test(msg))
             ? within(agendaFactsNow(6_000).then((f) => { curAgendaFacts = f; }), AGENDA_QUESTION.test(msg) ? 3_000 : PREP_BUDGET_MS) : undefined;
           entry.updatedAt = Date.now();
           // The user is replying: whatever was stopped waiting on them goes back to in progress.

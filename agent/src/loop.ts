@@ -791,28 +791,41 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
 
   // The first-run reads (first-run.ts): a notice at once, then open to-dos, the week's calendar and unread email, all started together
   // and each bounded by FIRST_RUN_READ_MS, then shown and recorded one by one through handleToolCall (tool rows, receipts, gates).
-  // Only read-class calls are started early; a gate or a deny rule that refuses one in handleToolCall still wins: its result is dropped unseen.
+  // Only a read the kernel offers this session, that no deny rule of the user's covers, is started early (on a booted session); every gate
+  // in handleToolCall still runs, and a call it refuses has its early result dropped unseen.
   async function* firstRunReadsNow(signal?: AbortSignal): AsyncGenerator<AgentEvent> {
     yield { type: "notice", level: "info", text: FIRST_RUN_NOTICE };
     const now = (deps.now ?? Date.now)();
-    const usable = (n: string) => { const t = hiddenNow().has(n) ? undefined : byName.get(n); return !!t && hasCap(t) && !blockedToolsThisTurn.has(n); };
+    const usable = (n: string) => { const t = hiddenNow().has(n) ? undefined : byName.get(n); return !!t && hasCap(t) && !blockedToolsThisTurn.has(n) && safe(() => kernel.allowedTools(state, [t]), [t]).length > 0; };
     const skip = new Set(safe(() => deps.firstRunSkip?.() ?? [], [] as readonly string[]));
     const calls = firstRunReads((n) => usable(n) && !skip.has(n), now).filter((c) => effectiveClass(byName.get(c.name)!, c.args) === "read");
     messages.push({ role: "system", content: firstRunNote(now, { read: calls.map((c) => c.name), notConnected: [...skip] }) });
     if (!calls.length) return;
-    for (const c of calls) {
-      const tool = byName.get(c.name)!;
-      prefetched.set(c.id, Promise.race([
-        execute(tool, c.args),
-        new Promise<ToolResult>((r) => { const t = setTimeout(() => r({ ok: false, output: `${c.name}: not read in time (${Math.round(FIRST_RUN_READ_MS / 1000)} s); answer without it` }), FIRST_RUN_READ_MS); (t as { unref?: () => void }).unref?.(); }),
-      ]));
+    const denied = (c: ToolCall): boolean => {
+      const perms = deps.permissions;
+      if (!perms) return false;
+      const f = safe(() => factsOf(c.name, "read", c.args, cwd), undefined);
+      return !!f && safe(() => perms.evaluate(f).effect === "deny", true);
+    };
+    try {
+      if (state.booted) {
+        for (const c of calls) {
+          if (denied(c)) continue;
+          prefetched.set(c.id, Promise.race([
+            execute(byName.get(c.name)!, c.args),
+            new Promise<ToolResult>((r) => { const t = setTimeout(() => r({ ok: false, output: `${c.name}: not read in time (${Math.round(FIRST_RUN_READ_MS / 1000)} s); answer without it` }), FIRST_RUN_READ_MS); (t as { unref?: () => void }).unref?.(); }),
+          ]));
+        }
+      }
+      messages.push({ role: "assistant", content: "", toolCalls: calls });
+      for (let i = 0; i < calls.length; i++) {
+        // Stopped mid-read: every call in the message gets a result, or the next request is refused by the provider (tool call without result).
+        if (signal?.aborted) { pushToolResults(messages, calls.slice(i), "aborted by user"); throw abortErr(); }
+        yield* handleToolCall(calls[i]);
+      }
+    } finally {
+      for (const c of calls) prefetched.delete(c.id);
     }
-    messages.push({ role: "assistant", content: "", toolCalls: calls });
-    for (const c of calls) {
-      if (signal?.aborted) { for (const x of calls) prefetched.delete(x.id); throw abortErr(); }
-      yield* handleToolCall(c);
-    }
-    for (const c of calls) prefetched.delete(c.id);
   }
 
   // Runs one tool call through pre_tool. Yields events; returns "confirm" when the turn must end.
@@ -833,6 +846,8 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     }
     // A first-run request only reads: anything else is refused in plain words to the model, with no gate card for the user (first-run.ts).
     if (turnFirstRun && effectiveClass(tool, call.args ?? {}) !== "read") {
+      // The model tried to act: its answer may now claim it did. The receipt gate's briefing rule is off for the rest of this turn.
+      state.briefing = false;
       messages.push(toolMsg(call, FIRST_RUN_READ_ONLY));
       return "ok";
     }

@@ -163,3 +163,44 @@ test("no mailbox connected: the first request does not read mail (no red 'failed
   assert.equal(todos.calls.length, 1); assert.equal(calendar.calls.length, 1);
   assert.deepEqual(evs.filter((e) => e.type === "toolStart").slice(0, 2).map((e) => e.tool), ["mind_todos", "mind_calendar"]);
 });
+
+test("a refused write turns the briefing rule off: the answer cannot claim it did the write (review finding 1)", async () => {
+  const { s, kernel } = setup(["first_run"]);
+  const seen: boolean[] = [];
+  kernel.hooks.preAnswer = (st) => { seen.push(st.briefing === true); return []; };
+  await turn(s, "Mark the Gusto to-do done.", ["first_run"]);
+  assert.deepEqual(seen, [false], "the final draft is checked with the full receipt gate");
+  const b = setup(["first_run"]);
+  b.provider.stream = (async function* (this: any, req: any) { this.requests.push(req); yield { type: "text", delta: "Your week: three things." }; yield { type: "done", usage: { promptTokens: 1, completionTokens: 1, costUsd: 0 }, finishReason: "stop" }; }).bind(b.provider) as any;
+  const seen2: boolean[] = [];
+  b.kernel.hooks.preAnswer = (st) => { seen2.push(st.briefing === true); return []; };
+  await turn(b.s, "first day", ["first_run"]);
+  assert.deepEqual(seen2, [true], "a pure read briefing keeps it");
+});
+
+test("Stop during the first-run reads: every call in the message gets a result, so the next request is valid (review finding 2)", async () => {
+  const { s, provider, todos } = setup(["first_run"]);
+  const ac = new AbortController();
+  const run = todos.run.bind(todos);
+  todos.run = async (a, c) => { ac.abort(); return run(a, c); };
+  for await (const ev of s.send("first day", { capabilities: ["first_run"], signal: ac.signal } as any)) { if ((ev as any).type === "done") break; }
+  provider.stream = (async function* (this: any, req: any) { this.requests.push({ ...req, messages: req.messages.map((m: any) => ({ ...m })) }); yield { type: "text", delta: "ok" }; yield { type: "done", usage: { promptTokens: 1, completionTokens: 1, costUsd: 0 }, finishReason: "stop" }; }).bind(provider) as any;
+  await turn(s, "again", []);
+  const msgs = provider.requests.at(-1)!.messages as any[];
+  const asked = msgs.filter((m) => m.role === "assistant" && m.toolCalls?.length).flatMap((m) => m.toolCalls.map((c: any) => c.id));
+  assert.ok(asked.length >= 3, "the first-run calls are in the history");
+  const answered = new Set(msgs.filter((m) => m.role === "tool").map((m) => m.toolCallId));
+  for (const id of asked) assert.ok(answered.has(id), `tool call ${id} has a result`);
+});
+
+test("a deny rule of the user's: that source is never read early (review finding 3)", async () => {
+  const perms = {
+    evaluate: (f: any) => (f.tool === "mind_mail" ? { effect: "deny", rule: { scope: "read my mail" } } : { effect: "none" }),
+    noteUse() {}, effectiveMode() { return undefined; }, needsPrompt() { return false; }, preferencesText() { return ""; },
+  };
+  const { s, mail, todos } = setup(["first_run"], { permissions: perms });
+  await turn(s, "first day", ["first_run"]);
+  await new Promise((r) => setTimeout(r, 400)); // an early read still in flight would land by now
+  assert.equal(mail.calls.length, 0, "mail was not fetched");
+  assert.equal(todos.calls.length, 1);
+});
