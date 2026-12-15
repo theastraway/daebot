@@ -20,9 +20,9 @@ function slowTool(name: string, cls: Tool["class"], out: string, ms: number) {
 }
 
 function setup(caps: string[], extra: Record<string, unknown> = {}) {
-  const todos = slowTool("mind_todos", "read", "In progress: Olympus photo grid fix (the to-do says it shipped Dec 14). Gusto payroll due Wed.", 150);
-  const calendar = slowTool("mind_calendar", "read", "2026-12-15 13:00 DMC call; 2026-12-16 12:00 Ilyven weekly", 150);
-  const mail = slowTool("mind_mail", "read", "From linda@narla.example: Zoom invite for the Narla call", 150);
+  const todos = slowTool("mind_todos", "read", "In progress: Orchard photo grid fix (the to-do says it shipped Dec 14). Gusto payroll due Wed.", 150);
+  const calendar = slowTool("mind_calendar", "read", "2026-12-15 13:00 DMC call; 2026-12-16 12:00 Brightline weekly", 150);
+  const mail = slowTool("mind_mail", "read", "From linda@rivera.example: Zoom invite for the Rivera call", 150);
   const query = fakeTool("mind_query", "read", "nothing new", "mind");
   const write = fakeTool("mind_todos_write", "write", "updated", "mind");
   const kernel = new FakeKernel();
@@ -30,7 +30,7 @@ function setup(caps: string[], extra: Record<string, unknown> = {}) {
   kernel.hooks.preTool = (_s, _c, t) => (t.class === "write" ? [{ gate: "owner", action: "block", reason: "owner_check missing" }] : []);
   const provider = new FakeProvider([
     { calls: [call("w1", "mind_todos_write", { action: "update", todo_id: "x" }), call("q1", "mind_query", { query: "priorities" })] },
-    { text: "Three companies at once: Atlas testing today, the DMC call at 1 PM, and Gusto payroll due tomorrow.\n\n1. Draft the Narla reply.\n2. Prep the DMC call.\n3. Check Gusto." },
+    { text: "Three companies at once: Acme testing today, the DMC call at 1 PM, and Gusto payroll due tomorrow.\n\n1. Draft the Rivera reply.\n2. Prep the DMC call.\n3. Check Gusto." },
   ]);
   const s = createAgentSession({
     id: "s1", surface: "web", provider, kernel: kernel as any, tools: [todos, calendar, mail, query, write], sync: new FakeSync(), cfg: baseCfg(),
@@ -91,7 +91,7 @@ test("a first-run request: notice first, the three reads before the model, fast 
   // The first model call already holds the reads and runs on the fast model with read tools only.
   const r0 = provider.requests[0];
   assert.equal(r0.model, "deepseek/deepseek-v4-flash");
-  assert.ok(r0.messages.some((m: any) => m.role === "tool" && /Olympus photo grid/.test(String(m.content))), "to-dos read before the model");
+  assert.ok(r0.messages.some((m: any) => m.role === "tool" && /Orchard photo grid/.test(String(m.content))), "to-dos read before the model");
   assert.ok(r0.messages.some((m: any) => m.role === "system" && /Today is Tuesday/.test(String(m.content))));
   const offered = r0.tools.map((t: any) => t.name);
   assert.ok(!offered.includes("mind_todos_write"), "no write tool offered");
@@ -131,8 +131,8 @@ function rec(id: string, tool: string, cls: Tool["class"], output: string): Call
 function st(calls: CallRecord[], briefing: boolean): TurnState {
   return { sessionId: "s", booted: true, turnIndex: 1, userMessage: "first day", userMessageIndex: 1, calls, allCalls: calls, confirmations: [], shadow: false, briefing };
 }
-const READS = [rec("c1", "mind_todos", "read", "Olympus fix shipped Dec 14; Gusto due Wed; contact linda@narla.example"), rec("c2", "mind_calendar", "read", "nothing tomorrow")];
-const DRAFT = "The Olympus photo fix is live and the Gusto setup is done. You have no meetings tomorrow. Linda (linda@narla.example) sent the Zoom invite.";
+const READS = [rec("c1", "mind_todos", "read", "Orchard fix shipped Dec 14; Gusto due Wed; contact linda@rivera.example"), rec("c2", "mind_calendar", "read", "nothing tomorrow")];
+const DRAFT = "The Orchard photo fix is live and the Gusto setup is done. You have no meetings tomorrow. Linda (linda@rivera.example) sent the Zoom invite.";
 
 test("receipt gate: a read-only briefing reports status words without receipts (these drafts were retracted live)", () => {
   assert.equal(receiptGate.preAnswer!(st(READS, true), DRAFT), undefined);
@@ -152,7 +152,7 @@ test("receipt gate: a briefing with a write, or with no reads, gets the full gat
 test("receipt gate: a briefing still checks facts against the reads and still refuses made-up receipts", () => {
   const invented = "Bob (bob@made-up.example) is waiting on you.";
   assert.equal(receiptGate.preAnswer!(st(READS, true), invented)?.action, "block");
-  const phantom = "The Olympus fix is live (MIND✓ #c9).";
+  const phantom = "The Orchard fix is live (MIND✓ #c9).";
   assert.match(receiptGate.preAnswer!(st(READS, true), phantom)?.reason ?? "", /#c9 is not a call from this chat/);
 });
 
