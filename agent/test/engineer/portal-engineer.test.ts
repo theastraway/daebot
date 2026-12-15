@@ -522,3 +522,11 @@ test("a to-do model this computer can't run falls back with one line in the thre
   await h2.eng.tick();
   assert.ok(h2.said.some((x) => /Could not switch this thread to openai\/gpt-5[\s\S]*default model/.test(x.text)));
 });
+
+test("the LIFE engineer is busy: the portal engineer claims nothing (one Claude Code run at a time)", async () => {
+  const h = harness({ answers: [{ status: 200, body: { dispatch: job("j1") } }] });
+  const eng = new PortalEngineer({ ...((h.eng as unknown as { d: EngineerDeps }).d), otherBusy: () => true });
+  await eng.tick();
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.runs.length, 0);
+});

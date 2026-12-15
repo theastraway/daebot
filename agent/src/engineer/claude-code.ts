@@ -20,6 +20,8 @@ export interface ClaudeContext {
   env?: Record<string, string>;
   /** Task board card the job belongs to (progress is shown there). */
   cardId?: string;
+  /** Claude Code --allowed-tools for this thread's runs (default: DEFAULT_TOOLS). Narrower for LIFE to-dos: no MIND, Render or Vercel tools. */
+  tools?: string;
 }
 
 export interface ClaudeJob {
@@ -33,7 +35,7 @@ export interface ClaudeJob {
   cardId?: string;
 }
 
-export type Runner = (a: { dir: string; prompt: string; env: NodeJS.ProcessEnv; signal: AbortSignal; onLine(line: string): void }) => Promise<ClaudeRun>;
+export type Runner = (a: { dir: string; prompt: string; env: NodeJS.ProcessEnv; signal: AbortSignal; onLine(line: string): void; tools?: string }) => Promise<ClaudeRun>;
 
 const one = (v: unknown, n: number): string => String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 const MAX_TASK = 20_000;
@@ -83,7 +85,7 @@ export class ClaudeJobs {
     const seen = new Set<string>();
     const timer = setTimeout(() => abort.abort(`timed out after ${Math.round(this.timeoutMs / 60_000)} minutes`), this.timeoutMs);
     timer.unref?.();
-    job.done = this.run({ dir, prompt, env, signal: abort.signal, onLine: (l) => {
+    job.done = this.run({ dir, prompt, env, signal: abort.signal, ...(c?.tools ? { tools: c.tools } : {}), onLine: (l) => {
       const m = milestoneOf(l, seen);
       if (!m) return;
       job.milestones.push(m);
