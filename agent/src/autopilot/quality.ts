@@ -5,6 +5,8 @@
 // claim. A failing draft goes back to the bot that wrote it ONCE, with the grader's reasons. If the revision fails again, the item is
 // marked blocked with the reasons and the draft is filed as a held draft, never as a deliverable.
 
+import { unconfirmedSection } from "./unconfirmed.ts";
+
 export const GRADE_MIN = 8;
 /**
  * How much of a deliverable the grader reads and the send-back carries. It was 14,000 characters, and the grader counted that cut as
@@ -203,7 +205,7 @@ export function queueSection(items: QueueItem[], total = items.length): string {
   ].filter(Boolean).join("\n");
 }
 
-export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[]; previous?: { grade: Grade; changed: string }; pending?: PendingStep[]; facts?: string; citations?: CitationCheck; queue?: { items: QueueItem[]; total: number } }): string {
+export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[]; previous?: { grade: Grade; changed: string }; pending?: PendingStep[]; facts?: string; citations?: CitationCheck; queue?: { items: QueueItem[]; total: number }; unconfirmed?: string[] }): string {
   const body = o.body.length > BODY_MAX ? `${o.body.slice(0, BODY_MAX)}\n\n[GRADER NOTE: the quality gate cut this copy at ${BODY_MAX} characters to fit your turn; the author's deliverable continues. Do not count this cut as "cut off" or incomplete; grade what you can read.]` : o.body;
   return [
     `[Company autopilot, quality gate] You are the independent grader for ${o.company}. Nobody is watching this thread. Grade the deliverable below before it may ship. You did not write it; do not rewrite it.`,
@@ -217,6 +219,7 @@ export function gradePrompt(o: { company: string; title: string; done?: string; 
     o.pending?.length ? pendingSection(o.pending) : "",
     o.pending?.length ? prFileSection(o.pending) : "",
     claimsSection(o.body, o.pending),
+    o.unconfirmed?.length ? unconfirmedSection(o.unconfirmed) : "",
     o.previous ? regradeSection(o.previous.grade, o.previous.changed) : "",
     "Check at most the 6 most important claims; use at most 6 tool calls; finish within 4 minutes. Keep your notes short. As soon as you have checked them, write the grade block: a reply without it counts as no grade.",
     "Reply with ONLY one fenced block in exactly this shape:",
