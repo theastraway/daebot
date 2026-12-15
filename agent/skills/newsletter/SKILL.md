@@ -2,7 +2,7 @@
 name: newsletter
 description: Write an email newsletter issue from what actually happened (MIND notes, wins, links): subject lines, a lead story, short sections and one call to action. Drafts only; never sends without a yes.
 group: newsletter
-triggers: \b(?:(?:write|draft|our|this month's|this week's|next|monthly|weekly|quarterly|customer|client|company|member|donor) newsletter|newsletter (?:issue|draft|for|about|email|ideas)|(?:this|next) (?:week's|month's) (?:issue|email|update)|monthly (?:email|update) (?:to|for) (?:customers|clients|subscribers|members|donors)|(?:customer|client|member|donor|team|company) (?:update|newsletter) email|substack (?:post|issue)|beehiiv|mailchimp (?:email|campaign))\b
+triggers: \b(?:(?:write|draft|our|this month's|this week's|next|monthly|weekly|quarterly|customer|client|company|member|donor) newsletter|newsletter (?:issue|draft|for|about|email|ideas)|(?:this|next) (?:week's|month's) issue|monthly (?:email|update) (?:to|for) (?:customers|clients|subscribers|members|donors)|(?:customer|client|member|donor|team|company) (?:update|newsletter) email|substack (?:post|issue)|beehiiv|mailchimp (?:email|campaign))\b
 tools: mind_query, web_search, canvas_show
 needs: mind_query
 priority: 32
