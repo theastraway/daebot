@@ -555,7 +555,30 @@ export function cycleKey(mode: AutopilotMode, t: number, tz: string): string {
 }
 
 // ------------------------------------------------------------------------------------------------ prompts
-export interface PromptCompany { name: string; goals: string; goalsProposed: boolean }
+export interface PromptCompany { name: string; goals: string; goalsProposed: boolean; settled?: string }
+
+/** The most of the settled section a prompt carries. */
+export const SETTLED_MAX = 3000;
+
+/**
+ * Dec 16 2026: takes the "## Settled by the owner" section out of a goals document. Prompts cut the goals at 2,500-3,000 characters, so the
+ * section is carried on its own and is never the part that is cut off. It ends at the next heading of the same or a higher level.
+ */
+export function splitSettled(text: string): { goals: string; settled: string } {
+  const lines = String(text ?? "").split("\n");
+  const at = lines.findIndex((l) => /^#{1,3}\s+Settled by the owner\b/i.test(l));
+  if (at < 0) return { goals: text, settled: "" };
+  const level = /^#+/.exec(lines[at])![0].length;
+  const rest = lines.slice(at + 1);
+  const n = rest.findIndex((l) => { const h = /^(#+)\s/.exec(l); return !!h && h[1].length <= level; });
+  const end = n < 0 ? lines.length : at + 1 + n;
+  return { goals: [...lines.slice(0, at), ...lines.slice(end)].join("\n").trim(), settled: lines.slice(at + 1, end).join("\n").trim().slice(0, SETTLED_MAX) };
+}
+
+/** The settled section as the planner and the author read it. */
+const settledRule = (settled?: string): string => (settled?.trim()
+  ? `Settled by the owner (these outrank every older MIND record, to-do and draft; never contradict one, recommend undoing one, or ask the owner to decide one again):\n${safeText(settled, SETTLED_MAX)}`
+  : "");
 
 /**
  * The definition of done for internal work. v7: a change to an existing routine (new prompt, schedule, pause) is APPLIED by the execution
@@ -670,6 +693,7 @@ export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; p
     doneFor(i) ? `Definition of done: ${safeText(doneFor(i)!, 600)}` : "",
     o.previous ? `Last attempt ended: ${safeText(o.previous, 400)}. Continue from there; do not start over.` : "",
     goals,
+    c.settled ? `\n${settledRule(c.settled)}` : "",
     o.routines ? `\nThe company's routines now (id | bot | name | schedule | on/off; [locked] ones are the autopilot's own and cannot be changed):\n${safeText(o.routines, 2500)}` : "",
     "",
     RULES,
@@ -687,6 +711,7 @@ export function planPrompt(c: PromptCompany, o: { board: BoardItem[]; roster: Bo
   return [
     `[Company autopilot, cycle ${o.cycle}] You are the CEO of ${c.name}. Plan the next work for your team. Nobody is watching this thread.`,
     `Company goals${c.goalsProposed ? " (PROPOSED)" : ""}:\n${safeText(c.goals || "(none written yet)", 3000)}`,
+    settledRule(c.settled),
     o.kpi ? `${safeText(o.kpi, 1800)}\nPlan against these measured numbers: a KPI that is behind comes first, and each item's description says which goal or KPI it moves.` : "",
     `Open work on the board:\n${open.join("\n") || "(none)"}`,
     `Recently finished:\n${done.join("\n") || "(none)"}`,
