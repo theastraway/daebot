@@ -675,7 +675,7 @@ function itemsFromHistory(events) {
   for (const ev of events) {
     if (ev.type !== "gate" && ev.type !== "retract" && ev.type !== "usage") afterRetract = false;
     switch (ev.type) {
-      case "user": asst = null; items.push({ kind: "user", text: ev.text, ...(ev.id ? { mid: ev.id } : {}), ...(ev.rid ? { rid: ev.rid } : {}), ...(ev.quote ? { quote: ev.quote } : {}), ...(ev.photos?.length ? { photos: ev.photos } : {}) }); break;
+      case "user": asst = null; items.push({ kind: "user", text: ev.text, ...(ev.typed === false ? { typed: false } : {}), ...(ev.id ? { mid: ev.id } : {}), ...(ev.rid ? { rid: ev.rid } : {}), ...(ev.quote ? { quote: ev.quote } : {}), ...(ev.photos?.length ? { photos: ev.photos } : {}) }); break;
       case "thinking": {
         asst = null;
         const last = items[items.length - 1];
@@ -1435,7 +1435,7 @@ async function attachRun(id, baseEvents) {
   const ctx = {
     seq: 0, sawDone: false, lost: false, asst: null, tools: new Map(),
     handle(ev) {
-      if (ev.type === "user") { addItem(id, { kind: "user", text: ev.text, ...(ev.photos?.length ? { photos: ev.photos } : {}) }); if (ev.text) tellCall(id, { type: "user", text: ev.text }); return; }
+      if (ev.type === "user") { addItem(id, { kind: "user", text: ev.text, ...(ev.typed === false ? { typed: false } : {}), ...(ev.photos?.length ? { photos: ev.photos } : {}) }); if (ev.text) tellCall(id, { type: "user", text: ev.text }); return; }
       if (ev.type === "device_call") { void deviceCalls.handle(id, ev); return; } // the device runs it; the turn keeps streaming
       ctx.asst = onEvent(id, ev, ctx.asst, ctx.tools);
     },

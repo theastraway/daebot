@@ -1688,7 +1688,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (!remoteHub || !plan) return false;
     const dev = plan.devs.find((d) => d.online) ?? plan.devs[0];
     const job = remoteHub.enqueue(me.id, { deviceId: dev.id, sessionId, botSlug: plan.botSlug ?? "", surface, title, text, ...(quote ? { quote } : {}), ...(photos?.length ? { photos } : {}), ...(extra.interactive ? { interactive: true } : {}), ...(extra.typed === false ? { typed: false as const } : {}) });
-    const run = runs.start(sessionId, text, photos);
+    const run = runs.start(sessionId, text, photos, extra.typed);
     run.external = true;
     remoteRuns.set(job.id, { run, owner: me.id, sessionId, waiting: !dev.online });
     res.writeHead(200, sseHeaders({ ...(extra.headers ?? {}), "x-daebot-remote": dev.name }));
@@ -1722,7 +1722,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   async function routeCloud(res: ServerResponse, me: Principal, ls: { id: string; bot?: string; surface: string; title: string }, text: string, quote: MessageQuote | undefined, photos: unknown, capabilities: string[] = [], lendDesktop = false, typed?: false): Promise<void> {
     const agent = syncAgent!;
     const slug = ls.bot ? manager.runtimeOf(me.id).bots?.get(ls.bot)?.slug : undefined;
-    const run = runs.start(ls.id, text, undefined);
+    const run = runs.start(ls.id, text, undefined, typed);
     run.external = true;
     const ctl = new AbortController();
     cloudRuns.set(ls.id, ctl);
@@ -2121,7 +2121,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   function attachRun(res: ServerResponse, run: Run, after: number, first?: Record<string, unknown>, withUser = false): void {
     res.write(": open\n\n");
     if (first) res.write(`data: ${JSON.stringify(first)}\n\n`);
-    if (withUser && after === 0) res.write(`id: 0\ndata: ${JSON.stringify({ type: "user", text: run.userText, ...(run.userPhotos?.length ? { photos: run.userPhotos } : {}) })}\n\n`);
+    if (withUser && after === 0) res.write(`id: 0\ndata: ${JSON.stringify({ type: "user", text: run.userText, ...(run.userPhotos?.length ? { photos: run.userPhotos } : {}), ...(run.typed === false ? { typed: false } : {}) })}\n\n`);
     const send = (seq: number, ev: unknown) => { if (!res.writableEnded && !res.destroyed) res.write(`id: ${seq}\ndata: ${JSON.stringify(ev)}\n\n`); };
     let last = after;
     for (const e of run.events) {
@@ -2161,7 +2161,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
 
   async function streamTurn(res: ServerResponse, id: string, text: string, extraHeaders: Record<string, string> = {}, first?: Record<string, unknown>, me?: Principal, interactive = false, photos?: PhotoRef[], capabilities: string[] = [], quote?: MessageQuote, context?: string, typed?: false): Promise<void> {
     res.writeHead(200, sseHeaders(extraHeaders));
-    const run = runs.start(id, text, photos);
+    const run = runs.start(id, text, photos, typed);
     // A client that listed a capability (e.g. the iPhone or Mac app's Apple Calendar bridge) gets a relay for this turn: tools ask the device through the run feed.
     const device = me && capabilities.some((c) => DEVICE_CAPABILITIES.has(c))
       ? deviceRelay.bridge({ sessionId: id, owner: me.id, publish: (ev) => { run.publish(ev); broadcast(id, ev); } })
