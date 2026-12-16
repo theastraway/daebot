@@ -181,6 +181,21 @@ MEASURED>>>`,
   ].join("\n");
 }
 
+/**
+ * Dec 16 2026 (MIND 08:00 ET, card dfefc2eb, passed at 9/10): the memo told the owner to put the site back on prices he had replaced two
+ * weeks earlier, and to reinstate a company that is not the one operating the product. The author had read both in old MIND records and the
+ * grader, checking against the same records, confirmed them. What the owner already settled is now in the goals document ("## Settled by
+ * the owner", core.ts splitSettled) and the grader gets it as checked facts.
+ */
+export function settledSection(settled: string): string {
+  return [
+    "SETTLED BY THE OWNER. The owner already decided these, or the operator checked them at the live source. They outrank every older MIND record, to-do and draft. A deliverable that contradicts one, recommends undoing one, or asks the owner to decide one again has a factual error: list it under errors, with the settled line as the correction. A claim that matches one is verified.",
+    "<<<SETTLED",
+    settled.replace(/```/g, "'''"),
+    "SETTLED>>>",
+  ].join("\n");
+}
+
 /** One owner decision waiting on the board, as the decision-memo grader sees it (cycle.ts decisionQueue). */
 export interface QueueItem { id: string; status: string; title: string }
 
@@ -205,7 +220,7 @@ export function queueSection(items: QueueItem[], total = items.length): string {
   ].filter(Boolean).join("\n");
 }
 
-export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[]; previous?: { grade: Grade; changed: string }; pending?: PendingStep[]; facts?: string; citations?: CitationCheck; queue?: { items: QueueItem[]; total: number }; unconfirmed?: string[] }): string {
+export function gradePrompt(o: { company: string; title: string; done?: string; body: string; flags?: string[]; previous?: { grade: Grade; changed: string }; pending?: PendingStep[]; facts?: string; citations?: CitationCheck; queue?: { items: QueueItem[]; total: number }; unconfirmed?: string[]; settled?: string }): string {
   const body = o.body.length > BODY_MAX ? `${o.body.slice(0, BODY_MAX)}\n\n[GRADER NOTE: the quality gate cut this copy at ${BODY_MAX} characters to fit your turn; the author's deliverable continues. Do not count this cut as "cut off" or incomplete; grade what you can read.]` : o.body;
   return [
     `[Company autopilot, quality gate] You are the independent grader for ${o.company}. Nobody is watching this thread. Grade the deliverable below before it may ship. You did not write it; do not rewrite it.`,
@@ -213,6 +228,7 @@ export function gradePrompt(o: { company: string; title: string; done?: string; 
     o.done ? `Definition of done: ${o.done}` : "",
     o.flags?.length ? `Lines already flagged (a legal or tax figure without a primary source):\n${o.flags.map((f) => `- ${f}`).join("\n")}` : "",
     RUBRIC,
+    o.settled?.trim() ? settledSection(o.settled.trim()) : "",
     o.facts?.trim() ? measuredSection(o.facts.trim()) : "",
     o.queue ? queueSection(o.queue.items, o.queue.total) : "",
     o.citations ? citationsSection(o.citations) : "",
@@ -391,6 +407,15 @@ export interface Cited { paths: string[]; ids: string[] }
 
 const FILE_EXT = "md|markdown|txt|csv|json|ya?ml|pdf|docx?|xlsx?|html?|draft";
 const PATH_RE = new RegExp(`(?<![\\w./:@-])((?:[\\w.-]+\\/)*[\\w-]*[A-Za-z][\\w.-]*\\.(?:${FILE_EXT}))(?![\\w/-])`, "gi");
+/**
+ * Top-level domains that mark a bare "host/path" as a web address. Dec 16 2026 (ACsquared 08:00 ET, card 19f267ca, 9.5/10 and held): the
+ * government page "tax.ny.gov/pit/efile/annual_filing_fee.htm", which the rules require as the source of a fee, was read as a MIND path.
+ */
+const WEB_TLD = "(?:com|ai|io|app|org|net|live|co|gov|edu|mil|int|us|uk|eu|ca|dev)";
+/** A web address with a path, with or without the scheme. */
+const WEB_URL_RE = new RegExp(`(?:https?://|\\b(?=[\\w.-]+\\.${WEB_TLD}/))[^\\s\`'"<>|)\\]]+`, "gi");
+/** A bare host, with or without a path. */
+const WEB_HOST_RE = new RegExp(`\\b[\\w.-]+\\.${WEB_TLD}(?:/\\S*|(?![\\w.-]))`, "gi");
 const UUID_RE = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi;
 const SHORT_ID_RE = /\b(?:MIND\s+)?(?:doc(?:ument)?|draft|snapshot|to-?do|card)\s+(?:id\s+)?`?([0-9a-f]{8})`?(?![\w-])/gi;
 
@@ -427,7 +452,7 @@ const NOT_YET_CREATED = /^[`'"*]*\s*(?:[(,:\u2013\u2014-]\s*)?(?:(?:is|was|are)\
  */
 function urlFiles(body: string): Set<string> {
   const out = new Set<string>();
-  for (const m of body.matchAll(/(?:https?:\/\/|\b(?=[\w.-]+\.(?:com|ai|io|app|org|net|live|co)\/))[^\s`'"<>|)\]]+/gi)) {
+  for (const m of body.matchAll(WEB_URL_RE)) {
     const path = m[0].replace(/^https?:\/\//i, "").replace(/[?#].*$/, "").replace(/[.,;:*]+$/, "");
     const name = path.includes("/") ? path.split("/").pop()! : "";
     if (/\.\w+$/.test(name)) out.add(name.toLowerCase());
@@ -437,7 +462,7 @@ function urlFiles(body: string): Set<string> {
 
 /** The MIND paths and document ids a deliverable cites (web URLs are not MIND sources and are left to the grader). At most 12 each. */
 export function citedSources(body: string): Cited {
-  const text = String(body ?? "").replace(/https?:\/\/\S+/g, " ").replace(/\b[\w.-]+\.(?:com|ai|io|app|org|net|live|co)(?:\/\S*)?/gi, " ");
+  const text = String(body ?? "").replace(/https?:\/\/\S+/g, " ").replace(WEB_HOST_RE, " ");
   const live = urlFiles(String(body ?? ""));
   const paths = new Set<string>();
   for (const m of text.matchAll(PATH_RE)) {
