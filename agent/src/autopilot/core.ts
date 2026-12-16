@@ -185,7 +185,36 @@ export const isOwnerAsk = (title: string): boolean => OWNER_ASK.test(title.repla
 /** Board text of work made from a CEO-approved direction (v6 give-up path, before fromApproval existed). */
 const CEO_DIRECTION = /^The CEO approved this as the working direction/;
 /** A board work item that is really an owner decision. Work made from an approved step is work, whatever the step it quotes says. */
-export const isOwnerAskItem = (i: BoardItem): boolean => !isApproval(i) && !i.auto.fromApproval && !CEO_DIRECTION.test(i.description ?? "") && isOwnerAsk(i.title);
+export const isOwnerAskItem = (i: BoardItem): boolean => !isApproval(i) && !i.auto.fromApproval && !isFixCard(i) && !CEO_DIRECTION.test(i.description ?? "") && isOwnerAsk(i.title);
+/** Dec 16 2026: a "Fix and re-queue" card quotes the owner ask the batch gate sent back. Rewriting that ask is the bot's work; turned into an
+ *  approval again it had no draft of its own, so the gate sent it back once more. */
+const isFixCard = (i: BoardItem): boolean => !!i.auto.fixOf || i.title.startsWith(FIX_PREFIX);
+
+/** The reason on an approval made from a board work item (cycle.ts convertOwnerAsks). */
+export const OWNER_ASK_WHY = "A decision only the owner can make; it was on the board as bot work.";
+const ASK_WRAPPER = `Why: ${OWNER_ASK_WHY}\n\nDraft from the bot:\n`;
+const ITEM_TRAILER = /\n*Definition of done: ([^\n]*)\nRole: [^\n]* · value [^\n]*\nAdded by the CEO autopilot, cycle [^\n]*/g;
+const ASK_PARTS = /^(?:(?:Asked|Requested) by [^\n]*\n+)?(?:To: ([^\n]*)\n+)?(?:Why: ([\s\S]*?)\n+)?Draft(?: from the bot)?:\n([\s\S]*)$/;
+
+/**
+ * Dec 16 2026 (to-do 40e0e464): the ask a card carries, without the text the loop itself put around it when it moved the card between the
+ * team's work and the owner's queue. Four cards had moved every cycle since Nov 29 to Dec 7, each move wrapping the text once more: 32
+ * copies of OWNER_ASK_WHY, and the real draft cut off by the length cap. A wrapper cut short by that cap is dropped too.
+ */
+export function carriedAsk(text: string | undefined): { to: string; why: string; draft: string } {
+  let t = String(text ?? "").replace(ITEM_TRAILER, (_m, done: string) => done === internalDone("") ? "" : `\n\nDefinition of done: ${done}`).trim();
+  let to = "", why = "";
+  for (;;) {
+    if (t && ASK_WRAPPER.startsWith(t)) return { to, why, draft: "" };
+    const m = ASK_PARTS.exec(t);
+    if (!m) break;
+    to ||= (m[1] ?? "").trim();
+    if (m[2]?.trim() !== OWNER_ASK_WHY) why ||= (m[2] ?? "").trim();
+    t = m[3].trim();
+  }
+  const only = /^Why: ([^\n]*)$/.exec(t);   // a reason and no draft
+  return only ? { to, why: why || only[1].trim(), draft: "" } : { to, why, draft: t };
+}
 
 const PRIORITY_WEIGHT: Record<string, number> = { urgent: 3, high: 2, medium: 1.2, low: 0.7, none: 1 };
 
