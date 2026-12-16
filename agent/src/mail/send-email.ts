@@ -21,7 +21,7 @@ import { gzipSync } from "node:zlib";
 import type { MindClient, Tool, ToolClass, ToolContext, ToolResult } from "../types.ts";
 import { oneLineUntrusted } from "../tools/untrusted.ts";
 import { blockedAddress, blockedMailDomains } from "../mind/apps-tools.ts";
-import { draftExample, inferMailAction, normalizeMailArgs } from "./args.ts";
+import { BODY_ALIASES, draftExample, ID_KEYS, NONE, inferMailAction, normalizeMailArgs } from "./args.ts";
 
 export const SEND_EMAIL = "send_email";
 export type Provider = "google" | "microsoft";
@@ -50,30 +50,68 @@ export interface RouteRequest { via?: string; from?: string; reply?: boolean; at
 export type Route =
   | { ok: true; method: "mind"; provider: Provider; account: string; named: boolean; explicitProvider: boolean }
   | { ok: true; method: "resend"; from: string; tool: string }
-  | { ok: true; method: "mail_app"; machine: Machine; from?: string }
-  | { ok: true; method: "computer"; tools: string[] }
+  | { ok: true; method: "mail_app"; machine: Machine; from?: string; app?: "mac" | "windows" }
+  | { ok: true; method: "computer"; tools: string[]; from?: string }
   | { ok: false; message: string };
 
 // ---------------------------------------------------------------- naming
 
 const EMAIL = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
+const ONE_ADDRESS = /^[\p{L}\p{N}.!#$%&'*+=?^_`{|}~-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+$/u;
+/** The different addresses in a text ("Me <me@x.com>", "Gmail (me@x.com)"), each read whole. `unclear` = something with an @ that is not one
+ *  plain address: never cut to the part that looks like one. `words` = the rest of the text. */
+function addressesIn(v: string): { list: string[]; unclear: boolean; words: string } {
+  const list = new Set<string>(), words: string[] = [];
+  let unclear = false;
+  for (const raw of v.split(/[\s<>(),;"[\]]+/)) {
+    if (!raw.includes("@")) { if (raw) words.push(raw); continue; }
+    const a = raw.replace(/^mailto:/i, "").replace(/^'+|['.!?:]+$/g, "").toLowerCase();
+    if (ONE_ADDRESS.test(a)) list.add(a); else unclear = true;
+  }
+  return { list: [...list], unclear, words: words.join(" ") };
+}
 const bare = (v: string): string => { const m = /<?([^\s<>@,;"]+@[^\s<>@,;"]+\.[^\s<>@,;"]+)>?\s*$/.exec(v.trim()); return m ? m[1].toLowerCase() : ""; };
 
-/** The route or provider a word names: "my Outlook", "gmail", "via resend", "Apple Mail", "the browser". */
-export function namedRoute(s: string | undefined): { method?: Method; provider?: Provider } {
-  const t = String(s ?? "").toLowerCase();
-  if (!t.trim() || /^(auto|default|any)$/.test(t.trim())) return {};
-  if (/\bresend\b/.test(t)) return { method: "resend" };
-  if (/\b(apple ?mail|mail ?app|mac ?mail|outlook (?:desktop )?app|desktop app|local)\b/.test(t)) return { method: "mail_app" };
-  if (/\b(computer|screen|browser|webmail|web mail|web app)\b/.test(t)) return { method: "computer" };
-  if (/\b(gmail|google|g ?suite|workspace)\b/.test(t)) return { method: "mind", provider: "google" };
-  if (/\b(outlook|microsoft|m365|ms ?365|office ?365|office|hotmail|exchange|live\.com)\b/.test(t)) return { method: "mind", provider: "microsoft" };
-  if (/\b(mind|mailbox|inbox)\b/.test(t)) return { method: "mind" };
-  return {};
+export interface Named { method?: Method; provider?: Provider; /** Apple Mail or Outlook by name, not just "the mail app". */ app?: "mac" | "windows"; /** Words we cannot place: the name is not one we know. */ unknown?: boolean }
+const NAMES: [RegExp, Named][] = [
+  [/\bresend\b/g, { method: "resend" }],
+  [/\b(?:apple ?mail|mac ?mail|mail\.app)\b/g, { method: "mail_app", app: "mac" }],
+  [/\boutlook (?:desktop(?: app)?|app)\b/g, { method: "mail_app", app: "windows" }],
+  [/\b(?:g ?mail(?:\.com)?|google ?mail|google(?: workspace)?|g ?suite|workspace)\b/g, { provider: "google" }],
+  [/\b(?:mail|mail ?app) on (?:my|this|the) (?:mac|pc|computer)\b/g, { method: "mail_app" }],
+  [/\b(?:mail ?app|desktop app|local)\b/g, { method: "mail_app" }],
+  [/\b(?:computer|screen|browser|webmail|web mail|web app)\b/g, { method: "computer" }],
+  [/\b(?:(?:ms )?outlook(?:\.com| 365)?|microsoft(?: ?365)?|o365|m365|ms ?365|office ?365|exchange)\b/g, { provider: "microsoft" }],
+];
+/** Words that say nothing about WHICH account. Anything else left over ("Yahoo", "iCloud", "work") names an account we do not know. */
+const FILLER = /^(?:my|the|a|an|our|me|auto|default|any|primary|main|connected|email|emails|e|mail|mailbox|inbox|account|address|mind|in|on|via|with|through|from|using|please)$/;
+/** Fine next to a name we know ("Gmail on my Mac"), but alone they mean the computer, not the default mailbox. */
+const FILLER_WITH_NAME = /^(?:app|this|mac|pc|web)$/;
+
+/** The route or provider a word names: "my Outlook", "gmail", "via resend", "Apple Mail", "the browser". Every word must be understood. */
+export function namedRoute(s: string | undefined): Named {
+  let t = String(s ?? "").toLowerCase().replace(/[_-]+/g, " ").replace(/[()"',;:]+/g, " ").replace(/[.!?]+(?=\s|$)/g, " ").replace(/\s+/g, " ").trim();
+  if (t === "mail") return { unknown: true }; // Apple Mail's own name, or just "mail": ask
+  const generic = /\b(?:mind|mailbox|inbox)\b/.test(t);
+  const out: Named = {};
+  for (const [re, n] of NAMES) {
+    const rest = t.replace(re, " ");
+    if (rest === t) continue;
+    t = rest;
+    // Two different routes or two different providers in one name: not ours to choose.
+    if ((n.method && out.method && n.method !== out.method) || (n.provider && out.provider && n.provider !== out.provider) || (n.app && out.app && n.app !== out.app)) return { unknown: true };
+    Object.assign(out, n);
+  }
+  const known = !!(out.method || out.provider);
+  if (t.split(" ").some((w) => w && !FILLER.test(w) && !(known && FILLER_WITH_NAME.test(w)))) return { unknown: true };
+  if (!out.method && (out.provider || generic)) out.method = "mind";
+  return out;
 }
 
 const machineName = (m: Machine): string => (m.where === "desktop" ? "the mail app on your computer (through the Daebot desktop app)" : m.os === "mac" ? "Apple Mail on this Mac" : m.os === "windows" ? "Outlook on this PC" : "a mail app");
 const mailAppUsable = (m: Machine | undefined): m is Machine => !!m && (m.where === "desktop" || m.os === "mac" || m.os === "windows");
+
+const wrongApp = (app: "mac" | "windows", connected = ""): string => `${app === "mac" ? "Apple Mail is only on a Mac, and this computer is a PC" : "Daebot can drive the Outlook app only on Windows, and this computer is a Mac"}. ${connected ? `${connected} ` : ""}Ask the user which account or app to send from; do not pick another for them.`;
 
 /** The one step that would give the user a way to send, for the "nothing is available" answer. */
 export function enableStep(env: Pick<RouteEnv, "machine">, hosted: boolean): string {
@@ -82,13 +120,22 @@ export function enableStep(env: Pick<RouteEnv, "machine">, hosted: boolean): str
 }
 
 /** Picks the route. Pure: everything it knows is in `env`. */
-export function planRoute(req: RouteRequest, env: RouteEnv, hosted = false): Route {
+export function planRoute(asked: RouteRequest, env: RouteEnv, hosted = false): Route {
+  const set = (v: string | undefined): string | undefined => (v && !NONE.test(v.trim()) ? v : undefined); // "none", "null": nothing was named
+  const req: RouteRequest = { ...asked, via: set(asked.via), from: set(asked.from) };
   const want = namedRoute(req.via);
-  const fromAddr = req.from ? bare(req.from) : "";
+  const read = addressesIn(req.from ?? "");
+  const addrs = read.list;
+  const fromAddr = addrs[0] ?? "";
+  // Resend takes "Name <me@x.com>" as it is; any other wording is cut to the address.
+  const resendFrom = req.from && /^[^<>@]*<[^\s<>]+>$|^[^\s<>]+$/.test(req.from.trim()) && ONE_ADDRESS.test(bare(req.from)) && bare(req.from) === fromAddr ? req.from.trim() : fromAddr;
   const fromWord = req.from && !fromAddr ? namedRoute(req.from) : {};
   const method = want.method ?? fromWord.method;
   const provider = want.provider ?? fromWord.provider;
+  const app = want.app ?? fromWord.app;
   const boxes = env.mind.kind === "ok" ? env.mind.mailboxes : [];
+  const connected = `Connected: ${boxes.map((b) => `${b.account} (${PROVIDER_NAME[b.provider]})`).join(", ") || (env.mind.kind === "failed" ? "unknown" : "none")}.`;
+  const askWhich = "Ask the user which one to send from; do not pick another account for them.";
   const senders = boxes.filter((b) => b.canSend);
   const order = [...senders.filter((b) => b.primary), ...senders.filter((b) => !b.primary)];
   const mindDown = env.mind.kind === "failed" ? ` (MIND could not be read: ${oneLineUntrusted(env.mind.reason, 80)})` : "";
@@ -99,22 +146,40 @@ export function planRoute(req: RouteRequest, env: RouteEnv, hosted = false): Rou
   };
   const noReplyHere = (what: string): Route => ({ ok: false, message: `Replying on an existing thread works only through your connected mailbox in MIND (Gmail or Outlook), not ${what}. Send it as a new email, or ${enableStep(env, hosted)}.` });
 
+  // 0. A name we do not know ("my Yahoo", "work account") is never quietly sent from the default mailbox.
+  const unknown = want.unknown ? req.via : fromWord.unknown ? req.from : undefined;
+  if (unknown) return { ok: false, message: `I do not know the account or route "${oneLineUntrusted(unknown, 60)}"${mindDown}. ${connected} ${askWhich} Leave from and via out only if they want the default.` };
+  if (read.unclear) return { ok: false, message: `from "${oneLineUntrusted(req.from!, 80)}" is not one plain email address. ${connected} ${askWhich}` };
+  const beside = fromAddr ? namedRoute(read.words).provider : undefined;
+  const boxOfAddr = boxes.find((b) => b.account.toLowerCase() === fromAddr);
+  if (fromAddr && ((beside && boxOfAddr && beside !== boxOfAddr.provider) || (/\bnot\b/i.test(read.words) && !/<[^<>]+>\s*$/.test(req.from!)))) return { ok: false, message: `from "${oneLineUntrusted(req.from!, 80)}" does not clearly name ${fromAddr}. ${connected} ${askWhich}` };
+  if (addrs.length > 1) return { ok: false, message: `from names more than one address (${addrs.map((a) => oneLineUntrusted(a, 60)).join(", ")}). ${connected} ${askWhich}` };
+  // via and from must agree. A mailbox name next to the mail app or the screen says which account to use there; anything else is a contradiction.
+  const accountForApp = (want.method === "mail_app" || want.method === "computer") && fromWord.method === "mind" && (!!fromWord.provider || !/\bmind\b/i.test(req.from!));
+  if ((want.provider && fromWord.provider && want.provider !== fromWord.provider) || (want.app && fromWord.app && want.app !== fromWord.app) || (want.method && fromWord.method && want.method !== fromWord.method && !accountForApp))
+    return { ok: false, message: `via says "${oneLineUntrusted(req.via!, 40)}" but from says "${oneLineUntrusted(req.from!, 60)}": those are different. ${connected} ${askWhich}` };
+  // The address to use in the mail app or on the screen when the user named a provider ("my Outlook") instead of an address.
+  const providerAddr = provider ? bare(boxes.find((b) => b.provider === provider)?.account ?? "") : "";
+  const appFrom = fromAddr || providerAddr;
+  const noAddr = (): Route => ({ ok: false, message: `${PROVIDER_NAME[provider!]} is not connected, so I do not know its address${mindDown}. ${connected} Ask the user for the exact address to send from; do not pick another account for them.` });
+
   // 1. An address the user named.
   if (fromAddr && !method) {
     const box = boxes.find((b) => b.account.toLowerCase() === fromAddr);
     if (box) return box.canSend ? toMind(box, true) : { ok: false, message: `${box.account} is connected read-only. Reconnect ${box.provider === "google" ? "Google" : "Microsoft 365"} in Apps and allow sending.` };
     if (req.reply) return noReplyHere(`another address (${fromAddr})`);
-    if (env.resend) return { ok: true, method: "resend", from: req.from!.trim(), tool: env.resend.tool };
+    if (env.resend) return { ok: true, method: "resend", from: resendFrom, tool: env.resend.tool };
     if (mailAppUsable(env.machine)) return { ok: true, method: "mail_app", machine: env.machine, from: fromAddr };
-    return { ok: false, message: `${fromAddr} is not a mailbox you connected${mindDown}. Connected: ${boxes.map((b) => b.account).join(", ") || "none"}. To send as ${fromAddr}, ${enableStep(env, hosted)} with that account, or connect Resend in Apps for an address on your own domain.` };
+    return { ok: false, message: `${fromAddr} is not a mailbox you connected${mindDown}. ${connected} To send as ${fromAddr}, ${enableStep(env, hosted)} with that account, or connect Resend in Apps for an address on your own domain.` };
   }
   // 2. A route or provider the user named.
   if (method === "mind") {
-    const box = provider ? boxes.find((b) => b.provider === provider) : order[0];
+    const named = fromAddr ? boxes.find((b) => b.account.toLowerCase() === fromAddr) : undefined;
+    if (fromAddr && (!named || (provider && named.provider !== provider))) return { ok: false, message: `${fromAddr} is not ${provider ? `your ${PROVIDER_NAME[provider]} mailbox` : "a mailbox you connected"}${mindDown}. ${connected}` };
+    const box = named ?? (provider ? boxes.find((b) => b.provider === provider) : order[0]);
     if (!box) {
-      if (provider === "microsoft" && mailAppUsable(env.machine) && !req.reply && (env.machine.where === "desktop" || env.machine.os === "windows")) return { ok: true, method: "mail_app", machine: env.machine };
       const name = provider ? PROVIDER_NAME[provider] : "a mailbox";
-      return { ok: false, message: `${name} is not connected${mindDown}. Connect ${provider === "microsoft" ? "Microsoft 365" : provider === "google" ? "Google" : "Gmail or Microsoft 365"} in Apps > Connectors and it will send from there.` };
+      return { ok: false, message: `${name} is not connected${mindDown}. ${connected} Connect ${provider === "microsoft" ? "Microsoft 365" : provider === "google" ? "Google" : "Gmail or Microsoft 365"} in Apps > Connectors and it will send from there. ${askWhich}` };
     }
     if (!box.canSend) return { ok: false, message: `${box.account} is connected read-only. Reconnect ${box.provider === "google" ? "Google" : "Microsoft 365"} in Apps and allow sending.` };
     return toMind(box, true);
@@ -123,22 +188,25 @@ export function planRoute(req: RouteRequest, env: RouteEnv, hosted = false): Rou
     if (req.reply) return noReplyHere("Resend");
     if (!env.resend) return { ok: false, message: "Resend is not connected. Connect it in Apps > Connectors (Resend, with your Resend sign-in or API key) and send from an address on a domain you verified there." };
     if (!fromAddr) return { ok: false, message: "Resend needs a from address on a domain you verified in Resend. Ask the user which address to send from, then call again with from." };
-    return { ok: true, method: "resend", from: req.from!.trim(), tool: env.resend.tool };
+    return { ok: true, method: "resend", from: resendFrom, tool: env.resend.tool };
   }
   if (method === "mail_app") {
     if (req.reply) return noReplyHere("the mail app");
     if (!mailAppUsable(env.machine)) return { ok: false, message: hosted ? "Your computer is not attached to this chat. Open it in the Daebot desktop app (Mac or Windows) to send with your mail app." : "This computer has no mail app Daebot can drive (Apple Mail on a Mac, classic Outlook on Windows)." };
-    return { ok: true, method: "mail_app", machine: env.machine, ...(fromAddr ? { from: fromAddr } : {}) };
+    if (app && env.machine.where === "local" && env.machine.os !== app) return { ok: false, message: wrongApp(app, connected) };
+    if (provider && !appFrom) return noAddr();
+    return { ok: true, method: "mail_app", machine: env.machine, ...(appFrom ? { from: appFrom } : {}), ...(app ? { app } : {}) };
   }
   if (method === "computer") {
     if (!env.screenTools.length) return { ok: false, message: hosted ? "There is no computer or browser to control in this chat. Open it in the Daebot desktop app to use your computer." : "Computer control is not available here." };
-    return { ok: true, method: "computer", tools: env.screenTools };
+    if (provider && !appFrom) return noAddr();
+    return { ok: true, method: "computer", tools: env.screenTools, ...(appFrom ? { from: appFrom } : {}) };
   }
   // 3. Automatic: the connected mailbox, then Resend, then the mail app, then the screen.
   if (order.length) return toMind(order[0], false);
   const readOnly = boxes.find((b) => !b.canSend);
   if (req.reply) return { ok: false, message: readOnly ? `${readOnly.account} is connected read-only, so I cannot reply on that thread. Reconnect it in Apps and allow sending.` : `Replying on a thread needs your mailbox: ${enableStep(env, hosted)}.${mindDown}` };
-  if (env.resend && fromAddr) return { ok: true, method: "resend", from: req.from!.trim(), tool: env.resend.tool };
+  if (env.resend && fromAddr) return { ok: true, method: "resend", from: resendFrom, tool: env.resend.tool };
   if (mailAppUsable(env.machine)) return { ok: true, method: "mail_app", machine: env.machine };
   if (env.screenTools.length && !req.draft) return { ok: true, method: "computer", tools: env.screenTools };
   if (env.resend) return { ok: false, message: "Your Resend connection can send this, but it needs a from address on a domain you verified there. Ask which address, then call again with from." };
@@ -208,6 +276,16 @@ const APPLE_SCRIPT = [
   "tell application \"Mail\"",
   "with timeout of 40 seconds",
   "if (count of accounts) is 0 then error \"DAEBOT_NO_ACCOUNT\"",
+  // Mail quietly uses its default account for a sender it does not have, so check first.
+  "if theSender is not \"\" then",
+  "set knownSender to false",
+  "repeat with ac in (get accounts)",
+  "try",
+  "if (enabled of ac) and ((get email addresses of ac) contains theSender) then set knownSender to true",
+  "end try",
+  "end repeat",
+  "if not knownSender then error \"DAEBOT_NO_SENDER\"",
+  "end if",
   "set m to make new outgoing message with properties {subject:theSubject, content:theBody, visible:(theMode is \"draft\")}",
   "if theSender is not \"\" then set sender of m to theSender",
   "repeat with i from 5 to count of argv",
@@ -322,6 +400,9 @@ export function sendEmailClass(args: Record<string, unknown> | undefined): ToolC
   return a === "methods" || a === "incomplete" ? "read" : a === "draft" ? "write" : "outward";
 }
 const list = (v: unknown): string[] => (Array.isArray(v) ? v : typeof v === "string" && v.trim() ? v.split(/[,;]/) : []).map((x) => String(x).trim()).filter(Boolean);
+const KNOWN_FIELDS = new Set<string>(["action", "to", "cc", "bcc", "subject", "body_text", "from", "via", "attachments", "html", ...BODY_ALIASES, ...ID_KEYS]);
+/** Other names models use for the sending account. */
+const ACCOUNT_FIELD = /from|sender|account|mailbox|provider|route|method|identity/i;
 const MAX_ATTACH_BYTES = 3 * 1024 * 1024;
 const RESEND_INLINE_MAX = 600 * 1024;
 
@@ -426,6 +507,15 @@ function buildSendEmailTool(d: SendEmailDeps): Tool {
       if (body.length > 20_000 || str("subject").length > 300) return { ok: false, output: "send_email: the subject or body is too long" };
       if (files.length > 10 || files.some((p) => !isAbsolute(p) && !/^[A-Za-z]:[\\/]/.test(p))) return { ok: false, output: "send_email: attachments must be absolute file paths (10 at most)" };
 
+      // An account in a shape or field this tool does not read must never turn into "the default account".
+      const named = (v: unknown): boolean => v !== undefined && v !== null && !(typeof v === "string" && NONE.test(v.trim()));
+      const account = (k: string, v: unknown): boolean => ACCOUNT_FIELD.test(k) || /@/.test(typeof v === "string" ? v : JSON.stringify(v) ?? "") || (typeof v === "string" && (!!namedRoute(v).provider || !!namedRoute(v).method));
+      const stray = Object.keys(args).filter((k) => named(args[k]) && (k === "from" || k === "via" ? typeof args[k] !== "string" : !KNOWN_FIELDS.has(k) && account(k, args[k])));
+      if (stray.length) {
+        const boxes = env.mind.kind === "ok" ? env.mind.mailboxes.map((b) => `${b.account} (${PROVIDER_NAME[b.provider]})`).join(", ") : "";
+        return { ok: false, output: `NOT SENT. Name the sending account in from, as plain text (one address or a word like "my Outlook"); ${stray.map((k) => oneLineUntrusted(k, 40)).join(", ")} was not read. Connected: ${boxes || "none"}.` };
+      }
+
       const route = planRoute({ via: str("via"), from: str("from"), reply: !!replyTo, attachments: files.length, draft: action === "draft" }, env, !!d.hosted);
       if (!route.ok) return { ok: false, output: `NOT SENT. ${route.message}` };
       const msg: MailMsg = { to, cc, bcc, subject: str("subject"), body, attachments: files, draft: action === "draft" };
@@ -506,19 +596,26 @@ function buildSendEmailTool(d: SendEmailDeps): Tool {
           return { ok: !!res?.ok, out: String(res?.output ?? "") };
         };
         const os = await call("uname -s", 15);
-        if (/darwin/i.test(os.out)) { const r = await call(appleMailCommand(msg), 60); return mailAppOutcome(r.out, r.ok, "Apple Mail", msg); }
+        if (!os.ok && /^timed out$/.test(os.out)) return { ok: false, output: "NOT SENT: your computer did not answer. Check that the Daebot desktop app is open there, then ask again." };
+        const mac = /darwin/i.test(os.out);
+        if (route.app && route.app !== (mac ? "mac" : "windows")) return { ok: false, output: `NOT SENT. ${wrongApp(route.app)}` };
+        if (mac) { const r = await call(appleMailCommand(msg), 60); return mailAppOutcome(r.out, r.ok, "Apple Mail", msg); }
         const cmd = outlookCommand(msg);
         if (cmd.length > WINDOWS_CMD_MAX) return { ok: false, output: "NOT SENT: this message is too long for the Outlook app route. Shorten it, or connect Gmail or Outlook in Apps > Connectors." };
         const r = await call(cmd, 60);
         return mailAppOutcome(r.out, r.ok, "Outlook", msg);
       }
 
-      // computer: nothing is sent by this tool; the model composes it on screen with exactly these fields.
+      // computer: nothing is sent by this tool; the model composes it on screen with exactly these fields. A draft was never approved for sending.
+      const draft = action === "draft";
       return {
         ok: false,
         output: [
-          "NOT SENT YET: there is no mailbox, Resend or mail app route here, so this one goes through the screen. The user already approved exactly this email; send exactly it and nothing else.",
-          `Use ${route.tools.join(" or ")}: open the user's signed-in webmail (mail.google.com or outlook.office.com) in a browser tab, compose a new message, fill To: ${to.join(", ")}${cc.length ? `; Cc: ${cc.join(", ")}` : ""}${bcc.length ? `; Bcc: ${bcc.join(", ")}` : ""}; Subject: ${msg.subject}; the body exactly as approved${files.length ? `; attach ${files.join(", ")}` : ""}; click Send, then check Sent.`,
+          draft
+            ? "NOT SAVED YET: this draft goes through the screen. The user has NOT approved sending it: compose it and leave it unsent."
+            : "NOT SENT YET: this one goes through the screen. The user already approved exactly this email; send exactly it and nothing else.",
+          `Use ${route.tools.join(" or ")}: open the user's signed-in webmail (mail.google.com or outlook.office.com) in a browser tab, compose a new message, fill ${route.from ? `From: ${route.from}; ` : ""}To: ${to.join(", ")}${cc.length ? `; Cc: ${cc.join(", ")}` : ""}${bcc.length ? `; Bcc: ${bcc.join(", ")}` : ""}; Subject: ${msg.subject}; the body exactly as ${draft ? "written in this call" : "approved"}${files.length ? `; attach ${files.join(", ")}` : ""}; ${draft ? "do NOT click Send: leave it in Drafts for the user" : "click Send, then check Sent"}.`,
+          ...(route.from ? [`It must go from ${route.from}. If that account is not the one signed in, stop and tell the user; never use another account.`] : []),
           "If no webmail is signed in, stop and tell the user: connect Gmail or Outlook in Apps > Connectors (the reliable route).",
         ].join("\n"),
       };
