@@ -1470,7 +1470,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           entry.recorder.setRun(runId);
           const humanTurn = o?.origin !== "bot" && o?.interactive === true && entry.surface !== "routine" && !entry.peer;
           // For MINDsense (session-log.ts): the owner on a Daebot screen = typed; a bot, a routine or a guest (⟦name⟧, shared-threads.ts) = not. Anything else is left unsaid.
-          const typed = o?.typed === false ? false : humanTurn ? true : o?.origin === "bot" || entry.surface === "routine" || entry.peer || /^⟦[^⟧\n]+⟧ /.test(msg) ? false : undefined;
+          const typed = o?.typed === false ? false : humanTurn ? true : o?.origin === "bot" || entry.surface === "routine" || entry.peer || /^⟦[^⟧\n]+⟧ /.test(msg) ? false : o?.typed === true ? true : undefined;
           entry.recorder.user(msg, photos, o?.quote?.text ? { ...(o.quote.id ? { id: o.quote.id } : {}), text: o.quote.text.slice(0, 600) } : undefined, typed === undefined ? undefined : { typed }); // the transcript keeps the user's own words and the photos; the model also gets one line per photo
           const run: RunMark = entry.run = { id: runId, status: "running", startedAt: Date.now(), updatedAt: Date.now() };
           persist(id); // the message and the "running" mark reach the disk before the model is called

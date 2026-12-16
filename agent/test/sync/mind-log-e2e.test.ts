@@ -56,7 +56,7 @@ test("a message sent from a Daebot screen reaches MIND as typed", async () => {
 });
 
 test("text a button wrote is not the person's own, from the page and from a desktop whose chat runs in MIND Cloud", async () => {
-  const hosted = await hostedRig({ script: [{ text: "one" }, { text: "two" }, { text: "three" }] });
+  const hosted = await hostedRig({ script: [{ text: "one" }, { text: "two" }, { text: "three" }, { text: "four" }, { text: "five" }] });
   const desk = await deskRig(hosted, hosted.keys.alice);
   const metaOf = (text: string) => (mindRows(hosted).flatMap((r) => r.messages).find((x) => x.content === text) as { meta?: unknown } | undefined)?.meta;
   try {
@@ -70,6 +70,16 @@ test("text a button wrote is not the person's own, from the page and from a desk
     await desk.api("POST", `/sessions/${d}/send`, { text: "Take over this task", typed: false });
     await until(() => mindRows(hosted).some((r) => said(r).includes("user:Take over this task")));
     assert.deepEqual(metaOf("Take over this task"), { typed: false });
+    await until(() => mindRows(hosted).some((r) => said(r).includes("assistant:two")));
+    await desk.api("POST", `/sessions/${d}/send`, { text: "I typed this in the Mac app" });
+    await until(() => mindRows(hosted).some((r) => said(r).includes("user:I typed this in the Mac app")));
+    assert.deepEqual(metaOf("I typed this in the Mac app"), { typed: true });
+    await hosted.host(hosted.keys.alice, "POST", "/api/agent/turn", { text: "another program sent this", surface: "api" });
+    await until(() => mindRows(hosted).some((r) => said(r).includes("user:another program sent this")));
+    assert.equal(metaOf("another program sent this"), undefined, "a caller that does not say stays unmarked");
+    await hosted.host(hosted.keys.alice, "POST", "/api/agent/turn", { text: "⟦bob⟧ a guest wrote this", surface: "api", typed: true });
+    await until(() => mindRows(hosted).some((r) => r.messages.some((m) => m.content.includes("a guest wrote this"))));
+    assert.deepEqual(metaOf("⟦bob⟧ a guest wrote this"), { typed: false });
   } finally { await desk.close(); await hosted.close(); }
 });
 
