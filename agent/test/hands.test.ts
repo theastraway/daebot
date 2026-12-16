@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import { test } from "node:test";
+import cases from "../src/hands/shared/cases.json" with { type: "json" };
+import { CommandReader, compare, decide, describeScreen, isClear, matchInstant, parseCommand } from "../src/hands/core.ts";
+import type { Command, Control } from "../src/hands/core.ts";
+import { HandsEngine } from "../src/hands/engine.ts";
+import type { HandsMode, Timing } from "../src/hands/engine.ts";
+import { HandsFailure } from "../src/hands/helper.ts";
+import type { HandsHelper } from "../src/hands/helper.ts";
+import type { Provider } from "../src/types.ts";
+
+test("shared cases: parse", () => { for (const c of cases.parse) assert.deepEqual(parseCommand(c.in) ?? null, c.out, c.in); });
+test("shared cases: stream", () => {
+  for (const c of cases.stream) {
+    const r = new CommandReader(); const got: string[] = []; const after: number[] = [];
+    for (const x of c.chunks) { got.push(...r.push(x).map((y) => y.do)); after.push(got.length); }
+    got.push(...r.end().map((y) => y.do));
+    assert.deepEqual(got, c.out, c.about);
+    if (c.chunks.length > 1) assert.deepEqual([0, ...after.slice(0, -1), got.length].slice(-c.after.length)[0], 0);
+  }
+});
+test("shared cases: instant", () => { for (const c of cases.instant as { say: string; final: boolean; apps?: string[]; out: unknown }[]) assert.deepEqual(matchInstant(c.say, c.final, (n) => (c.apps ?? []).includes(n)) ?? null, c.out, c.say); });
+test("shared cases: clear", () => { for (const c of cases.clear) assert.equal(isClear(c.say), c.out, c.say); });
+test("shared cases: change", () => { for (const c of cases.change) assert.equal(compare(c.was, c.now), c.out, c.now); });
+test("shared cases: decide", () => {
+  for (const c of cases.decide as any[]) {
+    const el = c.el ? { ref: "e1", x: 0, y: 0, w: 1, h: 1, ...c.el } as Control : c.el;
+    assert.equal(decide({ ...c, cmd: c.cmd as Command, el }).do, c.out, c.about);
+  }
+});
+test("a password value is never described", () => {
+  const s = describeScreen({ pid: 1, app: "A", window: "W", elements: [{ ref: "e1", role: "TextField", label: "Password", value: "hunter2", secure: true, x: 0, y: 0, w: 1, h: 1 }] });
+  assert.ok(!s.includes("hunter2"));
+});
+
+// ---- engine, with a fake helper and a fake model ----
+
+const CONTROLS: Control[] = [
+  { ref: "e1", role: "TextField", label: "New item", x: 1, y: 1, w: 1, h: 1 }, { ref: "e2", role: "Button", label: "Add", x: 1, y: 1, w: 1, h: 1 },
+  { ref: "e3", role: "Button", label: "Send", x: 1, y: 1, w: 1, h: 1 },
+];
+class FakeHelper extends EventEmitter implements HandsHelper {
+  acts: Record<string, any>[] = []; ops: string[] = []; onAct?: (a: Record<string, any>) => void; mode = "";
+  async call(op: string, f: Record<string, any> = {}): Promise<Record<string, any>> {
+    this.ops.push(op);
+    if (op === "run.begin") { this.mode = f.mode; return { pid: 7 }; }
+    if (op === "snapshot") return { pid: 7, app: "Pad", window: "Pad", elements: CONTROLS };
+    if (op === "act") { this.acts.push(f); this.onAct?.(f); return this.mode === "show" ? { shown: true } : { done: true, how: "press" }; }
+    return {};
+  }
+  close(): void {}
+}
+const tick = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Each planner call streams the next script, with a pause between lines. Small-model checks answer yes. */
+function model(scripts: string[][], gap = 5, o: { judge?: string; seen?: string[] } = {}): Provider {
+  let i = 0;
+  return { name: "fake", async *stream(req) {
+    if (req.model === "fast") { yield { type: "text", delta: o.judge ?? "yes" }; return; }
+    o.seen?.push(req.messages[1].content);
+    for (const line of scripts[Math.min(i++, scripts.length - 1)]) { await tick(gap); if (req.signal?.aborted) return; yield { type: "text", delta: line + "\n" }; }
+  } };
+}
+function setup(scripts: string[][], o: { gap?: number; judge?: string; guarded?: boolean; readOnly?: boolean; seen?: string[] } = {}) {
+  const helper = new FakeHelper(), log: Timing[] = [], provider = model(scripts, o.gap, o);
+  const engine = new HandsEngine({ helper, models: () => ({ provider, main: "main", fast: "fast", seesImages: false, guarded: o.guarded ?? false, readOnly: o.readOnly ?? false }), log: (t) => log.push(t), isApp: (n) => n === "safari" });
+  return { helper, log, engine };
+}
+const go = (e: HandsEngine, text: string, mode: HandsMode = "background") => e.say(text, { final: true, mode, pid: 7 });
+const ADD = ['{"do":"type","ref":"e1","text":"milk"}', '{"do":"click","ref":"e2"}', '{"do":"done","text":"Added milk."}'];
+
+test("a typed request runs its commands and finishes", async () => {
+  const { engine, helper } = setup([ADD]);
+  go(engine, "add milk to the list");
+  const v = await engine.idle();
+  assert.equal(v?.state, "finished"); assert.equal(v?.message, "Added milk.");
+  assert.deepEqual(helper.acts.map((a) => a.kind), ["type", "click"]);
+});
+test("the first command runs before the model has finished its reply", async () => {
+  const { engine, helper, log } = setup([ADD], { gap: 60 });
+  const t0 = Date.now(); let first = 0; helper.onAct = () => { first ||= Date.now() - t0; };
+  go(engine, "add milk to the list"); await engine.idle();
+  assert.ok(first < 120, `first act at ${first} ms`); assert.ok(Date.now() - t0 > 170);
+  assert.ok(log.some((l) => l.first && typeof l.sinceClearMs === "number"));
+});
+test("it acts on a partial transcript, and done waits for the end", async () => {
+  const { engine, helper } = setup([['{"do":"type","ref":"e1","text":"milk"}', '{"do":"look"}'], ['{"do":"click","ref":"e2"}', '{"do":"done"}']]);
+  const id = engine.say("add milk to the", { final: false, mode: "background", pid: 7 });
+  await tick(30); assert.equal(helper.acts.length, 0);
+  engine.say("add milk to the list", { final: false, mode: "background", pid: 7, id });
+  await tick(400); assert.equal(helper.acts.length, 1, "acted while the user was still talking");
+  engine.say("add milk to the list and press add", { final: true, mode: "background", pid: 7, id });
+  assert.equal((await engine.idle())?.state, "finished"); assert.equal(helper.acts.length, 2);
+});
+test("a correction cancels the plan before anything runs", async () => {
+  const seen: string[] = [];
+  const { engine, helper } = setup([ADD, ['{"do":"click","ref":"e2"}', '{"do":"done"}']], { seen });
+  const id = engine.say("add milk", { final: false, mode: "background", pid: 7 });
+  await tick(60);
+  engine.say("add milk no wait just press add", { final: true, mode: "background", pid: 7, id });
+  await engine.idle();
+  assert.deepEqual(helper.acts.map((a) => a.kind), ["click"]); assert.match(seen.at(-1)!, /no wait/);
+});
+test("instant commands make no model call", async () => {
+  const seen: string[] = []; const { engine, helper } = setup([ADD], { seen });
+  go(engine, "Scroll down."); assert.equal((await engine.idle())?.state, "finished");
+  assert.deepEqual(helper.acts.map((a) => [a.kind, a.dir]), [["scroll", "down"]]); assert.equal(seen.length, 0);
+});
+const SEND = [['{"do":"click","ref":"e3"}', '{"do":"done"}']];
+async function asked(e: HandsEngine) { for (let i = 0; i < 100 && !e.view()?.ask; i++) await tick(5); return e.view()!.ask!; }
+test("send asks first; no means no", async () => {
+  const { engine, helper } = setup(SEND);
+  go(engine, "send it"); const a = await asked(engine);
+  assert.match(a.text, /Send/); assert.equal(helper.acts.length, 0);
+  engine.answer(a.id, "no"); await engine.idle(); assert.equal(helper.acts.length, 0);
+});
+test("send runs after a yes, and only with confirmed", async () => {
+  const { engine, helper } = setup(SEND);
+  go(engine, "send it"); engine.answer((await asked(engine)).id, "yes"); await engine.idle();
+  assert.deepEqual(helper.acts.map((a) => a.confirmed), [true]);
+});
+test("send never runs, or asks, while the user is still talking", async () => {
+  const { engine, helper } = setup(SEND);
+  engine.say("send the note", { final: false, mode: "background", pid: 7 });
+  await tick(450); assert.equal(helper.acts.length, 0); assert.equal(engine.view()?.ask, undefined); await engine.stop();
+});
+test("a helper needs_confirm becomes a question", async () => {
+  const { engine, helper } = setup([['{"do":"press","keys":"return"}', '{"do":"done"}']]);
+  helper.onAct = (a) => { if (!a.confirmed) throw new HandsFailure("needs_confirm", "Pressing Return here may send."); };
+  go(engine, "press it"); engine.answer((await asked(engine)).id, "yes");
+  assert.equal((await engine.idle())?.state, "finished"); assert.equal(helper.acts.length, 2);
+});
+test("show only never asks and never claims it was done", async () => {
+  const seen: string[] = []; const { engine, helper } = setup([['{"do":"click","ref":"e3"}', '{"do":"look"}'], ['{"do":"done"}']], { seen });
+  go(engine, "send it", "show"); const v = await engine.idle();
+  assert.equal(helper.ops.includes("run.begin"), true); assert.equal(v?.steps[0].state, "shown"); assert.match(seen[1], /not done/);
+});
+test("stop and Esc end the run and the model call", async () => {
+  for (const how of ["stop", "esc"]) {
+    const { engine, helper } = setup([ADD], { gap: 80 });
+    go(engine, "add milk to the list"); await tick(100);
+    if (how === "stop") await engine.stop(); else helper.emit("event", { ev: "stopped", reason: "esc" });
+    const n = helper.acts.length; await engine.idle(); await tick(150);
+    assert.equal(engine.view()?.state, "stopped"); assert.equal(helper.acts.length, n);
+  }
+});
+test("a pause holds the next step until resume", async () => {
+  const { engine, helper } = setup([ADD], { gap: 40 });
+  helper.onAct = (a) => { if (a.kind === "type") helper.emit("event", { ev: "paused", reason: "mouse" }); };
+  go(engine, "add milk to the list"); await tick(250);
+  assert.equal(engine.view()?.state, "paused"); assert.equal(helper.acts.length, 1);
+  await engine.resume(); assert.equal((await engine.idle())?.state, "finished"); assert.equal(helper.acts.length, 2);
+});
+test("speech that was not for Daebot does nothing", async () => {
+  const { engine, helper } = setup([ADD], { judge: "no" });
+  engine.say("put it on the table please", { final: true, mode: "background", pid: 7, spoken: true });
+  await engine.idle(); assert.equal(helper.acts.length, 0);
+});
+test("guarded and read-only rules still apply", async () => {
+  const g = setup([['{"do":"click","see":"the add button"}', '{"do":"done"}'], ['{"do":"done"}']], { guarded: true });
+  go(g.engine, "add it"); await g.engine.idle(); assert.equal(g.helper.acts.length, 0);
+  const r = setup([ADD, ['{"do":"done"}']], { readOnly: true });
+  go(r.engine, "add milk"); await r.engine.idle(); assert.equal(r.helper.acts.length, 0);
+});
+test("timings hold no words from the request or the screen", async () => {
+  const { engine, log } = setup([ADD]); go(engine, "add milk to the list"); await engine.idle();
+  assert.ok(log.length > 2); assert.ok(!/milk|item|Pad/i.test(JSON.stringify(log)));
+});

@@ -1,0 +1,418 @@
+// One request at a time, from words to actions. Words arrive as partial transcripts; planning starts when they are clear, and each streamed
+// command runs as soon as its line is complete. The helper enforces the hard stops by itself; this file decides what to try.
+import { EventEmitter } from "node:events";
+import type { Message, Provider } from "../types.ts";
+import { CommandReader, compare, decide, describeCommand, describeScreen, isClear, isStopWord, matchInstant, prompts } from "./core.ts";
+import type { Command, Control, Screen } from "./core.ts";
+import { HandsFailure } from "./helper.ts";
+import type { HandsHelper } from "./helper.ts";
+
+export type HandsMode = "show" | "background" | "full" | "guide";
+export interface Step { text: string; state: "doing" | "done" | "failed" | "unsure" | "shown" }
+export interface Ask { id: string; text: string; kind: "confirm" | "question" }
+export interface TaskView { id: string; say: string; state: "listening" | "working" | "paused" | "asking" | "finished" | "stopped" | "failed"; mode: HandsMode; app?: string; steps: Step[]; ask?: Ask; message?: string }
+
+/** Durations and command kinds only: no words, labels or app names. */
+export interface Timing { at: string; task: string; kind: string; how?: string; ok: boolean; ms: number; sinceClearMs?: number; first?: boolean; model?: string }
+
+export interface EngineDeps {
+  helper: HandsHelper;
+  /** The user's chosen model and the small fast one, on the normal billing route. */
+  models: () => { provider: Provider; main: string; fast: string; seesImages: boolean; guarded: boolean; readOnly: boolean };
+  /** A live-feed frame is never used here; pictures come from the helper, one window at a time. */
+  log?: (t: Timing) => void;
+  isApp?: (name: string) => boolean;
+  now?: () => number;
+}
+
+const STEADY_MS = 250;          // planned commands start once the words stood still this long
+const INSTANT_STEADY_MS = 350;
+const MAX_ROUNDS = 12;
+const MAX_REPLANS = 3;          // per request, while the user is still talking
+
+interface Task {
+  id: string; say: string; final: boolean; mode: HandsMode; pid?: number; spoken: boolean;
+  steps: Step[]; history: string[]; rounds: number; replans: number;
+  heardAt: number; clearAt?: number; firstDone: boolean;
+  plannedOn?: string; stream?: AbortController; loop?: Promise<void>;
+  over?: "finished" | "stopped" | "failed"; paused: boolean; message?: string; ask?: Ask; answer?: (v: string | undefined) => void;
+  checkedDone: boolean; meant?: Promise<boolean>; app?: string; begun: boolean;
+  wake: Set<() => void>;
+}
+
+export class HandsEngine extends EventEmitter {
+  private d: EngineDeps;
+  private now: () => number;
+  private task?: Task;
+  private seq = 0;
+
+  constructor(d: EngineDeps) {
+    super();
+    this.d = d;
+    this.now = d.now ?? Date.now;
+    d.helper.on("event", (e) => this.onHelper(e));
+  }
+
+  view(): TaskView | undefined {
+    const t = this.task;
+    if (!t) return undefined;
+    const state = t.over ?? (t.ask ? "asking" : t.paused ? "paused" : t.loop ? "working" : "listening");
+    return { id: t.id, say: t.say, state, mode: t.mode, ...(t.app ? { app: t.app } : {}), steps: t.steps.slice(-8), ...(t.ask ? { ask: t.ask } : {}), ...(t.message ? { message: t.message } : {}) };
+  }
+
+  /** Words so far. `final` ends the request. Returns the task id; pass it again with the longer transcript. */
+  say(text: string, o: { final: boolean; mode: HandsMode; pid?: number; id?: string; spoken?: boolean }): string {
+    const words = text.trim();
+    let t = this.task;
+    if (o.final && isStopWord(words)) { void this.stop(); return t?.id ?? ""; }
+    if (!t || t.over || (o.id !== undefined && o.id !== t.id) || o.id === undefined) {
+      if (t && !t.over) this.finish(t, "stopped", "Stopped for the new request.");
+      t = this.task = { id: `h${++this.seq}-${this.now().toString(36)}`, say: "", final: false, mode: o.mode, pid: o.pid, spoken: o.spoken === true, steps: [], history: [], rounds: 0, replans: 0, heardAt: this.now(), firstDone: false, paused: false, checkedDone: false, begun: false, wake: new Set() };
+    }
+    if (words !== t.say) { t.heardAt = this.now(); t.say = words; }
+    t.final = o.final || t.final;
+    if (t.clearAt === undefined && (o.final || isClear(words))) t.clearAt = this.now();
+    if (t.plannedOn !== undefined && compare(t.plannedOn, words) === "changed") { t.plannedOn = undefined; t.stream?.abort(); t.history.push(`The user changed the request to: ${words}`); t.meant = undefined; }
+    if (!words && t.final) { this.finish(t, "finished", "I did not hear anything."); return t.id; }
+    this.wakeAll(t);
+    if (!t.loop && (t.final || isClear(words) || matchInstant(words, false, this.isApp))) {
+      const task = t;
+      t.loop = this.run(task).catch((e) => { if (!task.over) this.finish(task, "failed", e instanceof Error ? e.message : String(e)); });
+    }
+    this.changed();
+    return t.id;
+  }
+
+  async stop(): Promise<void> {
+    const t = this.task;
+    if (t && !t.over) this.finish(t, "stopped", "Stopped.");
+    await this.d.helper.call("stop").catch(() => {});
+  }
+  async resume(): Promise<void> {
+    const t = this.task;
+    if (!t || t.over || !t.paused) return;
+    await this.d.helper.call("run.resume", { run: t.id });
+    t.paused = false; this.wakeAll(t); this.changed();
+  }
+  /** Yes, no, or the answer to a question. */
+  answer(id: string, value: string): boolean {
+    const t = this.task;
+    if (!t?.ask || t.ask.id !== id) return false;
+    t.answer?.(value);
+    return true;
+  }
+  /** Resolves when the current request is over. */
+  async idle(): Promise<TaskView | undefined> { await this.task?.loop; return this.view(); }
+
+  // ---- inside ----
+
+  private isApp = (n: string): boolean => this.d.isApp?.(n) ?? false;
+  private changed(): void { const v = this.view(); this.emit("view", v); }
+  private wakeAll(t: Task): void { for (const f of [...t.wake]) f(); }
+
+  private onHelper(e: Record<string, any>): void {
+    const t = this.task;
+    if (!t || t.over) return;
+    if (e.ev === "stopped") this.finish(t, "stopped", e.reason === "esc" ? "Stopped with Esc." : "Stopped.");
+    else if (e.ev === "gone") this.finish(t, "failed", "The Mac helper stopped. Try again.");
+    else if (e.ev === "paused") { t.paused = true; this.bubble(t); this.changed(); }
+    else if (e.ev === "user_step") this.wakeAll(t);
+    else if (e.ev === "bubble") { if (e.action === "resume") void this.resume().catch(() => {}); else if (t.ask) this.answer(String(e.ask), e.action); }
+  }
+
+  private finish(t: Task, how: "finished" | "stopped" | "failed", message: string): void {
+    if (t.over) return;
+    t.over = how; t.message = message;
+    t.stream?.abort();
+    t.answer?.(undefined);
+    for (const s of t.steps) if (s.state === "doing") s.state = how === "finished" ? "done" : "failed";
+    this.wakeAll(t);
+    void this.d.helper.call("run.end", { run: t.id }).catch(() => {});
+    this.bubble(t);
+    if (how !== "failed") setTimeout(() => { if (this.task === t) void this.d.helper.call("bubble.hide").catch(() => {}); }, 4000).unref?.();
+    this.changed();
+  }
+
+  private bubble(t: Task): void {
+    const note = t.message ? [{ text: t.message, state: t.over === "failed" ? "failed" : "done" }] : [];
+    void this.d.helper.call("bubble", {
+      title: t.say || "Listening", steps: [...t.steps.slice(-5), ...note],
+      state: t.over ? "finished" : t.paused ? "paused" : "working",
+      ...(t.ask ? (t.ask.kind === "confirm" ? { ask: { id: t.ask.id, text: t.ask.text } } : { steps: [...t.steps.slice(-4), { text: t.ask.text, state: "unsure" }] }) : {}),
+    }).catch(() => {});
+  }
+
+  /** Waits until `ready` is true, the task ends, or `ms` pass. Wakes on every change. */
+  private async until(t: Task, ready: () => boolean, ms?: number): Promise<boolean> {
+    const end = ms === undefined ? Infinity : this.now() + ms;
+    while (!t.over && !ready()) {
+      const left = end - this.now();
+      if (left <= 0) return false;
+      await new Promise<void>((r) => {
+        let timer: NodeJS.Timeout | undefined;
+        const go = () => { clearTimeout(timer); t.wake.delete(go); r(); };
+        t.wake.add(go);
+        timer = setTimeout(go, Math.min(left, 60));
+      });
+    }
+    return !t.over;
+  }
+  private steady = (t: Task, ms: number): boolean => t.final || this.now() - t.heardAt >= ms;
+
+  private async run(t: Task): Promise<void> {
+    const begun = await this.d.helper.call("run.begin", { run: t.id, mode: t.mode, ...(t.pid ? { pid: t.pid } : {}) });
+    t.begun = true;
+    t.pid = t.pid ?? Number(begun.pid);
+    this.bubble(t);
+
+    const quick = t.mode === "guide" ? undefined : matchInstant(t.say, t.final, this.isApp);
+    if (quick) {
+      const was = t.say;
+      await this.until(t, () => this.steady(t, INSTANT_STEADY_MS) || t.say !== was);
+      if (t.over) return;
+      const now = matchInstant(t.say, t.final, this.isApp);
+      if (now && JSON.stringify(now) === JSON.stringify(quick)) {
+        t.plannedOn = t.say;
+        const r = await this.perform(t, now, undefined, "instant");
+        if (t.over) return;
+        // Nothing more was said: that was the whole request. If it failed, let the model try.
+        await this.until(t, () => t.final || compare(was, t.say) !== "same", 1500);
+        if (t.over) return;
+        if (r.ok && compare(was, t.say) === "same") return this.finish(t, "finished", "Done.");
+      }
+    }
+    if (t.spoken) t.meant = this.judge("meant", t.say);
+    while (!t.over) {
+      if (!(await this.until(t, () => !t.paused))) return;
+      if (!(await this.until(t, () => t.final || isClear(t.say)))) return;
+      if (++t.rounds > MAX_ROUNDS) return this.finish(t, "failed", "This took too many steps, so I stopped. Try a smaller request.");
+      if (t.replans > MAX_REPLANS && !(await this.until(t, () => this.steady(t, 700)))) return;
+      await this.round(t);
+    }
+  }
+
+  /** One model call: look, stream, act. */
+  private async round(t: Task): Promise<void> {
+    const on = t.say;
+    const wasFinal = t.final;
+    t.plannedOn = on;
+    const m = this.d.models();
+    const screen = await this.look(t);
+    if (t.over) return;
+    if (screen) t.app = screen.app;
+    const system = t.mode === "guide" ? prompts.guide : prompts.planner;
+    const user = [
+      `Request: ${on}`, wasFinal ? "" : prompts.stillTalking,
+      t.history.length ? `So far:\n${t.history.slice(-14).join("\n")}` : "",
+      screen ? describeScreen(screen) : "The app in use could not be read. Open the app you need.",
+    ].filter(Boolean).join("\n\n");
+    const messages: Message[] = [{ role: "system", content: system }, { role: "user", content: user }];
+    const ac = t.stream = new AbortController();
+    const reader = new CommandReader();
+    const started = this.now();
+    let any = false, retry = false;
+    const queue: Command[] = [];
+    let streaming = true, failed: unknown;
+    const pump = (async () => {
+      try {
+        for await (const ev of m.provider.stream({ model: m.main, messages, tools: [], signal: ac.signal, noReasoning: true })) {
+          if (ac.signal.aborted) break;
+          if (ev.type === "text") { const c = reader.push(ev.delta); if (c.length) { queue.push(...c); this.wakeAll(t); } if (reader.ended) break; }
+        }
+        queue.push(...reader.end());
+      } catch (e) { if (!ac.signal.aborted) failed = e; }
+      streaming = false; this.wakeAll(t);
+    })();
+    const changed = () => t.plannedOn !== on;
+
+    if (t.meant && !(await Promise.race([t.meant, this.until(t, changed).then(() => true)]))) { ac.abort(); return this.finish(t, "finished", "That did not sound like a request for me."); }
+    t.meant = undefined;
+
+    while (!t.over && !changed() && !retry) {
+      await this.until(t, () => changed() || queue.length > 0 || !streaming);
+      if (t.over || changed()) break;
+      const cmd = queue.shift();
+      if (!cmd) { if (!streaming) break; continue; }
+      if (!any) { this.d.log?.({ at: new Date(this.now()).toISOString(), task: t.id, kind: "plan", ok: true, ms: this.now() - started, model: m.main }); any = true; }
+      if (!(await this.until(t, () => changed() || (this.steady(t, STEADY_MS) && !t.paused)))) break;
+      if (changed()) break;
+      const end = await this.take(t, cmd, screen, on);
+      if (end === "stop") { ac.abort(); await pump; return; }
+      if (end === "retry") retry = true;
+    }
+    ac.abort();
+    await pump;
+    if (t.over) return;
+    if (changed()) { t.replans++; return; }
+    if (failed) throw failed;
+    if (!any) t.history.push("Your last reply had no valid command. Reply with JSON lines only.");
+  }
+
+  /** Runs one command. "retry": the plan is out of date, look again. "stop": the reply is finished. */
+  private async take(t: Task, cmd: Command, screen: Screen | undefined, on: string): Promise<"next" | "retry" | "stop"> {
+    switch (cmd.do) {
+      case "say": t.message = cmd.text; this.changed(); return "next";
+      case "wait": await this.until(t, () => false, Math.min(5, Math.max(0.1, cmd.seconds ?? 1)) * 1000); return "next";
+      case "look": {
+        if (t.mode === "guide") { // the user does the step; carry on when they did
+          const steps = t.steps.length;
+          let moved = false;
+          const seen = () => { moved = true; };
+          t.wake.add(seen); await this.until(t, () => moved && t.steps.length === steps, 90_000); t.wake.delete(seen);
+          for (const s of t.steps) if (s.state === "shown") s.state = "done";
+        } else if (!t.final) await this.until(t, () => t.final || compare(on, t.say) !== "same", 4000);
+        else await this.until(t, () => false, 120);
+        return "stop";
+      }
+      case "point": {
+        await this.d.helper.call("point", { ref: cmd.ref, text: cmd.text ?? "" }).catch(() => {});
+        t.steps.push({ text: cmd.text ?? describeCommand(cmd), state: "shown" });
+        t.history.push(`You told the user: ${cmd.text ?? ""}`);
+        this.mark(t); this.bubble(t); this.changed();
+        return "next";
+      }
+      case "ask": {
+        const a = await this.question(t, cmd.text ?? "What next?", "question");
+        if (a === undefined) return "stop";
+        t.history.push(`You asked: ${cmd.text}\nThe user answered: ${a}`);
+        return "stop";
+      }
+      case "done": {
+        if (!t.final) { await this.until(t, () => t.final); if (t.over) return "stop"; }
+        if (compare(on, t.say) !== "same") return "stop";
+        if (!t.checkedDone && t.mode !== "show" && t.mode !== "guide" && t.steps.length) {
+          t.checkedDone = true;
+          const now = await this.look(t);
+          if (t.over) return "stop";
+          if (now && !(await this.judge("done", `Request: ${t.say}\nDone so far:\n${t.history.slice(-10).join("\n")}\n\n${describeScreen({ ...now, elements: now.elements.slice(0, 90) })}`))) {
+            t.history.push("A check says the request is not finished yet. Look at the list and finish it, or ask.");
+            return "stop";
+          }
+        }
+        this.finish(t, "finished", cmd.text ?? "Done.");
+        return "stop";
+      }
+    }
+    const r = await this.perform(t, cmd, screen, "planned");
+    return r.ok ? "next" : "retry";
+  }
+
+  private mark(t: Task): { sinceClearMs?: number; first?: boolean } {
+    if (t.firstDone) return {};
+    t.firstDone = true;
+    return { first: true, sinceClearMs: Math.max(0, this.now() - (t.clearAt ?? this.now())) };
+  }
+
+  /** Decide, confirm if needed, act, and record the result for the next model call. */
+  private async perform(t: Task, cmd: Command, screen: Screen | undefined, source: string): Promise<{ ok: boolean }> {
+    const m = this.d.models();
+    const el: Control | null | undefined = cmd.ref ? screen?.elements.find((e) => e.ref === cmd.ref) ?? null : undefined;
+    const text = describeCommand(cmd, el);
+    const base = { cmd, app: screen?.app, el, guarded: m.guarded, readOnly: m.readOnly };
+    let d = decide({ ...base, final: t.final });
+    if (d.do === "wait") { await this.until(t, () => t.final || (t.plannedOn !== undefined && compare(t.plannedOn, t.say) === "changed")); if (t.over) return { ok: false }; d = decide({ ...base, final: true }); }
+    const step: Step = { text, state: "doing" };
+    const fail = (why: string): { ok: boolean } => { step.state = "failed"; if (!t.steps.includes(step)) t.steps.push(step); t.history.push(`FAILED: ${text}. ${why}`); this.bubble(t); this.changed(); return { ok: false }; };
+    if (d.do === "refuse") return fail(d.why ?? "Not allowed.");
+
+    let confirmed = false;
+    const acting = t.mode === "background" || t.mode === "full";
+    if (d.do === "confirm" && acting) {
+      if (!(await this.confirm(t, d.why!))) return t.over ? { ok: false } : this.declined(t, text);
+      confirmed = true;
+    }
+    t.steps.push(step); this.changed(); this.bubble(t);
+
+    const began = this.now();
+    const fields: Record<string, unknown> = { run: t.id, kind: cmd.do };
+    for (const k of ["ref", "toRef", "text", "replace", "keys", "path", "dir", "amount", "app", "url"] as const) if (cmd[k] !== undefined) fields[k] = cmd[k];
+    if (!acting) fields.text = text;
+    if (cmd.see) {
+      const p = await this.ground(t, cmd.see);
+      if (t.over) return { ok: false };
+      if (!p) return fail("It could not be found in the picture.");
+      Object.assign(fields, p);
+    }
+    for (let tries = 0; ; tries++) {
+      if (!(await this.until(t, () => !t.paused))) return { ok: false };
+      try {
+        const r = await this.d.helper.call("act", { ...fields, ...(confirmed ? { confirmed: true } : {}) });
+        step.state = r.shown ? "shown" : r.verified === false ? "unsure" : "done";
+        if (cmd.do === "open" && r.pid) { t.pid = Number(r.pid); t.app = String(r.app ?? ""); }
+        t.history.push(r.shown ? `Shown to the user, not done: ${text}` : `${r.verified === false ? "UNSURE if it worked" : "Done"}: ${text}${r.atEnd ? " (reached the end)" : ""}`);
+        this.d.log?.({ at: new Date(this.now()).toISOString(), task: t.id, kind: cmd.do, how: source === "instant" ? `instant:${r.how ?? ""}` : cmd.see ? `picture:${r.how ?? ""}` : String(r.how ?? "shown"), ok: r.verified !== false, ms: this.now() - began, ...this.mark(t) });
+        this.bubble(t); this.changed();
+        return { ok: true };
+      } catch (e) {
+        if (t.over) return { ok: false };
+        const code = e instanceof HandsFailure ? e.code : "failed", why = e instanceof Error ? e.message : String(e);
+        if (code === "paused" && tries < 20) { t.paused = true; this.bubble(t); this.changed(); continue; }
+        if (code === "needs_confirm" && !confirmed) {
+          if (!t.final && !(await this.until(t, () => t.final))) return { ok: false };
+          if (!(await this.confirm(t, `${text}? ${why}`))) { if (t.over) return { ok: false }; step.state = "failed"; t.steps.splice(t.steps.indexOf(step), 1); return this.declined(t, text); }
+          confirmed = true; continue;
+        }
+        this.d.log?.({ at: new Date(this.now()).toISOString(), task: t.id, kind: cmd.do, how: code, ok: false, ms: this.now() - began });
+        if (code === "no_permission" || code === "gone" || code === "terminal") { this.finish(t, "failed", why); return { ok: false }; }
+        return fail(why);
+      }
+    }
+  }
+
+  private declined(t: Task, text: string): { ok: boolean } {
+    this.finish(t, "finished", `Not done: ${text}. You said no.`);
+    return { ok: false };
+  }
+
+  private async confirm(t: Task, text: string): Promise<boolean> { return (await this.question(t, text, "confirm")) === "yes"; }
+  private question(t: Task, text: string, kind: Ask["kind"]): Promise<string | undefined> {
+    return new Promise((resolve) => {
+      t.ask = { id: `${t.id}-q${++this.seq}`, text, kind };
+      t.answer = (v) => { t.ask = undefined; t.answer = undefined; if (v !== undefined) this.bubble(t); this.changed(); resolve(v); };
+      this.bubble(t); this.changed();
+    });
+  }
+
+  private async look(t: Task): Promise<Screen | undefined> {
+    try {
+      const s = (await this.d.helper.call("snapshot", { ...(t.mode === "full" || !t.pid ? {} : { pid: t.pid }), max: 160 })) as unknown as Screen;
+      if (t.mode === "full") t.pid = s.pid;
+      return s;
+    } catch (e) {
+      if (e instanceof HandsFailure && (e.code === "no_permission" || e.code === "gone")) throw e;
+      return undefined; // a terminal or an app with no window: the planner may still open another app
+    }
+  }
+
+  private async ask(model: string, content: string, images?: string[]): Promise<string> {
+    const ac = new AbortController();
+    const timer = setTimeout(() => ac.abort(), images ? 15_000 : 5_000);
+    let out = "";
+    try {
+      for await (const ev of this.d.models().provider.stream({ model, messages: [{ role: "user", content, ...(images ? { images } : {}) }], tools: [], signal: ac.signal, noReasoning: true, ...(images ? { pinModel: true } : {}) })) if (ev.type === "text") out += ev.delta;
+    } finally { clearTimeout(timer); }
+    return out;
+  }
+
+  /** A yes or no from the small model. A slow or broken check never blocks the user: it counts as yes. */
+  private async judge(which: "meant" | "done", about: string): Promise<boolean> {
+    const began = this.now();
+    try {
+      const a = await this.ask(this.d.models().fast, `${prompts.judge[which]}\n\n${about}`);
+      this.d.log?.({ at: new Date(this.now()).toISOString(), task: this.task?.id ?? "", kind: `check:${which}`, ok: true, ms: this.now() - began });
+      return !/^\W*no\b/i.test(a);
+    } catch { return true; }
+  }
+
+  private async ground(t: Task, see: string): Promise<{ x: number; y: number } | undefined> {
+    const m = this.d.models();
+    if (!m.seesImages || !t.pid) return undefined;
+    const g = await this.d.helper.call("grab", { pid: t.pid });
+    const a = await this.ask(m.main, prompts.grounding + see, [`data:image/jpeg;base64,${g.jpeg}`]);
+    const r = /"x"\s*:\s*(\d+(?:\.\d+)?)\s*,\s*"y"\s*:\s*(\d+(?:\.\d+)?)/.exec(a);
+    if (!r) return undefined;
+    const x = Number(r[1]), y = Number(r[2]);
+    if (x > 1000 || y > 1000) return undefined;
+    return { x: g.x + (x / 1000) * (g.width / g.scale), y: g.y + (y / 1000) * (g.height / g.scale) };
+  }
+}

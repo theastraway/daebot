@@ -1,0 +1,73 @@
+{
+  "parse": [
+    { "in": "{\"do\":\"click\",\"ref\":\"e12\",\"note\":\"Open it\"}", "out": { "do": "click", "ref": "e12", "note": "Open it" } },
+    { "in": "  {\"do\":\"type\",\"ref\":\"e5\",\"text\":\"a \\\"b\\\"\\nc\",\"replace\":true}", "out": { "do": "type", "ref": "e5", "text": "a \"b\"\nc", "replace": true } },
+    { "in": "{\"do\":\"click\",\"see\":\"red button\"}", "out": { "do": "click", "see": "red button" } },
+    { "in": "{\"do\":\"menu\",\"path\":[\"File\",\"New\"]}", "out": { "do": "menu", "path": ["File", "New"] } },
+    { "in": "{\"do\":\"scroll\",\"dir\":\"down\",\"amount\":2,\"extra\":1}", "out": { "do": "scroll", "dir": "down", "amount": 2 } },
+    { "in": "{\"do\":\"done\"}", "out": { "do": "done" } },
+    { "in": "```json", "out": null },
+    { "in": "I will click Save.", "out": null },
+    { "in": "{\"do\":\"click\"}", "out": null },
+    { "in": "{\"do\":\"click\",\"ref\":12}", "out": null },
+    { "in": "{\"do\":\"shell\",\"text\":\"ls\"}", "out": null },
+    { "in": "{\"do\":\"scroll\",\"dir\":\"sideways\"}", "out": null },
+    { "in": "{\"do\":\"open\",\"url\":\"file:///etc/hosts\"}", "out": null },
+    { "in": "{\"do\":\"menu\",\"path\":[\"File\"]}", "out": null },
+    { "in": "{\"do\":\"click\",\"ref\":\"e1\"", "out": null }
+  ],
+  "stream": [
+    { "about": "a line runs when its newline arrives, the last line at the end, and nothing after done", "chunks": ["{\"do\":\"click\",\"re", "f\":\"e1\"}\n{\"do\":\"pre", "ss\",\"keys\":\"tab\"}\n{\"do\":\"done\"}\n{\"do\":\"click\",\"ref\":\"e9\"}"], "after": [0, 1, 3], "out": ["click", "press", "done"] },
+    { "about": "no newline at the end", "chunks": ["{\"do\":\"look\"}"], "after": [0], "out": ["look"] }
+  ],
+  "instant": [
+    { "say": "Scroll down.", "final": false, "out": { "do": "scroll", "dir": "down" } },
+    { "say": "next tab", "final": false, "out": { "do": "press", "keys": "ctrl+tab" } },
+    { "say": "go to the bottom of the page", "final": true, "out": { "do": "scroll", "dir": "bottom" } },
+    { "say": "Open Safari", "final": false, "apps": ["safari"], "out": { "do": "open", "app": "safari" } },
+    { "say": "open google chrome", "final": true, "apps": ["google chrome"], "out": { "do": "open", "app": "google chrome" } },
+    { "say": "open settings", "final": true, "apps": ["safari"], "out": null },
+    { "say": "type Hello Bob", "final": true, "out": { "do": "type", "text": "Hello Bob" } },
+    { "say": "type Hello", "final": false, "out": null },
+    { "say": "type hello and press enter", "final": true, "out": null },
+    { "say": "type my name into the second field", "final": true, "out": null },
+    { "say": "scroll down to the pricing section", "final": true, "out": null },
+    { "say": "reply to Bob", "final": true, "out": null }
+  ],
+  "clear": [
+    { "say": "open", "out": false },
+    { "say": "open the", "out": false },
+    { "say": "open the notes", "out": true },
+    { "say": "okay can you click the blue", "out": true },
+    { "say": "click save and then", "out": false },
+    { "say": "so yesterday I was", "out": false },
+    { "say": "search for cheap flights", "out": true }
+  ],
+  "change": [
+    { "was": "open the notes", "now": "open the notes app and make a new note", "out": "extends" },
+    { "was": "open the notes", "now": "open the notes no wait the calendar", "out": "changed" },
+    { "was": "open the notes", "now": "open the note settings", "out": "changed" },
+    { "was": "open safari", "now": "Open Safari.", "out": "same" }
+  ],
+  "decide": [
+    { "about": "plain button", "cmd": { "do": "click", "ref": "e1" }, "el": { "role": "Button", "label": "Bold" }, "out": "allow" },
+    { "about": "send", "cmd": { "do": "click", "ref": "e1" }, "el": { "role": "Button", "label": "Send" }, "out": "confirm" },
+    { "about": "send while still talking waits", "cmd": { "do": "click", "ref": "e1" }, "el": { "role": "Button", "label": "Send" }, "final": false, "out": "wait" },
+    { "about": "an email subject is content", "cmd": { "do": "click", "ref": "e1" }, "el": { "role": "StaticText", "label": "Please send the report" }, "out": "allow" },
+    { "about": "no name", "cmd": { "do": "click", "ref": "e1" }, "el": { "role": "Button", "label": "" }, "out": "confirm" },
+    { "about": "save is fine for most models", "cmd": { "do": "click", "ref": "e1" }, "el": { "role": "Button", "label": "Save" }, "out": "allow" },
+    { "about": "save with a guarded model", "cmd": { "do": "click", "ref": "e1" }, "el": { "role": "Button", "label": "Save" }, "guarded": true, "out": "confirm" },
+    { "about": "guarded models get no picture targets", "cmd": { "do": "click", "see": "save icon" }, "guarded": true, "out": "refuse" },
+    { "about": "a picture target always asks when it sounds risky", "cmd": { "do": "click", "see": "send arrow" }, "out": "confirm" },
+    { "about": "password field", "cmd": { "do": "type", "ref": "e1", "text": "hunter2" }, "el": { "role": "TextField", "label": "Password", "secure": true }, "out": "refuse" },
+    { "about": "card number", "cmd": { "do": "type", "ref": "e1", "text": "4111 1111 1111 1111" }, "el": { "role": "TextField", "label": "Number" }, "out": "refuse" },
+    { "about": "typing in a field", "cmd": { "do": "type", "ref": "e1", "text": "milk" }, "el": { "role": "TextField", "label": "New item" }, "out": "allow" },
+    { "about": "terminal app", "cmd": { "do": "open", "app": "Terminal" }, "out": "refuse" },
+    { "about": "in a terminal", "cmd": { "do": "press", "keys": "cmd+t" }, "app": "iTerm2", "out": "refuse" },
+    { "about": "quit", "cmd": { "do": "press", "keys": "Cmd+Q" }, "out": "confirm" },
+    { "about": "menu send", "cmd": { "do": "menu", "path": ["Message", "Send"] }, "out": "confirm" },
+    { "about": "read-only blocks typing", "cmd": { "do": "type", "text": "x" }, "readOnly": true, "out": "refuse" },
+    { "about": "read-only allows scrolling", "cmd": { "do": "scroll", "dir": "down" }, "readOnly": true, "out": "allow" },
+    { "about": "a ref that is not in the list", "cmd": { "do": "click", "ref": "e99" }, "el": null, "out": "refuse" }
+  ]
+}
