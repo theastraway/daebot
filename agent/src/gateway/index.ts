@@ -565,7 +565,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
             let ls;
             try { ls = await manager.open({ surface: "voice", resumeId: id, owner }); } catch { return { ok: false, finalText: "", error: "missing" }; }
             if (ls.busy) return { ok: false, finalText: "", error: "busy" }; // never start a second run feed over a turn in progress
-            const run = runs.start(id, text);
+            const run = runs.start(id, text, undefined, false); // the voice model wrote it
             let final = "", failed = "";
             try {
               await manager.turn(id, text, (ev) => {
