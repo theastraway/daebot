@@ -1468,7 +1468,10 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           const turnCostStart = lastTotal;
           let turnTokensIn = 0, turnTokensOut = 0; // every model call of this turn, for the route log (the token team's bill)
           entry.recorder.setRun(runId);
-          entry.recorder.user(msg, photos, o?.quote?.text ? { ...(o.quote.id ? { id: o.quote.id } : {}), text: o.quote.text.slice(0, 600) } : undefined); // the transcript keeps the user's own words and the photos; the model also gets one line per photo
+          const humanTurn = o?.origin !== "bot" && o?.interactive === true && entry.surface !== "routine" && !entry.peer;
+          // For MINDsense (session-log.ts): the owner on a Daebot screen = typed; a bot, a routine or a guest (⟦name⟧, shared-threads.ts) = not. Anything else is left unsaid.
+          const typed = o?.typed === false ? false : humanTurn ? true : o?.origin === "bot" || entry.surface === "routine" || entry.peer || /^⟦[^⟧\n]+⟧ /.test(msg) ? false : undefined;
+          entry.recorder.user(msg, photos, o?.quote?.text ? { ...(o.quote.id ? { id: o.quote.id } : {}), text: o.quote.text.slice(0, 600) } : undefined, typed === undefined ? undefined : { typed }); // the transcript keeps the user's own words and the photos; the model also gets one line per photo
           const run: RunMark = entry.run = { id: runId, status: "running", startedAt: Date.now(), updatedAt: Date.now() };
           persist(id); // the message and the "running" mark reach the disk before the model is called
           let lastCheckpoint = Date.now();
@@ -1502,7 +1505,6 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
           // The orchestrator: an aside box this turn drains as it goes; the first tool call of a human turn with no words yet gets a quick acknowledgement.
           const box: SideBox = { q: [], closed: false };
           entry.side = box;
-          const humanTurn = o?.origin !== "bot" && o?.interactive === true && entry.surface !== "routine" && !entry.peer;
           let sawWords = false, ackFired = false;
           // One quick acknowledgement per human turn, written by the cheap model beside the main loop: when no words have reached the user
           // OPEN_ACK_MS after the message (a long first model round: ~9 s on a 30k-token prompt, sandbox Dec 9 2026), or ACK_AFTER_MS after
