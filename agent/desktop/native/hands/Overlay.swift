@@ -80,7 +80,7 @@ enum Overlay {
         t.font = .systemFont(ofSize: size, weight: w); t.textColor = c; t.preferredMaxLayoutWidth = wide - 28; t.isSelectable = false
         stack.addArrangedSubview(t)
       }
-      line(String(title.prefix(140)), 13, .semibold, .white)
+      line(title.count > 200 ? "\u{2026}" + title.suffix(190) : title, 13, .semibold, .white)
       for s in steps {
         let st = s.str("state") ?? "", mark = st == "done" ? "✓" : st == "failed" ? "×" : st == "unsure" ? "?" : "·"
         line("\(mark)  \((s.str("text") ?? "").prefix(90))", 12, .regular, NSColor(calibratedWhite: 1, alpha: st == "done" ? 0.62 : 0.92))

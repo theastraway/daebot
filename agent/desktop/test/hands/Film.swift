@@ -13,24 +13,30 @@ func windows() -> [Win] { // front first
   }
 }
 struct Shot { let t: Double, wins: [(Win, URL)], words: String }
-var shots: [Shot] = [], n = 0
+var shots: [Shot] = [], last: [Int: URL] = [:], n = 0
 let start = Date(), raw = out.appendingPathComponent("raw"); try? FileManager.default.createDirectory(at: raw, withIntermediateDirectories: true)
 while Date().timeIntervalSince(start) < seconds {
   autoreleasepool {
     n += 1
-    let t = Date().timeIntervalSince(start), list = windows(), words = (try? String(contentsOf: out.appendingPathComponent("words.txt"), encoding: .utf8)) ?? ""
+    let list = windows()
     let jobs = list.map { w -> (Win, URL, Process) in
       let f = raw.appendingPathComponent("\(n)-\(w.id).png"), p = Process()
       p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture"); p.arguments = ["-x", "-o", "-l\(w.id)", "-t", "png", f.path]; p.standardError = FileHandle.nullDevice
       try? p.run(); return (w, f, p)
     }
     for j in jobs { j.2.waitUntilExit() }
-    shots.append(Shot(t: t, wins: jobs.map { ($0.0, $0.1) }, words: words))
+    // Time and words are read after the picture is taken, so the film can show an action late but never early.
+    let t = Date().timeIntervalSince(start), words = (try? String(contentsOf: out.appendingPathComponent("words.txt"), encoding: .utf8)) ?? ""
+    let got = jobs.compactMap { j -> (Win, URL)? in
+      if FileManager.default.fileExists(atPath: j.1.path) { last[j.0.id] = j.1; return (j.0, j.1) }
+      return last[j.0.id].map { (j.0, $0) } // this one failed: keep the picture before it
+    }
+    if got.contains(where: { $0.0.pid == main }) { shots.append(Shot(t: t, wins: got, words: words)) }
   }
 }
 // Layout: the main window at its own size on the left, the task bubble beside it, the words underneath.
 guard let home = shots.lazy.flatMap({ $0.wins }).first(where: { $0.0.pid == main && $0.0.rect.width > 400 })?.0.rect else { print("the main window was never seen"); exit(1) }
-let pad: CGFloat = 40, side: CGFloat = 400, size = CGSize(width: home.width + side + pad * 3, height: home.height + 190)
+let pad: CGFloat = 40, side: CGFloat = 400, size = CGSize(width: home.width + side + pad * 3, height: home.height + 170)
 func label(_ s: String, _ p: CGPoint, _ width: CGFloat, _ px: CGFloat, _ c: NSColor, bold: Bool = false) {
   let y = p.y; NSAttributedString(string: s, attributes: [.font: NSFont.systemFont(ofSize: px, weight: bold ? .semibold : .regular), .foregroundColor: c]).draw(with: CGRect(x: p.x, y: y, width: width, height: 70), options: [.usesLineFragmentOrigin])
 }
@@ -44,11 +50,12 @@ for (i, s) in shots.enumerated() {
     for (w, f) in s.wins.reversed() {
       guard let img = NSImage(contentsOf: f) else { continue }
       var r = CGRect(x: w.rect.minX - home.minX + pad, y: size.height - (w.rect.minY - home.minY + pad) - w.rect.height, width: w.rect.width, height: w.rect.height)
-      if w.pid != main, w.rect.width > 250, !w.rect.intersects(home) || w.rect.minX > home.maxX - 60 { r.origin = CGPoint(x: home.width + pad * 2, y: size.height - pad - w.rect.height) } // the task bubble sits in the screen corner; it is moved beside the window here
-      if abs(img.size.width / img.size.height - r.width / r.height) > 0.1 { r = CGRect(x: pad, y: size.height - pad - home.height, width: home.width, height: home.height) } // an open menu comes back drawn on its window
+      if w.pid != main, w.rect.width > 250, r.height != r.width * img.size.height / img.size.width { r.size.height = r.width * img.size.height / img.size.width } // it grew while it was filmed
+      if w.pid != main, w.rect.width > 250, !w.rect.intersects(home) || w.rect.minX > home.maxX - 60 { r.origin = CGPoint(x: home.width + pad * 2, y: size.height - pad - r.height) } // the task bubble sits in the screen corner; it is moved beside the window here
+      if w.pid == main, abs(img.size.width / img.size.height - r.width / r.height) > 0.1 { r = CGRect(x: pad, y: size.height - pad - home.height, width: home.width, height: home.height) } // an open menu comes back drawn on its window
       img.draw(in: r)
     }
-    label(s.words.isEmpty ? " " : "\u{201C}\(s.words)\u{201D}", CGPoint(x: pad, y: 40), size.width - pad * 2 - 110, 22, .black, bold: true)
+    label(s.words.isEmpty ? " " : "\u{201C}\(s.words)\u{201D}", CGPoint(x: pad, y: 36), size.width - pad * 2 - 110, 22, .black, bold: true)
     label("Words are fed in at speaking speed. Real time. The window never comes to the front.", CGPoint(x: pad, y: -32), size.width - pad * 2, 13, .darkGray)
     label(String(format: "%.1f s", s.t), CGPoint(x: size.width - pad - 80, y: 40), 80, 22, .darkGray)
     NSGraphicsContext.restoreGraphicsState()

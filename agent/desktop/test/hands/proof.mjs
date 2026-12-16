@@ -67,7 +67,8 @@ async function startPage(dir) {
 
 const page = process.argv.includes("--page"), results = [];
 for (let run = 0; run < Number(arg("runs", "1")); run++) {
-  for (const c of (page ? PAGE_CASES : CASES).filter((x) => !only || x.say.includes(only))) {
+  const queue = (page ? PAGE_CASES : CASES).filter((x) => !only || x.say.includes(only));
+  for (let c; (c = queue.shift());) {
     const pad = page ? await startPage(dir) : await startPad(dir);
     const { helper } = await HelperProcess.start(helperPath(), "Hands proof");
     for (let i = 0; i < 180; i++) { // another app's test may hold the one-at-a-time lock
@@ -96,6 +97,7 @@ for (let run = 0; run < Number(arg("runs", "1")); run++) {
     const v = await Promise.race([engine.idle(), sleep(60_000).then(() => engine.view())]);
     await sleep(150);
     const s = await pad.read();
+    if (/Another app is already/.test(v?.message ?? "") && !log.length) { console.log("another test took the lock first; trying again"); film?.kill(); helper.close(); pad.close(); queue.unshift(c); await sleep(3000); continue; }
     const first = log.find((l) => l.first), bad = wrong(s, c, page ? PAGE_START : START);
     const r = { say: c.say, pass: v?.state === "finished" && !bad.length && asked === !!c.ask, wrong: bad, state: v?.state, message: v?.message, steps: v?.steps.map((x) => `${x.state}: ${x.text}`), asked, firstAfterClearMs: first?.sinceClearMs ?? null, firstMoveMs: log.filter((l) => l.kind === "head" || l.first).map((l) => l.sinceClearMs).sort((a, b) => a - b)[0] ?? null, firstAfterSpeechMs: firstAt === undefined ? null : Math.round(firstAt - spokenAt), firstBeforeEndOfSpeech: firstAt === undefined ? null : firstAt < spokenAt, totalMs: Math.round(performance.now() - t0), front: s.active, log };
     results.push(r);
