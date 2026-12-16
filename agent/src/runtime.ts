@@ -95,6 +95,9 @@ import { createAppTools } from "./mind/apps-tools.ts";
 import { createWorkspaceTools } from "./mind/workspace-tools.ts";
 import type { MindClientOpts } from "./mind/client.ts";
 import { createProvider, withBot } from "./provider/index.ts";
+import { acceptsImages } from "./provider/vision.ts";
+import { guardedModel, readOnlyEnv } from "./tools/computer-guard.ts";
+import { HANDS_HOSTS, HANDS_MODEL } from "./hands/service.ts";
 import { FREE_TIER, MindCredits, usesOwnKey } from "./provider/mind.ts";
 import { createBuiltinTools } from "./tools/index.ts";
 import { createViewPhotoTool, DEFAULT_VISION } from "./tools/photo.ts";
@@ -1825,6 +1828,15 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     permissions,
     photos: photoStore,
     mediaOutput: (jobId, index) => mediaClient.output(jobId, index),
+    handsModels(chosen) {
+      if (userCap?.exceeded() || costCap?.exceeded()) throw new Error("The spending limit is reached, so this cannot run now.");
+      const main = chosen || HANDS_MODEL, env = overrides.env ?? process.env;
+      const billed: Provider = { ...provider, async *stream(req) {
+        const onlyHosts = HANDS_HOSTS[req.model];
+        for await (const ev of provider.stream(onlyHosts ? { ...req, onlyHosts } : req)) { if (ev.type === "done") { costCap?.add(ev.usage.costUsd); userCap?.add(ev.usage.costUsd); } yield ev; }
+      } };
+      return { provider: billed, main, fast: HANDS_MODEL, seesImages: acceptsImages(main), guarded: guardedModel(main, env), readOnly: readOnlyEnv(env) };
+    },
     async suggestReplies(id, signal) {
       const e = sessions.get(id);
       if (!e || !suggestStore) return { replies: [] };

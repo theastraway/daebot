@@ -21,7 +21,8 @@ const key = readFileSync(process.env.MIND_KEY_FILE, "utf8").trim();
 const cfg = { ...loadConfig({ ...process.env, DAEBOT_BILLING: "mind", MIND_API_KEY: key }), billing: "mind", mindApiKey: key };
 const only = arg("only");
 const main = arg("model", cfg.models.default), fast = arg("fast", cfg.models.cheap);
-const provider = createProvider(cfg);
+const plain = createProvider(cfg), hosts = arg("hosts")?.split(",");
+const provider = hosts ? { ...plain, stream: (r) => plain.stream({ ...r, onlyHosts: hosts }) } : plain;
 const dir = arg("dir", mkdtempSync(join(tmpdir(), "hands-proof-")));
 const WORD_MS = 330; // about 180 words a minute
 
@@ -75,7 +76,7 @@ for (let run = 0; run < Number(arg("runs", "1")); run++) {
     const pad = page ? await startPage(dir) : await startPad(dir);
     const { helper } = await HelperProcess.start(helperPath(), "Hands proof");
     for (let i = 0; i < 180; i++) { // another app's test may hold the one-at-a-time lock
-      try { await helper.call("run.begin", { run: "probe", mode: "show", pid: pad.pid }); await helper.call("run.end", { run: "probe" }); break; } catch (e) { if (e.code !== "busy") throw e; await sleep(500); }
+      try { await helper.call("run.begin", { run: "probe", mode: "show", pid: pad.pid }); await helper.call("run.end", { run: "probe" }); break; } catch (e) { if (e.code !== "busy" && !(e.code === "not_found" && i < 20)) throw e; await sleep(500); }
     }
     const log = [];
     let asked = false, firstAt;

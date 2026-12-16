@@ -3911,3 +3911,15 @@ button.wf-item-main:hover .wf-item-n { text-decoration: underline; text-underlin
   .ap-row, .rc-item { flex-wrap: wrap; }
   .ap-acts { width: 100%; justify-content: flex-start; }
 }
+
+/* Hands (web/hands.js): consent, typed request, modes. Plain rows, no chips. */
+.hands-card { width: min(520px, 100%); max-height: 86dvh; overflow: auto; }
+.hands-consent { margin: 0; display: grid; gap: 4px; font-size: 14px; }
+.hands-consent dt { font-weight: 600; margin-top: 6px; } .hands-consent dd { margin: 0; color: var(--ink-2); }
+.hands-form { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; }
+.hands-form textarea { font: 15px var(--sans); padding: 9px 11px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--surface); color: var(--ink); resize: vertical; }
+.hands-task { border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 10px 0; display: grid; gap: 6px; font-size: 14px; }
+.hands-modes { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; } .hands-modes legend { font-weight: 600; font-size: 14px; padding: 0 0 4px; }
+.hands-modes label, .hands-check { display: flex; gap: 9px; align-items: baseline; font-size: 14px; } .hands-modes small { display: block; color: var(--ink-2); font-size: 13px; }
+.token-card .hands-modes input, .token-card .hands-check input { padding: 0; }
+.hands-perm { display: flex; gap: 12px; align-items: center; justify-content: space-between; }

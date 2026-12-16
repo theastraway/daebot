@@ -71,6 +71,7 @@ export default {
       NSScreenCaptureUsageDescription: "Daebot looks at your screen while you have Let Daebot watch my screen turned on, or when you ask it to take a screenshot or operate your screen, so it can see what you see.",
       NSAppleEventsUsageDescription: "Daebot types and presses keys in your apps through System Events only when you ask it to operate your screen, and you approve each action.",
       NSMicrophoneUsageDescription: "Daebot uses the microphone when you press the mic button or turn on hands-free voice.",
+      NSSpeechRecognitionUsageDescription: "Daebot turns your voice into words on this Mac when you hold the talk keys for Hands.",
       NSCalendarsUsageDescription: "Daebot reads and adds events in your Apple Calendar when you ask it to.",
       NSCalendarsFullAccessUsageDescription: "Daebot reads and adds events in your Apple Calendar when you ask it to.",
     },
@@ -84,7 +85,7 @@ export default {
     // Signs by certificate hash out of the CSC_LINK keychain, so a same-named older cert in the machine's own keychain cannot make codesign ambiguous.
     sign: sign ? "scripts/mac-sign.cjs" : undefined,
     // daebot-calendar is the universal EventKit helper for Apple Calendar (scripts/build-calendar-helper.mjs); it is signed with the app.
-    extraResources: [{ from: "build/bin", to: "bin", filter: ["daebot-darwin-*", "daebot-calendar"] }],
+    extraResources: [{ from: "build/bin", to: "bin", filter: ["daebot-darwin-*", "daebot-calendar", "astra-hands"] }],
     // Both thin gateway binaries (and the already-universal Calendar helper) are identical in the arm64 and x64 halves of the universal app.
     // The gateways must not be merged into one fat Mach-O (bun finds its embedded payload at the end of its own file), so all are copied through as they are.
     // Prebuilt darwin pty.node and spawn-helper are byte-identical in both arch folders, so the universal merge must not lipo them.

@@ -6,6 +6,7 @@ import { initVoiceAgent } from "/voiceagent.js";
 import { fromVoice } from "/voicechat-bridge.js";
 import { createOpening, paintOpening } from "/opening.js";
 import { initScreen } from "/screen.js";
+import { initHands } from "/hands.js";
 import { initHotkeys } from "/hotkeys.js";
 import { initUpdates } from "/updates.js";
 import { initBots, generalSessions, peerLabel } from "/bots.js";
@@ -2060,6 +2061,8 @@ const hotkeys = initHotkeys({
 $("am-keys").addEventListener("click", closeSidebar);
 // "Let Daebot watch my screen" (desktop app only; hidden everywhere else): the menu switch, the red pill with Stop, the permission card.
 initScreen({ h, item: $("am-screen"), pill: $("screen-pill") });
+initHands({ h, json, item: $("am-hands"), notify });
+$("am-hands").addEventListener("click", closeSidebar);
 
 // ---------- suggested replies + permissions ----------
 const suggest = initSuggest({

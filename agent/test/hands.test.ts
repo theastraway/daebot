@@ -6,6 +6,12 @@ import { CommandReader, clauseDone, compare, decide, describeScreen, isClear, ma
 import type { Command, Control } from "../src/hands/core.ts";
 import { HandsEngine } from "../src/hands/engine.ts";
 import type { HandsMode, Timing } from "../src/hands/engine.ts";
+import { mkdtempSync, readFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { CONSENT_VERSION, HandsService } from "../src/hands/service.ts";
+// @ts-ignore plain browser module
+import { CONSENT, taskLine } from "../web/hands.js";
 import { HandsFailure } from "../src/hands/helper.ts";
 import type { HandsHelper } from "../src/hands/helper.ts";
 import type { Provider } from "../src/types.ts";
@@ -233,4 +239,37 @@ test("guarded and read-only rules still apply", async () => {
 test("timings hold no words from the request or the screen", async () => {
   const { engine, log } = setup([ADD]); go(engine, "add milk to the list"); await engine.idle();
   assert.ok(log.length > 2); assert.ok(!/milk|item|Pad/i.test(JSON.stringify(log)));
+});
+
+function service(scripts: string[][]) {
+  const helper = new FakeHelper(), dir = mkdtempSync(join(tmpdir(), "hands-")), provider = model(scripts);
+  let starts = 0;
+  const perms = { accessibility: true, screenRecording: true, microphone: true, speech: true };
+  const make = () => new HandsService({ dir, models: () => ({ provider, main: "main", fast: "fast", seesImages: false, guarded: false, readOnly: false }), start: async () => { starts++; return { helper, perms }; } });
+  return { s: make(), make, helper, dir, starts: () => starts };
+}
+test("Hands is off until the user agrees, and starts nothing before that", async () => {
+  const { s, starts, make, dir } = service([ADD]);
+  assert.equal(s.state().settings.on, false); assert.equal(s.state().settings.mode, "show");
+  await assert.rejects(s.say("add milk", { final: true }), /off/);
+  await assert.rejects(s.set({ on: true }), /agree/); await assert.rejects(s.set({ on: true, consent: CONSENT_VERSION - 1 }), /agree/);
+  assert.equal(starts(), 0);
+  await s.set({ on: true, consent: CONSENT_VERSION, mode: "background" });
+  assert.equal(starts(), 1); assert.equal(make().state().settings.on, true);
+  await s.say("add milk to the list", { final: true, pid: 7 }); await tick(700);
+  assert.equal(s.state().task?.state, "finished"); assert.ok(!readFileSync(join(dir, "hands-timings.jsonl"), "utf8").includes("milk"));
+  await s.set({ on: false }); await assert.rejects(s.say("add milk", { final: true }), /off/);
+});
+test("hold to talk sends the words as they come and ends when the keys are let go", async () => {
+  const { s, helper } = service([ADD]);
+  await s.set({ on: true, consent: CONSENT_VERSION, mode: "background" });
+  const ev = (e: object) => helper.emit("event", e);
+  ev({ ev: "hold", down: true }); assert.equal(s.state().listening, true); assert.ok(helper.ops.includes("listen.start"));
+  ev({ ev: "speech", text: "add milk to the", final: false }); ev({ ev: "speech", text: "add milk to the list", final: false });
+  ev({ ev: "hold", down: false }); await tick(1300);
+  assert.equal(s.state().listening, false); assert.equal(s.state().task?.say, "add milk to the list"); assert.equal(s.state().task?.state, "finished");
+});
+test("the consent page says what is sent, where, and what is not", () => {
+  const all = CONSENT.flat().join(" "); for (const w of ["contents of the controls", "picture", "MIND", "Passwords", "on this Mac", "Esc twice"]) assert.ok(all.includes(w), w);
+  assert.equal(taskLine({ state: "paused", steps: [] }), "Paused because you used the app.");
 });

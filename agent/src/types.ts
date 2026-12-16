@@ -53,7 +53,7 @@ export interface Provider {
   /** noReasoning: ask the model to answer straight away (OpenRouter `reasoning.enabled: false`): latency-bound calls such as the speech writer. */
   /** background: no person is waiting on this call (an autopilot turn). OpenRouter-style providers then drop the latency sort, so
    *  routing picks the cheaper endpoint (MIND's proxy: Cohere/DeepInfra cache reads for DeepSeek, to-do 29667ac8). */
-  stream(req: { model: string; messages: Message[]; tools: ToolSpec[]; signal?: AbortSignal; pinModel?: boolean; bot?: string; effort?: Effort; noReasoning?: boolean; background?: boolean }): AsyncIterable<StreamEvent>;
+  stream(req: { model: string; messages: Message[]; tools: ToolSpec[]; signal?: AbortSignal; pinModel?: boolean; bot?: string; effort?: Effort; noReasoning?: boolean; /** Only these hosts may serve the call (OpenRouter provider slugs). */ onlyHosts?: string[]; background?: boolean }): AsyncIterable<StreamEvent>;
 }
 
 /** The model tiers the router chooses between (provider/policy.ts has the table; cheapest first). */
@@ -469,6 +469,8 @@ export interface Runtime {
   /** Granular permissions of this owner (rules, mode, pending cards). Absent on runtimes built without a data dir. */
   permissions?: import("./permissions/index.ts").PermissionService;
   /** Suggested replies for the user's next message (1-3, in their voice) and the learning feedback. Absent = not offered. */
+  /** The model for Hands (hands/service.ts), on this owner's normal route and spend caps. Throws a plain sentence at the cap. */
+  handsModels?(chosen: string): import("./hands/service.ts").HandsModels;
   suggestReplies?(id: string, signal?: AbortSignal): Promise<{ replies: string[] }>;
   recordSuggestionFeedback?(id: string, fb: import("./suggest/index.ts").SuggestionFeedback): boolean;
   /** What to SAY for an answer on a voice call: a fast model rewrites the written answer for the ear (voice/speech.ts). `text` defaults to the

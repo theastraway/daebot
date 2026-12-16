@@ -93,6 +93,8 @@ import { addonWords, fetchIntegrations, providerFor } from "../mind/integrations
 import type { AppRow } from "../mind/integrations.ts";
 import { dataDir, cleanTitle } from "../persist.ts";
 import { screenApi } from "./screen.ts";
+import { handsApi } from "./hands.ts";
+import { HandsService } from "../hands/service.ts";
 import { isTerminalPath, terminalsApi } from "./terminals.ts";
 import { isSimulatorPath, simulatorApi } from "./simulator.ts";
 import { browserSupport, deviceSupport } from "../devices/index.ts";
@@ -192,6 +194,7 @@ export interface GatewayOptions {
   idleMs?: number; // tests
   /** The screen feed the desktop shell fills (tests inject one; the default is the process-wide feed). Local gateways only. */
   screenFeed?: ScreenFeed;
+  hands?: HandsService;
   /** Shell sessions the terminal pane reads. Default: the same registry the `terminal` tool uses. Tests inject one. */
   terminals?: TerminalRegistry;
   /** SSE comment interval for the terminal pane. Default 15s. Tests. */
@@ -425,6 +428,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   // DATA_DIR fill (hosted: the 1 GB /data disk), as of the data-usage monitor's last reading. alarm = over 70% used: the operator tick
   // reads it here. /health is public, so only the percentage and the flag (no sizes, no paths); the MIND alarm entry has the details.
   const diskField = (): Record<string, unknown> => { const d = diskStatus(); return d ? { disk: { usedPct: d.usedPct, alarm: d.alarm, alarmPct: d.alarmPct, at: d.at } } : {}; };
+  // Hands: local desktop gateways only. A hosted server never starts one.
+  const hands = opts.hands ?? (!hosted && opts.runtime.handsModels ? new HandsService({ dir: join(daebotHome(), "hands"), env: process.env, models: (m) => opts.runtime.handsModels!(m) }) : undefined);
   const deadRuntime = { openSession: async () => { throw new Error("Your MIND sign-in expired. Sign in again."); }, listSessions: () => [] };
   // Sessions are owned by the principal that opened them; each owner gets its own runtime (users: their own MIND).
   const manager = new SessionManager(opts.runtime, {
@@ -2422,7 +2427,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     // ---- API surface: everything below needs the token (except opted-out webhooks)
-    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/canvas/ticket" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/settings/life" || path === "/settings/life/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/brain" || path === "/studio/mymind" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/audit" || path === "/studio/layout" || path === "/studio/agents" || path.startsWith("/studio/agents/") || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path === "/simulator" || path.startsWith("/simulator/") || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/desktop/idle" || path === "/envs/rename" || path.startsWith("/work/") || path.startsWith("/ws/mind/") || path === "/ws/workflows" || path.startsWith("/ws/workflows/");
+    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/canvas/ticket" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/settings/life" || path === "/settings/life/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/brain" || path === "/studio/mymind" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/audit" || path === "/studio/layout" || path === "/studio/agents" || path.startsWith("/studio/agents/") || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path.startsWith("/hands/") || path === "/devices" || path === "/devices/pty" || path === "/simulator" || path.startsWith("/simulator/") || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/desktop/idle" || path === "/envs/rename" || path.startsWith("/work/") || path.startsWith("/ws/mind/") || path === "/ws/workflows" || path.startsWith("/ws/workflows/");
     if (isApi) {
       if (!openHook && !authorized(req, query, false)) {
         res.setHeader("www-authenticate", "Bearer");
@@ -3469,6 +3474,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
     // The desktop shell's screen feed: local gateways only. A hosted server has no desktop to feed it and must never accept frames.
     if (path.startsWith("/screen/")) return hosted ? sendJson(res, 404, { error: "not found" }) : screenApi(req, res, path, new URLSearchParams(req.url!.includes("?") ? req.url!.slice(req.url!.indexOf("?") + 1) : ""), method, opts.screenFeed ?? screenFeed, { readBody, readJson, sendJson });
+    if (path.startsWith("/hands/")) return handsApi(req, res, path, method, hosted || me.id !== OWNER.id ? undefined : hands, { readJson, sendJson });
     if (path.startsWith("/voice/agent/")) return voiceAgent ? voiceAgent.handle(req, res, path, me) : sendJson(res, 404, { error: "voice is not available" });
     if (path.startsWith("/voice/")) return voice ? voice(req, res, path, _query, me) : sendJson(res, 404, { error: "voice is not available" });
     if (path.startsWith("/apps/")) return apps ? apps(req, res, path, me) : sendJson(res, 404, { error: "apps are not available" });
