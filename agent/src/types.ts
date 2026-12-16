@@ -374,7 +374,7 @@ export interface PhotoRef { id: string; name: string; width: number; height: num
 
 // A persisted transcript item: live AgentEvents plus the user's own messages (which are never live events).
 // id = stable message id (menu: reactions, unread, reply). rid = the run (request) that produced it. quote = the message a user reply answers.
-export type HistoryEvent = (AgentEvent & { id?: string; rid?: string }) | { type: "user"; text: string; photos?: PhotoRef[]; id?: string; rid?: string; quote?: MessageQuote; /** Sent while a turn was running (it steered that turn). */ steer?: boolean };
+export type HistoryEvent = (AgentEvent & { id?: string; rid?: string }) | { type: "user"; text: string; photos?: PhotoRef[]; id?: string; rid?: string; quote?: MessageQuote; /** Sent while a turn was running (it steered that turn). */ steer?: boolean; /** true = the chat's owner sent this from a Daebot screen; false = a bot, routine or guest did. Absent = not known (older transcripts, the agent API, the terminal). */ typed?: boolean; /** When it was sent (ms), kept with `typed`. */ at?: number };
 
 /** The earlier message a reply answers: shown above the user's bubble; the model receives the text as "Replying to: ...". */
 export interface MessageQuote { id?: string; text: string }

@@ -29,6 +29,31 @@ test("messagesFrom: user at once, assistant only when its turn is done, tools su
   assert.equal(r.upTo, h.length);
 });
 
+test("messagesFrom: says who sent a message when it knows, and when it was sent if it is logged late", () => {
+  const now = Date.now(), old = now - 60 * 60_000;
+  const { msgs } = messagesFrom([
+    { type: "user", text: "mine", typed: true, at: now }, { type: "user", text: "a routine", typed: false, at: now },
+    { type: "user", text: "before this flag" }, { type: "user", text: "sent offline", typed: true, at: old },
+  ] as any[], 0);
+  assert.deepEqual(msgs, [
+    { role: "user", content: "mine", meta: { typed: true } }, { role: "user", content: "a routine", meta: { typed: false } },
+    { role: "user", content: "before this flag" }, { role: "user", content: "sent offline", meta: { typed: true }, created_at: new Date(old).toISOString() },
+  ]);
+});
+
+test("a message sent from a Daebot screen reaches MIND as typed", async () => {
+  const hosted = await hostedRig({ script: [{ text: "one" }] });
+  try {
+    const web = await hosted.as(hosted.keys.alice);
+    const made = await web("POST", "/sessions", { surface: "web" });
+    const id = JSON.parse(made.body).sessionId as string;
+    await web("POST", `/sessions/${id}/send`, { text: "I typed this" });
+    await until(() => mindRows(hosted).some((r) => said(r).includes("user:I typed this")));
+    const m = mindRows(hosted).flatMap((r) => r.messages).find((x) => x.content === "I typed this") as { meta?: unknown };
+    assert.deepEqual(m.meta, { typed: true });
+  } finally { await hosted.close(); }
+});
+
 test("a desktop session is logged to the tenant's MIND (once, with its messages); a phone message on the same session lands in the SAME MIND session", async () => {
   const hosted = await hostedRig({ script: [{ text: "phone reply" }] });
   const desk = await deskRig(hosted, hosted.keys.alice, { script: [{ text: "mac reply" }] });
