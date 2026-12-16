@@ -394,12 +394,13 @@ export function initConnections({ json, h, notify, isHosted, onPick, currentMode
     const pickRow = h("label", "conn-switch eng-model");
     const sel = h("select", "eng-model-pick"); sel.setAttribute("aria-label", "Claude model");
     for (const [id, name] of [["", "Claude's default"], ["sonnet", "Sonnet"], ["opus", "Opus"], ["haiku", "Haiku"]]) { const o = h("option", "", name); o.value = id; sel.append(o); }
-    sel.value = typeof v.claudeModel === "string" ? v.claudeModel : "";
+    let saved = typeof v.claudeModel === "string" ? v.claudeModel : "";
+    sel.value = saved;
     pickRow.append(h("span", "", "Claude model"), sel);
     sel.addEventListener("change", async () => {
       sel.disabled = true; state.textContent = "Saving…";
-      try { await json("/settings/life", { method: "PUT", body: JSON.stringify({ claudeModel: sel.value }) }); state.textContent = "Saved. The next to-do uses it."; }
-      catch (e) { state.textContent = errText(e); }
+      try { await json("/settings/life", { method: "PUT", body: JSON.stringify({ claudeModel: sel.value }) }); saved = sel.value; state.textContent = "Saved. The next to-do uses it."; }
+      catch (e) { sel.value = saved; state.textContent = errText(e); }
       sel.disabled = false;
     });
     const acts = h("div", "cap-acts");

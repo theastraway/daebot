@@ -31,6 +31,8 @@ test("desktop: GET /settings/life is off by default; PUT turns it on and off; ju
     assert.equal(picked.claudeModel, "sonnet");
     assert.equal(picked.enabled, false, "choosing a model never switches the to-dos on");
     assert.equal((await http(gw.url, "PUT", "/settings/life", { headers: A, body: { claudeModel: "gpt-6" } })).status, 400);
+    assert.equal((await http(gw.url, "PUT", "/settings/life", { headers: A, body: { claudeModel: "opus", enabled: "yes" } })).status, 400);
+    assert.equal(JSON.parse((await http(gw.url, "GET", "/settings/life", { headers: A })).body).claudeModel, "sonnet", "a refused request saves nothing");
     assert.equal(JSON.parse((await http(gw.url, "PUT", "/settings/life", { headers: A, body: { claudeModel: "" } })).body).claudeModel, undefined);
     assert.equal(JSON.parse((await http(gw.url, "POST", "/settings/life/stop", { headers: A, body: {} })).body).ok, false);
     assert.equal((await http(gw.url, "GET", "/settings/life/stop", { headers: A })).status, 405);

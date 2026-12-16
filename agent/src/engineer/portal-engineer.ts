@@ -17,6 +17,7 @@ import { homedir, hostname } from "node:os";
 import { delimiter, join } from "node:path";
 import { portalOrigin } from "../astra/board-tool.ts";
 import { safeData } from "../routines/runner.ts";
+import { killTree } from "./kill-tree.ts";
 import type { ClaudeJobs } from "./claude-code.ts";
 import { validModelId } from "../settings.ts";
 import { LEGACY_ENV_PREFIX } from "../env-names.ts";
@@ -299,7 +300,7 @@ export const CLAUDE_INSTALL_HINT = "curl -fsSL https://claude.ai/install.sh | ba
 export async function runsOk(bin: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs = 20_000): Promise<boolean> {
   return await new Promise<boolean>((resolve) => {
     try {
-      const c = spawn(bin, args, { env, stdio: "ignore" });
+      const c = spawn(bin, args, { env, stdio: "ignore", windowsHide: true });
       const t = setTimeout(() => { try { c.kill("SIGKILL"); } catch { /* gone */ } resolve(false); }, timeoutMs);
       t.unref?.();
       c.on("error", () => { clearTimeout(t); resolve(false); });
@@ -314,6 +315,9 @@ export async function checkEligible(o: { platform?: string; env?: NodeJS.Process
   if (!["darwin", "linux", "win32"].includes(platform)) return { ok: false, reason: "this device is not a computer" };
   const env = childEnv(o.env ?? process.env, "", "");
   const bin = (o.find ?? (() => findClaude(env)))();
+  if (!bin && platform === "win32" && !o.find && String(env.PATH ?? "").split(delimiter).some((d) => d && existsSync(join(d, "claude.cmd")))) {
+    return { ok: false, reason: "Claude Code was installed with npm; Daebot needs the Windows installer version (claude.exe)" };
+  }
   if (!bin) return { ok: false, reason: "Claude Code not installed" };
   if (!(await (o.runs ?? runsOk)(bin, ["--version"], env))) return { ok: false, reason: "Claude Code is installed but does not run (`claude --version` failed)" };
   return { ok: true };
@@ -333,10 +337,10 @@ export async function checkPreflight(o: { env?: NodeJS.ProcessEnv; runs?: (bin: 
 export async function spawnClaude(a: { bin: string; job: Dispatch; dir: string; prompt: string; env: NodeJS.ProcessEnv; signal: AbortSignal; onLine(line: string): void; tools?: string; model?: string }): Promise<ClaudeRun> {
   const args = ["-p", a.prompt, "--output-format", "stream-json", "--verbose", "--allowed-tools", a.tools ?? DEFAULT_TOOLS, ...(a.model ? ["--model", a.model] : [])];
   return await new Promise<ClaudeRun>((resolve) => {
-    const child = spawn(a.bin, args, { cwd: a.dir, env: a.env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
+    const child = spawn(a.bin, args, { cwd: a.dir, env: a.env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
     const lines: string[] = [];
     let buf = "", err = "";
-    const kill = (sig: NodeJS.Signals): void => { try { if (child.pid && process.platform !== "win32") process.kill(-child.pid, sig); else child.kill(sig); } catch { /* already gone */ } };
+    const kill = (sig: NodeJS.Signals): void => killTree(child, sig);
     const onAbort = (): void => { kill("SIGTERM"); setTimeout(() => kill("SIGKILL"), 10_000).unref(); };
     if (a.signal.aborted) onAbort(); else a.signal.addEventListener("abort", onAbort, { once: true });
     child.stdout.setEncoding("utf8");
