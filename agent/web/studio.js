@@ -766,7 +766,7 @@ export function initStudio({ json, h, ago, app, els }) {
     wrap.append(sel, state); box.append(wrap);
     return box;
   }
-  const giveToBot = async (t, b) => { await app.startThread(b.id, dropBrief(t, b), t.title); void load(); };
+  const giveToBot = async (t, b) => { await app.startThread(b.id, dropBrief(t, b), t.title, { typed: false }); void load(); };
   // ---- drag a task card onto a bot's desk (it takes the task) or a teammate's face (the thread is shared with them) ----
   const DRAG_TYPE = "application/x-daebot-task";
   let dragging = null;

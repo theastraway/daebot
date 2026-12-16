@@ -565,7 +565,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
             let ls;
             try { ls = await manager.open({ surface: "voice", resumeId: id, owner }); } catch { return { ok: false, finalText: "", error: "missing" }; }
             if (ls.busy) return { ok: false, finalText: "", error: "busy" }; // never start a second run feed over a turn in progress
-            const run = runs.start(id, text);
+            const run = runs.start(id, text, undefined, false); // the voice model wrote it
             let final = "", failed = "";
             try {
               await manager.turn(id, text, (ev) => {
@@ -910,7 +910,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (refs) await syncAgent?.fetchPhotos(job.sessionId, refs.map((r) => r.id)); // the photos sent with the message live on daebot.live
     const ls = await manager.open({ surface: job.surface || "web", title: job.title || undefined, resumeId: job.sessionId, owner: OWNER.id, ...(botId ? { bot: botId } : {}) });
     for (let i = 0; ls.busy && i < 100; i++) await new Promise((r) => setTimeout(r, 200));
-    await manager.turn(ls.id, job.text, emit, signal, "user", job.interactive === true, refs, undefined, job.quote ? { ...(job.quote.id ? { id: job.quote.id } : {}), text: job.quote.text } : undefined);
+    await manager.turn(ls.id, job.text, emit, signal, "user", job.interactive === true, refs, job.typed === false ? { typed: false } : undefined, job.quote ? { ...(job.quote.id ? { id: job.quote.id } : {}), text: job.quote.text } : undefined);
   }
   const remoteAgent = syncAgent
     ? new RemoteAgent({
@@ -1684,11 +1684,11 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   }
 
   /** A message to a session (or bot thread) the person set to run on one of their computers: it becomes a job for that computer. false = not such a session (MIND Cloud answers). */
-  async function routeRemote(res: ServerResponse, me: Principal, sessionId: string, plan: HomePlan | undefined, surface: string, title: string, text: string, quote: MessageQuote | undefined, photos: PhotoRef[] | undefined, extra: { headers?: Record<string, string>; first?: Record<string, unknown>; interactive?: boolean } = {}): Promise<boolean> {
+  async function routeRemote(res: ServerResponse, me: Principal, sessionId: string, plan: HomePlan | undefined, surface: string, title: string, text: string, quote: MessageQuote | undefined, photos: PhotoRef[] | undefined, extra: { headers?: Record<string, string>; first?: Record<string, unknown>; interactive?: boolean; typed?: false } = {}): Promise<boolean> {
     if (!remoteHub || !plan) return false;
     const dev = plan.devs.find((d) => d.online) ?? plan.devs[0];
-    const job = remoteHub.enqueue(me.id, { deviceId: dev.id, sessionId, botSlug: plan.botSlug ?? "", surface, title, text, ...(quote ? { quote } : {}), ...(photos?.length ? { photos } : {}), ...(extra.interactive ? { interactive: true } : {}) });
-    const run = runs.start(sessionId, text, photos);
+    const job = remoteHub.enqueue(me.id, { deviceId: dev.id, sessionId, botSlug: plan.botSlug ?? "", surface, title, text, ...(quote ? { quote } : {}), ...(photos?.length ? { photos } : {}), ...(extra.interactive ? { interactive: true } : {}), ...(extra.typed === false ? { typed: false as const } : {}) });
+    const run = runs.start(sessionId, text, photos, extra.typed);
     run.external = true;
     remoteRuns.set(job.id, { run, owner: me.id, sessionId, waiting: !dev.online });
     res.writeHead(200, sseHeaders({ ...(extra.headers ?? {}), "x-daebot-remote": dev.name }));
@@ -1719,10 +1719,10 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (ls.bot) { const b = rt.bots?.get(ls.bot); return !!b && (!b.remote || (!!b.remoteDevice && !pinnedHereOf(owner, b))); }
     return rt.sessionInfo?.(ls.id)?.env?.kind === "cloud";
   }
-  async function routeCloud(res: ServerResponse, me: Principal, ls: { id: string; bot?: string; surface: string; title: string }, text: string, quote: MessageQuote | undefined, photos: unknown, capabilities: string[] = [], lendDesktop = false): Promise<void> {
+  async function routeCloud(res: ServerResponse, me: Principal, ls: { id: string; bot?: string; surface: string; title: string }, text: string, quote: MessageQuote | undefined, photos: unknown, capabilities: string[] = [], lendDesktop = false, typed?: false): Promise<void> {
     const agent = syncAgent!;
     const slug = ls.bot ? manager.runtimeOf(me.id).bots?.get(ls.bot)?.slug : undefined;
-    const run = runs.start(ls.id, text, undefined);
+    const run = runs.start(ls.id, text, undefined, typed);
     run.external = true;
     const ctl = new AbortController();
     cloudRuns.set(ls.id, ctl);
@@ -1735,7 +1735,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         // here, by this computer's own tools, and answered back. They are never shown to the page (the page answers only apple_calendar).
         const rt = manager.runtimeOf(me.id);
         const caps = lendDesktop && rt.runDesktopTool ? [...new Set([...capabilities, DESKTOP_CAPABILITY])] : capabilities;
-        await agent.cloudTurn({ sessionId: ls.id, text, surface: ls.surface, title: ls.title, ...(slug ? { botSlug: slug } : {}), ...(quote ? { quote } : {}), ...(Array.isArray(photos) && photos.length ? { photos: photos as { name: string; dataUrl: string }[] } : {}), ...(caps.length ? { capabilities: caps } : {}) }, (ev) => {
+        await agent.cloudTurn({ sessionId: ls.id, text, surface: ls.surface, title: ls.title, ...(slug ? { botSlug: slug } : {}), ...(quote ? { quote } : {}), ...(Array.isArray(photos) && photos.length ? { photos: photos as { name: string; dataUrl: string }[] } : {}), ...(caps.length ? { capabilities: caps } : {}), ...(typed === false ? { typed } : {}) }, (ev) => {
           if (ev.type === "device_call" && ev.tool === DESKTOP_DEVICE_TOOL) {
             void (async () => {
               const r = rt.runDesktopTool ? await rt.runDesktopTool(ev.op, ev.args, ls.id, ctl.signal) : { ok: false, output: "this computer cannot run machine tools" };
@@ -2098,9 +2098,9 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (qtext) quote = { ...(qid ? { id: qid } : {}), text: qtext };
     }
     // A computer of the user runs remote turns with its own transcript: the context goes along in the text there (rare: a new agent-API session runs in the cloud).
-    if (remoteHub && (await routeRemote(res, principal, ls.id, homePlanOf(principal.id, ls.id, ls.bot), ls.surface, ls.title, context ? `${context}\n\n${text ?? ""}` : text ?? "", quote, refs, { headers: { "x-daebot-session": ls.id }, first: { type: "session", sessionId: ls.id } }))) return;
+    if (remoteHub && (await routeRemote(res, principal, ls.id, homePlanOf(principal.id, ls.id, ls.bot), ls.surface, ls.title, context ? `${context}\n\n${text ?? ""}` : text ?? "", quote, refs, { ...(b.typed === false ? { typed: false as const } : {}), headers: { "x-daebot-session": ls.id }, first: { type: "session", sessionId: ls.id } }))) return;
     // A desktop's MIND Cloud session sends its composer's capabilities ("craft" runs the message as a loop); device ones have no relay on this route.
-    return streamTurn(res, ls.id, text ?? "", { "x-daebot-session": ls.id }, { type: "session", sessionId: ls.id }, principal, false, refs, cloudCapabilities(b.capabilities), quote, context);
+    return streamTurn(res, ls.id, text ?? "", { "x-daebot-session": ls.id }, { type: "session", sessionId: ls.id }, principal, false, refs, cloudCapabilities(b.capabilities), quote, context, b.typed === false ? false : undefined);
   }
 
   // One turn, shared by POST /sessions/:id/send and POST /api/agent/turn. The turn is a server-owned run: it is started here
@@ -2121,7 +2121,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   function attachRun(res: ServerResponse, run: Run, after: number, first?: Record<string, unknown>, withUser = false): void {
     res.write(": open\n\n");
     if (first) res.write(`data: ${JSON.stringify(first)}\n\n`);
-    if (withUser && after === 0) res.write(`id: 0\ndata: ${JSON.stringify({ type: "user", text: run.userText, ...(run.userPhotos?.length ? { photos: run.userPhotos } : {}) })}\n\n`);
+    if (withUser && after === 0) res.write(`id: 0\ndata: ${JSON.stringify({ type: "user", text: run.userText, ...(run.userPhotos?.length ? { photos: run.userPhotos } : {}), ...(run.typed === false ? { typed: false } : {}) })}\n\n`);
     const send = (seq: number, ev: unknown) => { if (!res.writableEnded && !res.destroyed) res.write(`id: ${seq}\ndata: ${JSON.stringify(ev)}\n\n`); };
     let last = after;
     for (const e of run.events) {
@@ -2159,9 +2159,9 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     return ls;
   }
 
-  async function streamTurn(res: ServerResponse, id: string, text: string, extraHeaders: Record<string, string> = {}, first?: Record<string, unknown>, me?: Principal, interactive = false, photos?: PhotoRef[], capabilities: string[] = [], quote?: MessageQuote, context?: string): Promise<void> {
+  async function streamTurn(res: ServerResponse, id: string, text: string, extraHeaders: Record<string, string> = {}, first?: Record<string, unknown>, me?: Principal, interactive = false, photos?: PhotoRef[], capabilities: string[] = [], quote?: MessageQuote, context?: string, typed?: false): Promise<void> {
     res.writeHead(200, sseHeaders(extraHeaders));
-    const run = runs.start(id, text, photos);
+    const run = runs.start(id, text, photos, typed);
     // A client that listed a capability (e.g. the iPhone or Mac app's Apple Calendar bridge) gets a relay for this turn: tools ask the device through the run feed.
     const device = me && capabilities.some((c) => DEVICE_CAPABILITIES.has(c))
       ? deviceRelay.bridge({ sessionId: id, owner: me.id, publish: (ev) => { run.publish(ev); broadcast(id, ev); } })
@@ -2181,7 +2181,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         await manager.turn(id, text, (ev) => {
           run.publish(ev);
           broadcast(id, ev);
-        }, undefined, "user", interactive, photos, capabilities.length || context ? { ...(capabilities.length ? { capabilities } : {}), ...(device ? { device } : {}), ...(context ? { context } : {}) } : undefined, quote);
+        }, undefined, "user", interactive, photos, capabilities.length || context || typed === false ? { ...(typed === false ? { typed } : {}), ...(capabilities.length ? { capabilities } : {}), ...(device ? { device } : {}), ...(context ? { context } : {}) } : undefined, quote);
       } catch (err) {
         const msg = err instanceof BusyError || err instanceof NotFoundError ? err.message : "internal error";
         run.publish({ type: "notice", level: "warn", text: msg });
@@ -4070,6 +4070,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (raw.length > MAX_BODY && b.photos === undefined) throw new HttpError(413, "body too large");
       // A guest of a shared thread: the message is theirs, so it carries their name (the page shows it above the message, the bot reads who is speaking).
       const text = viewer ? ((t0) => (t0.trim() ? attribute(viewer.p.username, t0) : ""))(optStr(b.text, 200_000) ?? "") : optStr(b.text, 200_000) ?? "";
+      const typed = b.typed === false ? false as const : undefined; // a button wrote this text (web/app.js sendMessage)
       const check = checkPhotos(b.photos);
       if (!check.ok) return sendJson(res, check.status, { error: check.error });
       if (!text.trim() && check.photos.length === 0) return sendJson(res, 400, { error: "text required" });
@@ -4084,7 +4085,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         if (qb0 && typeof qb0 === "object" && !Array.isArray(qb0)) { const qt = (optStr((qb0 as any).text, 600) ?? "").trim(); const qi = optStr((qb0 as any).id, 80); if (qt) q0 = { ...(qi ? { id: qi } : {}), text: qt }; }
         // The turn-shaping capabilities ride along ("craft": the Craft switch, "spoken"); a device capability cannot (no relay back to this window).
         // A guest's turn never borrows the owner's computer: only the owner's own send lends this desktop's machine tools.
-        return routeCloud(res, me, ls, text, q0, b.photos, viewer ? [] : cloudCapabilities(b.capabilities).filter((c) => c !== DESKTOP_CAPABILITY), !viewer);
+        return routeCloud(res, me, ls, text, q0, b.photos, viewer ? [] : cloudCapabilities(b.capabilities).filter((c) => c !== DESKTOP_CAPABILITY), !viewer, typed);
       }
       let refs: PhotoRef[] | undefined;
       if (check.photos.length) {
@@ -4106,9 +4107,9 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         const qtext = (saved ?? optStr((qb as any).text, 600) ?? "").trim().slice(0, 600);
         if (qtext) quote = { ...(qid ? { id: qid } : {}), text: qtext };
       }
-      if (remoteHub && (await routeRemote(res, me, id, homePlanOf(me.id, id, ls.bot), ls.surface, ls.title, text, quote, refs, { interactive: !viewer }))) return;
+      if (remoteHub && (await routeRemote(res, me, id, homePlanOf(me.id, id, ls.bot), ls.surface, ls.title, text, quote, refs, { interactive: !viewer, ...(typed === false ? { typed } : {}) }))) return;
       // The web/desktop/mobile UI can answer a permission card. A guest's turn runs on the owner's account: no card goes to the guest's screen and no device of theirs is lent to it.
-      return streamTurn(res, id, text, movedFrom ? { "x-daebot-session": id } : {}, movedFrom ? { type: "session", sessionId: id, movedFrom } : refs ? { type: "photos", photos: refs } : undefined, me, !viewer, refs, viewer ? [] : pageCapabilities(b.capabilities), quote);
+      return streamTurn(res, id, text, movedFrom ? { "x-daebot-session": id } : {}, movedFrom ? { type: "session", sessionId: id, movedFrom } : refs ? { type: "photos", photos: refs } : undefined, me, !viewer, refs, viewer ? [] : pageCapabilities(b.capabilities), quote, undefined, typed);
     } finally {
       if (big) photoBodies--;
     }

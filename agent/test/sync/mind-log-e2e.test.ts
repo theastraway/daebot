@@ -3,6 +3,7 @@ process.env.DAEBOT_BOTS_ENABLED = "1";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { hostedRig, deskRig, until, sleep, localSession } from "./rig.ts";
+import { parseSse } from "../gateway/helpers.ts";
 import { messagesFrom, SessionLogger } from "../../src/mind/session-log.ts";
 import { createFileStore } from "../../src/persist.ts";
 import { rec } from "./helpers.ts";
@@ -54,6 +55,61 @@ test("a message sent from a Daebot screen reaches MIND as typed", async () => {
   } finally { await hosted.close(); }
 });
 
+test("text a button wrote is not the person's own, from the page and from a desktop whose chat runs in MIND Cloud", async () => {
+  const hosted = await hostedRig({ script: [{ text: "one" }, { text: "two" }, { text: "three" }] });
+  const desk = await deskRig(hosted, hosted.keys.alice);
+  const metaOf = (text: string) => (mindRows(hosted).flatMap((r) => r.messages).find((x) => x.content === text) as { meta?: unknown } | undefined)?.meta;
+  try {
+    const web = await hosted.as(hosted.keys.alice);
+    const id = JSON.parse((await web("POST", "/sessions", { surface: "web" })).body).sessionId as string;
+    await web("POST", `/sessions/${id}/send`, { text: "Using GitHub, list my repos", typed: false });
+    await until(() => mindRows(hosted).some((r) => said(r).includes("assistant:one")));
+    assert.deepEqual(metaOf("Using GitHub, list my repos"), { typed: false });
+    const d = await localSession(desk, { surface: "desktop", title: "Cloud chat" });
+    assert.equal((await desk.api("PATCH", `/sessions/${d}`, { home: "cloud" })).status, 200);
+    await desk.api("POST", `/sessions/${d}/send`, { text: "Take over this task", typed: false });
+    await until(() => mindRows(hosted).some((r) => said(r).includes("user:Take over this task")));
+    assert.deepEqual(metaOf("Take over this task"), { typed: false });
+  } finally { await desk.close(); await hosted.close(); }
+});
+
+test("button text for a bot on another computer: kept as not typed while it waits, replayed with the mark, and stored that way; the next typed message is the person's", async () => {
+  const hosted = await hostedRig({ script: [{ text: "SERVER SHOULD NOT ANSWER" }], onlineMs: 300 });
+  const desk = await deskRig(hosted, hosted.keys.alice, { script: [{ text: "x" }] });
+  let desk2: Awaited<ReturnType<typeof deskRig>> | undefined;
+  try {
+    const bot = JSON.parse((await desk.api("POST", "/bots", { slug: "scout", name: "Scout" })).body).bot;
+    const web = await hosted.as(hosted.keys.alice);
+    const seen = async () => JSON.parse((await web("GET", "/bots")).body).bots.find((b: any) => b.slug === "scout" && b.remoteDevices?.length);
+    await until(seen);
+    await desk.api("PATCH", `/bots/${bot.id}`, { remote: true });
+    const hostBot = await until(async () => { const b = await seen(); return b?.remote ? b : undefined; });
+    await desk.close(); // the computer is off
+    await sleep(450);
+    const { sessionId } = JSON.parse((await web("POST", "/sessions", { surface: "web", bot: hostBot.id })).body);
+    const waiting = web("POST", `/sessions/${sessionId}/send`, { text: "Take over this task", typed: false });
+    await sleep(300);
+    const replay = web("GET", `/sessions/${sessionId}/events`); // what a page that opens the waiting chat is given
+    await sleep(200);
+    desk2 = await deskRig(hosted, hosted.keys.alice, { script: [{ text: "on it" }, { text: "sure" }], dir: desk.dir });
+    await waiting;
+    const first = parseSse((await replay).body).find((e: any) => e.type === "user");
+    assert.deepEqual(first, { type: "user", text: "Take over this task", typed: false });
+    await web("POST", `/sessions/${sessionId}/send`, { text: "I typed this one" });
+    const metaOf = (text: string) => (mindRows(hosted).flatMap((r) => r.messages).find((x) => x.content === text) as { meta?: unknown } | undefined)?.meta;
+    await until(() => metaOf("Take over this task") && metaOf("I typed this one"));
+    assert.deepEqual([metaOf("Take over this task"), metaOf("I typed this one")], [{ typed: false }, { typed: true }]);
+  } finally { await desk2?.close(); await hosted.close(); }
+});
+
+test("the first-run prompt, Take over this task and Try it are sent as app-written", () => {
+  const web = (f: string) => readFileSync(new URL(`../../web/${f}`, import.meta.url), "utf8");
+  assert.match(web("app.js"), /sendMessage\(prompt, \[\], undefined, \{ firstRun: true, typed: false \}\)/);
+  assert.match(web("studio.js"), /dropBrief\(t, b\), t\.title, \{ typed: false \}\)/);
+  assert.equal(web("app.js").match(/kind: "user", text: ev\.text, \.\.\.\(ev\.typed === false/g)?.length, 2, "a rebuilt chat keeps the mark for a resend");
+  assert.match(web("mindwork.js"), /ask\(tryPrompt\(r\), \{ typed: false \}\)/);
+});
+
 test("a request the voice model worded in a live call is never the owner's own message, though its turn stays interactive", async () => {
   const { SessionManager } = await import("../../src/gateway/sessions.ts");
   const { createRuntime } = await import("../../src/runtime.ts");
@@ -72,6 +128,7 @@ test("a request the voice model worded in a live call is never the owner's own m
   const gateway = readFileSync(new URL("../../src/gateway/index.ts", import.meta.url), "utf8");
   const voice = gateway.slice(gateway.indexOf("post: async (owner, id, text)"), gateway.indexOf("post: async (owner, id, text)") + 2600);
   assert.equal(voice.match(/\{ typed: false \}/g)?.length, 2, "ask_daebot and post_to_session both say so");
+  assert.match(gateway, /runs\.start\(id, text, undefined, false\)/, "a page that joins the live turn is told too");
 });
 
 test("a desktop session is logged to the tenant's MIND (once, with its messages); a phone message on the same session lands in the SAME MIND session", async () => {

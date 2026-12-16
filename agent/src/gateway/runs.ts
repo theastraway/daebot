@@ -18,12 +18,14 @@ export class Run {
   readonly startedAt: number;
   readonly userText: string;
   readonly userPhotos: PhotoRef[] | undefined;
+  /** false: a button wrote userText. Replayed with it, so a resend from a reloaded page keeps the mark. */
+  readonly typed: false | undefined;
   /** The turn runs on another device (a remote bot): its user message reaches the saved transcript only when that device syncs. */
   external = false;
   /** Every published event and the end of the run, for watchers outside this feed (the Studio's live bus). */
   private tap?: (sessionId: string, ev: HistoryEvent) => void;
-  constructor(id: string, sessionId: string, startedAt: number, userText: string, userPhotos?: PhotoRef[], tap?: (sessionId: string, ev: HistoryEvent) => void) {
-    this.id = id; this.sessionId = sessionId; this.startedAt = startedAt; this.userText = userText; this.userPhotos = userPhotos; this.tap = tap;
+  constructor(id: string, sessionId: string, startedAt: number, userText: string, userPhotos?: PhotoRef[], tap?: (sessionId: string, ev: HistoryEvent) => void, typed?: false) {
+    this.typed = typed; this.id = id; this.sessionId = sessionId; this.startedAt = startedAt; this.userText = userText; this.userPhotos = userPhotos; this.tap = tap;
   }
   publish(ev: HistoryEvent): void {
     const e: RunEvent = { seq: this.events.length + 1, ev };
@@ -48,9 +50,9 @@ export class RunRegistry {
   private runs = new Map<string, Run>();
   /** Sees every event of every run (set by the gateway: the Studio's live bus). */
   onEvent?: (sessionId: string, ev: HistoryEvent) => void;
-  start(sessionId: string, userText: string, userPhotos?: PhotoRef[]): Run {
+  start(sessionId: string, userText: string, userPhotos?: PhotoRef[], typed?: false): Run {
     this.sweep();
-    const run = new Run(`run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, sessionId, Date.now(), userText, userPhotos, (sid, ev) => this.onEvent?.(sid, ev));
+    const run = new Run(`run-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`, sessionId, Date.now(), userText, userPhotos, (sid, ev) => this.onEvent?.(sid, ev), typed);
     this.runs.set(sessionId, run);
     return run;
   }

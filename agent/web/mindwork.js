@@ -776,7 +776,7 @@ export function initMindWork({ $, h, json, renderMarkdown, ask, connectApp, disc
         if (r.connected && r.needsReconnect && connectApp) { const c = btn("Reconnect", "btn-primary mw-btn"); c.setAttribute("aria-label", `Reconnect ${r.name}`); c.addEventListener("click", () => connectApp(p, reload, r.accounts[0] ? { login: r.accounts[0] } : undefined)); bar.append(c); }
         if (r.connected && r.multi && connectApp) { const c = btn("Add account"); c.addEventListener("click", () => connectApp(p, reload, { addAccount: true })); bar.append(c); }
       }
-      if (r.connected && !r.needsReconnect && ask) { const t = btn("Try it"); t.title = tryPrompt(r); t.setAttribute("aria-label", `Try ${r.name} in a chat`); t.addEventListener("click", () => ask(tryPrompt(r))); bar.append(t); }
+      if (r.connected && !r.needsReconnect && ask) { const t = btn("Try it"); t.title = tryPrompt(r); t.setAttribute("aria-label", `Try ${r.name} in a chat`); t.addEventListener("click", () => ask(tryPrompt(r), { typed: false })); bar.append(t); }
       if (r.connected && r.kind === "mind" && disconnectApp) {
         const d = btn("Disconnect"); d.setAttribute("aria-label", `Disconnect ${r.name}`);
         d.addEventListener("click", async () => { if (!confirm(`Disconnect ${r.name}${r.accounts.length ? ` (${r.accounts.join(", ")})` : ""}? Daebot and MIND stop using it until you connect it again.`)) return; d.disabled = true; await disconnectApp(p, reload); });
