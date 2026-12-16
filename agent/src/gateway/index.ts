@@ -2638,7 +2638,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     return sendJson(res, 405, { error: "method not allowed" });
   }
 
-  // GET /settings/life -> the LIFE engineer's status ("Work my MIND to-dos"); PUT {enabled} turns it on or off; POST /settings/life/stop stops
+  // GET /settings/life -> the LIFE engineer's status ("Work my MIND to-dos"); PUT {enabled} turns it on or off, PUT {claudeModel} sets its Claude model ("" = default); POST /settings/life/stop stops
   // the running to-do. Desktop owner only (the hosted gateway answers available:false).
   async function lifeApi(req: IncomingMessage, res: ServerResponse, path: string, method: string, me: Principal): Promise<void> {
     if (!life || me.id !== OWNER.id) {
@@ -2653,6 +2653,10 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (method === "PUT") {
       let b: Record<string, unknown>;
       try { b = await readJson(req); } catch { return sendJson(res, 400, { error: "bad json" }); }
+      if ("claudeModel" in b) {
+        if (typeof b.claudeModel !== "string" || !life.setClaudeModel(b.claudeModel)) return sendJson(res, 400, { error: "claudeModel must be sonnet, opus, haiku or \"\"" });
+        if (b.enabled === undefined) return sendJson(res, 200, { available: true, ...life.status() });
+      }
       if (typeof b.enabled !== "boolean") return sendJson(res, 400, { error: "enabled must be true or false" });
       life.setEnabled(b.enabled);
       return sendJson(res, 200, { available: true, ...life.status() });

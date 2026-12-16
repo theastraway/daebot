@@ -22,6 +22,8 @@ export interface ClaudeContext {
   cardId?: string;
   /** Claude Code --allowed-tools for this thread's runs (default: DEFAULT_TOOLS). Narrower for LIFE to-dos: no MIND, Render or Vercel tools. */
   tools?: string;
+  /** Claude Code --model for this thread's runs (unset = the Claude login's own default). */
+  model?: string;
 }
 
 export interface ClaudeJob {
@@ -35,7 +37,7 @@ export interface ClaudeJob {
   cardId?: string;
 }
 
-export type Runner = (a: { dir: string; prompt: string; env: NodeJS.ProcessEnv; signal: AbortSignal; onLine(line: string): void; tools?: string }) => Promise<ClaudeRun>;
+export type Runner = (a: { dir: string; prompt: string; env: NodeJS.ProcessEnv; signal: AbortSignal; onLine(line: string): void; tools?: string; model?: string }) => Promise<ClaudeRun>;
 
 const one = (v: unknown, n: number): string => String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, n);
 const MAX_TASK = 20_000;
@@ -85,7 +87,7 @@ export class ClaudeJobs {
     const seen = new Set<string>();
     const timer = setTimeout(() => abort.abort(`timed out after ${Math.round(this.timeoutMs / 60_000)} minutes`), this.timeoutMs);
     timer.unref?.();
-    job.done = this.run({ dir, prompt, env, signal: abort.signal, ...(c?.tools ? { tools: c.tools } : {}), onLine: (l) => {
+    job.done = this.run({ dir, prompt, env, signal: abort.signal, ...(c?.tools ? { tools: c.tools } : {}), ...(c?.model ? { model: c.model } : {}), onLine: (l) => {
       const m = milestoneOf(l, seen);
       if (!m) return;
       job.milestones.push(m);

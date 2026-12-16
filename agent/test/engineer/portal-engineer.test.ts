@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ELIGIBILITY_RECHECK_MS, IDLE_BACKOFF_MS, PortalEngineer, jobModel, pickJobModel, modelLine, checkEligible, checkPreflight, childEnv, engineerAllowed, findClaude, incomingText, jobPlace, milestoneOf, promptFor, readDesktopAccounts, summaryOf } from "../../src/engineer/portal-engineer.ts";
+import { ELIGIBILITY_RECHECK_MS, IDLE_BACKOFF_MS, PortalEngineer, jobModel, pickJobModel, modelLine, checkEligible, checkPreflight, childEnv, engineerAllowed, findClaude, incomingText, jobPlace, milestoneOf, promptFor, readDesktopAccounts, spawnClaude, summaryOf } from "../../src/engineer/portal-engineer.ts";
 import type { Dispatch, EngineerAccount, EngineerDeps } from "../../src/engineer/portal-engineer.ts";
 import { ClaudeJobs, createClaudeCodeTool } from "../../src/engineer/claude-code.ts";
 import { writeFileSync } from "node:fs";
@@ -269,6 +269,24 @@ test("childEnv drops API keys and adds the tool folders; findClaude prefers ~/.l
   assert.equal(env.PORTAL_TASK_TOKEN, "etk.1");
   assert.equal(findClaude({ HOME: "/h", PATH: "/x" }, (p) => p === "/h/.local/bin/claude" || p === "/x/claude"), "/h/.local/bin/claude");
   assert.equal(findClaude({ HOME: "/h", PATH: "" }, () => false), undefined);
+});
+
+test("Windows: findClaude wants claude.exe (never npm's bare shell script), and the child keeps one PATH whatever Windows calls it", () => {
+  const exe = (p: string) => /claude\.exe$/.test(p);
+  assert.match(String(findClaude({ HOME: "/u/atlas", PATH: "" }, exe, "win32")), /\.local.bin.claude\.exe$/);
+  assert.equal(findClaude({ HOME: "/u/atlas", PATH: "/npm" }, (p) => p === "/npm/claude", "win32"), undefined);
+  const env = childEnv({ Path: "/git/cmd", HOME: "/h" }, "", "");
+  assert.deepEqual(Object.keys(env).filter((k) => k.toUpperCase() === "PATH"), ["PATH"]);
+  assert.ok(String(env.PATH).startsWith("/git/cmd"));
+});
+
+test("spawnClaude passes --model only when one is set", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cc-model-"));
+  const bin = join(dir, "claude");
+  writeFileSync(bin, `#!/bin/sh\nfor a in "$@"; do last="$prev"; prev="$a"; done\nprintf '{"type":"result","is_error":false,"result":"%s %s"}\\n' "$last" "$prev"\n`, { mode: 0o755 });
+  const run = (model?: string) => spawnClaude({ bin, job: { id: "x" }, dir, prompt: "p", env: process.env, signal: new AbortController().signal, onLine: () => {}, tools: "Read", ...(model ? { model } : {}) });
+  assert.equal((await run("sonnet")).summary, "--model sonnet");
+  assert.equal((await run()).summary, "--allowed-tools Read");
 });
 
 test("engineerLine (Settings > Connections): states read plainly", () => {
