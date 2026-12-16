@@ -67,6 +67,20 @@ test("route: every via value the tool offers picks its own route, even with a ma
   }
 });
 
+test("route: from names the mailbox even when via is set, and a mismatch is refused", () => {
+  const shared = planRoute({ via: "mind", from: "shared@company.example" }, env());
+  assert.ok(shared.ok && shared.method === "mind" && shared.account === "shared@company.example" && shared.provider === "microsoft");
+  for (const r of [{ via: "gmail", from: "other@gmail.example" }, { via: "gmail", from: "shared@company.example" }, { via: "mind", from: "x@y.example" }])
+    assert.equal(planRoute(r, env()).ok, false, JSON.stringify(r));
+});
+
+test("route: a name we do not know is refused, never sent from the default mailbox", () => {
+  const e = env({ machine: { where: "local", os: "mac" } });
+  for (const from of ["iCloud", "my Yahoo", "my work account"]) assert.equal(planRoute({ from }, e).ok, false, from);
+  for (const via of ["mail-app", "apple-mail", "mac_mail", "outlook_app", "desktop_app", "Apple Mail"]) { const r = planRoute({ via }, e); assert.ok(r.ok && r.method !== "mind" || via === "outlook_app" && r.ok, via); }
+  for (const from of ["", "my email", "default", "my primary account", "me"]) { const r = planRoute({ from }, e); assert.ok(r.ok && r.method === "mind" && r.account === "owner@example.com", from); }
+});
+
 test("route: an older MIND (no provider option) only sends from the primary, and says so", () => {
   const r = planRoute({ from: "outlook" }, env({ mind: { kind: "ok", mailboxes: [GMAIL, OUTLOOK], options: [] } }));
   assert.equal(r.ok, false);

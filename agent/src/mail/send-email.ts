@@ -61,16 +61,23 @@ const bare = (v: string): string => { const m = /<?([^\s<>@,;"]+@[^\s<>@,;"]+\.[
 
 /** The route or provider a word names: "my Outlook", "gmail", "via resend", "Apple Mail", "the browser". */
 export function namedRoute(s: string | undefined): { method?: Method; provider?: Provider } {
-  const t = String(s ?? "").toLowerCase();
+  const t = String(s ?? "").toLowerCase().replace(/[_-]+/g, " ");
   if (!t.trim() || /^(auto|default|any)$/.test(t.trim())) return {};
   if (/\bresend\b/.test(t)) return { method: "resend" };
-  if (/\b(apple[ _]?mail|mail[ _]?app|mac ?mail|outlook (?:desktop )?app|desktop app|local)\b/.test(t)) return { method: "mail_app" };
+  if (/\b(apple ?mail|mail ?app|mac ?mail|outlook (?:desktop )?app|desktop app|local)\b/.test(t)) return { method: "mail_app" };
   if (/\b(computer|screen|browser|webmail|web mail|web app)\b/.test(t)) return { method: "computer" };
   if (/\b(gmail|google|g ?suite|workspace)\b/.test(t)) return { method: "mind", provider: "google" };
   if (/\b(outlook|microsoft|m365|ms ?365|office ?365|office|hotmail|exchange|live\.com)\b/.test(t)) return { method: "mind", provider: "microsoft" };
   if (/\b(mind|mailbox|inbox)\b/.test(t)) return { method: "mind" };
   return {};
 }
+
+/** A name that asks for nothing special: the default route is right. */
+const DEFAULT_NAME = /^(?:(?:my|the) )?(?:auto|default|any|me|primary|email|e mail|mail|main)?(?: (?:email|mail|account|mailbox|address))*$/;
+const isUnknownName = (s: string | undefined): boolean => {
+  const t = String(s ?? "").toLowerCase().replace(/[_-]+/g, " ").trim();
+  return !DEFAULT_NAME.test(t) && !Object.keys(namedRoute(s)).length;
+};
 
 const machineName = (m: Machine): string => (m.where === "desktop" ? "the mail app on your computer (through the Daebot desktop app)" : m.os === "mac" ? "Apple Mail on this Mac" : m.os === "windows" ? "Outlook on this PC" : "a mail app");
 const mailAppUsable = (m: Machine | undefined): m is Machine => !!m && (m.where === "desktop" || m.os === "mac" || m.os === "windows");
@@ -99,6 +106,10 @@ export function planRoute(req: RouteRequest, env: RouteEnv, hosted = false): Rou
   };
   const noReplyHere = (what: string): Route => ({ ok: false, message: `Replying on an existing thread works only through your connected mailbox in MIND (Gmail or Outlook), not ${what}. Send it as a new email, or ${enableStep(env, hosted)}.` });
 
+  // 0. A name we do not know ("my Yahoo", "work account") is never quietly sent from the default mailbox.
+  const unknown = isUnknownName(req.via) ? req.via : req.from && !fromAddr && isUnknownName(req.from) ? req.from : undefined;
+  if (unknown) return { ok: false, message: `I do not know the account or route "${oneLineUntrusted(unknown, 60)}"${mindDown}. Connected: ${boxes.map((b) => b.account).join(", ") || "none"}. Ask the user which address to send from, or leave from and via out to use the default.` };
+
   // 1. An address the user named.
   if (fromAddr && !method) {
     const box = boxes.find((b) => b.account.toLowerCase() === fromAddr);
@@ -110,7 +121,9 @@ export function planRoute(req: RouteRequest, env: RouteEnv, hosted = false): Rou
   }
   // 2. A route or provider the user named.
   if (method === "mind") {
-    const box = provider ? boxes.find((b) => b.provider === provider) : order[0];
+    const named = fromAddr ? boxes.find((b) => b.account.toLowerCase() === fromAddr) : undefined;
+    if (fromAddr && (!named || (provider && named.provider !== provider))) return { ok: false, message: `${fromAddr} is not ${provider ? `your ${PROVIDER_NAME[provider]} mailbox` : "a mailbox you connected"}${mindDown}. Connected: ${boxes.map((b) => `${b.account} (${PROVIDER_NAME[b.provider]})`).join(", ") || "none"}.` };
+    const box = named ?? (provider ? boxes.find((b) => b.provider === provider) : order[0]);
     if (!box) {
       if (provider === "microsoft" && mailAppUsable(env.machine) && !req.reply && (env.machine.where === "desktop" || env.machine.os === "windows")) return { ok: true, method: "mail_app", machine: env.machine };
       const name = provider ? PROVIDER_NAME[provider] : "a mailbox";
