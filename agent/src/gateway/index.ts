@@ -2653,6 +2653,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (method === "PUT") {
       let b: Record<string, unknown>;
       try { b = await readJson(req); } catch { return sendJson(res, 400, { error: "bad json" }); }
+      if (b.enabled !== undefined && typeof b.enabled !== "boolean") return sendJson(res, 400, { error: "enabled must be true or false" });
       if ("claudeModel" in b) {
         if (typeof b.claudeModel !== "string" || !life.setClaudeModel(b.claudeModel)) return sendJson(res, 400, { error: "claudeModel must be sonnet, opus, haiku or \"\"" });
         if (b.enabled === undefined) return sendJson(res, 200, { available: true, ...life.status() });

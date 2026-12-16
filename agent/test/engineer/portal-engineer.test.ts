@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ELIGIBILITY_RECHECK_MS, IDLE_BACKOFF_MS, PortalEngineer, jobModel, pickJobModel, modelLine, checkEligible, checkPreflight, childEnv, engineerAllowed, findClaude, incomingText, jobPlace, milestoneOf, promptFor, readDesktopAccounts, spawnClaude, summaryOf } from "../../src/engineer/portal-engineer.ts";
 import type { Dispatch, EngineerAccount, EngineerDeps } from "../../src/engineer/portal-engineer.ts";
+import { killTree } from "../../src/engineer/kill-tree.ts";
 import { ClaudeJobs, createClaudeCodeTool } from "../../src/engineer/claude-code.ts";
 import { writeFileSync } from "node:fs";
 // @ts-expect-error plain browser module
@@ -278,6 +279,12 @@ test("Windows: findClaude wants claude.exe (never npm's bare shell script), and 
   const env = childEnv({ Path: "/git/cmd", HOME: "/h" }, "", "");
   assert.deepEqual(Object.keys(env).filter((k) => k.toUpperCase() === "PATH"), ["PATH"]);
   assert.ok(String(env.PATH).startsWith("/git/cmd"));
+});
+
+test("killTree: Windows ends the whole tree with taskkill; elsewhere the process group gets the signal", () => {
+  const ran: string[] = [];
+  killTree({ pid: 4242, kill: () => true }, "SIGTERM", "win32", (c, a) => ran.push([c, ...a].join(" ")));
+  assert.deepEqual(ran, ["taskkill /pid 4242 /T /F"]);
 });
 
 test("spawnClaude passes --model only when one is set", async () => {

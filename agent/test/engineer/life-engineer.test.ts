@@ -17,7 +17,7 @@ const todo = (id: string, spec: Record<string, unknown>, extra: Partial<LifeTodo
 const daebotSpec = (who = "daebot_test_free", at = "2026-12-15T10:00:00Z") => ({ dispatch: "daebot", work_executor: "daebot", work_account: who, owner: `${who}'s Daebot - do not dispatch`, needs_verify: true, work_state: "queued", queued_at: at });
 
 interface Call { method: string; path: string; body?: any }
-function mind(o: { todos: LifeTodo[]; claim?: Record<string, number>; ready?: number; get?: Record<string, LifeTodo>; profile?: number; getStatus?: Record<string, number>; thread?: Record<string, any[]> }) {
+function mind(o: { pageFail?: number; todos: LifeTodo[]; claim?: Record<string, number>; ready?: number; get?: Record<string, LifeTodo>; profile?: number; getStatus?: Record<string, number>; thread?: Record<string, any[]> }) {
   const calls: Call[] = [];
   const f = (async (url: string, init: RequestInit = {}) => {
     const path = String(url).replace(BASE, "");
@@ -26,7 +26,7 @@ function mind(o: { todos: LifeTodo[]; claim?: Record<string, number>; ready?: nu
     calls.push({ method, path, body: init.body ? JSON.parse(String(init.body)) : undefined });
     const j = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
     if (path === "/profile") return j(o.profile ?? 200, { username: "daebot_test_free" });
-    if (path.startsWith("/todos?")) { const q = new URLSearchParams(path.slice(7)); const off = Number(q.get("offset") ?? 0); return j(200, { todos: o.todos.slice(off, off + Number(q.get("limit") ?? 100)), total: o.todos.length }); }
+    if (path.startsWith("/todos?")) { const q = new URLSearchParams(path.slice(7)); const off = Number(q.get("offset") ?? 0); if (off && o.pageFail === 0) throw new Error("timeout"); if (off && o.pageFail) return j(o.pageFail, {}); return j(200, { todos: o.todos.slice(off, off + Number(q.get("limit") ?? 100)), total: o.todos.length }); }
     const m = /^\/todos\/([^/]+)\/(claim|ready|comments)$/.exec(path);
     if (m && m[2] === "claim") { const s = o.claim?.[m[1]] ?? 200; return j(s, s === 200 ? { todo_id: m[1], status: "in_progress", spec: { ...daebotSpec(), ...o.todos.find((t) => t.todo_id === m[1])?.spec, work_state: "working" } } : { detail: { code: "already_claimed" } }); }
     if (m && m[2] === "ready") return j(o.ready ?? 200, { todo_id: m[1] });
@@ -40,7 +40,7 @@ function mind(o: { todos: LifeTodo[]; claim?: Record<string, number>; ready?: nu
   return { f, calls };
 }
 
-function harness(o: { todos: LifeTodo[]; claim?: Record<string, number>; ready?: number; summary?: string; runOk?: boolean; enabled?: boolean; dir?: string; get?: Record<string, LifeTodo>; eligible?: boolean; otherBusy?: boolean; getStatus?: Record<string, number>; thread?: Record<string, any[]>; accounts?: Array<{ account: string; key: string; active?: boolean }> }) {
+function harness(o: { pageFail?: number; todos: LifeTodo[]; claim?: Record<string, number>; ready?: number; summary?: string; runOk?: boolean; enabled?: boolean; dir?: string; get?: Record<string, LifeTodo>; eligible?: boolean; otherBusy?: boolean; getStatus?: Record<string, number>; thread?: Record<string, any[]>; accounts?: Array<{ account: string; key: string; active?: boolean }> }) {
   const dir = o.dir ?? mkdtempSync(join(tmpdir(), "life-"));
   if (o.enabled !== false && !o.dir) { mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, "state.json"), JSON.stringify({ enabled: true })); }
   const m = mind(o);
@@ -123,8 +123,18 @@ test("a busy board: a queued to-do past the first 200 is still found", async () 
   assert.equal(h.runs.length, 1);
 });
 
+test("a later page that fails: the queued to-do on the first page is still worked", async () => {
+  const noise = Array.from({ length: 250 }, (_, i) => todo(`n${i}`, { dispatch: "none" }));
+  for (const fail of [503, 0]) {
+    const h = harness({ todos: [todo("first", daebotSpec()), ...noise], pageFail: fail });
+    await h.eng.tick();
+    assert.deepEqual(h.calls.filter((c) => c.path.endsWith("/claim")).map((c) => c.path), ["/todos/first/claim"]);
+    assert.equal(h.eng.status().lastResult?.ok, true);
+  }
+});
+
 test("Claude model: this computer's choice, else the to-do's own, else none; a non-Claude model is ignored", async () => {
-  assert.deepEqual(["anthropic/claude-sonnet-5.5", "claude-opus-5-5", "Haiku", "minimax/minimax-m3", "", undefined, "--sonnet"].map(claudeModelOf), ["sonnet", "opus", "haiku", undefined, undefined, undefined, undefined]);
+  assert.deepEqual(["anthropic/claude-sonnet-5.5", "claude-opus-5-5", "Haiku", "claude-3-5-sonnet-20241022", "minimax/minimax-m3", "", undefined, "--sonnet", "anthropic/claude-fable-5"].map((m) => claudeModelOf(m)), ["sonnet", "opus", "haiku", "sonnet", undefined, undefined, undefined, undefined, undefined]);
   const opusTodo = { todos: [todo("a", { ...daebotSpec(), model: "anthropic/claude-opus-5.5" })] };
   const own = harness(opusTodo);
   await own.eng.tick();
@@ -138,6 +148,8 @@ test("Claude model: this computer's choice, else the to-do's own, else none; a n
   const none = harness({ todos: [todo("a", { ...daebotSpec(), model: "minimax/minimax-m3" })] });
   await none.eng.tick();
   assert.equal(none.runs[0].model, undefined);
+  assert.ok(none.said.some((s) => /asks for minimax\/minimax-m3; Claude Code cannot run it/.test(s.text)), "an ignored model is said in the thread");
+  assert.ok(set.said.some((s) => /asks for anthropic\/claude-opus-5\.5; this computer's Claude model setting/.test(s.text)));
 });
 
 test("409 already_claimed: skips to the next queued to-do", async () => {
