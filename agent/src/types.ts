@@ -374,7 +374,7 @@ export interface PhotoRef { id: string; name: string; width: number; height: num
 
 // A persisted transcript item: live AgentEvents plus the user's own messages (which are never live events).
 // id = stable message id (menu: reactions, unread, reply). rid = the run (request) that produced it. quote = the message a user reply answers.
-export type HistoryEvent = (AgentEvent & { id?: string; rid?: string }) | { type: "user"; text: string; photos?: PhotoRef[]; id?: string; rid?: string; quote?: MessageQuote; /** Sent while a turn was running (it steered that turn). */ steer?: boolean; /** true = the chat's owner sent this from a Daebot screen; false = a bot, routine or guest did. Absent = not known (older transcripts, the agent API, the terminal). */ typed?: boolean; /** When it was sent (ms), kept with `typed`. */ at?: number };
+export type HistoryEvent = (AgentEvent & { id?: string; rid?: string }) | { type: "user"; text: string; photos?: PhotoRef[]; id?: string; rid?: string; quote?: MessageQuote; /** Sent while a turn was running (it steered that turn). */ steer?: boolean; /** true = the chat's owner sent this from a Daebot screen; false = a bot, routine or guest did. Absent = not known (older transcripts, the agent API, the terminal). */ typed?: boolean; /** When it was sent (ms). Absent on older transcripts. */ at?: number };
 
 /** The earlier message a reply answers: shown above the user's bubble; the model receives the text as "Replying to: ...". */
 export interface MessageQuote { id?: string; text: string }
@@ -394,7 +394,7 @@ export interface AgentSession {
   // interactive: a person is looking at a UI that can answer a `permission` card (web, desktop, mobile). Absent/false = typed confirmations only.
   // photos: already stored for this session (Runtime.photos); the model is told about them in the message text and reads them with view_photo.
   // capabilities/device: what the sending client can do and the relay to it, for this turn only (see DeviceBridge).
-  send(userMessage: string, opts?: { /** Private framing (agent API `context`): the model reads it before the message; the transcript keeps only the message. */ context?: string; signal?: AbortSignal; origin?: "user" | "bot"; peerReceipt?: string; /** v7.5: see ToolContext.lane (bot-origin turns only). */ lane?: "autopilot"; interactive?: boolean; photos?: PhotoRef[]; quote?: MessageQuote; capabilities?: string[]; device?: DeviceBridge; /** A delegating agent's tier for this piece (a handoff card): the router's floor for this turn. */ routeHint?: ModelTier }): AsyncIterable<AgentEvent>;
+  send(userMessage: string, opts?: { /** Private framing (agent API `context`): the model reads it before the message; the transcript keeps only the message. */ context?: string; signal?: AbortSignal; origin?: "user" | "bot"; peerReceipt?: string; /** v7.5: see ToolContext.lane (bot-origin turns only). */ lane?: "autopilot"; interactive?: boolean; /** false: a model or the app worded this, not the person on the screen (a live call's ask_daebot). */ typed?: false; photos?: PhotoRef[]; quote?: MessageQuote; capabilities?: string[]; device?: DeviceBridge; /** A delegating agent's tier for this piece (a handoff card): the router's floor for this turn. */ routeHint?: ModelTier }): AsyncIterable<AgentEvent>;
   /** Model for the next turn (per-session model). undefined = the configured default. */
   setModel?(model: string | undefined): void;
   /** A message the user sent while a turn is running: the turn reads it at its next round boundary (no abort, no queue). */
