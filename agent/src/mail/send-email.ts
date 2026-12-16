@@ -64,7 +64,7 @@ export function namedRoute(s: string | undefined): { method?: Method; provider?:
   const t = String(s ?? "").toLowerCase();
   if (!t.trim() || /^(auto|default|any)$/.test(t.trim())) return {};
   if (/\bresend\b/.test(t)) return { method: "resend" };
-  if (/\b(apple ?mail|mail ?app|mac ?mail|outlook (?:desktop )?app|desktop app|local)\b/.test(t)) return { method: "mail_app" };
+  if (/\b(apple[ _]?mail|mail[ _]?app|mac ?mail|outlook (?:desktop )?app|desktop app|local)\b/.test(t)) return { method: "mail_app" };
   if (/\b(computer|screen|browser|webmail|web mail|web app)\b/.test(t)) return { method: "computer" };
   if (/\b(gmail|google|g ?suite|workspace)\b/.test(t)) return { method: "mind", provider: "google" };
   if (/\b(outlook|microsoft|m365|ms ?365|office ?365|office|hotmail|exchange|live\.com)\b/.test(t)) return { method: "mind", provider: "microsoft" };

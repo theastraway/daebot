@@ -55,6 +55,18 @@ test("route: a named mailbox that is not connected fails with the step, never fa
   assert.match((x as { message: string }).message, /not a mailbox you connected/);
 });
 
+test("route: every via value the tool offers picks its own route, even with a mailbox connected", () => {
+  const e = env({ machine: { where: "local", os: "mac" }, resend: { tool: "resend__send-email" }, screenTools: ["browser"] });
+  const t = createSendEmailTool({ status: new MailStatus(() => undefined), localOs: "mac" });
+  const vias = (t.spec.parameters as { properties: { via: { enum: string[] } } }).properties.via.enum;
+  const want: Record<string, string> = { auto: "mind", gmail: "mind", outlook: "mind", mind: "mind", resend: "resend", mail_app: "mail_app", computer: "computer" };
+  assert.deepEqual([...vias].sort(), Object.keys(want).sort());
+  for (const via of vias) {
+    const r = planRoute({ via, ...(via === "resend" ? { from: "me@mydomain.example" } : {}) }, e);
+    assert.ok(r.ok && r.method === want[via], `${via} went to ${r.ok ? r.method : r.message}`);
+  }
+});
+
 test("route: an older MIND (no provider option) only sends from the primary, and says so", () => {
   const r = planRoute({ from: "outlook" }, env({ mind: { kind: "ok", mailboxes: [GMAIL, OUTLOOK], options: [] } }));
   assert.equal(r.ok, false);
