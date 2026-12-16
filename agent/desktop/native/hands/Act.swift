@@ -114,10 +114,20 @@ struct Act {
       let acts = Ax.actions(el)
       if acts.contains("AXPress") {
         let before = Ax.attr(el, "AXValue") as? NSNumber
+        // The button a pop-up choice belongs to: the choice counts only once its menu has closed.
+        let opener = role == "AXMenuItem" ? Ax.element(el, "AXParent").flatMap { Ax.element($0, "AXParent") } : nil
         let r = AXUIElementPerformAction(el, "AXPress" as CFString)
         // cannotComplete means the app got it and is busy, usually because a dialog opened.
         if r == .success || r == .cannotComplete {
           var out: Json = ["done": true, "how": "press"]
+          if let opener, ["AXPopUpButton", "AXMenuButton"].contains(Ax.text(opener, "AXRole")) {
+            let end = Date().addingTimeInterval(1)
+            while Date() < end, Ax.elements(opener, "AXChildren").contains(where: { Ax.text($0, "AXRole") == "AXMenu" }) { usleep(30_000) }
+          }
+          if role == "AXPopUpButton" || role == "AXMenuButton" { // its choices are controls once the menu is up
+            let end = Date().addingTimeInterval(0.5)
+            while Date() < end, !Ax.elements(el, "AXChildren").contains(where: { Ax.text($0, "AXRole") == "AXMenu" }) { usleep(30_000) }
+          }
           if ["AXCheckBox", "AXRadioButton", "AXSwitch"].contains(role), let before { usleep(40_000); out["verified"] = (Ax.attr(el, "AXValue") as? NSNumber) != before || role == "AXRadioButton" && before == 1 }
           return out
         }

@@ -2,7 +2,7 @@
 //   node desktop/test/hands/helper-live.mjs [folder for the fixture binary and pictures]
 // Background mode only: it never moves the pointer and never brings an app forward. Prints one line per check.
 import { spawn, spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync, existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -15,6 +15,7 @@ export async function startPad(dir) {
   const bin = join(dir, "TestPad"), state = join(dir, "pad.json");
   const b = spawnSync("xcrun", ["swiftc", "-O", "-swift-version", "5", "-o", bin, join(here, "TestPad.swift")], { encoding: "utf8" });
   if (b.status !== 0) throw new Error(b.stderr);
+  rmSync(state, { force: true }); // a file left by the last run would look like a ready app
   const child = spawn(bin, [state], { stdio: "ignore" });
   for (let i = 0; i < 50 && !existsSync(state); i++) await sleep(100);
   await sleep(300);
@@ -72,6 +73,14 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     await act({ kind: "click", ref: el("Send").ref, confirmed: true });
     check("Send after a yes", (await pad.read()).sent === 1);
     await act({ kind: "press", keys: "cmd+n" }).then((x) => { r = x; });
+    const color = (await helper.call("snapshot", { pid: pad.pid })).elements.find((x) => x.role === "PopUpButton");
+    for (const want of ["Blue", "Green", "Red"]) {
+      await act({ kind: "click", ref: color.ref });
+      const list = (await helper.call("snapshot", { pid: pad.pid })).elements;
+      const choice = list.find((x) => x.role === "MenuItem" && x.label === want);
+      if (choice) await act({ kind: "click", ref: choice.ref });
+      check(`pop-up menu: choose ${want}`, (await pad.read()).color === want, `${list.length} controls`);
+    }
     check("shortcut through the menu", (await pad.read()).items.length === 0, JSON.stringify(r));
     await act({ kind: "type", ref: el("New item").ref, text: "again" });
     const b = el("Add");

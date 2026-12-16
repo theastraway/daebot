@@ -21,15 +21,19 @@ Commands map to the helper's `act` with `kind` = `do` and the same fields, excep
 2. **Clear?** For a partial transcript: `clear.start` matches and `clear.dangling` does not. The first time this is true is the moment the request is clear, and first-action time is measured from it. Call the planner at once, and hold its commands until the words have stood still for 250 ms.
 3. **Changed?** Compare new words with what was planned on, ignoring case and punctuation. Same: carry on. Extends (the old words plus more, whose added part does not match `changed`): carry on, and give the longer request on the next call. Anything else: cancel the stream and plan again.
 4. **Plan.** System: `plannerPrompt` (or `guidePrompt`), plus `stillTalking` while the user talks. User: the request, what was done so far with results, then the control list. Ask for no reasoning or low effort: the first line is what matters.
+   **Half a clause only shows things.** While the user talks, a command that `early` does not allow (typing, shortcuts, menu choices, buttons they have not named) is held until the request ends or the added words match `nextClause`. If the clause itself grew instead, plan again.
+   **Meant for me?** Only for speech that does not match `clear.start`: ask the `meant` judge before acting.
 5. **Decide** each command: refuse, wait, confirm or allow (below). Then `act`.
-6. After `look`, or when a step fails, take a fresh snapshot and go to 4. Stop after 12 calls. After `done`, the `done` judge may send it back once.
+6. After `look`, when a step fails, or after a click on a PopUpButton or MenuButton (its choices are new controls), take a fresh snapshot and go to 4. Stop after 12 calls. After `done`, the `done` judge may send it back once.
+
+**Never twice.** A toggle that was already clicked, a control the user already said yes to, or a click that changed nothing is not run again in the same task. Skip it, tell the model it was already done, and go on with the rest of its reply. After the third repeat, stop and say it got stuck; never say it is done.
 
 `stopWords` as the whole request stops the run.
 
 ## Control list sent to the model
 
 `App: Notes. Window: All iCloud. Menus: File, Edit, View.` then one line per control: `e12 Button "Save"`, `e5 TextField "Search" = "abc" (focused)`,
-also `(disabled)` and `(password)`.
+also `(disabled)`, `(password)`, and `(on)` or `(off)` for check boxes, radio buttons and switches. End with: `Next commands? If every part of the request is done, reply done.`
 
 ## Confirm rules, in this order
 

@@ -2,7 +2,7 @@
 // command runs as soon as its line is complete. The helper enforces the hard stops by itself; this file decides what to try.
 import { EventEmitter } from "node:events";
 import type { Message, Provider } from "../types.ts";
-import { CommandReader, compare, decide, describeCommand, describeScreen, isClear, isStopWord, matchInstant, prompts } from "./core.ts";
+import { CommandReader, clauseDone, compare, decide, describeCommand, describeScreen, isClear, isToggle, isStopWord, matchInstant, prompts, runsEarly, startsLikeRequest } from "./core.ts";
 import type { Command, Control, Screen } from "./core.ts";
 import { HandsFailure } from "./helper.ts";
 import type { HandsHelper } from "./helper.ts";
@@ -38,6 +38,8 @@ interface Task {
   over?: "finished" | "stopped" | "failed"; paused: boolean; message?: string; ask?: Ask; answer?: (v: string | undefined) => void;
   checkedDone: boolean; meant?: Promise<boolean>; app?: string; begun: boolean;
   wake: Set<() => void>;
+  /** Commands that must not run twice in this task, and how often the model tried to. */
+  once: Set<string>; repeats: number; lastClick?: { key: string; screen: string };
 }
 
 export class HandsEngine extends EventEmitter {
@@ -67,7 +69,7 @@ export class HandsEngine extends EventEmitter {
     if (o.final && isStopWord(words)) { void this.stop(); return t?.id ?? ""; }
     if (!t || t.over || (o.id !== undefined && o.id !== t.id) || o.id === undefined) {
       if (t && !t.over) this.finish(t, "stopped", "Stopped for the new request.");
-      t = this.task = { id: `h${++this.seq}-${this.now().toString(36)}`, say: "", final: false, mode: o.mode, pid: o.pid, spoken: o.spoken === true, steps: [], history: [], rounds: 0, replans: 0, heardAt: this.now(), firstDone: false, paused: false, checkedDone: false, begun: false, wake: new Set() };
+      t = this.task = { id: `h${++this.seq}-${this.now().toString(36)}`, say: "", final: false, mode: o.mode, pid: o.pid, spoken: o.spoken === true, steps: [], history: [], rounds: 0, replans: 0, heardAt: this.now(), firstDone: false, paused: false, checkedDone: false, begun: false, wake: new Set(), once: new Set(), repeats: 0 };
     }
     if (words !== t.say) { t.heardAt = this.now(); t.say = words; }
     t.final = o.final || t.final;
@@ -103,6 +105,9 @@ export class HandsEngine extends EventEmitter {
   }
   /** Resolves when the current request is over. */
   async idle(): Promise<TaskView | undefined> { await this.task?.loop; return this.view(); }
+
+  /** What the model was told so far. For tests. */
+  history(): string[] { return this.task?.history ?? []; }
 
   // ---- inside ----
 
@@ -181,7 +186,7 @@ export class HandsEngine extends EventEmitter {
         if (r.ok && compare(was, t.say) === "same") return this.finish(t, "finished", "Done.");
       }
     }
-    if (t.spoken) t.meant = this.judge("meant", t.say);
+    if (t.spoken && !startsLikeRequest(t.say)) t.meant = this.judge("meant", t.say);
     while (!t.over) {
       if (!(await this.until(t, () => !t.paused))) return;
       if (!(await this.until(t, () => t.final || isClear(t.say)))) return;
@@ -200,17 +205,21 @@ export class HandsEngine extends EventEmitter {
     const screen = await this.look(t);
     if (t.over) return;
     if (screen) t.app = screen.app;
+    const seen = screen ? describeScreen(screen) : "";
+    if (t.lastClick && t.lastClick.screen === seen) t.once.add(t.lastClick.key); // that click changed nothing
+    t.lastClick = undefined;
     const system = t.mode === "guide" ? prompts.guide : prompts.planner;
     const user = [
       `Request: ${on}`, wasFinal ? "" : prompts.stillTalking,
       t.history.length ? `So far:\n${t.history.slice(-14).join("\n")}` : "",
-      screen ? describeScreen(screen) : "The app in use could not be read. Open the app you need.",
+      screen ? seen : "The app in use could not be read. Open the app you need.",
+      "Next commands? If every part of the request is done, reply done.",
     ].filter(Boolean).join("\n\n");
     const messages: Message[] = [{ role: "system", content: system }, { role: "user", content: user }];
     const ac = t.stream = new AbortController();
     const reader = new CommandReader();
     const started = this.now();
-    let any = false, retry = false;
+    let any = false, retry = false, regrown = false;
     const queue: Command[] = [];
     let streaming = true, failed: unknown;
     const pump = (async () => {
@@ -236,6 +245,11 @@ export class HandsEngine extends EventEmitter {
       if (!any) { this.d.log?.({ at: new Date(this.now()).toISOString(), task: t.id, kind: "plan", ok: true, ms: this.now() - started, model: m.main }); any = true; }
       if (!(await this.until(t, () => changed() || (this.steady(t, STEADY_MS) && !t.paused)))) break;
       if (changed()) break;
+      if (!wasFinal && !runsEarly(cmd, screen?.elements.find((e) => e.ref === cmd.ref), on)) { // half a sentence must not be acted on
+        if (!(await this.until(t, () => changed() || t.final || clauseDone(on, t.say)))) break;
+        if (changed()) break;
+        if (compare(on, t.say) !== "same" && !clauseDone(on, t.say)) { regrown = true; break; }
+      }
       const end = await this.take(t, cmd, screen, on);
       if (end === "stop") { ac.abort(); await pump; return; }
       if (end === "retry") retry = true;
@@ -243,7 +257,7 @@ export class HandsEngine extends EventEmitter {
     ac.abort();
     await pump;
     if (t.over) return;
-    if (changed()) { t.replans++; return; }
+    if (changed() || regrown) { t.replans++; return; }
     if (failed) throw failed;
     if (!any) t.history.push("Your last reply had no valid command. Reply with JSON lines only.");
   }
@@ -308,6 +322,12 @@ export class HandsEngine extends EventEmitter {
     const m = this.d.models();
     const el: Control | null | undefined = cmd.ref ? screen?.elements.find((e) => e.ref === cmd.ref) ?? null : undefined;
     const text = describeCommand(cmd, el);
+    const key = `${cmd.do}:${cmd.ref ?? cmd.see ?? cmd.path?.join(">") ?? cmd.keys ?? ""}`;
+    if (source === "planned" && t.once.has(key)) {
+      if (++t.repeats > 3) { this.finish(t, "failed", "I got stuck repeating a step, so I stopped. Please check what is done."); return { ok: false }; }
+      t.history.push(`NOT repeated, it was already done: ${text}. Reply done if nothing else is left.`);
+      return { ok: true }; // the rest of the plan may still be right
+    }
     const base = { cmd, app: screen?.app, el, guarded: m.guarded, readOnly: m.readOnly };
     let d = decide({ ...base, final: t.final });
     if (d.do === "wait") { await this.until(t, () => t.final || (t.plannedOn !== undefined && compare(t.plannedOn, t.say) === "changed")); if (t.over) return { ok: false }; d = decide({ ...base, final: true }); }
@@ -339,9 +359,15 @@ export class HandsEngine extends EventEmitter {
         const r = await this.d.helper.call("act", { ...fields, ...(confirmed ? { confirmed: true } : {}) });
         step.state = r.shown ? "shown" : r.verified === false ? "unsure" : "done";
         if (cmd.do === "open" && r.pid) { t.pid = Number(r.pid); t.app = String(r.app ?? ""); }
+        if (!r.shown && (confirmed || (isToggle(el) && cmd.do === "click"))) t.once.add(key);
+        if (!r.shown && cmd.do === "click" && screen) t.lastClick = { key, screen: describeScreen(screen) };
         t.history.push(r.shown ? `Shown to the user, not done: ${text}` : `${r.verified === false ? "UNSURE if it worked" : "Done"}: ${text}${r.atEnd ? " (reached the end)" : ""}`);
         this.d.log?.({ at: new Date(this.now()).toISOString(), task: t.id, kind: cmd.do, how: source === "instant" ? `instant:${r.how ?? ""}` : cmd.see ? `picture:${r.how ?? ""}` : String(r.how ?? "shown"), ok: r.verified !== false, ms: this.now() - began, ...this.mark(t) });
         this.bubble(t); this.changed();
+        if (!r.shown && cmd.do === "click" && (el?.role === "PopUpButton" || el?.role === "MenuButton")) { // its choices are only in a fresh list
+          t.history[t.history.length - 1] += ". Its menu is open now: click a MenuItem to choose, or press escape to close it.";
+          return { ok: false };
+        }
         return { ok: true };
       } catch (e) {
         if (t.over) return { ok: false };

@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import cases from "../src/hands/shared/cases.json" with { type: "json" };
-import { CommandReader, compare, decide, describeScreen, isClear, matchInstant, parseCommand } from "../src/hands/core.ts";
+import { CommandReader, clauseDone, compare, decide, describeScreen, isClear, matchInstant, parseCommand, runsEarly } from "../src/hands/core.ts";
 import type { Command, Control } from "../src/hands/core.ts";
 import { HandsEngine } from "../src/hands/engine.ts";
 import type { HandsMode, Timing } from "../src/hands/engine.ts";
@@ -23,6 +23,8 @@ test("shared cases: stream", () => {
 test("shared cases: instant", () => { for (const c of cases.instant as { say: string; final: boolean; apps?: string[]; out: unknown }[]) assert.deepEqual(matchInstant(c.say, c.final, (n) => (c.apps ?? []).includes(n)) ?? null, c.out, c.say); });
 test("shared cases: clear", () => { for (const c of cases.clear) assert.equal(isClear(c.say), c.out, c.say); });
 test("shared cases: change", () => { for (const c of cases.change) assert.equal(compare(c.was, c.now), c.out, c.now); });
+test("shared cases: clause", () => { for (const c of cases.clause) assert.equal(clauseDone(c.was, c.now), c.out, c.now); });
+test("shared cases: early", () => { for (const c of cases.early as any[]) assert.equal(runsEarly(c.cmd, c.el ? { ref: "e1", x: 0, y: 0, w: 1, h: 1, ...c.el } : undefined, c.say), c.out, `${c.say} ${JSON.stringify(c.el)}`); });
 test("shared cases: decide", () => {
   for (const c of cases.decide as any[]) {
     const el = c.el ? { ref: "e1", x: 0, y: 0, w: 1, h: 1, ...c.el } as Control : c.el;
@@ -84,13 +86,21 @@ test("the first command runs before the model has finished its reply", async () 
   assert.ok(log.some((l) => l.first && typeof l.sinceClearMs === "number"));
 });
 test("it acts on a partial transcript, and done waits for the end", async () => {
-  const { engine, helper } = setup([['{"do":"type","ref":"e1","text":"milk"}', '{"do":"look"}'], ['{"do":"click","ref":"e2"}', '{"do":"done"}']]);
+  const { engine, helper } = setup([['{"do":"click","ref":"e1"}', '{"do":"type","ref":"e1","text":"milk"}', '{"do":"look"}'], ['{"do":"click","ref":"e2"}', '{"do":"done"}']]);
   const id = engine.say("add milk to the", { final: false, mode: "background", pid: 7 });
   await tick(30); assert.equal(helper.acts.length, 0);
   engine.say("add milk to the list", { final: false, mode: "background", pid: 7, id });
   await tick(400); assert.equal(helper.acts.length, 1, "acted while the user was still talking");
   engine.say("add milk to the list and press add", { final: true, mode: "background", pid: 7, id });
-  assert.equal((await engine.idle())?.state, "finished"); assert.equal(helper.acts.length, 2);
+  assert.equal((await engine.idle())?.state, "finished"); assert.deepEqual(helper.acts.map((a) => a.kind), ["click", "type", "click"]);
+});
+test("half a sentence is never typed", async () => {
+  const seen: string[] = [];
+  const { engine, helper } = setup([['{"do":"type","ref":"e1","text":"the meeting"}', '{"do":"look"}'], ['{"do":"type","ref":"e1","text":"the meeting moved"}', '{"do":"done"}']], { seen });
+  const id = engine.say("write the meeting", { final: false, mode: "background", pid: 7 });
+  await tick(450); assert.equal(helper.acts.length, 0);
+  engine.say("write the meeting moved", { final: true, mode: "background", pid: 7, id });
+  await engine.idle(); assert.deepEqual(helper.acts.map((a) => a.text), ["the meeting moved"]);
 });
 test("a correction cancels the plan before anything runs", async () => {
   const seen: string[] = [];
@@ -153,7 +163,7 @@ test("a pause holds the next step until resume", async () => {
 });
 test("speech that was not for Daebot does nothing", async () => {
   const { engine, helper } = setup([ADD], { judge: "no" });
-  engine.say("put it on the table please", { final: true, mode: "background", pid: 7, spoken: true });
+  engine.say("yeah he called me about dinner", { final: true, mode: "background", pid: 7, spoken: true });
   await engine.idle(); assert.equal(helper.acts.length, 0);
 });
 test("guarded and read-only rules still apply", async () => {

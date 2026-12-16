@@ -102,6 +102,24 @@ export const isStopWord = (say: string): boolean => re(spec.stopWords).test(bare
 /** A half-spoken request that is already clear enough to plan on. */
 export const isClear = (say: string): boolean => { const s = bare(say); return re(spec.clear.start).test(s) && !re(spec.clear.dangling).test(s); };
 
+/** It begins like a command, so there is no need to ask whether it was meant for us. */
+export const startsLikeRequest = (say: string): boolean => re(spec.clear.start).test(bare(say));
+
+/** The words added since `was` begin a new clause, so the one planned on is complete. */
+export function clauseDone(was: string, now: string): boolean {
+  const a = words(was), b = words(now);
+  return b.length > a.length && a.every((w, i) => w === b[i]) && re(spec.clear.nextClause).test(b.slice(a.length).join(" "));
+}
+
+/** May this run while the user is still in the middle of the clause? */
+export function runsEarly(cmd: Command, el: Control | null | undefined, say: string): boolean {
+  if (spec.early.commands.includes(cmd.do)) return true;
+  if (cmd.do !== "click" || !el) return false;
+  if (spec.early.clickRoles.includes(el.role)) return true;
+  const label = words(el.label).join(" ");
+  return label !== "" && ` ${words(say).join(" ")} `.includes(` ${label} `);
+}
+
 /** How a longer transcript relates to the one that was planned on. */
 export function compare(was: string, now: string): "same" | "extends" | "changed" {
   const a = words(was), b = words(now);
@@ -145,11 +163,15 @@ export function decide(i: DecideInput): Decision {
 
 // ---- what the model sees ----
 
+const TOGGLES = ["CheckBox", "RadioButton", "Switch"];
+export const isToggle = (el?: Control | null): boolean => !!el && TOGGLES.includes(el.role);
+
 export function describeScreen(s: Screen): string {
   const head = `App: ${s.app}. Window: ${s.window || "none"}.${s.url ? ` Page: ${s.url}.` : ""}${s.menus?.length ? ` Menus: ${s.menus.join(", ")}.` : ""}`;
   const lines = s.elements.map((e) => {
-    const flags = [e.secure && "password", e.focused && "focused", e.enabled === false && "disabled"].filter(Boolean);
-    return `${e.ref} ${e.role} ${JSON.stringify(e.label)}${e.value !== undefined && !e.secure ? ` = ${JSON.stringify(e.value)}` : ""}${flags.length ? ` (${flags.join(", ")})` : ""}`;
+    const toggle = TOGGLES.includes(e.role), on = String(e.value) === "1" || String(e.value) === "true";
+    const flags = [toggle && (on ? "on" : "off"), e.secure && "password", e.focused && "focused", e.enabled === false && "disabled"].filter(Boolean);
+    return `${e.ref} ${e.role} ${JSON.stringify(e.label)}${e.value !== undefined && !e.secure && !toggle ? ` = ${JSON.stringify(e.value)}` : ""}${flags.length ? ` (${flags.join(", ")})` : ""}`;
   });
   return `${head}\n${lines.join("\n") || "(no controls are listed for this window)"}${s.truncated ? "\n(the list is cut short)" : ""}`;
 }
@@ -161,7 +183,7 @@ export function describeCommand(cmd: Command, el?: Control | null): string {
     case "click": return on ? `Click ${on}` : "Click";
     case "double_click": return `Double-click ${on}`.trim();
     case "right_click": return `Right-click ${on}`.trim();
-    case "type": return `Type "${(cmd.text ?? "").slice(0, 40)}"${on ? ` in ${on}` : ""}`;
+    case "type": return `Type "${(cmd.text ?? "").length > 40 ? `${cmd.text!.slice(0, 37)}...` : cmd.text}"${on ? ` in ${on}` : ""}`;
     case "press": return `Press ${cmd.keys}`;
     case "menu": return (cmd.path ?? []).join(" > ");
     case "scroll": return cmd.dir === "top" || cmd.dir === "bottom" ? `Go to the ${cmd.dir}` : `Scroll ${cmd.dir}`;

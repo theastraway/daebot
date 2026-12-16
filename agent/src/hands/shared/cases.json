@@ -49,6 +49,23 @@
     { "was": "open the notes", "now": "open the note settings", "out": "changed" },
     { "was": "open safari", "now": "Open Safari.", "out": "same" }
   ],
+  "clause": [
+    { "was": "add milk", "now": "add milk and then mark it urgent", "out": true },
+    { "was": "add milk", "now": "add milk and eggs", "out": false },
+    { "was": "write hello", "now": "write hello and send it", "out": true },
+    { "was": "write hello", "now": "write hello bob", "out": false },
+    { "was": "write hello", "now": "write hello", "out": false }
+  ],
+  "early": [
+    { "say": "set the color", "cmd": { "do": "click", "ref": "e1" }, "el": { "role": "PopUpButton", "label": "Color" }, "out": true },
+    { "say": "set the color", "cmd": { "do": "click", "ref": "e1" }, "el": { "role": "MenuItem", "label": "Red" }, "out": false },
+    { "say": "set the color to red", "cmd": { "do": "click", "ref": "e1" }, "el": { "role": "MenuItem", "label": "Red" }, "out": true },
+    { "say": "click add", "cmd": { "do": "click", "ref": "e1" }, "el": { "role": "Button", "label": "Add" }, "out": true },
+    { "say": "put milk on the list", "cmd": { "do": "click", "ref": "e1" }, "el": { "role": "Button", "label": "Add" }, "out": false },
+    { "say": "open the newest proposal", "cmd": { "do": "open", "app": "Preview" }, "out": true },
+    { "say": "write the meeting", "cmd": { "do": "type", "text": "the meeting" }, "out": false },
+    { "say": "make a new", "cmd": { "do": "press", "keys": "cmd+n" }, "out": false }
+  ],
   "decide": [
     { "about": "plain button", "cmd": { "do": "click", "ref": "e1" }, "el": { "role": "Button", "label": "Bold" }, "out": "allow" },
     { "about": "send", "cmd": { "do": "click", "ref": "e1" }, "el": { "role": "Button", "label": "Send" }, "out": "confirm" },

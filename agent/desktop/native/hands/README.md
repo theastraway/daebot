@@ -28,7 +28,7 @@ Events have `ev` and no `id`. Coordinates are global screen points, origin top l
 | `perms` | | `accessibility`, `screenRecording`, `microphone`, `speech` (booleans) |
 | `perms.ask` | `which` | shows the macOS prompt, then the same as `perms` |
 | `apps` | | `apps: [{pid, name, bundle, front}]` (terminals left out) |
-| `snapshot` | `pid?` (default: front app), `max?` (200) | `pid, app, bundle, window, windowId, url?, menus, elements, truncated`. `menus` is the top-level menu titles. An element: `ref, role, label, value?, x, y, w, h, enabled, focused, secure?`. A `ref` is good until the element goes away (`stale`); the same element keeps its ref across snapshots. After 5000 refs the table starts over and old ones are `not_found` |
+| `snapshot` | `pid?` (default: front app), `max?` (200) | `pid, app, bundle, window, windowId, url?, menus, elements, truncated`. `menus` is the top-level menu titles. An element: `ref, role, label, value?, x, y, w, h, enabled, focused, secure?`. A `ref` is good until the element goes away (`stale`); the same element keeps its ref across snapshots. The choices of an open pop-up menu are listed as `MenuItem`. After 5000 refs the table starts over and old ones are `not_found` |
 | `run.begin` | `run`, `mode` (`show`, `background`, `full`, `guide`), `pid?`, `ignoreKeys?` (such as `["opt+shift+space"]`) | starts a run and clears an old stop. All `act` calls need a live run. `busy` when another app's helper has one: one live run per Mac user |
 | `run.target` | `run`, `pid` | change the app a background run works in |
 | `run.resume`, `run.end` | `run` | |

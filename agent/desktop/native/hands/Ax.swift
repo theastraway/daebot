@@ -166,6 +166,8 @@ enum Refs {
 }
 
 enum Snapshot {
+  private static let maxNodes = 6000, maxDepth = 120
+
   static func take(_ wanted: pid_t?, max: Int) throws -> Json {
     try Ax.requireTrust()
     guard let pid = wanted ?? NSWorkspace.shared.frontmostApplication?.processIdentifier else { throw HandsError("not_found", "No app is in front.") }
@@ -180,14 +182,20 @@ enum Snapshot {
 
     var els: [Json] = [], truncated = false, seen = 0
     let deadline = Date().addingTimeInterval(1.2)
-    func visit(_ el: AXUIElement, _ depth: Int, _ clip: CGRect, _ named: String) {
-      if truncated { return }
-      if els.count >= max || seen > 6000 || Date() > deadline { truncated = true; return }
+    // Depth first, in reading order, without recursion: some apps hand back a tree that loops (a pop-up menu pointing at its own ancestors).
+    var visited = Set<AxKey>()
+    var stack: [(el: AXUIElement, depth: Int, clip: CGRect, named: String, parent: String)] = [(win, 0, frame, "", "")]
+    while let (el, depth, clip, named, parent) = stack.popLast() {
+      if els.count >= max || seen >= maxNodes || Date() > deadline { truncated = true; break }
+      if !visited.insert(AxKey(el: el)).inserted { continue }
       seen += 1
-      guard let n = Ax.node(el) else { return }
+      guard let n = Ax.node(el) else { continue }
       var box = clip
-      if let f = n.frame, f.width > 0, f.height > 0 {
-        if !f.intersects(clip) { return } // scrolled out of view
+      if n.role == "AXMenu" { // an open pop-up menu may reach outside its window; any other menu is not part of it
+        guard ["AXPopUpButton", "AXMenuButton", "AXComboBox", "AXMenuItem"].contains(parent) else { continue }
+        box = .infinite
+      } else if let f = n.frame, f.width > 0, f.height > 0 {
+        if !f.intersects(clip) { continue } // scrolled out of view
         if n.role == "AXScrollArea" || n.role == "AXWebArea" { box = clip.intersection(f) }
       }
       var label = ""
@@ -196,7 +204,7 @@ enum Snapshot {
       if n.role == "AXWebArea", out["url"] == nil, let u = Ax.attr(el, "AXURL") as? URL { out["url"] = Ax.clean(u.absoluteString, 200) }
       let worth = control ? (!label.isEmpty || n.role == "AXButton" || Ax.valueRoles.contains(n.role) || n.secure) : (!label.isEmpty && label != named && n.role != "AXImage")
       if worth, depth > 0, let f = n.frame, f.width > 1, f.height > 1 {
-        let vis = f.intersection(clip)
+        let vis = clip.isInfinite ? f : f.intersection(clip)
         var e: Json = ["ref": Refs.ref(el), "role": String(n.role.dropFirst(2)), "label": label, "x": Int(vis.midX), "y": Int(vis.midY), "w": Int(f.width), "h": Int(f.height)]
         if !n.enabled { e["enabled"] = false }
         if n.focused { e["focused"] = true }
@@ -206,12 +214,12 @@ enum Snapshot {
         }
         els.append(e)
       }
-      if n.role == "AXStaticText" || n.role == "AXButton" && !label.isEmpty { return }
+      if n.role == "AXStaticText" || n.role == "AXButton" && !label.isEmpty { continue }
       var kids = n.children
       if n.role == "AXTable" || n.role == "AXOutline" { let rows = Ax.elements(el, "AXVisibleRows"); if !rows.isEmpty { kids = rows } }
-      for c in kids { visit(c, depth + 1, box, control ? label : named) }
+      if depth >= maxDepth { if !kids.isEmpty { truncated = true }; continue }
+      for c in kids.reversed() { stack.append((c, depth + 1, box, control ? label : named, n.role)) }
     }
-    visit(win, 0, frame, "")
     out["elements"] = els
     out["truncated"] = truncated
     return out
@@ -219,9 +227,10 @@ enum Snapshot {
 
   /// Frames of every password field in a window. nil when the walk could not finish, so the caller can refuse.
   static func secureFrames(_ win: AXUIElement) -> [CGRect]? {
-    var out: [CGRect] = [], stack = [win], seen = 0
+    var out: [CGRect] = [], stack = [win], seen = 0, visited = Set<AxKey>()
     let deadline = Date().addingTimeInterval(2)
     while let el = stack.popLast() {
+      if !visited.insert(AxKey(el: el)).inserted { continue }
       seen += 1
       if seen > 12000 || Date() > deadline { return nil }
       var v: CFArray?
