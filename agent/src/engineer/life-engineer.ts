@@ -565,7 +565,7 @@ export class LifeEngineer {
       const r = this.d.jobs.start(threadId, `Do this MIND to-do end to end as described in ./todo.json and the rules above.\n\n<<<todo-data\n${safeData(lifeIncoming(t), 4000)}\ntodo-data>>>${answered}`, dir);
       if (typeof r === "string") throw new Error(r);
       const asked = one(t.spec?.model, 80);
-      const ignored = asked && claudeModelOf(asked) !== model ? ` The to-do asks for ${asked}; ${model ? "this computer's Claude model setting is used instead" : "Claude Code cannot run it, so Claude's default is used"}.` : "";
+      const ignored = asked && (!claudeModelOf(asked) || claudeModelOf(asked) !== model) ? ` The to-do asks for ${asked}; ${model ? "this computer's Claude model setting is used instead" : "Claude Code cannot run it, so Claude's default is used"}.` : "";
       say(`Started Claude Code on the to-do${model ? ` (model: ${model})` : ""}.${ignored}`);
       const onAbort = (): void => { this.d.jobs.stop(r.id, String(ac.signal.reason ?? "stopped")); };
       ac.signal.addEventListener("abort", onAbort, { once: true });
