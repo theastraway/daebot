@@ -150,7 +150,7 @@ export class HandsEngine extends EventEmitter {
   private bubble(t: Task): void {
     const note = t.message ? [{ text: t.message, state: t.over === "failed" ? "failed" : "done" }] : [];
     void this.d.helper.call("bubble", {
-      title: t.say || "Listening", steps: [...t.steps.slice(-5), ...note],
+      title: t.say || "Listening", steps: t.steps.length || note.length ? [...t.steps.slice(-5), ...note] : [{ text: "Working it out", state: "doing" }],
       state: t.over ? "finished" : t.paused ? "paused" : "working",
       ...(t.ask ? (t.ask.kind === "confirm" ? { ask: { id: t.ask.id, text: t.ask.text } } : { steps: [...t.steps.slice(-4), { text: t.ask.text, state: "unsure" }] }) : {}),
     }).catch(() => {});
@@ -180,6 +180,7 @@ export class HandsEngine extends EventEmitter {
     t.begun = true;
     t.pid = t.pid ?? Number(begun.pid);
     this.bubble(t);
+    this.d.log?.({ at: new Date(this.now()).toISOString(), task: t.id, kind: "shown", ok: true, ms: 0, sinceClearMs: Math.max(0, this.now() - (t.clearAt ?? this.now())) });
 
     const quick = t.mode === "guide" ? undefined : matchInstant(t.say, t.final, this.isApp);
     if (quick) {
@@ -290,13 +291,20 @@ export class HandsEngine extends EventEmitter {
       streaming = false; this.wakeAll(t);
     })();
     const changed = () => t.plannedOn !== on;
+    // The words have since named the control outright: no need to wait for the model.
+    const plain = () => {
+      if (wasFinal || part !== undefined || t.needsModel || t.mode === "guide" || !screen) return false;
+      const whole = t.final ? t.say : settled(t.say), p = whole === undefined ? undefined : parts(whole)[t.partsDone];
+      return p !== undefined && (matchInstant(p, true, this.isApp) ?? direct(p, screen.elements)) !== undefined;
+    };
 
     if (t.meant && !(await Promise.race([t.meant, this.until(t, changed).then(() => true)]))) { ac.abort(); return this.finish(t, "finished", "That did not sound like a request for me."); }
     t.meant = undefined;
 
     while (!t.over && !changed() && !retry) {
-      await this.until(t, () => changed() || queue.length > 0 || !streaming);
+      await this.until(t, () => changed() || queue.length > 0 || !streaming || plain());
       if (t.over || changed()) break;
+      if (plain()) { regrown = true; break; }
       const cmd = queue.shift();
       if (!cmd) { if (!streaming) break; continue; }
       if (!any) { this.d.log?.({ at: new Date(this.now()).toISOString(), task: t.id, kind: "plan", ok: true, ms: this.now() - started, model: m.main }); any = true; }
@@ -308,11 +316,11 @@ export class HandsEngine extends EventEmitter {
         if (compare(on, t.say) !== "same" && !clauseDone(on, t.say)) { regrown = true; break; }
       }
       const end = await this.take(t, cmd, screen, on);
-      if (end === "stop") { ac.abort(); await pump; return; }
+      if (end === "stop") { ac.abort(); return; }
       if (end === "retry") retry = true;
     }
-    ac.abort();
-    await pump;
+    if (!streaming) await pump;
+    ac.abort(); // a reply still coming in is dropped, not waited for
     if (t.over) return;
     if (changed() || regrown) { t.replans++; return; }
     if (failed) throw failed;

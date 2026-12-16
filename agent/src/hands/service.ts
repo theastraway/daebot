@@ -112,11 +112,12 @@ export class HandsService {
       if (e.down) {
         if (!this.perms?.speech || !this.perms.microphone) { this.tell("To talk, allow the microphone and speech recognition in Daebot, under Hands. You can still type."); return; }
         this.talk = { text: "" }; this.note = undefined;
+        void this.helper?.call("bubble", { title: "Listening", steps: [], state: "working" }).catch(() => {});
         void this.helper?.call("listen.start").catch((x) => { this.talk = undefined; this.tell(x instanceof Error ? x.message : String(x)); });
       } else if (this.talk) {
         const t = this.talk;
         void this.helper?.call("listen.stop").catch(() => {});
-        if (e.cancelled) { this.talk = undefined; void this.engine?.stop(); return; }
+        if (e.cancelled) { this.talk = undefined; void this.helper?.call("bubble.hide").catch(() => {}); void this.engine?.stop(); return; }
         setTimeout(() => { if (this.talk === t) this.heard(t.text, true); }, 700).unref?.(); // the last words arrive a moment later
       }
     } else if (e.ev === "speech" && this.talk) this.heard(String(e.text ?? ""), e.final === true);

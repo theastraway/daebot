@@ -201,6 +201,13 @@ test("a menu that would open over other work asks first, once", async () => {
   go(engine, "please do the add thing"); assert.equal((await engine.idle())?.state, "finished");
   assert.equal(asks, 1); assert.equal(helper.acts.at(-1)?.cover, true);
 });
+test("once the words name the control outright, a slow model is not waited for", async () => {
+  const { engine, helper } = setup([['{"do":"look"}']], { gap: 1500 });
+  const id = engine.say("put oat milk", { final: false, mode: "background", pid: 7 });
+  await tick(60); const t0 = Date.now();
+  engine.say("put oat milk in the new item", { final: true, mode: "background", pid: 7, id });
+  assert.equal((await engine.idle())?.state, "finished"); assert.deepEqual(helper.acts.map((x) => x.kind), ["type"]); assert.ok(Date.now() - t0 < 900, `${Date.now() - t0} ms`);
+});
 test("a sentence is split only where a part is complete", () => {
   for (const [say, want] of [["put milk in the item then", "put milk in the item"], ["open Mail and then search for Nora and", "open Mail"], ["open mail and search for", "open mail"], ["write we will call and book", undefined], ["tell her we meet then eat", undefined], ["scroll down", undefined]] as const) assert.equal(settled(say), want, say);
 });
