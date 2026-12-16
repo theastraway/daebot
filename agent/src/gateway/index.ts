@@ -2098,7 +2098,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (qtext) quote = { ...(qid ? { id: qid } : {}), text: qtext };
     }
     // A computer of the user runs remote turns with its own transcript: the context goes along in the text there (rare: a new agent-API session runs in the cloud).
-    if (remoteHub && (await routeRemote(res, principal, ls.id, homePlanOf(principal.id, ls.id, ls.bot), ls.surface, ls.title, context ? `${context}\n\n${text ?? ""}` : text ?? "", quote, refs, { ...(typeof b.typed === "boolean" ? { typed: b.typed } : {}), headers: { "x-daebot-session": ls.id }, first: { type: "session", sessionId: ls.id } }))) return;
+    if (remoteHub && (await routeRemote(res, principal, ls.id, homePlanOf(principal.id, ls.id, ls.bot), ls.surface, ls.title, context ? `${context}\n\n${text ?? ""}` : text ?? "", quote, refs, { ...(b.typed === false || (b.typed === true && !context) ? { typed: b.typed } : {}), headers: { "x-daebot-session": ls.id }, first: { type: "session", sessionId: ls.id } }))) return;
     // typed: a desktop says whether its owner wrote the text (routeCloud); this route has no screen of its own, so it only passes that on. A caller that says nothing stays unmarked.
     // A desktop's MIND Cloud session sends its composer's capabilities ("craft" runs the message as a loop); device ones have no relay on this route.
     return streamTurn(res, ls.id, text ?? "", { "x-daebot-session": ls.id }, { type: "session", sessionId: ls.id }, principal, false, refs, cloudCapabilities(b.capabilities), quote, context, typeof b.typed === "boolean" ? b.typed : undefined);

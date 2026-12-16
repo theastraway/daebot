@@ -215,7 +215,7 @@ export class SessionManager {
   }
 
   /** Runs one turn. Throws BusyError / NotFoundError synchronously-in-promise before any event is emitted. */
-  async turn(id: string, text: string, onEvent: (e: AgentEvent) => void, external?: AbortSignal, origin: "user" | "bot" = "user", interactive = false, photos?: PhotoRef[], client?: { capabilities?: string[]; device?: DeviceBridge; peerReceipt?: string; /** v7.5: the company autopilot's own cycle turn (bot origin only). */ lane?: "autopilot"; /** A delegating agent's tier for this piece (bot_talk handoff card). */ routeHint?: ModelTier; /** Private framing the model reads before the message; never shown or saved as the user's words. */ context?: string; /** false: not the person's own words (types.ts send). */ typed?: boolean }, quote?: MessageQuote): Promise<void> {
+  async turn(id: string, text: string, onEvent: (e: AgentEvent) => void, external?: AbortSignal, origin: "user" | "bot" = "user", interactive = false, photos?: PhotoRef[], client?: { capabilities?: string[]; device?: DeviceBridge; peerReceipt?: string; /** v7.5: the company autopilot's own cycle turn (bot origin only). */ lane?: "autopilot"; /** A delegating agent's tier for this piece (bot_talk handoff card). */ routeHint?: ModelTier; /** Private framing the model reads before the message; never shown or saved as the user's words. */ context?: string; /** Whether these are the person's own words, when the caller knows (types.ts send). */ typed?: boolean }, quote?: MessageQuote): Promise<void> {
     const ls = this.live.get(id);
     if (!ls) throw new NotFoundError("no such session");
     if (ls.busy) throw new BusyError("session is busy with another turn");
