@@ -19,7 +19,10 @@ import { MIND_RUNTIME_KEY } from "../legacy-names.ts";
 export const MAX_MESSAGE_CHARS = 20_000;
 const BATCH = 20;
 
-export interface LogMsg { role: "user" | "assistant" | "tool"; content: string }
+/** `meta.typed`: did the owner send this himself? MINDsense reads his mood only from messages he sent (MINDapp services/mindsense/own_words.py). */
+export interface LogMsg { role: "user" | "assistant" | "tool"; content: string; meta?: { typed: boolean }; created_at?: string }
+/** A message logged later than this (offline, a retry) carries the time it was sent, so MIND does not read an old message as how he feels now. */
+const LATE_MS = 10 * 60_000;
 
 /** The messages a stretch of transcript adds, and how many events it consumed. Assistant text is only logged once its turn is done. */
 export function messagesFrom(history: HistoryEvent[], from: number, complete = false): { msgs: LogMsg[]; upTo: number } {
@@ -38,7 +41,10 @@ export function messagesFrom(history: HistoryEvent[], from: number, complete = f
     if (ev.type === "user") {
       flushAssistant(); // a turn that never finished (a crash): what it said so far is still logged
       const photos = ev.photos?.length ? `\n[${ev.photos.length} photo${ev.photos.length === 1 ? "" : "s"} attached: ${ev.photos.map((p) => p.name).join(", ")}]` : "";
-      if (ev.text.trim() || photos) msgs.push({ role: "user", content: ev.text + photos });
+      if (ev.text.trim() || photos) msgs.push({
+        role: "user", content: ev.text + photos, ...(typeof ev.typed === "boolean" ? { meta: { typed: ev.typed } } : {}),
+        ...(typeof ev.at === "number" && Date.now() - ev.at > LATE_MS ? { created_at: new Date(ev.at).toISOString() } : {}),
+      });
       upTo = i + 1;
     } else if (ev.type === "text") text += ev.delta;
     else if (ev.type === "toolStart") tools.set(ev.tool, (tools.get(ev.tool) ?? 0) + 1);
@@ -79,7 +85,7 @@ export function messageIdFor(sessionId: string, index: number, m: LogMsg): strin
 /** The messages a saved session should have in MIND, redacted and capped exactly as the live logger writes them. */
 export function wantedMessages(rec: Pick<StoredSession, "history" | "run">): LogMsg[] {
   const { msgs } = messagesFrom(rec.history, 0, rec.run?.status !== "running");
-  return msgs.map((m) => ({ role: m.role, content: redact(m.content).slice(0, MAX_MESSAGE_CHARS) })).filter((m) => m.content.trim());
+  return msgs.map((m) => ({ ...m, content: redact(m.content).slice(0, MAX_MESSAGE_CHARS) })).filter((m) => m.content.trim());
 }
 
 export interface SessionLoggerDeps {
@@ -393,7 +399,7 @@ export class SessionLogger {
     const { msgs, upTo } = messagesFrom(rec.history, entry.n, fresh && entry.n === 0 && rec.run?.status !== "running");
     const titleChanged = !fresh && entry.title !== undefined && entry.title !== title;
     if (!msgs.length && !titleChanged) { entry.n = Math.max(entry.n, upTo); entry.title = title; this.save(); return; }
-    const clean = msgs.map((m) => ({ role: m.role, content: redact(m.content).slice(0, MAX_MESSAGE_CHARS) })).filter((m) => m.content.trim());
+    const clean = msgs.map((m) => ({ ...m, content: redact(m.content).slice(0, MAX_MESSAGE_CHARS) })).filter((m) => m.content.trim());
     for (let i = 0; i < Math.max(1, clean.length); i += BATCH) {
       const batch = clean.slice(i, i + BATCH);
       if (!batch.length && !titleChanged) break;

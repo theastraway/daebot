@@ -80,8 +80,8 @@ export class HistoryRecorder {
   }
   /** The run (request) the next items belong to; stamped on user and text items as `rid`. */
   setRun(id: string | undefined): void { this.runId = id; }
-  user(text: string, photos?: PhotoRef[], quote?: MessageQuote, extra?: { steer?: boolean }): void {
-    this.items.push({ type: "user", text, id: newMessageId(), ...(this.runId ? { rid: this.runId } : {}), ...(photos?.length ? { photos } : {}), ...(quote ? { quote } : {}), ...(extra?.steer ? { steer: true } : {}) });
+  user(text: string, photos?: PhotoRef[], quote?: MessageQuote, extra?: { steer?: boolean; typed?: boolean }): void {
+    this.items.push({ type: "user", text, id: newMessageId(), ...(this.runId ? { rid: this.runId } : {}), ...(photos?.length ? { photos } : {}), ...(quote ? { quote } : {}), ...(extra?.steer ? { steer: true } : {}), ...(typeof extra?.typed === "boolean" ? { typed: extra.typed, at: Date.now() } : {}) });
     this.trim();
   }
   push(ev: AgentEvent): void {
@@ -98,7 +98,7 @@ export class HistoryRecorder {
       return;
     }
     if (ev.type === "steer") {
-      this.items.push({ type: "user", text: ev.text, id: ev.id, steer: true, ...(this.runId ? { rid: this.runId } : {}) });
+      this.items.push({ type: "user", text: ev.text, id: ev.id, steer: true, ...(this.runId ? { rid: this.runId } : {}), typed: true, at: Date.now() }); // only the chat's owner can steer a turn
       this.trim();
       return;
     }
