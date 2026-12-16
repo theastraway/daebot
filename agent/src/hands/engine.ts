@@ -2,7 +2,7 @@
 // command runs as soon as its line is complete. The helper enforces the hard stops by itself; this file decides what to try.
 import { EventEmitter } from "node:events";
 import type { Message, Provider } from "../types.ts";
-import { CommandReader, clauseDone, compare, decide, describeCommand, describeScreen, isClear, isToggle, mentioned, wantsRepeat, isStopWord, matchInstant, prompts, runsEarly, startsLikeRequest } from "./core.ts";
+import { CommandReader, clauseDone, compare, decide, describeCommand, describeScreen, isClear, isToggle, mentioned, wantsRepeat, isStopWord, matchInstant, prompts, runsEarly, settled, startsLikeRequest } from "./core.ts";
 import type { Command, Control, Screen } from "./core.ts";
 import { HandsFailure } from "./helper.ts";
 import type { HandsHelper } from "./helper.ts";
@@ -27,7 +27,7 @@ export interface EngineDeps {
 
 const STEADY_MS = 250;          // planned commands start once the words stood still this long
 const INSTANT_STEADY_MS = 350;
-const MAX_ROUNDS = 12;
+const MAX_ROUNDS = 16;
 const MAX_REPLANS = 3;          // per request, while the user is still talking
 
 interface Task {
@@ -71,6 +71,7 @@ export class HandsEngine extends EventEmitter {
     const words = text.trim();
     let t = this.task;
     if (o.final && isStopWord(words)) { void this.stop(); return t?.id ?? ""; }
+    if (t?.over && o.id === t.id) return t.id; // stopped or failed while still talking: the rest of that sentence must not start it again
     if (!t || t.over || (o.id !== undefined && o.id !== t.id) || o.id === undefined) {
       if (t && !t.over) this.finish(t, "stopped", "Stopped for the new request.");
       t = this.task = { id: `h${++this.seq}-${this.now().toString(36)}`, say: "", final: false, mode: o.mode, pid: o.pid, spoken: o.spoken === true, steps: [], history: [], rounds: 0, replans: 0, heardAt: this.now(), firstDone: false, paused: false, checkedDone: false, begun: false, wake: new Set(), once: new Set(), repeats: 0 };
@@ -166,6 +167,8 @@ export class HandsEngine extends EventEmitter {
     }
     return !t.over;
   }
+  /** There is more to carry out than `on`: the user finished, or finished another part. */
+  private more = (t: Task, on: string): boolean => { if (t.final) return true; const s = settled(t.say); return s !== undefined && compare(on, s) !== "same" && s.length > on.length; };
   private steady = (t: Task, ms: number): boolean => t.final || this.now() - t.heardAt >= ms;
 
   private async run(t: Task): Promise<void> {
@@ -194,9 +197,9 @@ export class HandsEngine extends EventEmitter {
     if (t.spoken && !startsLikeRequest(t.say)) t.meant = this.judge("meant", t.say);
     while (!t.over) {
       if (!(await this.until(t, () => !t.paused))) return;
-      if (!(await this.until(t, () => t.final || isClear(t.say)))) return;
+      if (!(await this.until(t, () => t.final || isClear(t.say) || settled(t.say) !== undefined))) return;
       if (++t.rounds > MAX_ROUNDS) return this.finish(t, "failed", "This took too many steps, so I stopped. Try a smaller request.");
-      if (t.replans > MAX_REPLANS && !(await this.until(t, () => this.steady(t, 700)))) return;
+      if (t.replans > MAX_REPLANS && !(await this.until(t, () => this.steady(t, 700) || settled(t.say) !== undefined))) return;
       await this.round(t);
     }
   }
@@ -222,8 +225,7 @@ export class HandsEngine extends EventEmitter {
 
   /** One model call: look, stream, act. */
   private async round(t: Task): Promise<void> {
-    const on = t.say;
-    const wasFinal = t.final;
+    const wasFinal = t.final, part = wasFinal ? undefined : settled(t.say), on = part ?? t.say;
     t.plannedOn = on;
     const m = this.d.models();
     const screen = await this.look(t);
@@ -236,7 +238,7 @@ export class HandsEngine extends EventEmitter {
     t.lastClick = undefined;
     const system = t.mode === "guide" ? prompts.guide : prompts.planner;
     const user = [
-      `Request: ${on}`, wasFinal ? "" : prompts.stillTalking,
+      `Request: ${on}`, wasFinal ? "" : part !== undefined ? "The user is still talking and will add more. Carry out everything in the request above now, then end with look, not done." : prompts.stillTalking,
       t.history.length ? `So far:\n${t.history.slice(-14).join("\n")}` : "",
       screen ? seen : "The app in use could not be read. Open the app you need.",
       "Next commands? If every part of the request is done, reply done.",
@@ -269,10 +271,10 @@ export class HandsEngine extends EventEmitter {
       const cmd = queue.shift();
       if (!cmd) { if (!streaming) break; continue; }
       if (!any) { this.d.log?.({ at: new Date(this.now()).toISOString(), task: t.id, kind: "plan", ok: true, ms: this.now() - started, model: m.main }); any = true; }
-      if (!(await this.until(t, () => changed() || (this.steady(t, STEADY_MS) && !t.paused)))) break;
+      if (!(await this.until(t, () => changed() || ((part !== undefined || this.more(t, on) || this.steady(t, STEADY_MS)) && !t.paused)))) break;
       if (changed()) break;
-      if (!wasFinal && !runsEarly(cmd, screen?.elements.find((e) => e.ref === cmd.ref), on)) { // half a sentence must not be acted on
-        if (!(await this.until(t, () => changed() || t.final || clauseDone(on, t.say)))) break;
+      if (!wasFinal && part === undefined && !runsEarly(cmd, screen?.elements.find((e) => e.ref === cmd.ref), on)) { // half a sentence must not be acted on
+        if (!(await this.until(t, () => changed() || clauseDone(on, t.say) || this.more(t, on)))) break;
         if (changed()) break;
         if (compare(on, t.say) !== "same" && !clauseDone(on, t.say)) { regrown = true; break; }
       }
@@ -300,7 +302,7 @@ export class HandsEngine extends EventEmitter {
           const seen = () => { moved = true; };
           t.wake.add(seen); await this.until(t, () => moved && t.steps.length === steps, 90_000); t.wake.delete(seen);
           for (const s of t.steps) if (s.state === "shown") s.state = "done";
-        } else if (!t.final) await this.until(t, () => t.final || compare(on, t.say) !== "same", 4000);
+        } else if (!t.final) await (settled(t.say) === undefined ? this.until(t, () => t.final || compare(on, t.say) !== "same", 4000) : this.until(t, () => this.more(t, on)));
         else await this.until(t, () => false, 120);
         return "stop";
       }
@@ -312,7 +314,7 @@ export class HandsEngine extends EventEmitter {
         return "next";
       }
       case "ask": {
-        if (!t.final && !(await this.until(t, () => t.final))) return "stop"; // the answer may be in the words still to come
+        if (!t.final && !(await this.until(t, () => this.more(t, on)))) return "stop"; // the answer may be in the words still to come
         if (compare(on, t.say) !== "same") return "stop";
         const a = await this.question(t, cmd.text ?? "What next?", "question");
         if (a === undefined) return "stop";
@@ -320,8 +322,8 @@ export class HandsEngine extends EventEmitter {
         return "stop";
       }
       case "done": {
-        if (!t.final) { await this.until(t, () => t.final); if (t.over) return "stop"; }
-        if (compare(on, t.say) !== "same") return "stop";
+        if (!t.final) { await this.until(t, () => this.more(t, on)); if (t.over) return "stop"; }
+        if (!t.final || compare(on, t.say) !== "same") return "stop";
         if (!t.checkedDone && t.mode !== "show" && t.mode !== "guide" && t.steps.length) {
           t.checkedDone = true;
           const now = await this.look(t);
@@ -356,6 +358,11 @@ export class HandsEngine extends EventEmitter {
     const again = t.lastDone === key && !wantsRepeat(t.say);
     if (source === "planned" && (t.once.has(key) || again)) {
       if (++t.repeats > 3) { this.finish(t, "failed", "I got stuck repeating a step, so I stopped. Please check what is done."); return { ok: false }; }
+      if (t.repeats === 1 && t.final && screen && t.steps.some((s) => s.state === "done") && await this.judge("done", `Request: ${t.say}\nDone so far:\n${t.history.slice(-10).join("\n")}\n\n${describeScreen({ ...screen, elements: screen.elements.slice(0, 90) })}`, false)) {
+        const last = t.steps.at(-1)!;
+        this.finish(t, "finished", last.state === "unsure" ? `I could not see a change after this step, please check it: ${last.text}.` : "Done.");
+        return { ok: false };
+      }
       t.history.push(`NOT repeated, it was already done: ${text}. Reply done if nothing else is left.`);
       return { ok: true }; // the rest of the plan may still be right
     }
@@ -461,13 +468,13 @@ export class HandsEngine extends EventEmitter {
   }
 
   /** A yes or no from the small model. A slow or broken check never blocks the user: it counts as yes. */
-  private async judge(which: "meant" | "done", about: string): Promise<boolean> {
+  private async judge(which: "meant" | "done", about: string, ifBroken = true): Promise<boolean> {
     const began = this.now();
     try {
       const a = await this.ask(this.d.models().fast, `${prompts.judge[which]}\n\n${about}`);
       this.d.log?.({ at: new Date(this.now()).toISOString(), task: this.task?.id ?? "", kind: `check:${which}`, ok: true, ms: this.now() - began });
       return !/^\W*no\b/i.test(a);
-    } catch { return true; }
+    } catch { return ifBroken; }
   }
 
   private async ground(t: Task, see: string): Promise<{ x: number; y: number } | undefined> {

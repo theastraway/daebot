@@ -79,6 +79,9 @@
     "start": "^((okay|ok|hey|please|can you|could you|would you|daebot|mind|so|um|uh|now|just)[ ,]+)*(open|launch|go|click|press|select|choose|pick|check|uncheck|tick|untick|turn|set|type|write|enter|fill|put|add|create|make|start|search|find|look up|scroll|close|switch|move|drag|copy|paste|save|rename|show|play|pause|reply|send|delete|remove|book|change|mark|sort|filter) +[^ ]+",
     "dangling": "(^| )(the|a|an|to|in|on|at|of|for|and|then|with|into|from|my|this|that|is|as|by|or|so|um|uh|go|click|press|type|open|called|named|says|saying)$",
     "nextClause": "^(then|and then|after that|and (also |please )?(open|launch|go|click|press|select|choose|pick|check|uncheck|tick|untick|turn|set|type|write|enter|fill|put|add|create|make|start|search|find|look up|scroll|close|switch|move|drag|copy|paste|save|rename|show|play|pause|reply|send|delete|remove|book|change|mark|sort|filter))( |$)",
+    "settled": "While the user talks, everything before the last place where the rest matches nextClause is complete and may be carried out in full. If the words match noSplit the sentence is never split; if they match thenOnly it is split only where the rest starts with then, and then or after that.",
+    "noSplit": "\\b(saying|says|say|tell|telling|reply|answer|called|named)\\b",
+    "thenOnly": "\\b(write|type|enter|message|note|put|fill)\\b",
     "changed": "\\b(no|not|wait|actually|instead|never mind|nevermind|scratch that|i mean|sorry|stop|cancel)\\b"
   },
   "early": {

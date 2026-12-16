@@ -111,6 +111,18 @@ export function clauseDone(was: string, now: string): boolean {
   return b.length > a.length && a.every((w, i) => w === b[i]) && re(spec.clear.nextClause).test(b.slice(a.length).join(" "));
 }
 
+/** The part of a sentence that is complete while the user is still talking: what came before the last "then ..." or "and open ...". */
+export function settled(say: string): string | undefined {
+  const raw = say.trim().split(/\s+/);
+  for (let i = raw.length - 1; i > 1; i--) {
+    const rest = words(raw.slice(i).join(" ")).join(" "), done = raw.slice(0, i).join(" ").replace(/[,;.]+$/, "");
+    if (!re(spec.clear.nextClause).test(rest) || re(spec.clear.noSplit).test(done) || !isClear(done)) continue;
+    if (re(spec.clear.thenOnly).test(done) && !/^(then|and then|after that)\b/i.test(rest)) continue;
+    return done;
+  }
+  return undefined;
+}
+
 /** May this run while the user is still in the middle of the clause? */
 export function runsEarly(cmd: Command, el: Control | null | undefined, say: string): boolean {
   if (spec.early.commands.includes(cmd.do)) return true;
@@ -128,7 +140,7 @@ export function mentioned(say: string, els: Control[]): Control | undefined {
   const said = ` ${words(say).join(" ")} `;
   let best: Control | undefined, size = 0;
   for (const e of els) {
-    const label = words(e.label).join(" ");
+    const label = words(e.label).filter((w) => !["your", "my", "the", "a"].includes(w)).join(" ");
     if (label.length > 2 && label.length > size && said.includes(` ${label} `)) { best = e; size = label.length; }
   }
   return best;

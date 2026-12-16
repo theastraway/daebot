@@ -31,12 +31,13 @@ const PAGE_CASES = [
   { say: "Scroll down", want: { scroll: (x) => x > 50 } },
   { say: "Tick the box that says I can bring a van", want: { van: true } },
   { say: "Write two trays of tomatoes in the note", want: { note: "two trays of tomatoes" } },
+  { say: "Put Nora Quill in the name then choose Saturday then tick the box that says I can bring a van and then write two trays of tomatoes in the note", want: { name: "nora quill", day: "Saturday", van: true, note: "two trays of tomatoes" } },
   { say: "Fill in the name as Sam Reed and the email as sam at example dot com then send it", answer: "no", ask: true, want: { name: "sam reed", email: (t) => t === "sam@example.com" } },
 ];
 const START = { items: ["Eggs", "Bread"], item: "", search: "", message: "", passwordChanged: false, urgent: false, color: "Red", selected: -1, sent: 0, deleted: 0, icon: 0, scroll: 0, active: false };
 const plain = (t) => t.toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\b10\b/g, "ten").replace(/\s+/g, " ").trim();
 const CASES = [
-  { say: "Add milk to the list and then mark it urgent", want: { items: ["eggs", "bread", "milk"], urgent: true } },
+  { say: "Add milk to the list and then mark it urgent", want: { items: ["eggs", "bread", "milk"], urgent: true, selected: (x) => x === -1 || x === 2 } }, // "it" may be read as the new row, so selecting that row is allowed
   { say: "Scroll down", want: { scroll: (x) => x > 0.05 } },
   { say: "Write a message saying the meeting moved to Monday at ten", want: { message: (t) => ["the meeting moved to monday at ten", "the meeting has moved to monday at ten", "the meeting has been moved to monday at ten", "meeting moved to monday at ten"].includes(plain(t)) } },
   { say: "Set the color to blue", want: { color: "Blue" } },
@@ -76,9 +77,20 @@ for (let run = 0; run < Number(arg("runs", "1")); run++) {
     let asked = false, firstAt;
     const engine = new HandsEngine({ helper, models: () => ({ provider, main, fast, seesImages: false, guarded: false, readOnly: false }), log: (t) => { log.push(t); if (t.first) firstAt = performance.now(); } });
     engine.on("view", (v) => { if (v?.ask && !asked) { asked = true; setTimeout(() => engine.answer(v.ask.id, c.answer ?? "no"), 200); } });
+    let film;
+    if (process.argv.includes("--film")) { // the fixture and the helper's own windows only, never the desktop
+      const fb = spawnSync("xcrun", ["swiftc", "-O", "-swift-version", "5", "-o", join(dir, "film"), join(dirname(fileURLToPath(import.meta.url)), "Film.swift")], { encoding: "utf8" });
+      if (fb.status !== 0) throw new Error(fb.stderr);
+      writeFileSync(join(dir, "words.txt"), "");
+      await helper.call("snapshot", { pid: pad.pid }); await sleep(4000); // let the page draw
+      const hp = spawnSync("pgrep", ["-P", String(process.pid), "astra-hands"], { encoding: "utf8" }).stdout.trim();
+      film = spawn(join(dir, "film"), [arg("seconds", "14"), dir, String(pad.pid), hp], { stdio: "inherit" });
+      await sleep(1200);
+    }
+    const heard = (w) => { if (film) writeFileSync(join(dir, "words.txt"), w); };
     const words = c.say.split(" "), t0 = performance.now();
     let id, spokenAt;
-    for (let i = 1; i <= words.length; i++) { id = engine.say(words.slice(0, i).join(" "), { final: false, mode: "background", pid: pad.pid, id, spoken: true }); await sleep(WORD_MS); }
+    for (let i = 1; i <= words.length; i++) { heard(words.slice(0, i).join(" ")); id = engine.say(words.slice(0, i).join(" "), { final: false, mode: "background", pid: pad.pid, id, spoken: true }); await sleep(WORD_MS); }
     spokenAt = performance.now();
     engine.say(c.say, { final: true, mode: "background", pid: pad.pid, id, spoken: true });
     const v = await Promise.race([engine.idle(), sleep(60_000).then(() => engine.view())]);
@@ -89,6 +101,7 @@ for (let run = 0; run < Number(arg("runs", "1")); run++) {
     results.push(r);
     console.log(`${r.pass ? "PASS" : "FAIL"}  ${c.say}\n      first move ${r.firstMoveMs} ms, first action ${r.firstAfterClearMs} ms after clear, ${r.firstAfterSpeechMs} ms from the end of speech; total ${r.totalMs} ms; ${r.state}: ${r.message};${bad.length ? ` wrong: ${bad.join(", ")};` : ""}${asked !== !!c.ask ? (asked ? " asked when it should not;" : " did not ask;") : ""} ${JSON.stringify(r.steps)}`);
     if (!r.pass || process.env.HANDS_DEBUG) console.log("      pad", JSON.stringify({ ...s, pid: undefined }), "\n      history", JSON.stringify(engine.history()));
+    if (film) await new Promise((r) => film.on("exit", r));
     helper.close(); pad.close();
     await sleep(200);
   }

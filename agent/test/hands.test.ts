@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import cases from "../src/hands/shared/cases.json" with { type: "json" };
-import { CommandReader, clauseDone, compare, decide, describeScreen, isClear, matchInstant, parseCommand, runsEarly } from "../src/hands/core.ts";
+import { CommandReader, clauseDone, compare, decide, describeScreen, isClear, matchInstant, parseCommand, runsEarly, settled } from "../src/hands/core.ts";
 import type { Command, Control } from "../src/hands/core.ts";
 import { HandsEngine } from "../src/hands/engine.ts";
 import type { HandsMode, Timing } from "../src/hands/engine.ts";
@@ -153,6 +153,32 @@ test("stop and Esc end the run and the model call", async () => {
     const n = helper.acts.length; await engine.idle(); await tick(150);
     assert.equal(engine.view()?.state, "stopped"); assert.equal(helper.acts.length, n);
   }
+});
+test("each finished part of a long sentence is done while the user is still talking", async () => {
+  const seen: string[] = [];
+  const { engine, helper } = setup([['{"do":"type","ref":"e1","text":"milk"}', '{"do":"look"}'], ['{"do":"type","ref":"e1","text":"milk"}', '{"do":"look"}'], ['{"do":"click","ref":"e2"}', '{"do":"done"}']], { seen });
+  let id: string | undefined;
+  for (const w of ["put milk", "put milk in the", "put milk in the item", "put milk in the item then", "put milk in the item then press", "put milk in the item then press the add"]) { id = engine.say(w, { final: false, mode: "background", pid: 7, id }); await tick(90); }
+  assert.deepEqual(helper.acts.map((x) => x.kind), ["type"]); assert.ok(seen.some((x) => x.startsWith("Request: put milk in the item\n")));
+  engine.say("put milk in the item then press the add button", { final: true, mode: "background", pid: 7, id });
+  assert.equal((await engine.idle())?.state, "finished"); assert.deepEqual(helper.acts.map((x) => x.kind), ["type", "click"]);
+});
+test("a sentence is split only where a part is complete", () => {
+  for (const [say, want] of [["put milk in the item then", "put milk in the item"], ["open Mail and then search for Nora and", "open Mail"], ["open mail and search for", "open mail"], ["write we will call and book", undefined], ["tell her we meet then eat", undefined], ["scroll down", undefined]] as const) assert.equal(settled(say), want, say);
+});
+test("words said after a stop do not start the request again", async () => {
+  const { engine, helper } = setup([ADD]);
+  const id = engine.say("add milk to", { final: false, mode: "background", pid: 7 });
+  await engine.stop();
+  engine.say("add milk to the list", { final: false, mode: "background", pid: 7, id });
+  engine.say("add milk to the list", { final: true, mode: "background", pid: 7, id });
+  await tick(60);
+  assert.equal(engine.view()?.state, "stopped"); assert.equal(helper.acts.length, 0);
+});
+test("a plan that comes back a second time is not run again", async () => {
+  const { engine, helper } = setup([[...ADD.slice(0, 2), '{"do":"look"}'], ADD]);
+  go(engine, "add milk to the list");
+  assert.equal((await engine.idle())?.state, "finished"); assert.deepEqual(helper.acts.map((x) => x.kind), ["type", "click"]);
 });
 test("a pause holds the next step until resume", async () => {
   const { engine, helper } = setup([ADD], { gap: 40 });
