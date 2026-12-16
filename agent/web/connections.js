@@ -390,10 +390,23 @@ export function initConnections({ json, h, notify, isHosted, onPick, currentMode
     const sw = h("button", `u-switch${v.enabled ? " on" : ""}`); sw.type = "button"; sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", String(!!v.enabled)); sw.setAttribute("aria-label", "Work my MIND to-dos"); sw.append(h("i"));
     const swRow = h("div", "conn-switch"); swRow.append(h("span", "", "Work my MIND to-dos"), sw);
     const state = status();
+    // The Claude model for these to-dos. This computer's own Claude login does (and pays for) the work, so its choice wins over the to-do's.
+    const pickRow = h("label", "conn-switch eng-model");
+    const sel = h("select", "eng-model-pick"); sel.setAttribute("aria-label", "Claude model");
+    for (const [id, name] of [["", "Claude's default"], ["sonnet", "Sonnet"], ["opus", "Opus"], ["haiku", "Haiku"]]) { const o = h("option", "", name); o.value = id; sel.append(o); }
+    let saved = typeof v.claudeModel === "string" ? v.claudeModel : "";
+    sel.value = saved;
+    pickRow.append(h("span", "", "Claude model"), sel);
+    sel.addEventListener("change", async () => {
+      sel.disabled = true; state.textContent = "Saving…";
+      try { await json("/settings/life", { method: "PUT", body: JSON.stringify({ claudeModel: sel.value }) }); saved = sel.value; state.textContent = "Saved. The next to-do uses it."; }
+      catch (e) { sel.value = saved; state.textContent = errText(e); }
+      sel.disabled = false;
+    });
     const acts = h("div", "cap-acts");
     const stop = h("button", "btn-quiet sm", "Stop this to-do"); stop.type = "button"; stop.hidden = v.state !== "working";
     acts.append(stop, state);
-    host.replaceChildren(line, swRow, acts, fine("When this is on, the to-dos you add in MIND LIFE with \"Let MIND work on this\" are claimed by this computer: Claude Code does the work with your own Claude Code and GitHub logins, and the to-do lands in Ready to test for you to Verify or Send back. Turn on \"MIND works my to-dos\" in MIND LIFE too. One to-do at a time."));
+    host.replaceChildren(line, swRow, pickRow, acts, fine("When this is on, the to-dos you add in MIND LIFE with \"Let MIND work on this\" are claimed by this computer: Claude Code does the work with your own Claude Code and GitHub logins, and the to-do lands in Ready to test for you to Verify or Send back. Turn on \"MIND works my to-dos\" in MIND LIFE too. One to-do at a time."));
     sw.addEventListener("click", async () => {
       sw.disabled = true; state.textContent = "Saving…";
       try { await json("/settings/life", { method: "PUT", body: JSON.stringify({ enabled: sw.getAttribute("aria-checked") !== "true" }) }); await mountLife(host); }

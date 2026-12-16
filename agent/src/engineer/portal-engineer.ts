@@ -17,6 +17,7 @@ import { homedir, hostname } from "node:os";
 import { delimiter, join } from "node:path";
 import { portalOrigin } from "../astra/board-tool.ts";
 import { safeData } from "../routines/runner.ts";
+import { killTree } from "./kill-tree.ts";
 import type { ClaudeJobs } from "./claude-code.ts";
 import { validModelId } from "../settings.ts";
 import { LEGACY_ENV_PREFIX } from "../env-names.ts";
@@ -262,9 +263,14 @@ export function summaryOf(lines: string[]): { ok: boolean; summary: string } {
   return { ok: false, summary: last || "Claude Code ended without a result." };
 }
 
-/** The user's own `claude` CLI: ~/.local/bin, Homebrew, then PATH. */
-export function findClaude(env: Record<string, string | undefined> = process.env, exists: (p: string) => boolean = existsSync): string | undefined {
+/** The user's own `claude` CLI: ~/.local/bin, Homebrew, then PATH. On Windows it is claude.exe (a bare `claude` there is npm's shell script, which cannot be spawned). */
+export function findClaude(env: Record<string, string | undefined> = process.env, exists: (p: string) => boolean = existsSync, platform: string = process.platform): string | undefined {
   const home = env.HOME || homedir();
+  if (platform === "win32") {
+    const win = [env.DAEBOT_CLAUDE_BIN, join(home, ".local", "bin", "claude.exe")];
+    for (const d of String(env.PATH ?? "").split(delimiter)) if (d) win.push(join(d, "claude.exe"));
+    return win.find((c) => !!c && exists(c));
+  }
   const cands = [env.DAEBOT_CLAUDE_BIN, join(home, ".local", "bin", "claude"), "/opt/homebrew/bin/claude", join(home, "homebrew", "bin", "claude"), "/usr/local/bin/claude", join(home, ".claude", "local", "claude")];
   for (const d of String(env.PATH ?? "").split(delimiter)) if (d) cands.push(join(d, "claude"));
   return cands.find((c) => !!c && exists(c));
@@ -274,6 +280,8 @@ export function findClaude(env: Record<string, string | undefined> = process.env
 export function childEnv(base: NodeJS.ProcessEnv, api: string, taskToken: string): NodeJS.ProcessEnv {
   const home = base.HOME || homedir();
   const env: NodeJS.ProcessEnv = { ...base };
+  // Windows calls it "Path": a copied environment is case-sensitive, so without this the child would get two of them and lose git and gh.
+  for (const k of Object.keys(env)) if (k !== "PATH" && k.toUpperCase() === "PATH") { env.PATH ??= env[k]; delete env[k]; }
   for (const k of Object.keys(env)) if (/^(ANTHROPIC_API_KEY|ANTHROPIC_AUTH_TOKEN|MIND_API_KEY|DAEBOT_.*(KEY|TOKEN|SECRET).*|OPENROUTER_API_KEY|PORTAL_DAEBOT_TOKEN)$/.test(k) || (k.startsWith(LEGACY_ENV_PREFIX) && /(KEY|TOKEN|SECRET)/.test(k))) delete env[k];
   const extra = [join(home, ".local", "bin"), "/opt/homebrew/bin", join(home, "homebrew", "bin"), "/usr/local/bin", "/usr/bin", "/bin"];
   const have = String(env.PATH ?? "").split(delimiter).filter(Boolean);
@@ -292,7 +300,7 @@ export const CLAUDE_INSTALL_HINT = "curl -fsSL https://claude.ai/install.sh | ba
 export async function runsOk(bin: string, args: string[], env: NodeJS.ProcessEnv, timeoutMs = 20_000): Promise<boolean> {
   return await new Promise<boolean>((resolve) => {
     try {
-      const c = spawn(bin, args, { env, stdio: "ignore" });
+      const c = spawn(bin, args, { env, stdio: "ignore", windowsHide: true });
       const t = setTimeout(() => { try { c.kill("SIGKILL"); } catch { /* gone */ } resolve(false); }, timeoutMs);
       t.unref?.();
       c.on("error", () => { clearTimeout(t); resolve(false); });
@@ -307,6 +315,9 @@ export async function checkEligible(o: { platform?: string; env?: NodeJS.Process
   if (!["darwin", "linux", "win32"].includes(platform)) return { ok: false, reason: "this device is not a computer" };
   const env = childEnv(o.env ?? process.env, "", "");
   const bin = (o.find ?? (() => findClaude(env)))();
+  if (!bin && platform === "win32" && !o.find && String(env.PATH ?? "").split(delimiter).some((d) => d && existsSync(join(d, "claude.cmd")))) {
+    return { ok: false, reason: "Claude Code was installed with npm; Daebot needs the Windows installer version (claude.exe)" };
+  }
   if (!bin) return { ok: false, reason: "Claude Code not installed" };
   if (!(await (o.runs ?? runsOk)(bin, ["--version"], env))) return { ok: false, reason: "Claude Code is installed but does not run (`claude --version` failed)" };
   return { ok: true };
@@ -323,13 +334,13 @@ export async function checkPreflight(o: { env?: NodeJS.ProcessEnv; runs?: (bin: 
   return { ok: true };
 }
 
-export async function spawnClaude(a: { bin: string; job: Dispatch; dir: string; prompt: string; env: NodeJS.ProcessEnv; signal: AbortSignal; onLine(line: string): void; tools?: string }): Promise<ClaudeRun> {
-  const args = ["-p", a.prompt, "--output-format", "stream-json", "--verbose", "--allowed-tools", a.tools ?? DEFAULT_TOOLS];
+export async function spawnClaude(a: { bin: string; job: Dispatch; dir: string; prompt: string; env: NodeJS.ProcessEnv; signal: AbortSignal; onLine(line: string): void; tools?: string; model?: string }): Promise<ClaudeRun> {
+  const args = ["-p", a.prompt, "--output-format", "stream-json", "--verbose", "--allowed-tools", a.tools ?? DEFAULT_TOOLS, ...(a.model ? ["--model", a.model] : [])];
   return await new Promise<ClaudeRun>((resolve) => {
-    const child = spawn(a.bin, args, { cwd: a.dir, env: a.env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32" });
+    const child = spawn(a.bin, args, { cwd: a.dir, env: a.env, stdio: ["ignore", "pipe", "pipe"], detached: process.platform !== "win32", windowsHide: true });
     const lines: string[] = [];
     let buf = "", err = "";
-    const kill = (sig: NodeJS.Signals): void => { try { if (child.pid && process.platform !== "win32") process.kill(-child.pid, sig); else child.kill(sig); } catch { /* already gone */ } };
+    const kill = (sig: NodeJS.Signals): void => killTree(child, sig);
     const onAbort = (): void => { kill("SIGTERM"); setTimeout(() => kill("SIGKILL"), 10_000).unref(); };
     if (a.signal.aborted) onAbort(); else a.signal.addEventListener("abort", onAbort, { once: true });
     child.stdout.setEncoding("utf8");
