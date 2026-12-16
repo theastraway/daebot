@@ -285,6 +285,8 @@ test("killTree: Windows ends the whole tree with taskkill; elsewhere the process
   const ran: string[] = [];
   killTree({ pid: 4242, kill: () => true }, "SIGTERM", "win32", (c, a) => ran.push([c, ...a].join(" ")));
   assert.deepEqual(ran, ["taskkill /pid 4242 /T /F"]);
+  killTree({ pid: 4242, kill: () => true, exitCode: 0 }, "SIGKILL", "win32", (c, a) => ran.push([c, ...a].join(" ")));
+  assert.equal(ran.length, 1, "a finished child is left alone: its pid may be someone else by now");
 });
 
 test("spawnClaude passes --model only when one is set", async () => {
