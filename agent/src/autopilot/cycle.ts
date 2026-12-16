@@ -14,7 +14,7 @@
 import {
   APPROVAL_PREFIX, AUTO_TAG, BOARD_LIMIT, GOALS_TITLE, classifyApproval, normTitle, sameWork, setupTopic, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
   FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
-  blockedFallbackPrompt, heldRetryLine, isApproval, ownerInputs, waitingSteps, spentKpiCards, isOpenWork, kpiCardFor, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
+  blockedFallbackPrompt, heldRetryLine, isApproval, ownerInputs, waitingSteps, spentKpiCards, splitSettled, isOpenWork, kpiCardFor, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
   continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch, REPLY_FORMAT, isOwnerAskItem, MAX_ATTEMPTS, coveredTopics,
 } from "./core.ts";
 import { normalizeProviders } from "../mind/integrations.ts";
@@ -303,6 +303,8 @@ export class Cycle {
   private docIndex?: Promise<DocRef[] | undefined>;
   /** Dec 12 2026: the company's folder ids, read once per cycle (a deliverable may cite a MIND folder by id, e.g. a Leads folder). */
   private folderIndex?: Promise<Set<string>>;
+  /** The READMEs of the company's own repos, read once per cycle (readmeNames). */
+  private readmes?: Promise<string[]>;
   /** Dec 12 2026: the company's MIND GitHub connection id, looked up once per cycle for the citation check's repo reads. */
   private ghServer?: Promise<string | undefined>;
   /** Dec 12 2026: this cycle's KPI snapshot document body (the ids it names are the autopilot's own citations). */
@@ -566,7 +568,9 @@ export class Cycle {
         text = body;
       }
     }
-    this.company.goals = text;
+    const { goals, settled } = splitSettled(text);
+    this.company.goals = goals;
+    this.company.settled = settled;
     this.company.goalsProposed = goalsProposed(text);
     this.report.goalsDocId ??= st.data.goalsDocId;
   }
@@ -1488,7 +1492,7 @@ export class Cycle {
     for (const m of (i.description ?? "").matchAll(/MIND document ([\w-]{8,})/g)) filed.add(m[1]);
     // Dec 12 2026 (Company C 08:00 ET, card 0863a4a8): ids named in the card, the KPI snapshot or the goals document are the
     // company's own records citing them (the snapshot names the to-do that proposed the target), so citing them again is not unverified.
-    for (const id of idsIn([i.description ?? "", this.kpiDoc, this.company.goals ?? ""].join("\n"))) filed.add(id);
+    for (const id of idsIn([i.description ?? "", this.kpiDoc, this.company.goals ?? "", this.company.settled ?? ""].join("\n"))) filed.add(id);
     // Dec 13 2026 (Company D, AC2, AstraHQ decision memos held 6-7.5/10): the memos name the board's own to-dos by their 8-character short id,
     // and the direct to-do lookup below only resolves a full id, so real board items counted as sources the company MIND lacks. A cited id
     // that is (the start of) a to-do on the board read this cycle is the company's own record.
@@ -1526,29 +1530,57 @@ export class Cycle {
     for (const p of [...paths].sort((a, b) => Number(b.includes("/")) - Number(a.includes("/"))).slice(0, 4)) {
       if (!p.includes("/") && extra.some((x) => x.id.startsWith("repo:") && x.title.toLowerCase().endsWith(`/${p.toLowerCase()}`))) continue;
       // Dec 15 2026 (Company K 16:00 ET, card 4e4ba28f): "tests.yml and claims-prebuild.yml" are GitHub workflow files, named without their folder.
+      // Dec 16 2026 (EarthMind 08:00 ET, card d04b672d, 8.5/10 and held): "godseye-land.json" and "demo.html" are in the repo's app/ folder, which
+      // the plan names on another line, and "overview.json" is a built file the repo's README describes. All three are the company's own.
+      if (!p.includes("/") && (await this.repoHasIn(p, body, signal) || await this.readmeNames(p, signal))) { extra.push({ id: `repo:${p}`, title: p }); continue; }
       if (await this.repoHas(p, signal) || (/^[\w.-]+\.ya?ml$/i.test(p) && await this.repoHas(`.github/workflows/${p}`, signal))) extra.push({ id: `repo:${p}`, title: p });
     }
     return checkCitations(cited, [...docs, ...extra], filed);
   }
 
+  /** A bare file name, looked up in the folders the deliverable itself names (`app/`), at most 3. Read-only. */
+  private async repoHasIn(name: string, body: string, signal: AbortSignal): Promise<boolean> {
+    const dirs = new Set<string>();
+    for (const m of body.matchAll(/(?<![\w./:-])((?:[\w-]+\/){1,3})(?=[\s`'"),;*]|$)/gm)) dirs.add(m[1]);
+    for (const d of [...dirs].slice(0, 3)) if (await this.repoHas(`${d}${name}`, signal)) return true;
+    return false;
+  }
+
+  /** Whether the README of one of the company's own repos names the file (each README is read once per cycle). */
+  private async readmeNames(name: string, signal: AbortSignal): Promise<boolean> {
+    this.readmes ??= (async () => {
+      const out: string[] = [];
+      for (const r of (this.d.store.data.kpi?.repos ?? []).slice(0, 3)) { const t = await this.repoFile(`${r}/README.md`, signal); if (t) out.push(t); }
+      return out;
+    })();
+    const word = new RegExp(`(?<![\\w.-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w-])`, "i");
+    return (await this.readmes).some((t) => word.test(t));
+  }
+
   /** Dec 12 2026: whether one of the company's own repos (store kpi.repos) has the file at `path` (an "owner/repo/" prefix is allowed). Read-only. */
   private async repoHas(path: string, signal: AbortSignal): Promise<boolean> {
+    return (await this.repoFile(path, signal)) !== undefined;
+  }
+
+  /** The text of the file at `path` in the first of the company's own repos that has it. Read-only. */
+  private async repoFile(path: string, signal: AbortSignal): Promise<string | undefined> {
     const repos = (this.d.store.data.kpi?.repos ?? []).filter((r) => /^[\w.-]+\/[\w.-]+$/.test(r)).slice(0, 3);
     const rest = this.d.mindRest;
-    if (!repos.length || !rest) return false;
+    if (!repos.length || !rest) return undefined;
     this.ghServer ??= githubServer({ mindRest: rest } as never, signal).catch(() => undefined);
     const server = await this.ghServer;
-    if (!server) return false;
+    if (!server) return undefined;
     for (const full of repos) {
       const [owner, repo] = full.split("/");
       const rel = path.toLowerCase().startsWith(`${full.toLowerCase()}/`) ? path.slice(full.length + 1) : path.replace(/^\//, "");
       if (!rel || rel.includes("..")) continue;
       try {
         const t = toolText(await rest("POST", `/mcp/servers/${encodeURIComponent(server)}/tools/call`, { name: "get_file_contents", arguments: { owner, repo, path: rel } }, signal));
-        if (parseFileContents(t)) return true;
+        const f = parseFileContents(t);
+        if (f) return f.content;
       } catch { /* not in this repo */ }
     }
-    return false;
+    return undefined;
   }
 
   /** The company's folder ids (the whole tree), read once per cycle. Empty when the read failed. */
@@ -1601,7 +1633,7 @@ export class Cycle {
     if (!ceo) return undefined;
     // v6: the re-grade is anchored to the first grade (quality.ts regradeSection / anchorRegrade); the bar itself is unchanged.
     const citations = await this.citationCheck(i, body, signal);
-    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: doneFor(i), body, flags, pending, facts: this.measuredFacts(i), citations, queue: this.decisionQueue(i), unconfirmed, ...(prev ? { previous: { grade: prev.grade, changed: changedLines(prev.before, body) } } : {}) });
+    const prompt = gradePrompt({ company: this.d.company, title: i.title, done: doneFor(i), body, flags, pending, facts: this.measuredFacts(i), citations, queue: this.decisionQueue(i), unconfirmed, settled: this.company.settled, ...(prev ? { previous: { grade: prev.grade, changed: changedLines(prev.before, body) } } : {}) });
     // Dec 11 2026: whatever the grader wrote, a cited source the company MIND lacks is unverified and contradicting forecasts fail Consistent.
     const anchor = (g: Grade | undefined): Grade | undefined => {
       if (!g) return g;
