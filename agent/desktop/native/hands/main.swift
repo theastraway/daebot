@@ -38,9 +38,11 @@ func handle(_ r: Json) throws -> Json {
   case "snapshot": return try Snapshot.take(r.num("pid").map { pid_t($0) }, max: min(600, Int(r.num("max") ?? 200)))
   case "run.begin":
     guard let id = r.str("run"), !id.isEmpty, let mode = Mode(rawValue: r.str("mode") ?? "") else { throw HandsError("bad_request", "A run and a mode are needed.") }
-    let pid = r.num("pid").map { pid_t($0) } ?? NSWorkspace.shared.frontmostApplication?.processIdentifier ?? 0
+    let behind = r["pid"] == nil && r.flag("behind")
+    let pid = r.num("pid").map { pid_t($0) } ?? (behind ? Ax.behindHost() : NSWorkspace.shared.frontmostApplication?.processIdentifier) ?? 0
     if r["pid"] != nil { _ = try Ax.requireApp(pid) }
     try RunState.shared.begin(id, mode, pid)
+    if behind && mode == .full && pid > 0 { Ax.bringForward(pid) }
     try Watch.running(true, ignoring: r["ignoreKeys"] as? [String] ?? [])
     return ["pid": Int(pid)]
   case "run.target":

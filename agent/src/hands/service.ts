@@ -1,6 +1,7 @@
 // Hands in the Daebot desktop app: the switch, the consent, one helper process, hold to talk, and the local timing file. Design: docs/HANDS.md.
 // Off until the user turns it on and agrees to what is sent. Local gateways only: a hosted server never builds one of these.
-import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import type { Provider } from "../types.ts";
 import { HandsEngine } from "./engine.ts";
@@ -20,6 +21,19 @@ export const HANDS_HOSTS: Record<string, string[]> = {
 export const MODES: HandsMode[] = ["show", "background", "full", "guide"];
 export interface HandsSettings { on: boolean; consent: number; mode: HandsMode; talk: boolean; model: string }
 const FRESH: HandsSettings = { on: false, consent: 0, mode: "show", talk: true, model: "" };
+
+let apps: { at: number; names: Set<string> } | undefined;
+/** Is this the name of an app on this Mac? Lets "open Safari" run with no model. */
+export function installedApp(name: string): boolean {
+  if (!apps || Date.now() - apps.at > 300_000) {
+    const names = new Set<string>(["finder"]);
+    for (const d of ["/Applications", "/Applications/Utilities", "/System/Applications", "/System/Applications/Utilities", "/System/Cryptexes/App/System/Applications", join(homedir(), "Applications")]) {
+      try { for (const f of readdirSync(d)) if (f.endsWith(".app")) names.add(f.slice(0, -4).toLowerCase()); } catch { /* no such folder */ }
+    }
+    apps = { at: Date.now(), names };
+  }
+  return apps.names.has(name.trim().toLowerCase());
+}
 
 export interface HandsModels { provider: Provider; main: string; fast: string; seesImages: boolean; guarded: boolean; readOnly: boolean }
 export interface HandsDeps {
@@ -96,14 +110,23 @@ export class HandsService {
     const start = this.d.start ?? (() => { const p = helperPath(this.d.env); if (!p) throw new HandsFailure("unsupported", "Hands needs the Daebot Mac app."); return HelperProcess.start(p, "Daebot"); });
     const { helper, perms } = await start();
     this.helper = helper; this.perms = perms;
-    const engine = new HandsEngine({ helper, models: () => this.d.models(this.s.model), log: (t) => this.log(t) });
+    if (!perms.accessibility) this.waitForAccess(helper);
+    const engine = new HandsEngine({ helper, models: () => this.d.models(this.s.model), isApp: installedApp, log: (t) => this.log(t) });
     this.engine = engine;
     helper.on("event", (e) => this.onEvent(e));
     if (this.d.env?.DAEBOT_HANDS_EVENTS) engine.on("view", (v) => this.event({ ev: "view", v })); // test builds only
     await this.watch();
     return engine;
   }
-  private async watch(): Promise<void> { await this.helper?.call("watch", { hold: this.s.talk ? "ctrl_option" : null }).catch(() => {}); }
+  /** The user turns Accessibility on in System Settings, so look again now and then, then start listening for the talk keys. */
+  private waitForAccess(helper: HandsHelper): void {
+    const t = setInterval(() => {
+      if (this.helper !== helper) return clearInterval(t);
+      void helper.call("perms").then((p) => { this.perms = p as Perms; if (this.perms.accessibility) { clearInterval(t); void this.watch(); } }).catch(() => {});
+    }, 2000);
+    t.unref?.();
+  }
+  private async watch(): Promise<void> { if (this.perms?.accessibility) await this.helper?.call("watch", { hold: this.s.talk ? "ctrl_option" : null }).catch(() => {}); }
 
   private onEvent(e: Record<string, any>): void {
     if (this.d.env?.DAEBOT_HANDS_EVENTS) this.event(e);

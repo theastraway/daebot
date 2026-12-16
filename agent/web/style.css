@@ -3913,6 +3913,7 @@ button.wf-item-main:hover .wf-item-n { text-decoration: underline; text-underlin
 }
 
 /* Hands (web/hands.js): consent, typed request, modes. Plain rows, no chips. */
+.hands-card .screen-actions { margin-top: 8px; }
 .hands-card { width: min(520px, 100%); max-height: 86dvh; overflow: auto; }
 .hands-consent { margin: 0; display: grid; gap: 4px; font-size: 14px; }
 .hands-consent dt { font-weight: 600; margin-top: 6px; } .hands-consent dd { margin: 0; color: var(--ink-2); }

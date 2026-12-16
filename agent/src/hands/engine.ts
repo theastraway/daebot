@@ -176,7 +176,7 @@ export class HandsEngine extends EventEmitter {
   private steady = (t: Task, ms: number): boolean => t.final || this.now() - t.heardAt >= ms;
 
   private async run(t: Task): Promise<void> {
-    const begun = await this.d.helper.call("run.begin", { run: t.id, mode: t.mode, ...(t.pid ? { pid: t.pid } : {}) });
+    const begun = await this.d.helper.call("run.begin", { run: t.id, mode: t.mode, ...(t.pid ? { pid: t.pid } : t.spoken ? {} : { behind: true }) }); // typed: our own window is in front, so the app behind it is meant
     t.begun = true;
     t.pid = t.pid ?? Number(begun.pid);
     this.bubble(t);

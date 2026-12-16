@@ -160,6 +160,35 @@ enum Ax {
     return nil
   }
 
+  /// The app that started this helper, when it has windows.
+  static let host: pid_t? = {
+    var p = getppid()
+    for _ in 0..<8 where p > 1 {
+      if let a = NSRunningApplication(processIdentifier: p), a.activationPolicy == .regular { return p }
+      var info = kinfo_proc(), size = MemoryLayout<kinfo_proc>.stride, mib: [Int32] = [CTL_KERN, KERN_PROC, KERN_PROC_PID, p]
+      guard sysctl(&mib, 4, &info, &size, nil, 0) == 0, size > 0 else { return nil }
+      p = info.kp_eproc.e_ppid
+    }
+    return nil
+  }()
+
+  /// The app the user was in before typing in our own window: the next window down.
+  static func behindHost() -> pid_t? {
+    guard let front = NSWorkspace.shared.frontmostApplication?.processIdentifier, front == host else { return NSWorkspace.shared.frontmostApplication?.processIdentifier }
+    let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [Json] ?? []
+    for w in list where (w[kCGWindowLayer as String] as? NSNumber)?.intValue == 0 {
+      guard let p = (w[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value, p != front, let a = NSRunningApplication(processIdentifier: p), a.activationPolicy == .regular, !Rules.isTerminal(a) else { continue }
+      return p
+    }
+    return nil
+  }
+
+  static func bringForward(_ pid: pid_t) {
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier != pid else { return }
+    AXUIElementSetAttributeValue(app(pid), "AXFrontmost" as CFString, kCFBooleanTrue)
+    for _ in 0..<25 { if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid { return }; usleep(20_000) }
+  }
+
   static func requireTrust() throws { if !AXIsProcessTrusted() { throw HandsError("no_permission", "Accessibility is off for this app. Turn it on in System Settings, Privacy & Security, Accessibility.") } }
   static func requireApp(_ pid: pid_t) throws -> NSRunningApplication {
     guard let a = NSRunningApplication(processIdentifier: pid), !a.isTerminated else { throw HandsError("not_found", "That app is not running.") }

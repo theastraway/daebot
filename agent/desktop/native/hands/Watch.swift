@@ -26,6 +26,8 @@ enum Watch {
       holding = false
       guard let name, let k = keys[name] else { hold = nil; return }
       hold = (k.0, k.1)
+      // Listening for keys without Accessibility makes macOS ask for it at once. Only perms.ask may do that. Send `watch` again once it is on.
+      guard AXIsProcessTrusted() else { return }
       holdMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.flagsChanged, .keyDown]) { e in
         guard !ours(e), let h = hold else { return }
         if e.type == .keyDown { if holding { holding = false; Wire.event("hold", ["down": false, "cancelled": true]) }; return } // it was a shortcut, not talking

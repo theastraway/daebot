@@ -9,8 +9,8 @@ export const MODE_TEXT = {
   guide: ["Guide me", "Explains each step and points. You do it yourself."],
 };
 export const CONSENT = [
-  ["What is sent", "Your request, the name of the app and window, and the names and contents of the controls you can see in that window. That can include private text, such as an open email. If a control cannot be found by name, a picture of that one window is sent too."],
-  ["Where it goes", "To the AI model you use in Daebot, the same way your chats go. Through MIND, only to companies that agree not to keep it or train on it. If you use your own AI key, that company's rules apply."],
+  ["What is sent", "Your request, the name of the app and window, and the names and contents of the controls in that window. That can include private text, such as an open email. If a control cannot be found by name, a picture of that one window is sent too."],
+  ["Where it goes", "To Claude Haiku 5.5, run by Amazon or Google, through MIND and on your normal plan. MIND asks for hosts that do not keep it or train on it. If you use your own AI key, that company's rules apply."],
   ["What is never sent", "Passwords. Password boxes are not read and are covered in pictures. Other windows and Terminal are left alone."],
   ["Your voice", "Turned into words on this Mac. The sound is not sent."],
   ["It asks first", "Before it sends, deletes, buys or posts. Press Esc twice to stop it at any time."],
