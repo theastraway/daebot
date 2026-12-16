@@ -555,7 +555,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
           post: async (owner, id, text) => {
             if (!manager.runtimeOf(owner).history?.(id)) return "missing";
             try { await manager.open({ surface: "voice", resumeId: id, owner }); } catch { return "missing"; }
-            void manager.turn(id, text, (ev) => broadcast(id, ev), undefined, "user", false).catch(() => {});
+            void manager.turn(id, text, (ev) => broadcast(id, ev), undefined, "user", false, undefined, { typed: false }).catch(() => {}); // the voice model wrote it
             return "sent";
           },
           // The work brain of a live call: a real, interactive user turn in the call's chat (the user is on that screen, so permission cards reach them).
@@ -575,7 +575,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
                 if (ev.type === "done") final = ev.finalText;
                 else if (ev.type === "notice" && /^Turn failed/.test(ev.text)) failed = ev.text.replace(/^Turn failed:\s*/, "");
                 else if (ev.type === "notice" && ev.text === "Turn aborted.") failed = "The user stopped that turn.";
-              }, undefined, "user", true);
+              }, undefined, "user", true, undefined, { typed: false }); // the voice model words the request; the person's own words reach MIND with the call transcript
             } catch (e) {
               if (e instanceof BusyError) return { ok: false, finalText: "", error: "busy" }; // lost a race with a send: finally closes this feed
               failed = String((e as Error)?.message ?? e).split("\n")[0].slice(0, 200);

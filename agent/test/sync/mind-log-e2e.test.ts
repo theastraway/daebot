@@ -6,7 +6,7 @@ import { hostedRig, deskRig, until, sleep, localSession } from "./rig.ts";
 import { messagesFrom, SessionLogger } from "../../src/mind/session-log.ts";
 import { createFileStore } from "../../src/persist.ts";
 import { rec } from "./helpers.ts";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -52,6 +52,26 @@ test("a message sent from a Daebot screen reaches MIND as typed", async () => {
     const m = mindRows(hosted).flatMap((r) => r.messages).find((x) => x.content === "I typed this") as { meta?: unknown };
     assert.deepEqual(m.meta, { typed: true });
   } finally { await hosted.close(); }
+});
+
+test("a request the voice model worded in a live call is never the owner's own message, though its turn stays interactive", async () => {
+  const { SessionManager } = await import("../../src/gateway/sessions.ts");
+  const { createRuntime } = await import("../../src/runtime.ts");
+  const { baseCfg, FakeProvider } = await import("../core/helpers.ts");
+  const store = createFileStore(mkdtempSync(join(tmpdir(), "daebot-typed-")));
+  const m = new SessionManager(createRuntime(baseCfg(), { provider: new FakeProvider([{ text: "a" }, { text: "b" }, { text: "c" }]), store }));
+  try {
+    const ls = await m.open({ surface: "voice" });
+    await m.turn(ls.id, "The user is upset and wants it cancelled", () => {}, undefined, "user", true, undefined, { typed: false });
+    await m.turn(ls.id, "cancel it", () => {}, undefined, "user", true);
+    await m.turn(ls.id, "from the agent API", () => {}, undefined, "user", false);
+    const users = store.load(ls.id)!.history.filter((e) => e.type === "user") as { typed?: boolean; at?: number }[];
+    assert.deepEqual(users.map((u) => u.typed), [false, true, undefined]);
+    assert.ok(users.every((u) => typeof u.at === "number"), "every message keeps when it was sent");
+  } finally { await m.closeAll(); }
+  const gateway = readFileSync(new URL("../../src/gateway/index.ts", import.meta.url), "utf8");
+  const voice = gateway.slice(gateway.indexOf("post: async (owner, id, text)"), gateway.indexOf("post: async (owner, id, text)") + 2600);
+  assert.equal(voice.match(/\{ typed: false \}/g)?.length, 2, "ask_daebot and post_to_session both say so");
 });
 
 test("a desktop session is logged to the tenant's MIND (once, with its messages); a phone message on the same session lands in the SAME MIND session", async () => {
