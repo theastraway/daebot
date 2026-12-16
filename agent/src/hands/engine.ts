@@ -2,7 +2,7 @@
 // command runs as soon as its line is complete. The helper enforces the hard stops by itself; this file decides what to try.
 import { EventEmitter } from "node:events";
 import type { Message, Provider } from "../types.ts";
-import { CommandReader, clauseDone, compare, decide, describeCommand, describeScreen, isClear, isToggle, isStopWord, matchInstant, prompts, runsEarly, startsLikeRequest } from "./core.ts";
+import { CommandReader, clauseDone, compare, decide, describeCommand, describeScreen, isClear, isToggle, mentioned, wantsRepeat, isStopWord, matchInstant, prompts, runsEarly, startsLikeRequest } from "./core.ts";
 import type { Command, Control, Screen } from "./core.ts";
 import { HandsFailure } from "./helper.ts";
 import type { HandsHelper } from "./helper.ts";
@@ -40,6 +40,10 @@ interface Task {
   wake: Set<() => void>;
   /** Commands that must not run twice in this task, and how often the model tried to. */
   once: Set<string>; repeats: number; lastClick?: { key: string; screen: string };
+  /** The pop-up button whose menu is open: left out of the list, so the next click is a choice. */
+  opened?: string;
+  /** The button or menu command that worked last. */
+  lastDone?: string;
 }
 
 export class HandsEngine extends EventEmitter {
@@ -186,6 +190,7 @@ export class HandsEngine extends EventEmitter {
         if (r.ok && compare(was, t.say) === "same") return this.finish(t, "finished", "Done.");
       }
     }
+    if (t.mode !== "guide" && !t.firstDone) void this.head(t);
     if (t.spoken && !startsLikeRequest(t.say)) t.meant = this.judge("meant", t.say);
     while (!t.over) {
       if (!(await this.until(t, () => !t.paused))) return;
@@ -194,6 +199,25 @@ export class HandsEngine extends EventEmitter {
       if (t.replans > MAX_REPLANS && !(await this.until(t, () => this.steady(t, 700)))) return;
       await this.round(t);
     }
+  }
+
+  /** Moves the companion to a control the words already name, while the model is still thinking. */
+  private async head(t: Task): Promise<void> {
+    const s = await this.look(t).catch(() => undefined);
+    const el = s && !t.over && !t.firstDone ? mentioned(t.say, s.elements) : undefined;
+    if (!el) return;
+    await this.d.helper.call("point", { ref: el.ref, text: "" }).catch(() => {});
+    this.d.log?.({ at: new Date(this.now()).toISOString(), task: t.id, kind: "head", ok: true, ms: 0, sinceClearMs: Math.max(0, this.now() - (t.clearAt ?? this.now())) });
+  }
+
+  /** Did the window change after this? Looks twice, because some apps are slow to show it. */
+  private async changedSince(t: Task, before: string): Promise<boolean> {
+    for (const ms of [60, 350]) {
+      await this.until(t, () => false, ms);
+      const s = await this.look(t).catch(() => undefined);
+      if (!s || describeScreen(s) !== before) return true;
+    }
+    return false;
   }
 
   /** One model call: look, stream, act. */
@@ -205,6 +229,8 @@ export class HandsEngine extends EventEmitter {
     const screen = await this.look(t);
     if (t.over) return;
     if (screen) t.app = screen.app;
+    if (screen && t.opened && screen.elements.some((e) => e.role === "MenuItem")) screen.elements = screen.elements.filter((e) => e.ref !== t.opened);
+    t.opened = undefined;
     const seen = screen ? describeScreen(screen) : "";
     if (t.lastClick && t.lastClick.screen === seen) t.once.add(t.lastClick.key); // that click changed nothing
     t.lastClick = undefined;
@@ -286,6 +312,8 @@ export class HandsEngine extends EventEmitter {
         return "next";
       }
       case "ask": {
+        if (!t.final && !(await this.until(t, () => t.final))) return "stop"; // the answer may be in the words still to come
+        if (compare(on, t.say) !== "same") return "stop";
         const a = await this.question(t, cmd.text ?? "What next?", "question");
         if (a === undefined) return "stop";
         t.history.push(`You asked: ${cmd.text}\nThe user answered: ${a}`);
@@ -303,7 +331,8 @@ export class HandsEngine extends EventEmitter {
             return "stop";
           }
         }
-        this.finish(t, "finished", cmd.text ?? "Done.");
+        const last = t.steps.at(-1);
+        this.finish(t, "finished", last?.state === "unsure" ? `I could not see a change after this step, please check it: ${last.text}.` : cmd.text ?? "Done.");
         return "stop";
       }
     }
@@ -322,8 +351,10 @@ export class HandsEngine extends EventEmitter {
     const m = this.d.models();
     const el: Control | null | undefined = cmd.ref ? screen?.elements.find((e) => e.ref === cmd.ref) ?? null : undefined;
     const text = describeCommand(cmd, el);
-    const key = `${cmd.do}:${cmd.ref ?? cmd.see ?? cmd.path?.join(">") ?? cmd.keys ?? ""}`;
-    if (source === "planned" && t.once.has(key)) {
+    const key = `${cmd.do}:${cmd.ref ?? cmd.see ?? cmd.path?.join(">") ?? cmd.keys ?? ""}${cmd.do === "type" ? `:${cmd.text}` : ""}`;
+    // Typing the same text again, or pressing the same button with nothing new in between, is a plan run twice. Unless the user asked for more than once.
+    const again = t.lastDone === key && !wantsRepeat(t.say);
+    if (source === "planned" && (t.once.has(key) || again)) {
       if (++t.repeats > 3) { this.finish(t, "failed", "I got stuck repeating a step, so I stopped. Please check what is done."); return { ok: false }; }
       t.history.push(`NOT repeated, it was already done: ${text}. Reply done if nothing else is left.`);
       return { ok: true }; // the rest of the plan may still be right
@@ -353,18 +384,27 @@ export class HandsEngine extends EventEmitter {
       if (!p) return fail("It could not be found in the picture.");
       Object.assign(fields, p);
     }
+    const fresh = acting && !["type", "scroll", "open"].includes(cmd.do) ? await this.look(t).catch(() => undefined) : undefined;
+    const before = fresh && describeScreen(fresh);
     for (let tries = 0; ; tries++) {
       if (!(await this.until(t, () => !t.paused))) return { ok: false };
       try {
         const r = await this.d.helper.call("act", { ...fields, ...(confirmed ? { confirmed: true } : {}) });
+        if (!r.shown && r.verified === undefined && screen && ["click", "double_click", "press", "menu", "drag"].includes(cmd.do)) {
+          if (before !== undefined && !(await this.changedSince(t, before))) r.verified = false;
+        }
         step.state = r.shown ? "shown" : r.verified === false ? "unsure" : "done";
         if (cmd.do === "open" && r.pid) { t.pid = Number(r.pid); t.app = String(r.app ?? ""); }
         if (!r.shown && (confirmed || (isToggle(el) && cmd.do === "click"))) t.once.add(key);
+        if (!r.shown && cmd.do === "type" && !wantsRepeat(t.say)) t.once.add(key);
+        if (!r.shown && ["click", "menu"].includes(cmd.do) && step.state === "done" && (cmd.do === "menu" || el?.role === "Button")) t.lastDone = key;
+        else if (!r.shown && step.state === "done") t.lastDone = undefined;
         if (!r.shown && cmd.do === "click" && screen) t.lastClick = { key, screen: describeScreen(screen) };
         t.history.push(r.shown ? `Shown to the user, not done: ${text}` : `${r.verified === false ? "UNSURE if it worked" : "Done"}: ${text}${r.atEnd ? " (reached the end)" : ""}`);
         this.d.log?.({ at: new Date(this.now()).toISOString(), task: t.id, kind: cmd.do, how: source === "instant" ? `instant:${r.how ?? ""}` : cmd.see ? `picture:${r.how ?? ""}` : String(r.how ?? "shown"), ok: r.verified !== false, ms: this.now() - began, ...this.mark(t) });
         this.bubble(t); this.changed();
         if (!r.shown && cmd.do === "click" && (el?.role === "PopUpButton" || el?.role === "MenuButton")) { // its choices are only in a fresh list
+          t.opened = cmd.ref;
           t.history[t.history.length - 1] += ". Its menu is open now: click a MenuItem to choose, or press escape to close it.";
           return { ok: false };
         }

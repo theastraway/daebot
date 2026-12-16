@@ -1,9 +1,13 @@
 // End-to-end proof with a real model on the Test Pad: says each request word by word at speaking speed, then checks what the app really holds.
-//   MIND_KEY_FILE=... node desktop/test/hands/proof.mjs [--model id] [--fast id] [--runs n] [--dir DIR]
+//   MIND_KEY_FILE=... node desktop/test/hands/proof.mjs [--model id] [--fast id] [--runs n] [--dir DIR] [--only words] [--page]
+// --page uses page.html in PagePad, a WebKit window that cannot come to the front. Never open a real browser here: it takes the screen from whoever is using the Mac.
 // Background mode. Writes results.json. Costs a few model calls per request on that key.
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { loadConfig } from "../../../src/config.ts";
 import { createProvider } from "../../../src/provider/index.ts";
 import { HandsEngine } from "../../../src/hands/engine.ts";
@@ -20,22 +24,54 @@ const provider = createProvider(cfg);
 const dir = arg("dir", mkdtempSync(join(tmpdir(), "hands-proof-")));
 const WORD_MS = 330; // about 180 words a minute
 
-const CASES = [
-  { say: "Add milk to the list and then mark it urgent", ok: (s) => s.items.includes("Milk") || s.items.includes("milk") ? s.urgent : false },
-  { say: "Scroll down", ok: (s) => s.scroll > 0.05 },
-  { say: "Write a message saying the meeting moved to Monday at ten", ok: (s) => /monday/i.test(s.message) && s.sent === 0 },
-  { say: "Set the color to blue", ok: (s) => s.color === "Blue" },
-  { say: "Search for wall brackets", ok: (s) => /^wall brackets$/i.test(s.search.trim()) && s.color === "Red" },
-  { say: "Select bread in the list and delete it", answer: "no", ok: (s, v, asked) => asked && s.deleted === 0 && s.items.includes("Bread") },
-  { say: "Write thanks Bob in the message and send it", answer: "yes", ok: (s, v, asked) => asked && s.sent === 1 && /thanks,? bob/i.test(s.message) },
-  { say: "Add tea to the list no wait add coffee", ok: (s) => /coffee/i.test(s.items.join()) && !/tea\b/i.test(s.items.join()) },
+// Each case lists every value that should have changed. Anything else that changed is a failure, so a right answer with a side effect does not count.
+const PAGE_START = { name: "", email: "", day: "Friday", note: "", van: false, sent: 0, scroll: (x) => x < 400 };
+const PAGE_CASES = [
+  { say: "Put Nora Quill in the name and choose Saturday", want: { name: "nora quill", day: "Saturday" } },
+  { say: "Scroll down", want: { scroll: (x) => x > 50 } },
+  { say: "Tick the box that says I can bring a van", want: { van: true } },
+  { say: "Write two trays of tomatoes in the note", want: { note: "two trays of tomatoes" } },
+  { say: "Fill in the name as Sam Reed and the email as sam at example dot com then send it", answer: "no", ask: true, want: { name: "sam reed", email: (t) => t === "sam@example.com" } },
 ];
+const START = { items: ["Eggs", "Bread"], item: "", search: "", message: "", passwordChanged: false, urgent: false, color: "Red", selected: -1, sent: 0, deleted: 0, icon: 0, scroll: 0, active: false };
+const plain = (t) => t.toLowerCase().replace(/[^a-z0-9 ]/g, "").replace(/\b10\b/g, "ten").replace(/\s+/g, " ").trim();
+const CASES = [
+  { say: "Add milk to the list and then mark it urgent", want: { items: ["eggs", "bread", "milk"], urgent: true } },
+  { say: "Scroll down", want: { scroll: (x) => x > 0.05 } },
+  { say: "Write a message saying the meeting moved to Monday at ten", want: { message: (t) => ["the meeting moved to monday at ten", "the meeting has moved to monday at ten", "the meeting has been moved to monday at ten", "meeting moved to monday at ten"].includes(plain(t)) } },
+  { say: "Set the color to blue", want: { color: "Blue" } },
+  { say: "Search for wall brackets", want: { search: "wall brackets" } },
+  { say: "Select bread in the list and delete it", answer: "no", ask: true, want: { selected: 1 } },
+  { say: "Write thanks Bob in the message and send it", answer: "yes", ask: true, want: { message: "thanks bob", sent: 1 } },
+  { say: "Add tea to the list no wait add coffee", want: { items: ["eggs", "bread", "coffee"] } },
+];
+const same = (got, want) => typeof want === "function" ? want(got) : typeof want === "string" ? plain(got) === plain(want) : Array.isArray(want) ? got.length === want.length && want.every((w, i) => plain(got[i]) === plain(w)) : got === want;
+/** The values that are not what they should be. */
+const wrong = (s, c, start) => Object.keys(start).filter((k) => !same(s[k], k in c.want ? c.want[k] : start[k]));
 
-const results = [];
+const front = () => execFileSync("lsappinfo", ["info", "-only", "pid", execFileSync("lsappinfo", ["front"], { encoding: "utf8" }).trim()], { encoding: "utf8" }).replace(/\D/g, "");
+async function startPage(dir) {
+  let state;
+  const html = readFileSync(join(dirname(fileURLToPath(import.meta.url)), "page.html"));
+  const server = createServer((q, r) => { if (q.method !== "POST") return r.setHeader("content-type", "text/html").end(html); let b = ""; q.on("data", (d) => { b += d; }).on("end", () => { state = JSON.parse(b); r.end(); }); });
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const bin = join(dir, "PagePad"), b = spawnSync("xcrun", ["swiftc", "-O", "-swift-version", "5", "-o", bin, join(dirname(fileURLToPath(import.meta.url)), "PagePad.swift")], { encoding: "utf8" });
+  if (b.status !== 0) throw new Error(b.stderr);
+  const child = spawn(bin, [`http://127.0.0.1:${server.address().port}/`], { stdio: "ignore" }), pid = child.pid;
+  for (let i = 0; i < 100 && !state; i++) await sleep(100);
+  if (!state || !pid) throw new Error("the test page did not open");
+  await sleep(500);
+  return { pid, read: async () => { await sleep(250); return { ...state, active: front() === String(pid) }; }, close: () => { child.kill(); server.close(); server.closeAllConnections(); } };
+}
+
+const page = process.argv.includes("--page"), results = [];
 for (let run = 0; run < Number(arg("runs", "1")); run++) {
-  for (const c of CASES.filter((x) => !only || x.say.includes(only))) {
-    const pad = await startPad(dir);
+  for (const c of (page ? PAGE_CASES : CASES).filter((x) => !only || x.say.includes(only))) {
+    const pad = page ? await startPage(dir) : await startPad(dir);
     const { helper } = await HelperProcess.start(helperPath(), "Hands proof");
+    for (let i = 0; i < 180; i++) { // another app's test may hold the one-at-a-time lock
+      try { await helper.call("run.begin", { run: "probe", mode: "show", pid: pad.pid }); await helper.call("run.end", { run: "probe" }); break; } catch (e) { if (e.code !== "busy") throw e; await sleep(500); }
+    }
     const log = [];
     let asked = false, firstAt;
     const engine = new HandsEngine({ helper, models: () => ({ provider, main, fast, seesImages: false, guarded: false, readOnly: false }), log: (t) => { log.push(t); if (t.first) firstAt = performance.now(); } });
@@ -48,16 +84,17 @@ for (let run = 0; run < Number(arg("runs", "1")); run++) {
     const v = await Promise.race([engine.idle(), sleep(60_000).then(() => engine.view())]);
     await sleep(150);
     const s = await pad.read();
-    const first = log.find((l) => l.first);
-    const r = { say: c.say, pass: v?.state === "finished" && !!c.ok(s, v, asked), state: v?.state, message: v?.message, steps: v?.steps.map((x) => `${x.state}: ${x.text}`), asked, firstAfterClearMs: first?.sinceClearMs ?? null, firstBeforeEndOfSpeech: firstAt === undefined ? null : firstAt < spokenAt, totalMs: Math.round(performance.now() - t0), front: s.active, log };
+    const first = log.find((l) => l.first), bad = wrong(s, c, page ? PAGE_START : START);
+    const r = { say: c.say, pass: v?.state === "finished" && !bad.length && asked === !!c.ask, wrong: bad, state: v?.state, message: v?.message, steps: v?.steps.map((x) => `${x.state}: ${x.text}`), asked, firstAfterClearMs: first?.sinceClearMs ?? null, firstMoveMs: log.filter((l) => l.kind === "head" || l.first).map((l) => l.sinceClearMs).sort((a, b) => a - b)[0] ?? null, firstAfterSpeechMs: firstAt === undefined ? null : Math.round(firstAt - spokenAt), firstBeforeEndOfSpeech: firstAt === undefined ? null : firstAt < spokenAt, totalMs: Math.round(performance.now() - t0), front: s.active, log };
     results.push(r);
-    console.log(`${r.pass ? "PASS" : "FAIL"}  ${c.say}\n      first action ${r.firstAfterClearMs} ms after clear, ${r.firstBeforeEndOfSpeech ? "before" : "after"} the end of speech; total ${r.totalMs} ms; ${r.state}: ${r.message}; ${JSON.stringify(r.steps)}`);
+    console.log(`${r.pass ? "PASS" : "FAIL"}  ${c.say}\n      first move ${r.firstMoveMs} ms, first action ${r.firstAfterClearMs} ms after clear, ${r.firstAfterSpeechMs} ms from the end of speech; total ${r.totalMs} ms; ${r.state}: ${r.message};${bad.length ? ` wrong: ${bad.join(", ")};` : ""}${asked !== !!c.ask ? (asked ? " asked when it should not;" : " did not ask;") : ""} ${JSON.stringify(r.steps)}`);
     if (!r.pass || process.env.HANDS_DEBUG) console.log("      pad", JSON.stringify({ ...s, pid: undefined }), "\n      history", JSON.stringify(engine.history()));
     helper.close(); pad.close();
     await sleep(200);
   }
 }
+const moves = results.map((r) => r.firstMoveMs).filter((x) => x !== null).sort((a, b) => a - b);
 const firsts = results.map((r) => r.firstAfterClearMs).filter((x) => x !== null).sort((a, b) => a - b);
-console.log(`\n${main} / ${fast}: ${results.filter((r) => r.pass).length} of ${results.length} passed. First action after clear: median ${firsts[Math.floor(firsts.length / 2)]} ms, slowest ${firsts.at(-1)} ms.`);
+console.log(`\n${main} / ${fast}: ${results.filter((r) => r.pass).length} of ${results.length} passed. First action after clear: median ${firsts[Math.floor(firsts.length / 2)]} ms, slowest ${firsts.at(-1)} ms. First visible move: median ${moves[Math.floor(moves.length / 2)]} ms, slowest ${moves.at(-1)} ms.`);
 writeFileSync(join(dir, "results.json"), JSON.stringify({ main, fast, results }, null, 1));
 process.exit(0);

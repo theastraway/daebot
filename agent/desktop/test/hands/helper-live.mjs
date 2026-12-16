@@ -39,7 +39,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     const el = (label, role) => { const e = s.elements.find((x) => x.label === label && (!role || x.role === role)); if (!e) throw new Error(`no control ${label}: ${JSON.stringify(s.elements.map((x) => [x.role, x.label]))}`); return e; };
     check("password value is never in the list", !JSON.stringify(s).includes("correct horse") && el("Password").secure === true);
 
-    await helper.call("run.begin", { run: "show", mode: "show", pid: pad.pid });
+    for (let i = 0; i < 120 && (await code(helper.call("run.begin", { run: "show", mode: "show", pid: pad.pid }))) === "busy"; i++) await sleep(500); // another test may hold the lock
     const shown = await helper.call("act", { run: "show", kind: "click", ref: el("Add").ref, text: "Click Add" });
     check("show only never acts", shown.shown === true);
     await helper.call("run.end", { run: "show" });
@@ -98,6 +98,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     check("after stop nothing runs", (await code(act({ kind: "click", ref: el("Add").ref }))) === "stopped" && events.some((e) => e.ev === "stopped"));
     check("the lock is free after stop", (await code(second.call("run.begin", { run: "x", mode: "background", pid: pad.pid }))) === "ok");
     second.close();
+    console.log("NOT CHECKED  Esc twice: key presses sent to one app do not reach the system-wide watcher. It needs a person at the keyboard.");
     check("the fixture never came to the front", (await pad.read()).active === false);
   } finally { helper.close(); pad.close(); }
   console.log(bad ? `${bad} failed` : "all passed");

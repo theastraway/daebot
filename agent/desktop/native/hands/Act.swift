@@ -114,19 +114,21 @@ struct Act {
       let acts = Ax.actions(el)
       if acts.contains("AXPress") {
         let before = Ax.attr(el, "AXValue") as? NSNumber
-        // The button a pop-up choice belongs to: the choice counts only once its menu has closed.
-        let opener = role == "AXMenuItem" ? Ax.element(el, "AXParent").flatMap { Ax.element($0, "AXParent") } : nil
+        // Where a pop-up choice's menu hangs: the choice counts only once that menu has closed.
+        let holder = role == "AXMenuItem" ? Ax.element(el, "AXParent").flatMap { Ax.element($0, "AXParent") } : nil
+        // Pressing an open pop-up again would close it.
+        if ["AXPopUpButton", "AXMenuButton"].contains(role), Ax.openMenu(el, pid) != nil { return ["done": true, "how": "open"] }
         let r = AXUIElementPerformAction(el, "AXPress" as CFString)
         // cannotComplete means the app got it and is busy, usually because a dialog opened.
         if r == .success || r == .cannotComplete {
           var out: Json = ["done": true, "how": "press"]
-          if let opener, ["AXPopUpButton", "AXMenuButton"].contains(Ax.text(opener, "AXRole")) {
+          if let holder, Ax.text(holder, "AXRole") != "AXMenuBarItem" {
             let end = Date().addingTimeInterval(1)
-            while Date() < end, Ax.elements(opener, "AXChildren").contains(where: { Ax.text($0, "AXRole") == "AXMenu" }) { usleep(30_000) }
+            while Date() < end, Ax.elements(holder, "AXChildren").contains(where: { Ax.text($0, "AXRole") == "AXMenu" }) { usleep(30_000) }
           }
           if role == "AXPopUpButton" || role == "AXMenuButton" { // its choices are controls once the menu is up
             let end = Date().addingTimeInterval(0.5)
-            while Date() < end, !Ax.elements(el, "AXChildren").contains(where: { Ax.text($0, "AXRole") == "AXMenu" }) { usleep(30_000) }
+            while Date() < end, Ax.openMenu(el, pid) == nil { usleep(30_000) }
           }
           if ["AXCheckBox", "AXRadioButton", "AXSwitch"].contains(role), let before { usleep(40_000); out["verified"] = (Ax.attr(el, "AXValue") as? NSNumber) != before || role == "AXRadioButton" && before == 1 }
           return out
@@ -347,6 +349,19 @@ struct Act {
         if abs(now - was) > 0.0005 { return ["done": true, "how": "scrollbar", "verified": true, "atEnd": back ? now <= 0.001 : now >= 0.999] }
       }
     }
+    // A web page without a scroll bar of its own: bring the furthest item within the distance asked for into view.
+    let page = Ax.window(Ax.app(pid)).flatMap(Ax.webArea)
+    let marker = page.flatMap { items($0).first?.el }, from = marker.flatMap(Ax.frame)
+    if mode == .background, !side, let page, let win = Ax.window(Ax.app(pid)), let v = Ax.frame(win), let from {
+      let reach = dir == "top" || dir == "bottom" ? .infinity : v.height * pages
+      let next = items(page).filter { back ? $0.f.minY < v.minY && $0.f.minY >= v.minY - reach : $0.f.maxY > v.maxY && $0.f.minY <= v.maxY + reach }
+      if let to = back ? next.min(by: { $0.f.minY < $1.f.minY }) : next.max(by: { $0.f.maxY < $1.f.maxY }) {
+        try RunState.shared.check(nil)
+        _ = AXUIElementPerformAction(to.el, "AXScrollToVisible" as CFString)
+        usleep(120_000)
+        if let m = marker, let now = Ax.frame(m), abs(now.minY - from.minY) > 2 { return ["done": true, "how": "reveal", "verified": true] }
+      }
+    }
     let f = area.flatMap(Ax.frame) ?? Ax.window(Ax.app(pid)).flatMap(Ax.frame) ?? .zero
     let p = CGPoint(x: f.midX, y: f.midY)
     let far = dir == "top" || dir == "bottom"
@@ -360,7 +375,18 @@ struct Act {
       post(e)
       usleep(8_000)
     }
+    if let m = marker, let from { usleep(150_000); return ["done": true, "how": "wheel", "verified": Ax.frame(m).map { abs($0.minY - from.minY) > 2 || abs($0.minX - from.minX) > 2 } ?? false] }
     return ["done": true, "how": "wheel"]
+  }
+  /// What is on a web page, with places, for scrolling.
+  private func items(_ page: AXUIElement) -> [(el: AXUIElement, f: CGRect)] {
+    var out: [(el: AXUIElement, f: CGRect)] = [], queue = Ax.elements(page, "AXChildren"), i = 0
+    while i < queue.count, i < 800 {
+      let el = queue[i]; i += 1
+      if let f = Ax.frame(el), f.height > 0 { out.append((el, f)) }
+      queue += Ax.elements(el, "AXChildren").prefix(80)
+    }
+    return out
   }
 
   private func drag() throws -> Json {

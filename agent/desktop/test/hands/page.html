@@ -1,0 +1,35 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Harbor Street Garden Club</title>
+<style>
+  body { font: 16px/1.5 -apple-system, sans-serif; margin: 0; color: #1d2a22; background: #f6f4ee; }
+  header { background: #24503a; color: #fff; padding: 18px 32px; font-size: 22px; font-weight: 600; }
+  main { padding: 24px 32px; max-width: 760px; }
+  label { display: block; margin: 14px 0 4px; font-weight: 600; }
+  input[type=text], input[type=email], select, textarea { font: inherit; width: 340px; padding: 7px 9px; border: 1px solid #9aa79f; border-radius: 4px; background: #fff; }
+  textarea { height: 64px; }
+  button { font: inherit; margin: 16px 10px 0 0; padding: 8px 16px; border: 0; border-radius: 4px; background: #24503a; color: #fff; }
+  #out { margin-top: 14px; font-weight: 600; }
+  .filler { margin-top: 40px; height: 1600px; border-top: 1px solid #c9cfca; padding-top: 12px; }
+</style>
+<header>Harbor Street Garden Club</header>
+<main>
+  <h1>Plant sale sign-up</h1>
+  <form onsubmit="state.sent++; out.textContent = 'Sign-up sent'; save(); return false">
+    <label for="name">Your name</label><input type="text" id="name">
+    <label for="email">Email</label><input type="email" id="email">
+    <label for="day">Day</label><select id="day"><option>Friday</option><option>Saturday</option><option>Sunday</option></select>
+    <label for="note">Note</label><textarea id="note"></textarea>
+    <label><input type="checkbox" id="van"> I can bring a van</label>
+    <button type="submit">Send sign-up</button>
+  </form>
+  <div id="out" role="status"></div>
+  <div class="filler">Directions and parking are further down this page.</div>
+</main>
+<script>
+  // Tells the test what the page really holds.
+  const $ = (i) => document.getElementById(i), state = { sent: 0 }, out = $("out");
+  const save = () => fetch("/state", { method: "POST", body: JSON.stringify({ name: $("name").value, email: $("email").value, day: $("day").value, note: $("note").value, van: $("van").checked, sent: state.sent, scroll: Math.round(scrollY) }) }).catch(() => {});
+  for (const e of ["input", "change", "scroll"]) addEventListener(e, save, true);
+  save();
+</script>

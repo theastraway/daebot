@@ -47,7 +47,7 @@ class FakeHelper extends EventEmitter implements HandsHelper {
   async call(op: string, f: Record<string, any> = {}): Promise<Record<string, any>> {
     this.ops.push(op);
     if (op === "run.begin") { this.mode = f.mode; return { pid: 7 }; }
-    if (op === "snapshot") return { pid: 7, app: "Pad", window: "Pad", elements: CONTROLS };
+    if (op === "snapshot") return { pid: 7, app: "Pad", window: `Pad ${this.acts.length}`, elements: CONTROLS };
     if (op === "act") { this.acts.push(f); this.onAct?.(f); return this.mode === "show" ? { shown: true } : { done: true, how: "press" }; }
     return {};
   }

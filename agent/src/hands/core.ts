@@ -120,6 +120,20 @@ export function runsEarly(cmd: Command, el: Control | null | undefined, say: str
   return label !== "" && ` ${words(say).join(" ")} `.includes(` ${label} `);
 }
 
+/** "Press next three times", "keep clicking": the same step may run again. */
+export const wantsRepeat = (say: string): boolean => re(spec.repeat).test(say);
+
+/** The control the words name outright, so the companion can head there before the model answers. The longest label wins. Never used to act. */
+export function mentioned(say: string, els: Control[]): Control | undefined {
+  const said = ` ${words(say).join(" ")} `;
+  let best: Control | undefined, size = 0;
+  for (const e of els) {
+    const label = words(e.label).join(" ");
+    if (label.length > 2 && label.length > size && said.includes(` ${label} `)) { best = e; size = label.length; }
+  }
+  return best;
+}
+
 /** How a longer transcript relates to the one that was planned on. */
 export function compare(was: string, now: string): "same" | "extends" | "changed" {
   const a = words(was), b = words(now);

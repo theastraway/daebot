@@ -107,14 +107,38 @@ enum Ax {
 
   // ---- apps and windows ----
 
-  private static var prepared = Set<pid_t>()
+  private static var prepared = Set<pid_t>(), lazy = Set<pid_t>()
   static func app(_ pid: pid_t) -> AXUIElement {
     let a = AXUIElementCreateApplication(pid)
     AXUIElementSetMessagingTimeout(a, 0.6)
     if prepared.insert(pid).inserted { // Electron and Chromium build their tree only when asked
-      if AXUIElementSetAttributeValue(a, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success { usleep(150_000) }
+      if AXUIElementSetAttributeValue(a, "AXManualAccessibility" as CFString, kCFBooleanTrue) == .success { lazy.insert(pid) }
     }
     return a
+  }
+  /// An open menu that belongs to this pop-up button. Web pages put it near the top of the window instead of under the button.
+  static func openMenu(_ button: AXUIElement, _ pid: pid_t) -> AXUIElement? {
+    let isMenu = { (e: AXUIElement) in text(e, "AXRole") == "AXMenu" }
+    if let m = elements(button, "AXChildren").first(where: isMenu) { return m }
+    guard let win = window(app(pid)) else { return nil }
+    for k in elements(win, "AXChildren").prefix(30) { if isMenu(k) { return k }; if let m = elements(k, "AXChildren").prefix(30).first(where: isMenu) { return m } }
+    return nil
+  }
+  /// The first web page in a window, if it has one.
+  static func webArea(_ win: AXUIElement) -> AXUIElement? {
+    var queue = [win], i = 0
+    while i < queue.count, i < 400 {
+      let el = queue[i]; i += 1
+      if text(el, "AXRole") == "AXWebArea" { return el }
+      queue += elements(el, "AXChildren").prefix(40)
+    }
+    return nil
+  }
+  /// A web page's controls appear a moment after they are first asked for. Waits for them once per app, two seconds at most.
+  static func waitForPage(_ pid: pid_t, _ win: AXUIElement) {
+    guard lazy.remove(pid) != nil || webArea(win) != nil else { return }
+    let end = Date().addingTimeInterval(2)
+    while Date() < end { if let w = webArea(win), !elements(w, "AXChildren").isEmpty { return }; usleep(60_000) }
   }
   static func window(_ a: AXUIElement) -> AXUIElement? { element(a, "AXFocusedWindow") ?? element(a, "AXMainWindow") ?? elements(a, "AXWindows").first }
   static func focused(_ pid: pid_t) -> AXUIElement? { element(app(pid), "AXFocusedUIElement") }
@@ -176,6 +200,7 @@ enum Snapshot {
     var out: Json = ["pid": Int(pid), "app": running.localizedName ?? "", "bundle": running.bundleIdentifier ?? ""]
     if let bar = Ax.element(app, "AXMenuBar") { out["menus"] = Ax.elements(bar, "AXChildren").map { Ax.text($0, "AXTitle") }.filter { !$0.isEmpty && $0 != "Apple" } }
     guard let win = Ax.window(app) else { return out.merging(["window": "", "elements": [], "truncated": false]) { $1 } }
+    Ax.waitForPage(pid, win)
     let frame = Ax.frame(win) ?? .infinite
     out["window"] = Ax.clean(Ax.text(win, "AXTitle"), 120)
     if let id = Ax.windowId(pid, frame) { out["windowId"] = Int(id) }
@@ -191,8 +216,8 @@ enum Snapshot {
       seen += 1
       guard let n = Ax.node(el) else { continue }
       var box = clip
-      if n.role == "AXMenu" { // an open pop-up menu may reach outside its window; any other menu is not part of it
-        guard ["AXPopUpButton", "AXMenuButton", "AXComboBox", "AXMenuItem"].contains(parent) else { continue }
+      if n.role == "AXMenu" { // an open pop-up menu may reach outside its window
+        if parent == "AXMenuBarItem" { continue } // web pages hang theirs on the window, not on the button
         box = .infinite
       } else if let f = n.frame, f.width > 0, f.height > 0 {
         if !f.intersects(clip) { continue } // scrolled out of view
