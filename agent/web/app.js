@@ -1133,11 +1133,11 @@ async function noticeAction(it, btn) {
   btn.textContent = a.kind === "run_here" ? "Running on this computer" : "Moved to MIND Cloud";
   // The message that was waiting (or that the cloud could not answer) is sent again where the session now runs.
   const tr = transcript(a.sessionId);
-  let text = (r.queued && r.queued[0]) || "";
+  let text = (r.queued && r.queued[0]) || "", typed;
   if (!text) { for (let i = tr.items.length - 1; i >= 0; i--) if (tr.items[i].kind === "user") { text = tr.items[i].text || ""; break; } }
   if (text && a.sessionId === state.currentId) {
-    for (let i = tr.items.length - 1; i >= 0; i--) if (tr.items[i].kind === "user" && tr.items[i].text === text) { const [gone] = tr.items.splice(i, 1); if (gone.node) gone.node.remove(); break; }
-    sendMessage(text);
+    for (let i = tr.items.length - 1; i >= 0; i--) if (tr.items[i].kind === "user" && tr.items[i].text === text) { const [gone] = tr.items.splice(i, 1); typed = gone.typed; if (gone.node) gone.node.remove(); break; }
+    sendMessage(text, [], undefined, { typed });
   }
 }
 /** Pin or unpin a session or bot thread. Saved with the session (it follows every device); optimistic, rolled back on failure. */
@@ -1460,6 +1460,7 @@ async function attachRun(id, baseEvents) {
 // No-op until voiceChat exists (boot runs after that). Never called with the agent's own posts.
 let tellCall = (_sessionId, _ev) => {};
 
+// opts.typed false: the app wrote this text (a button), so MIND must not read it as the person's own words.
 async function sendMessage(text, attached = [], quote, opts = {}) {
   text = text.trim();
   if (!text && !attached.length) return;
@@ -1467,7 +1468,7 @@ async function sendMessage(text, attached = [], quote, opts = {}) {
   // Show the message immediately; opening a session can take several seconds while MIND boots.
   const startKey = tkey();
   const craft = craftOn(craftStore, startKey); // the composer's Chat | Craft switch for this chat, read before the chat gets its id
-  const userItem = addItem(startKey, { kind: "user", text, ...(currentMeta()?.shared ? { mine: true } : {}), ...(quote ? { quote: { id: quote.mid, text: quote.text } } : {}), ...(attached.length ? { photos: attached.map((p) => ({ name: p.name, dataUrl: p.dataUrl, width: p.width, height: p.height, ...(p.kind === "document" ? { kind: "document" } : {}) })) } : {}) });
+  const userItem = addItem(startKey, { kind: "user", text, ...(opts.typed === false ? { typed: false } : {}), ...(currentMeta()?.shared ? { mine: true } : {}), ...(quote ? { quote: { id: quote.mid, text: quote.text } } : {}), ...(attached.length ? { photos: attached.map((p) => ({ name: p.name, dataUrl: p.dataUrl, width: p.width, height: p.height, ...(p.kind === "document" ? { kind: "document" } : {}) })) } : {}) });
   voice.turnStart();
   const waiting = addItem(startKey, { kind: "notice", level: "info", text: opts.firstRun ? FIRST_RUN_WAITING : "Thinking…" });
   state.busy.add(startKey); setBusyUi(); stick = true; toBottom(true);
@@ -1509,7 +1510,7 @@ async function sendMessage(text, attached = [], quote, opts = {}) {
     if (voice.spokenTurn && voice.spokenTurn()) capabilities.push("spoken"); // the answer will be heard: short, fast, one lookup
     if (craft) capabilities.push(CRAFT_CAP); // Craft: the server runs this message as a loop (bar 9) and streams the scorecard
     if (opts.firstRun) capabilities.push("first_run"); // the first request after setup: fast, read-only, answered in this chat (agent/src/first-run.ts)
-    const body = { text, ...(opts.interrupt ? { interrupt: true } : {}), ...(quote ? { quote: { id: quote.mid, text: (quote.full || quote.text).slice(0, 600) } } : {}), ...(attached.length ? { photos: attached.map(({ name, dataUrl }) => ({ name, dataUrl })) } : {}), ...(capabilities.length ? { capabilities } : {}) };
+    const body = { text, ...(opts.typed === false ? { typed: false } : {}), ...(opts.interrupt ? { interrupt: true } : {}), ...(quote ? { quote: { id: quote.mid, text: (quote.full || quote.text).slice(0, 600) } } : {}), ...(attached.length ? { photos: attached.map(({ name, dataUrl }) => ({ name, dataUrl })) } : {}), ...(capabilities.length ? { capabilities } : {}) };
     let res = await api(`/sessions/${encodeURIComponent(id)}/send`, { method: "POST", body: JSON.stringify(body) });
     if (res.status === 404 && (await res.clone().json().catch(() => ({}))).error === "no such session") {
       // The server dropped this empty chat (idle timeout or a restart) before anything was saved: nothing is lost, so start a fresh one and send there.
@@ -2134,7 +2135,7 @@ const mindFree = initMindFree({
     if (!sid) return;
     const tr = transcript(sid);
     for (let i = tr.items.length - 1; i >= 0; i--) {
-      if (tr.items[i].kind === "user") { const [gone] = tr.items.splice(i, 1); if (gone.node) gone.node.remove(); if (gone.text) sendMessage(gone.text); break; }
+      if (tr.items[i].kind === "user") { const [gone] = tr.items.splice(i, 1); if (gone.node) gone.node.remove(); if (gone.text) sendMessage(gone.text, [], undefined, { typed: gone.typed }); break; }
     }
   },
 });
@@ -2216,7 +2217,7 @@ const board = initBoard({
 canvas = initCanvas({ $, h, json, renderMarkdown });
 // ask: a request the user typed in a Workspace tab ("Describe it and Daebot builds it", "Try it") goes to the chat as their message.
 // connectApp: the Apps card's own MIND-app connect flow (the same handler as its Connect button), then `after` when they come back.
-const askDaebot = (text) => { if (matchMedia("(max-width: 700px)").matches) board.close(); return sendMessage(text); };
+const askDaebot = (text, opts) => { if (matchMedia("(max-width: 700px)").matches) board.close(); return sendMessage(text, [], undefined, opts); };
 const connectApp = (p, after, opts) => {
   const ctl = { busy() {}, say(t) { if (t) apps.say(t); } };
   void apps.mind.handlers.onConnect({ id: p.provider, name: p.name, auth: p.auth }, ctl, opts);
@@ -2281,11 +2282,11 @@ studio = initStudio({
     },
     // Studio 7: start a thread with a bot (or the main Daebot) and send the first message WITHOUT leaving the Studio. Returns the session id,
     // so the Studio can share it with a teammate. The run continues on the server; the thread shows in the sidebar like any other.
-    startThread: async (to, text, title) => {
+    startThread: async (to, text, title, opts = {}) => {
       const body = { surface: "web", title: String(title || text).replace(/\s+/g, " ").trim().slice(0, 80) || "New session" };
       if (to && to !== "main") body.bot = to;
       const { sessionId } = await json("/sessions", { method: "POST", body: JSON.stringify(body) });
-      const res = await api(`/sessions/${encodeURIComponent(sessionId)}/send`, { method: "POST", body: JSON.stringify({ text }) });
+      const res = await api(`/sessions/${encodeURIComponent(sessionId)}/send`, { method: "POST", body: JSON.stringify({ text, ...(opts.typed === false ? { typed: false } : {}) }) });
       if (!res.ok) throw new Error(res.status === 409 ? "That thread is busy right now. Try again in a moment." : (await res.json().catch(() => ({}))).error || `HTTP ${res.status}`);
       try { await res.body?.cancel(); } catch { /* the run continues on the server */ }
       refreshSessions();
@@ -2408,7 +2409,7 @@ function maybeOnboard() {
       try { if (/[?&]welcome=/.test(location.search)) history.replaceState(null, "", location.pathname); } catch { /* keep the url */ }
       if (!prompt) return;
       newSession();
-      void sendMessage(prompt, [], undefined, { firstRun: true });
+      void sendMessage(prompt, [], undefined, { firstRun: true, typed: false });
       if (iosApp) setTimeout(() => els.input.blur(), 0); // the first answer stays in view; no keyboard over it
     },
   }).open();
