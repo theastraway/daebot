@@ -21,7 +21,7 @@ import { gzipSync } from "node:zlib";
 import type { MindClient, Tool, ToolClass, ToolContext, ToolResult } from "../types.ts";
 import { oneLineUntrusted } from "../tools/untrusted.ts";
 import { blockedAddress, blockedMailDomains } from "../mind/apps-tools.ts";
-import { draftExample, inferMailAction, normalizeMailArgs } from "./args.ts";
+import { BODY_ALIASES, draftExample, ID_KEYS, NONE, inferMailAction, normalizeMailArgs } from "./args.ts";
 
 export const SEND_EMAIL = "send_email";
 export type Provider = "google" | "microsoft";
@@ -57,19 +57,30 @@ export type Route =
 // ---------------------------------------------------------------- naming
 
 const EMAIL = /^[^\s@<>,;"]+@[^\s@<>,;"]+\.[^\s@<>,;"]+$/;
-/** Every different address in a text, lowercased: "Me <me@x.com>", "Gmail (me@x.com)". */
-const addressesIn = (v: string): string[] => [...new Set((v.match(/[^\s<>@,;:"'()[\]]+@[^\s<>@,;:"'()[\]]+\.[^\s<>@,;:"'()[\]]+/g) ?? []).map((a) => a.toLowerCase().replace(/[.!?]+$/, "")))];
+const ONE_ADDRESS = /^[\p{L}\p{N}.!#$%&'*+=?^_`{|}~-]+@[\p{L}\p{N}-]+(?:\.[\p{L}\p{N}-]+)+$/u;
+/** The different addresses in a text ("Me <me@x.com>", "Gmail (me@x.com)"), each read whole. `unclear` = something with an @ that is not one
+ *  plain address: never cut to the part that looks like one. `words` = the rest of the text. */
+function addressesIn(v: string): { list: string[]; unclear: boolean; words: string } {
+  const list = new Set<string>(), words: string[] = [];
+  let unclear = false;
+  for (const raw of v.split(/[\s<>(),;"[\]]+/)) {
+    if (!raw.includes("@")) { if (raw) words.push(raw); continue; }
+    const a = raw.replace(/^mailto:/i, "").replace(/^'+|['.!?:]+$/g, "").toLowerCase();
+    if (ONE_ADDRESS.test(a)) list.add(a); else unclear = true;
+  }
+  return { list: [...list], unclear, words: words.join(" ") };
+}
 const bare = (v: string): string => { const m = /<?([^\s<>@,;"]+@[^\s<>@,;"]+\.[^\s<>@,;"]+)>?\s*$/.exec(v.trim()); return m ? m[1].toLowerCase() : ""; };
 
 export interface Named { method?: Method; provider?: Provider; /** Apple Mail or Outlook by name, not just "the mail app". */ app?: "mac" | "windows"; /** Words we cannot place: the name is not one we know. */ unknown?: boolean }
 const NAMES: [RegExp, Named][] = [
   [/\bresend\b/g, { method: "resend" }],
-  [/\b(?:mail|mail ?app) on (?:my|this|the) (?:mac|pc|computer)\b/g, { method: "mail_app" }],
   [/\b(?:apple ?mail|mac ?mail|mail\.app)\b/g, { method: "mail_app", app: "mac" }],
   [/\boutlook (?:desktop(?: app)?|app)\b/g, { method: "mail_app", app: "windows" }],
+  [/\b(?:g ?mail(?:\.com)?|google ?mail|google(?: workspace)?|g ?suite|workspace)\b/g, { provider: "google" }],
+  [/\b(?:mail|mail ?app) on (?:my|this|the) (?:mac|pc|computer)\b/g, { method: "mail_app" }],
   [/\b(?:mail ?app|desktop app|local)\b/g, { method: "mail_app" }],
   [/\b(?:computer|screen|browser|webmail|web mail|web app)\b/g, { method: "computer" }],
-  [/\b(?:g ?mail(?:\.com)?|google ?mail|google(?: workspace)?|g ?suite|workspace)\b/g, { provider: "google" }],
   [/\b(?:(?:ms )?outlook(?:\.com| 365)?|microsoft(?: ?365)?|o365|m365|ms ?365|office ?365|exchange)\b/g, { provider: "microsoft" }],
 ];
 /** Words that say nothing about WHICH account. Anything else left over ("Yahoo", "iCloud", "work") names an account we do not know. */
@@ -109,12 +120,15 @@ export function enableStep(env: Pick<RouteEnv, "machine">, hosted: boolean): str
 }
 
 /** Picks the route. Pure: everything it knows is in `env`. */
-export function planRoute(req: RouteRequest, env: RouteEnv, hosted = false): Route {
+export function planRoute(asked: RouteRequest, env: RouteEnv, hosted = false): Route {
+  const set = (v: string | undefined): string | undefined => (v && !NONE.test(v.trim()) ? v : undefined); // "none", "null": nothing was named
+  const req: RouteRequest = { ...asked, via: set(asked.via), from: set(asked.from) };
   const want = namedRoute(req.via);
-  const addrs = req.from ? addressesIn(req.from) : [];
+  const read = addressesIn(req.from ?? "");
+  const addrs = read.list;
   const fromAddr = addrs[0] ?? "";
   // Resend takes "Name <me@x.com>" as it is; any other wording is cut to the address.
-  const resendFrom = req.from && /^[^<>@]*<[^\s<>]+>$|^[^\s<>]+$/.test(req.from.trim()) && bare(req.from) === fromAddr ? req.from.trim() : fromAddr;
+  const resendFrom = req.from && /^[^<>@]*<[^\s<>]+>$|^[^\s<>]+$/.test(req.from.trim()) && ONE_ADDRESS.test(bare(req.from)) && bare(req.from) === fromAddr ? req.from.trim() : fromAddr;
   const fromWord = req.from && !fromAddr ? namedRoute(req.from) : {};
   const method = want.method ?? fromWord.method;
   const provider = want.provider ?? fromWord.provider;
@@ -135,6 +149,10 @@ export function planRoute(req: RouteRequest, env: RouteEnv, hosted = false): Rou
   // 0. A name we do not know ("my Yahoo", "work account") is never quietly sent from the default mailbox.
   const unknown = want.unknown ? req.via : fromWord.unknown ? req.from : undefined;
   if (unknown) return { ok: false, message: `I do not know the account or route "${oneLineUntrusted(unknown, 60)}"${mindDown}. ${connected} ${askWhich} Leave from and via out only if they want the default.` };
+  if (read.unclear) return { ok: false, message: `from "${oneLineUntrusted(req.from!, 80)}" is not one plain email address. ${connected} ${askWhich}` };
+  const beside = fromAddr ? namedRoute(read.words).provider : undefined;
+  const boxOfAddr = boxes.find((b) => b.account.toLowerCase() === fromAddr);
+  if (fromAddr && ((beside && boxOfAddr && beside !== boxOfAddr.provider) || (/\bnot\b/i.test(read.words) && !/<[^<>]+>\s*$/.test(req.from!)))) return { ok: false, message: `from "${oneLineUntrusted(req.from!, 80)}" does not clearly name ${fromAddr}. ${connected} ${askWhich}` };
   if (addrs.length > 1) return { ok: false, message: `from names more than one address (${addrs.map((a) => oneLineUntrusted(a, 60)).join(", ")}). ${connected} ${askWhich}` };
   // via and from must agree. A mailbox name next to the mail app or the screen says which account to use there; anything else is a contradiction.
   const accountForApp = (want.method === "mail_app" || want.method === "computer") && fromWord.method === "mind" && (!!fromWord.provider || !/\bmind\b/i.test(req.from!));
@@ -382,8 +400,9 @@ export function sendEmailClass(args: Record<string, unknown> | undefined): ToolC
   return a === "methods" || a === "incomplete" ? "read" : a === "draft" ? "write" : "outward";
 }
 const list = (v: unknown): string[] => (Array.isArray(v) ? v : typeof v === "string" && v.trim() ? v.split(/[,;]/) : []).map((x) => String(x).trim()).filter(Boolean);
-/** Fields models use for the sending account instead of from. */
-const ACCOUNT_ALIASES = ["from_address", "from_email", "from_account", "sender", "account", "mailbox", "provider"] as const;
+const KNOWN_FIELDS = new Set<string>(["action", "to", "cc", "bcc", "subject", "body_text", "from", "via", "attachments", "html", ...BODY_ALIASES, ...ID_KEYS]);
+/** Other names models use for the sending account. */
+const ACCOUNT_FIELD = /from|sender|account|mailbox|provider|route|method|identity/i;
 const MAX_ATTACH_BYTES = 3 * 1024 * 1024;
 const RESEND_INLINE_MAX = 600 * 1024;
 
@@ -489,11 +508,12 @@ function buildSendEmailTool(d: SendEmailDeps): Tool {
       if (files.length > 10 || files.some((p) => !isAbsolute(p) && !/^[A-Za-z]:[\\/]/.test(p))) return { ok: false, output: "send_email: attachments must be absolute file paths (10 at most)" };
 
       // An account in a shape or field this tool does not read must never turn into "the default account".
-      const named = (v: unknown): boolean => v !== undefined && v !== null && !(typeof v === "string" && !v.trim());
-      const stray = [...["from", "via"].filter((k) => named(args[k]) && typeof args[k] !== "string"), ...ACCOUNT_ALIASES.filter((k) => named(args[k]))];
+      const named = (v: unknown): boolean => v !== undefined && v !== null && !(typeof v === "string" && NONE.test(v.trim()));
+      const account = (k: string, v: unknown): boolean => ACCOUNT_FIELD.test(k) || /@/.test(typeof v === "string" ? v : JSON.stringify(v) ?? "") || (typeof v === "string" && (!!namedRoute(v).provider || !!namedRoute(v).method));
+      const stray = Object.keys(args).filter((k) => named(args[k]) && (k === "from" || k === "via" ? typeof args[k] !== "string" : !KNOWN_FIELDS.has(k) && account(k, args[k])));
       if (stray.length) {
         const boxes = env.mind.kind === "ok" ? env.mind.mailboxes.map((b) => `${b.account} (${PROVIDER_NAME[b.provider]})`).join(", ") : "";
-        return { ok: false, output: `NOT SENT. Name the sending account in from, as plain text (one address or a word like "my Outlook"); ${stray.join(", ")} was not read. Connected: ${boxes || "none"}.` };
+        return { ok: false, output: `NOT SENT. Name the sending account in from, as plain text (one address or a word like "my Outlook"); ${stray.map((k) => oneLineUntrusted(k, 40)).join(", ")} was not read. Connected: ${boxes || "none"}.` };
       }
 
       const route = planRoute({ via: str("via"), from: str("from"), reply: !!replyTo, attachments: files.length, draft: action === "draft" }, env, !!d.hosted);
