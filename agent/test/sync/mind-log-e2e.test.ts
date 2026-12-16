@@ -128,6 +128,7 @@ test("a request the voice model worded in a live call is never the owner's own m
   const gateway = readFileSync(new URL("../../src/gateway/index.ts", import.meta.url), "utf8");
   const voice = gateway.slice(gateway.indexOf("post: async (owner, id, text)"), gateway.indexOf("post: async (owner, id, text)") + 2600);
   assert.equal(voice.match(/\{ typed: false \}/g)?.length, 2, "ask_daebot and post_to_session both say so");
+  assert.match(gateway, /runs\.start\(id, text, undefined, false\)/, "a page that joins the live turn is told too");
 });
 
 test("a desktop session is logged to the tenant's MIND (once, with its messages); a phone message on the same session lands in the SAME MIND session", async () => {
