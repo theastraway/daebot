@@ -2,7 +2,7 @@
 // command runs as soon as its line is complete. The helper enforces the hard stops by itself; this file decides what to try.
 import { EventEmitter } from "node:events";
 import type { Message, Provider } from "../types.ts";
-import { CommandReader, clauseDone, compare, decide, describeCommand, describeScreen, isClear, isToggle, mentioned, wantsRepeat, isStopWord, matchInstant, prompts, runsEarly, settled, startsLikeRequest } from "./core.ts";
+import { CommandReader, clauseDone, compare, decide, describeCommand, describeScreen, isClear, isToggle, mentioned, direct, parts, wantsRepeat, isStopWord, matchInstant, prompts, runsEarly, settled, startsLikeRequest } from "./core.ts";
 import type { Command, Control, Screen } from "./core.ts";
 import { HandsFailure } from "./helper.ts";
 import type { HandsHelper } from "./helper.ts";
@@ -42,6 +42,10 @@ interface Task {
   once: Set<string>; repeats: number; lastClick?: { key: string; screen: string };
   /** The pop-up button whose menu is open: left out of the list, so the next click is a choice. */
   opened?: string;
+  /** Parts of the sentence carried out without the model, and whether the model has taken over. */
+  partsDone: number; needsModel: boolean;
+  /** The user allowed a menu to open over their work, for this request. */
+  cover: boolean;
   /** The button or menu command that worked last. */
   lastDone?: string;
 }
@@ -74,12 +78,12 @@ export class HandsEngine extends EventEmitter {
     if (t?.over && o.id === t.id) return t.id; // stopped or failed while still talking: the rest of that sentence must not start it again
     if (!t || t.over || (o.id !== undefined && o.id !== t.id) || o.id === undefined) {
       if (t && !t.over) this.finish(t, "stopped", "Stopped for the new request.");
-      t = this.task = { id: `h${++this.seq}-${this.now().toString(36)}`, say: "", final: false, mode: o.mode, pid: o.pid, spoken: o.spoken === true, steps: [], history: [], rounds: 0, replans: 0, heardAt: this.now(), firstDone: false, paused: false, checkedDone: false, begun: false, wake: new Set(), once: new Set(), repeats: 0 };
+      t = this.task = { id: `h${++this.seq}-${this.now().toString(36)}`, say: "", final: false, mode: o.mode, pid: o.pid, spoken: o.spoken === true, steps: [], history: [], rounds: 0, replans: 0, heardAt: this.now(), firstDone: false, paused: false, checkedDone: false, begun: false, wake: new Set(), once: new Set(), repeats: 0, partsDone: 0, needsModel: false, cover: false };
     }
     if (words !== t.say) { t.heardAt = this.now(); t.say = words; }
     t.final = o.final || t.final;
     if (t.clearAt === undefined && (o.final || isClear(words))) t.clearAt = this.now();
-    if (t.plannedOn !== undefined && compare(t.plannedOn, words) === "changed") { t.plannedOn = undefined; t.stream?.abort(); t.history.push(`The user changed the request to: ${words}`); t.meant = undefined; }
+    if (t.plannedOn !== undefined && compare(t.plannedOn, words) === "changed") { t.plannedOn = undefined; t.stream?.abort(); t.history.push(`The user changed the request to: ${words}`); t.meant = undefined; t.needsModel = true; }
     if (!words && t.final) { this.finish(t, "finished", "I did not hear anything."); return t.id; }
     this.wakeAll(t);
     if (!t.loop && (t.final || isClear(words) || matchInstant(words, false, this.isApp))) {
@@ -204,6 +208,29 @@ export class HandsEngine extends EventEmitter {
     }
   }
 
+  /** Runs the finished parts that need no model, in order. True when nothing is left for the model right now. */
+  private async plainParts(t: Task, on: string, final: boolean): Promise<boolean> {
+    if (t.needsModel) return false;
+    const all = parts(on);
+    while (t.partsDone < all.length) {
+      const p = all[t.partsDone];
+      let cmd = matchInstant(p, true, this.isApp), screen: Screen | undefined;
+      if (!cmd) { screen = await this.look(t); if (t.over) return true; cmd = screen && direct(p, screen.elements); if (screen) t.app = screen.app; }
+      if (!cmd || t.plannedOn !== on) break;
+      const r = await this.perform(t, cmd, screen, "instant");
+      if (t.over) return true;
+      if (!r.ok) break;
+      t.partsDone++;
+    }
+    if (t.plannedOn !== on) return true;
+    if (t.partsDone < all.length) { t.needsModel = true; return false; } // from here on the model has the whole request and what was done
+    if (final) {
+      const last = t.steps.at(-1);
+      this.finish(t, "finished", last?.state === "unsure" ? `I could not see a change after this step, please check it: ${last.text}.` : "Done.");
+    } else await this.until(t, () => this.more(t, on));
+    return true;
+  }
+
   /** Moves the companion to a control the words already name, while the model is still thinking. */
   private async head(t: Task): Promise<void> {
     const s = await this.look(t).catch(() => undefined);
@@ -227,6 +254,8 @@ export class HandsEngine extends EventEmitter {
   private async round(t: Task): Promise<void> {
     const wasFinal = t.final, part = wasFinal ? undefined : settled(t.say), on = part ?? t.say;
     t.plannedOn = on;
+    if ((wasFinal || part !== undefined) && t.mode !== "guide" && await this.plainParts(t, on, wasFinal)) return;
+    if (t.over) return;
     const m = this.d.models();
     const screen = await this.look(t);
     if (t.over) return;
@@ -396,13 +425,14 @@ export class HandsEngine extends EventEmitter {
     for (let tries = 0; ; tries++) {
       if (!(await this.until(t, () => !t.paused))) return { ok: false };
       try {
-        const r = await this.d.helper.call("act", { ...fields, ...(confirmed ? { confirmed: true } : {}) });
+        const r = await this.d.helper.call("act", { ...fields, ...(confirmed ? { confirmed: true } : {}), ...(t.cover ? { cover: true } : {}) });
         if (!r.shown && r.verified === undefined && screen && ["click", "double_click", "press", "menu", "drag"].includes(cmd.do)) {
           if (before !== undefined && !(await this.changedSince(t, before))) r.verified = false;
         }
+        if (source === "planned" && !r.shown && !(cmd.do === "click" && /^Text|^Search|^Combo/.test(el?.role ?? ""))) t.needsModel = true; // the model has begun this request: it finishes it
         step.state = r.shown ? "shown" : r.verified === false ? "unsure" : "done";
         if (cmd.do === "open" && r.pid) { t.pid = Number(r.pid); t.app = String(r.app ?? ""); }
-        if (!r.shown && (confirmed || (isToggle(el) && cmd.do === "click"))) t.once.add(key);
+        if (!r.shown && (confirmed || (cmd.do === "click" && (isToggle(el) || (r.verified === false && !wantsRepeat(t.say)))))) t.once.add(key); // a click that did nothing is not tried twice
         if (!r.shown && cmd.do === "type" && !wantsRepeat(t.say)) t.once.add(key);
         if (!r.shown && ["click", "menu"].includes(cmd.do) && step.state === "done" && (cmd.do === "menu" || el?.role === "Button")) t.lastDone = key;
         else if (!r.shown && step.state === "done") t.lastDone = undefined;
@@ -420,6 +450,10 @@ export class HandsEngine extends EventEmitter {
         if (t.over) return { ok: false };
         const code = e instanceof HandsFailure ? e.code : "failed", why = e instanceof Error ? e.message : String(e);
         if (code === "paused" && tries < 20) { t.paused = true; this.bubble(t); this.changed(); continue; }
+        if (code === "covers" && !t.cover) {
+          if (!(await this.confirm(t, `${text}? ${why}`))) { if (t.over) return { ok: false }; t.steps.splice(t.steps.indexOf(step), 1); return this.declined(t, text); }
+          t.cover = true; continue;
+        }
         if (code === "needs_confirm" && !confirmed) {
           if (!t.final && !(await this.until(t, () => t.final))) return { ok: false };
           if (!(await this.confirm(t, `${text}? ${why}`))) { if (t.over) return { ok: false }; step.state = "failed"; t.steps.splice(t.steps.indexOf(step), 1); return this.declined(t, text); }

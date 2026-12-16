@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import cases from "../src/hands/shared/cases.json" with { type: "json" };
-import { CommandReader, clauseDone, compare, decide, describeScreen, isClear, matchInstant, parseCommand, runsEarly, settled } from "../src/hands/core.ts";
+import { CommandReader, clauseDone, compare, decide, describeScreen, isClear, matchInstant, parseCommand, runsEarly, settled, parts, direct } from "../src/hands/core.ts";
 import type { Command, Control } from "../src/hands/core.ts";
 import { HandsEngine } from "../src/hands/engine.ts";
 import type { HandsMode, Timing } from "../src/hands/engine.ts";
@@ -162,6 +162,38 @@ test("each finished part of a long sentence is done while the user is still talk
   assert.deepEqual(helper.acts.map((x) => x.kind), ["type"]); assert.ok(seen.some((x) => x.startsWith("Request: put milk in the item\n")));
   engine.say("put milk in the item then press the add button", { final: true, mode: "background", pid: 7, id });
   assert.equal((await engine.idle())?.state, "finished"); assert.deepEqual(helper.acts.map((x) => x.kind), ["type", "click"]);
+});
+test("a simple first part runs at once, without the model, while the user talks on", async () => {
+  const seen: string[] = [];
+  const { engine, helper } = setup([['{"do":"click","ref":"e2"}', '{"do":"done"}']], { seen });
+  let id: string | undefined;
+  for (const w of ["scroll", "scroll down", "scroll down and", "scroll down and press", "scroll down and press the"]) { id = engine.say(w, { final: false, mode: "background", pid: 7, id }); await tick(60); }
+  assert.deepEqual(helper.acts.map((x) => x.kind), ["scroll"]); assert.equal(seen.length, 0);
+  engine.say("scroll down and press the add button", { final: true, mode: "background", pid: 7, id });
+  assert.equal((await engine.idle())?.state, "finished"); assert.deepEqual(helper.acts.map((x) => x.kind), ["scroll", "click"]);
+});
+test("a part that names its control outright needs no model; anything unsure does", () => {
+  const els = [["TextField", "Your name"], ["PopUpButton", "Day"], ["CheckBox", "I can bring a van"], ["TextArea", "Note"], ["Button", "Send"], ["Row", "Bread"], ["TextField", "Search"]].map(([role, label], i) => ({ ref: `e${i}`, role, label })) as Control[];
+  const run = (say: string) => parts(say).map((p) => { const c = direct(p, els); return c ? `${c.do} ${c.ref} ${c.text ?? ""}`.trim() : "model"; });
+  assert.deepEqual(run("Put Nora Quill in the name then choose Saturday then tick the box that says I can bring a van and then write two trays in the note"), ["type e0 Nora Quill", "choose e1 Saturday", "click e2", "type e3 two trays"]);
+  assert.deepEqual(run("Select bread in the list and delete it"), ["click e5", "model"]);
+  assert.deepEqual(run("search for wall brackets"), ["type e6 wall brackets"]);
+  for (const say of ["write a message saying hello in the note", "put it in the note", "click the second one", "write thanks in the note and send it", "choose the cheapest"]) assert.deepEqual(run(say), ["model"], say);
+  assert.equal(direct("tick I can bring a van", els.map((e) => ({ ...e, value: e.role === "CheckBox" ? 1 : undefined })) as Control[]), undefined, "already ticked");
+});
+test("what the model already typed is not typed again by the quick path", async () => {
+  const { engine, helper } = setup([['{"do":"type","ref":"e1","text":"oat milk"}', '{"do":"look"}'], ['{"do":"done"}']]);
+  const id = engine.say("put oat milk in the new item", { final: false, mode: "background", pid: 7 });
+  await tick(700);
+  engine.say("put oat milk in the new item", { final: true, mode: "background", pid: 7, id });
+  assert.equal((await engine.idle())?.state, "finished"); assert.equal(helper.acts.filter((x) => x.kind === "type").length, 1);
+});
+test("a menu that would open over other work asks first, once", async () => {
+  const { engine, helper } = setup([['{"do":"click","ref":"e2"}', '{"do":"done"}']]);
+  helper.onAct = (f) => { if (!f.cover) throw new HandsFailure("covers", "This opens a small menu."); };
+  let asks = 0; engine.on("view", (v) => { if (v?.ask) { asks++; engine.answer(v.ask.id, "yes"); } });
+  go(engine, "please do the add thing"); assert.equal((await engine.idle())?.state, "finished");
+  assert.equal(asks, 1); assert.equal(helper.acts.at(-1)?.cover, true);
 });
 test("a sentence is split only where a part is complete", () => {
   for (const [say, want] of [["put milk in the item then", "put milk in the item"], ["open Mail and then search for Nora and", "open Mail"], ["open mail and search for", "open mail"], ["write we will call and book", undefined], ["tell her we meet then eat", undefined], ["scroll down", undefined]] as const) assert.equal(settled(say), want, say);

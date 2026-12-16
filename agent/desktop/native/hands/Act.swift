@@ -55,6 +55,7 @@ struct Act {
     let app = try Ax.requireApp(pid)
     switch kind {
     case "click", "double_click", "right_click": return try click(kind)
+    case "choose": return try choose()
     case "type": return try type()
     case "press": return try press(app)
     case "menu": return try menu()
@@ -100,11 +101,45 @@ struct Act {
     if Rules.isRisky(label) { throw Rules.needsYes(label) }
   }
 
+  /// A pop-up menu is drawn above every window. In the background it would land on top of what the user is doing, so that needs a yes first.
+  private func guardCover(_ el: AXUIElement) throws {
+    guard mode == .background, !req.flag("cover"), ["AXPopUpButton", "AXMenuButton"].contains(Ax.text(el, "AXRole")), Ax.openMenu(el, pid) == nil,
+      NSWorkspace.shared.frontmostApplication?.processIdentifier != pid else { return }
+    throw HandsError("covers", "This opens a small menu on top of what you are doing for a moment.")
+  }
+
+  // ---- choose ----
+
+  /// Sets a pop-up to one of its choices. The menu has to open: typing the first letters does not reach an app in the background.
+  private func choose() throws -> Json {
+    guard let want = req.str("text"), let el = try targetElement() else { throw HandsError("bad_request", "A ref and text are needed.") }
+    guard ["AXPopUpButton", "AXMenuButton", "AXComboBox"].contains(Ax.text(el, "AXRole")) else { throw HandsError("unsupported", "That control has no list of choices.") }
+    try guardControl(el)
+    let plain = { (s: String) in s.lowercased().trimmingCharacters(in: .whitespacesAndNewlines) }
+    let now = { () -> String in let v = Ax.text(el, "AXValue"); return plain(v.isEmpty ? Ax.text(el, "AXTitle") : v) }
+    if now() == plain(want) { return ["done": true, "how": "already", "verified": true] }
+    if let f = Ax.frame(el) { Overlay.point(CGPoint(x: f.midX, y: f.midY), "") }
+    try guardCover(el)
+    if Ax.openMenu(el, pid) == nil { _ = AXUIElementPerformAction(el, "AXPress" as CFString) }
+    var end = Date().addingTimeInterval(0.8), list: AXUIElement?
+    while list == nil, Date() < end { list = Ax.openMenu(el, pid); if list == nil { usleep(20_000) } }
+    guard let list else { throw HandsError("failed", "The list of choices did not open.") }
+    let choices = Ax.elements(list, "AXChildren")
+    guard let hit = choices.first(where: { plain(Ax.text($0, "AXTitle")) == plain(want) }) else {
+      _ = AXUIElementPerformAction(list, "AXCancel" as CFString)
+      throw HandsError("not_found", "There is no choice \"\(want)\". The choices are: \(choices.map { Ax.text($0, "AXTitle") }.filter { !$0.isEmpty }.prefix(20).joined(separator: ", ")).")
+    }
+    _ = AXUIElementPerformAction(hit, "AXPress" as CFString)
+    end = Date().addingTimeInterval(1)
+    while Date() < end, Ax.openMenu(el, pid) != nil || now() != plain(want) { usleep(30_000) }
+    return ["done": true, "how": "list", "verified": now() == plain(want)]
+  }
+
   // ---- click ----
 
   private func click(_ kind: String) throws -> Json {
     let el = try targetElement()
-    if let el { try guardControl(el) }
+    if let el { try guardControl(el); if kind == "click" { try guardCover(el) } }
     let p = try spot("")
     Overlay.point(p, "")
     if mode == .full { return try realClick(p, kind) }
@@ -319,7 +354,8 @@ struct Act {
     }
     guard let win = Ax.window(Ax.app(pid)) else { return nil }
     var best: AXUIElement?, size: CGFloat = 0, queue = [win], i = 0
-    while i < queue.count, i < 1500 {
+    let end = Date().addingTimeInterval(0.8) // an app that is busy answers each question slowly; never wait for all of them
+    while i < queue.count, i < 1500, Date() < end {
       let el = queue[i]; i += 1
       if Ax.text(el, "AXRole") == "AXScrollArea", let f = Ax.frame(el), f.width * f.height > size { best = el; size = f.width * f.height }
       queue += Ax.elements(el, "AXChildren").prefix(60)
@@ -381,7 +417,8 @@ struct Act {
   /// What is on a web page, with places, for scrolling.
   private func items(_ page: AXUIElement) -> [(el: AXUIElement, f: CGRect)] {
     var out: [(el: AXUIElement, f: CGRect)] = [], queue = Ax.elements(page, "AXChildren"), i = 0
-    while i < queue.count, i < 800 {
+    let end = Date().addingTimeInterval(0.8)
+    while i < queue.count, i < 800, Date() < end {
       let el = queue[i]; i += 1
       if let f = Ax.frame(el), f.height > 0 { out.append((el, f)) }
       queue += Ax.elements(el, "AXChildren").prefix(80)

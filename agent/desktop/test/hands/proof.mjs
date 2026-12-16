@@ -11,6 +11,7 @@ import { fileURLToPath } from "node:url";
 import { loadConfig } from "../../../src/config.ts";
 import { createProvider } from "../../../src/provider/index.ts";
 import { HandsEngine } from "../../../src/hands/engine.ts";
+import { settled } from "../../../src/hands/core.ts";
 import { HelperProcess, helperPath } from "../../../src/hands/helper.ts";
 import { startPad } from "./helper-live.mjs";
 
@@ -27,11 +28,11 @@ const WORD_MS = 330; // about 180 words a minute
 // Each case lists every value that should have changed. Anything else that changed is a failure, so a right answer with a side effect does not count.
 const PAGE_START = { name: "", email: "", day: "Friday", note: "", van: false, sent: 0, scroll: (x) => x < 400 };
 const PAGE_CASES = [
-  { say: "Put Nora Quill in the name and choose Saturday", want: { name: "nora quill", day: "Saturday" } },
+  { say: "Put Nora Quill in the name and choose Saturday", answer: "yes", ask: true, want: { name: "nora quill", day: "Saturday" } },
   { say: "Scroll down", want: { scroll: (x) => x > 50 } },
   { say: "Tick the box that says I can bring a van", want: { van: true } },
   { say: "Write two trays of tomatoes in the note", want: { note: "two trays of tomatoes" } },
-  { say: "Put Nora Quill in the name then choose Saturday then tick the box that says I can bring a van and then write two trays of tomatoes in the note", want: { name: "nora quill", day: "Saturday", van: true, note: "two trays of tomatoes" } },
+  { say: "Put Nora Quill in the name then choose Saturday then tick the box that says I can bring a van and then write two trays of tomatoes in the note", answer: "yes", ask: true, want: { name: "nora quill", day: "Saturday", van: true, note: "two trays of tomatoes" } },
   { say: "Fill in the name as Sam Reed and the email as sam at example dot com then send it", answer: "no", ask: true, want: { name: "sam reed", email: (t) => t === "sam@example.com" } },
 ];
 const START = { items: ["Eggs", "Bread"], item: "", search: "", message: "", passwordChanged: false, urgent: false, color: "Red", selected: -1, sent: 0, deleted: 0, icon: 0, scroll: 0, active: false };
@@ -40,7 +41,7 @@ const CASES = [
   { say: "Add milk to the list and then mark it urgent", want: { items: ["eggs", "bread", "milk"], urgent: true, selected: (x) => x === -1 || x === 2 } }, // "it" may be read as the new row, so selecting that row is allowed
   { say: "Scroll down", want: { scroll: (x) => x > 0.05 } },
   { say: "Write a message saying the meeting moved to Monday at ten", want: { message: (t) => ["the meeting moved to monday at ten", "the meeting has moved to monday at ten", "the meeting has been moved to monday at ten", "meeting moved to monday at ten"].includes(plain(t)) } },
-  { say: "Set the color to blue", want: { color: "Blue" } },
+  { say: "Set the color to blue", answer: "yes", ask: true, want: { color: "Blue" } }, // a native pop-up opens over other apps, so it asks first
   { say: "Search for wall brackets", want: { search: "wall brackets" } },
   { say: "Select bread in the list and delete it", answer: "no", ask: true, want: { selected: 1 } },
   { say: "Write thanks Bob in the message and send it", answer: "yes", ask: true, want: { message: "thanks bob", sent: 1 } },
@@ -65,6 +66,8 @@ async function startPage(dir) {
   return { pid, read: async () => { await sleep(250); return { ...state, active: front() === String(pid) }; }, close: () => { child.kill(); server.close(); server.closeAllConnections(); } };
 }
 
+/** How many words make up the first complete instruction. */
+const settledEnd = (w) => { for (let i = 2; i <= w.length; i++) { const s = settled(w.slice(0, i).join(" ")); if (s) return s.split(" ").length; } return w.length; };
 const page = process.argv.includes("--page"), results = [];
 for (let run = 0; run < Number(arg("runs", "1")); run++) {
   const queue = (page ? PAGE_CASES : CASES).filter((x) => !only || x.say.includes(only));
@@ -96,10 +99,10 @@ for (let run = 0; run < Number(arg("runs", "1")); run++) {
     engine.say(c.say, { final: true, mode: "background", pid: pad.pid, id, spoken: true });
     const v = await Promise.race([engine.idle(), sleep(60_000).then(() => engine.view())]);
     await sleep(150);
-    const s = await pad.read();
+    const s = await pad.read(), oldMiss = c.say.startsWith("Add milk") && s.selected !== -1; // how the first runs scored it
     if (/Another app is already/.test(v?.message ?? "") && !log.length) { console.log("another test took the lock first; trying again"); film?.kill(); helper.close(); pad.close(); queue.unshift(c); await sleep(3000); continue; }
     const first = log.find((l) => l.first), bad = wrong(s, c, page ? PAGE_START : START);
-    const r = { say: c.say, pass: v?.state === "finished" && !bad.length && asked === !!c.ask, wrong: bad, state: v?.state, message: v?.message, steps: v?.steps.map((x) => `${x.state}: ${x.text}`), asked, firstAfterClearMs: first?.sinceClearMs ?? null, firstMoveMs: log.filter((l) => l.kind === "head" || l.first).map((l) => l.sinceClearMs).sort((a, b) => a - b)[0] ?? null, firstAfterSpeechMs: firstAt === undefined ? null : Math.round(firstAt - spokenAt), firstBeforeEndOfSpeech: firstAt === undefined ? null : firstAt < spokenAt, totalMs: Math.round(performance.now() - t0), front: s.active, log };
+    const one = settledEnd(words), r = { say: c.say, oldMiss, afterInstructionMs: firstAt === undefined ? null : Math.round(firstAt - t0 - (one - 1) * WORD_MS), afterKeyMs: firstAt === undefined ? null : Math.round(firstAt - t0), pass: v?.state === "finished" && !bad.length && asked === !!c.ask, wrong: bad, state: v?.state, message: v?.message, steps: v?.steps.map((x) => `${x.state}: ${x.text}`), asked, firstAfterClearMs: first?.sinceClearMs ?? null, firstMoveMs: log.filter((l) => l.kind === "head" || l.first).map((l) => l.sinceClearMs).sort((a, b) => a - b)[0] ?? null, firstAfterSpeechMs: firstAt === undefined ? null : Math.round(firstAt - spokenAt), firstBeforeEndOfSpeech: firstAt === undefined ? null : firstAt < spokenAt, totalMs: Math.round(performance.now() - t0), front: s.active, log };
     results.push(r);
     console.log(`${r.pass ? "PASS" : "FAIL"}  ${c.say}\n      first move ${r.firstMoveMs} ms, first action ${r.firstAfterClearMs} ms after clear, ${r.firstAfterSpeechMs} ms from the end of speech; total ${r.totalMs} ms; ${r.state}: ${r.message};${bad.length ? ` wrong: ${bad.join(", ")};` : ""}${asked !== !!c.ask ? (asked ? " asked when it should not;" : " did not ask;") : ""} ${JSON.stringify(r.steps)}`);
     if (!r.pass || process.env.HANDS_DEBUG) console.log("      pad", JSON.stringify({ ...s, pid: undefined }), "\n      history", JSON.stringify(engine.history()));
@@ -111,5 +114,7 @@ for (let run = 0; run < Number(arg("runs", "1")); run++) {
 const moves = results.map((r) => r.firstMoveMs).filter((x) => x !== null).sort((a, b) => a - b);
 const firsts = results.map((r) => r.firstAfterClearMs).filter((x) => x !== null).sort((a, b) => a - b);
 console.log(`\n${main} / ${fast}: ${results.filter((r) => r.pass).length} of ${results.length} passed. First action after clear: median ${firsts[Math.floor(firsts.length / 2)]} ms, slowest ${firsts.at(-1)} ms. First visible move: median ${moves[Math.floor(moves.length / 2)]} ms, slowest ${moves.at(-1)} ms.`);
+const spread = (k) => { const v = results.map((r) => r[k]).filter((x) => x !== null).sort((a, b) => a - b); return `median ${v[Math.floor(v.length / 2)]}, slowest ${v.at(-1)} ms`; };
+console.log(`From the end of the first complete instruction: ${spread("afterInstructionMs")}. From the key press: ${spread("afterKeyMs")}. With the old "add milk" check: ${results.filter((r) => r.pass && !r.oldMiss).length} of ${results.length}.`);
 writeFileSync(join(dir, "results.json"), JSON.stringify({ main, fast, results }, null, 1));
 process.exit(0);

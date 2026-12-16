@@ -114,11 +114,39 @@ export function clauseDone(was: string, now: string): boolean {
 /** The part of a sentence that is complete while the user is still talking: what came before the last "then ..." or "and open ...". */
 export function settled(say: string): string | undefined {
   const raw = say.trim().split(/\s+/);
-  for (let i = raw.length - 1; i > 1; i--) {
-    const rest = words(raw.slice(i).join(" ")).join(" "), done = raw.slice(0, i).join(" ").replace(/[,;.]+$/, "");
-    if (!re(spec.clear.nextClause).test(rest) || re(spec.clear.noSplit).test(done) || !isClear(done)) continue;
-    if (re(spec.clear.thenOnly).test(done) && !/^(then|and then|after that)\b/i.test(rest)) continue;
-    return done;
+  for (let i = raw.length - 1; i > 1; i--) if (settledAt(raw, i)) return raw.slice(0, i).join(" ").replace(/[,;.]+$/, "");
+  return undefined;
+}
+function settledAt(raw: string[], i: number): boolean {
+  const rest = words(raw.slice(i).join(" ")).join(" "), done = raw.slice(0, i).join(" ").replace(/[,;.]+$/, "");
+  if (!re(spec.clear.nextClause).test(rest) || re(spec.clear.noSplit).test(done) || !isClear(done)) return false;
+  return !re(spec.clear.thenOnly).test(done) || /^(then|and then|after that)\b/i.test(rest);
+}
+
+/** The separate parts of what was said, without the joining words. While the user talks, pass only what `settled` returned. */
+export function parts(say: string): string[] {
+  const raw = say.trim().split(/\s+/), out: string[] = [];
+  let from = 0;
+  const strip = (s: string): string => bare(s.replace(/^((and )?then|after that|and( also| please)?)[ ,]+/i, ""));
+  for (let i = 2; i <= raw.length; i++) {
+    if (i === raw.length || settledAt(raw, i)) { const p = strip(raw.slice(from, i).join(" ")); if (p) out.push(p); from = i; }
+  }
+  return out;
+}
+
+const plainLabel = (s: string): string => words(s).filter((w) => !["your", "my", "the", "a"].includes(w)).join(" ");
+/** A part that names its control outright, as a command. Undefined when it is not certain: the model decides then. */
+export function direct(part: string, els: Control[]): Command | undefined {
+  const s = bare(part);
+  for (const r of spec.direct.rules as unknown as { match: string; roles: string[]; on?: string; only?: boolean; run: Record<string, unknown>; not?: string }[]) {
+    const m = re(r.match).exec(s);
+    if (!m || (r.not && re(r.not).test(s))) continue;
+    const fill = (v: string): string => v.replace(/\$(\d)/g, (_, n) => m[Number(n)] ?? "");
+    const all = els.filter((e) => r.roles.includes(e.role) && e.enabled !== false && !e.secure && (r.only || plainLabel(e.label) === plainLabel(fill(r.on!))));
+    const same = all.length > 1 ? all.filter((e) => e.role !== "StaticText") : all; // a check box and the words beside it are one thing
+    if (same.length !== 1 || !same[0].ref) continue;
+    if (r.run.do === "click" && TOGGLES.includes(same[0].role) && (String(same[0].value) === "1" || String(same[0].value) === "true")) continue; // already on: a click would turn it off
+    return { ...Object.fromEntries(Object.entries(r.run).map(([k, v]) => [k, typeof v === "string" ? fill(v) : v])), ref: same[0].ref } as unknown as Command;
   }
   return undefined;
 }
@@ -181,7 +209,8 @@ export function decide(i: DecideInput): Decision {
       if (!i.el.label) why = "Click a button that has no name?";
       else if (risky(i.el.label)) why = `Click "${i.el.label}"?`;
     }
-  } else if (cmd.do === "menu" && cmd.path?.some(risky)) why = `Choose ${cmd.path.join(" > ")}?`;
+  } else if (cmd.do === "choose" && risky(cmd.text ?? "")) why = `Choose ${cmd.text}?`;
+  else if (cmd.do === "menu" && cmd.path?.some(risky)) why = `Choose ${cmd.path.join(" > ")}?`;
   else if (cmd.do === "press" && c.riskyKeys.includes((cmd.keys ?? "").toLowerCase().replace(/\s/g, ""))) why = `Press ${cmd.keys}?`;
   if (!why) return { do: "allow" };
   return i.final === false ? { do: "wait", why } : { do: "confirm", why };
@@ -210,6 +239,7 @@ export function describeCommand(cmd: Command, el?: Control | null): string {
     case "double_click": return `Double-click ${on}`.trim();
     case "right_click": return `Right-click ${on}`.trim();
     case "type": return `Type "${(cmd.text ?? "").length > 40 ? `${cmd.text!.slice(0, 37)}...` : cmd.text}"${on ? ` in ${on}` : ""}`;
+    case "choose": return `Choose ${cmd.text}${on ? ` in ${on}` : ""}`;
     case "press": return `Press ${cmd.keys}`;
     case "menu": return (cmd.path ?? []).join(" > ");
     case "scroll": return cmd.dir === "top" || cmd.dir === "bottom" ? `Go to the ${cmd.dir}` : `Scroll ${cmd.dir}`;
