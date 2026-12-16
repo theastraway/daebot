@@ -15,14 +15,14 @@ import {
   APPROVAL_PREFIX, AUTO_TAG, BOARD_LIMIT, GOALS_TITLE, classifyApproval, normTitle, sameWork, setupTopic, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
   FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
   blockedFallbackPrompt, heldRetryLine, isApproval, ownerInputs, waitingSteps, spentKpiCards, splitSettled, isOpenWork, kpiCardFor, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
-  continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch, REPLY_FORMAT, isOwnerAskItem, MAX_ATTEMPTS, coveredTopics,
+  continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch, REPLY_FORMAT, isOwnerAskItem, carriedAsk, OWNER_ASK_WHY, MAX_ATTEMPTS, coveredTopics,
 } from "./core.ts";
 import { normalizeProviders } from "../mind/integrations.ts";
 import type { AutopilotMode, Approval, AutoSpec, BoardItem, BotLite, CycleItemReport, CycleReport, PlannedItem, PromptCompany, WorkResult } from "./core.ts";
 import type { AutopilotStore } from "./store.ts";
 import { CREDIT_MARK } from "./store.ts";
 import type { OwnerGroups } from "./owner.ts";
-import { PACKET_MAX, THEME_LABEL, actionSig, digestDoc, digestEntries, kpiOfApproval, kpiRecommend, packetOk, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, splitPacket, triage } from "./decisions.ts";
+import { MISSING_INPUT, PACKET_MAX, THEME_LABEL, actionSig, digestDoc, digestEntries, kpiOfApproval, kpiRecommend, packetOk, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, splitPacket, triage } from "./decisions.ts";
 import type { PacketChild, Theme, Triage } from "./decisions.ts";
 import { anchorRegrade, changedLines, checkCitations, citedSources, idsIn, correctable, correctionPrompt, enforceGate, gradeNote, formatReminderPrompt, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt, type PendingStep } from "./quality.ts";
 import type { CitationCheck, DocRef, Grade, Measured, QueueItem } from "./quality.ts";
@@ -834,9 +834,18 @@ export class Cycle {
       const t = triageOf(action, a.auto.to, a.auto.why, a.auto.draft);
       if (t.kind === "noop") { await close(a, "noop", "not a decision (the bot had nothing to ask)"); continue; }
       if (t.kind === "internal") {
+        // A missing input of internal work belongs to the card that misses it: while that card is open, a second card would only be delegated as work of its own.
+        const src = MISSING_INPUT.test(action) ? byId.get(a.auto.source ?? "") : undefined;
+        if (src && !isApproval(src) && src.status !== "done") {
+          await close(a, "internal", `internal work, no owner needed: it stays with the card it belongs to (to-do ${src.id})`);
+          continue;
+        }
         if (!titles.some((x) => sameWork(x, action))) {
           const bot = bots.find((b) => b.slug === a.auto.bot);
-          await this.createItem({ title: action, description: [a.auto.why ? `Why: ${a.auto.why}` : "", a.auto.draft ? `Draft from the bot:\n${a.auto.draft}` : ""].filter(Boolean).join("\n\n") || `Asked by ${a.auto.bot ?? "a bot"}.`, done: internalDone(action), role: bot?.slug ?? a.auto.bot ?? "ceo", value: 3, effort: 2, priority: "medium", outward: false }, signal).catch(() => undefined);
+          // fromApproval: it has been in the owner's queue once and was sent here, so it is not turned into an approval again
+          const c = carriedAsk(a.auto.draft);
+          const why = a.auto.why && a.auto.why !== OWNER_ASK_WHY ? a.auto.why : c.why;
+          await this.createItem({ title: action, description: [why ? `Why: ${why}` : "", c.draft ? `Draft from the bot:\n${c.draft}` : ""].filter(Boolean).join("\n\n") || `Asked by ${a.auto.bot ?? "a bot"}.`, done: internalDone(action), role: bot?.slug ?? a.auto.bot ?? "ceo", value: 3, effort: 2, priority: "medium", outward: false }, signal, { fromApproval: a.id }).catch(() => undefined);
           titles.push(action);
         }
         await close(a, "internal", "internal work, no owner needed: moved to the board as ordinary work");
@@ -1919,9 +1928,13 @@ export class Cycle {
       if (n >= OWNER_ASK_PER_CYCLE || signal.aborted) break;
       if (i.status === "done" || i.auto.human || i.auto.kind !== "work" || !isOwnerAskItem(i)) continue;
       const key = approvalKey({ action: i.title, to: "", draft: "", why: "" }, i.id);
-      const spec: AutoSpec = { kind: "approval", action: i.title, to: "", draft: (i.description ?? "").slice(0, 3000), why: "A decision only the owner can make; it was on the board as bot work.",
+      // Dec 16 2026: the ask itself, not the card around it, and addressed to the owner (with no recipient the batch gate sent it back)
+      const c = carriedAsk(i.description);
+      const to = c.to || "Owner", why = c.why || OWNER_ASK_WHY;
+      const description = [`To: ${to}`, `Why: ${why}`, c.draft ? `Draft:\n${c.draft}` : ""].filter(Boolean).join("\n").slice(0, 5000);
+      const spec: AutoSpec = { kind: "approval", action: i.title, to, draft: c.draft.slice(0, 3000), why,
         source: i.id, bot: i.auto.bot ?? i.auto.role, key, cycle: this.report.key, ownerAskOf: i.id };
-      await this.d.mind("todos", { action: "update", todo_id: i.id, title: cleanTitle(`${APPROVAL_PREFIX}${i.title}`).slice(0, 140), status: "blocked", spec: { ...i.spec, autopilot: spec } }, signal);
+      await this.d.mind("todos", { action: "update", todo_id: i.id, title: cleanTitle(`${APPROVAL_PREFIX}${i.title}`).slice(0, 140), description, status: "blocked", spec: { ...i.spec, autopilot: spec } }, signal);
       await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} This is a decision for the owner (approve, reject, accept), not work a bot can do: moved from the team's work to the owner's approval queue (cycle ${this.report.key}). Approve: mark this to-do done. Reject: comment "reject".` }, signal).catch(() => undefined);
       this.d.store.noteApproval(key, i.id);
       this.report.queuedForApproval.push(i.title);

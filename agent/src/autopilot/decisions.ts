@@ -9,7 +9,7 @@
 //   - posts whose date slot has passed: skipped, the team re-plans them
 // Everything else stays with the owner, merged into one decision per theme (all the staged posts are one decision, all the outreach
 // drafts are one, all the entity and banking steps are one), and the top 5 of those are the owner's daily digest.
-import { APPROVAL_PREFIX, isApproval, looksOutward, normTitle, sameWork } from "./core.ts";
+import { APPROVAL_PREFIX, isApproval, isOwnerAsk, looksOutward, normTitle, sameWork } from "./core.ts";
 import type { BoardItem } from "./core.ts";
 
 export type Triage =
@@ -46,8 +46,13 @@ const ARTIFACT = /\b(monthly close(?! blockers)|(monthly )?finance summary|calen
 // Dec 12 2026 (to-do 6ab1b430): asks to clear the owner's queue or "unblock the 48-item bundle" are about the queue too ("Clear the owner
 // decision queue 6 theme decisions at daebot.live autopilot digest", "Unblock the 48-item Other decisions bundle"): the batch carries the items.
 const META = /\b(approve or batch-?reject|review and resolve the \d+ (blocked|stalled) approval|re-?prompt|the \d+ stalled approval|(stalled|blocked) approval items|(clear|empty|work through|unblock) the (owner(?:'s)? )?(decision |approval )?(queue|backlog)|owner decision queue|\d+-item [a-z" ]{0,40}\b(bundle|packet)|unblock the [a-z0-9" -]{0,40}\b(bundle|packet)|theme decisions at)\b/i;
+// Dec 16 2026 (to-do 40e0e464): "Approve or reject items on the Company Autopilot board", "Approve the three decision memos in the Company
+// Autopilot board": they point at the board's own approvals, which the batch already carries one by one.
+const META_BOARD = /\b(?:approve|reject)\b[^.]{0,30}\b(?:items|to-?dos|approvals|(?:two|three|four|five|\d+) decision memos)\b[^.]{0,20}\b(?:on|in) the company autopilot board\b/i;
+/** A loop-written ask for an input one board card is missing (cycle.ts work()). */
+export const MISSING_INPUT = /^(?:fix and re-queue: )*owner decides: provide the missing input for\b/i;
 /** Whether an ask is about the approval queue itself (not a decision of its own). */
-export const isMetaAsk = (action: string): boolean => META.test(action.replace(/\*\*/g, ""));
+export const isMetaAsk = (action: string): boolean => { const t = action.replace(/\*\*/g, ""); return META.test(t) || META_BOARD.test(t); };
 const INTERNAL = /\b(split\b[^.]{0,40}\broutines?|narrower prompts|routines? into|triage sweep|post to company autopilot board|company autopilot board|verification step|measurement only|instrumented .{0,30}run|repo discovery|scope assessment|restore or re-?issue|re-?save|full-account json export|archive \d{4}|superseded|drafts? only|no send|workspace_id|run mind_remember|tag and consolidate)\b/i;
 const OUTSIDE_TO = /@[a-z0-9_.]{2,}|\b(substack|contact form|via .{0,30}contact|linkedin dm|\.org\b|\.com\b)/i;
 // "To:" names only the company's own bots (its CTO, CEO, Dae, an engineer): a question between team members, not an owner decision
@@ -93,7 +98,7 @@ export function triage(a: { action: string; to?: string; why?: string; draft?: s
   const action = a.action.replace(/^[\s*#>-]+/, "").replace(/\*\*/g, "").trim();
   const to = (a.to ?? "").replace(/\*\*/g, "").trim();
   const all = `${action} ${to}`;
-  if (META.test(action)) return { kind: "meta", why: "an ask about the approval queue itself; the digest carries the items" };
+  if (isMetaAsk(action)) return { kind: "meta", why: "an ask about the approval queue itself; the digest carries the items" };
   if (o.setupTopic) return { kind: "setup", topic: o.setupTopic };
   if (/^\W*(connect|reconnect|share)\b[^.]{0,60}\b(billing|payment source|token|financial data|stripe)\b|\bdecide on connecting\b/i.test(action) && !/\$\s?\d/.test(action)) return { kind: "setup", topic: /stripe|billing|payment|financial/i.test(action) ? "finance-data" : `other:${normTitle(action).split(" ").slice(0, 4).join(" ")}` };
   const social = SOCIAL.test(action) || /\b(instagram|pinterest|linkedin|threads|bluesky|facebook|x)\b/i.test(to) && /\b(post|stage|draft|approve)\b/i.test(action);
@@ -106,7 +111,10 @@ export function triage(a: { action: string; to?: string; why?: string; draft?: s
   const legal = LEGAL.test(action);
   const prod = PRODUCTION.test(action);
   const outward = looksOutward(action) || OUTREACH.test(action) || social || OUTSIDE_TO.test(to);
-  if (!money && !legal && !prod && !outward && INTERNAL.test(all)) return { kind: "internal", why: "internal work the team can do itself; no owner needed" };
+  // Dec 16 2026: "approve / reject / accept X" is never the team's own work, whatever X mentions (the same rule as classifyApproval). Called
+  // internal here, it went to the board as bot work, where convertOwnerAsks made it an approval again, every cycle. A loop-written "provide
+  // the missing input for <internal work>" is not such a decision: the team still settles it (cycle.ts marks it fromApproval, so it stays).
+  if (!money && !legal && !prod && !outward && (!isOwnerAsk(action) || MISSING_INPUT.test(action)) && INTERNAL.test(all)) return { kind: "internal", why: "internal work the team can do itself; no owner needed" };
   if (!money && !legal && !prod && !outward && TEAM_TO.test(to) && !OWNER_TO.test(to)) return { kind: "internal", why: "addressed to the company's own team, not the owner; the team decides it itself" };
   if (!money && !legal && !prod && !outward && REVIEW.test(action) && ARTIFACT.test(action)) {
     return { kind: "ceo", why: "approved by the CEO as the working direction: an internal document, reversible, $0, nothing sent or posted. Any send, post, spend or legal step in it still comes to the owner on its own." };
