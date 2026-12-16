@@ -54,6 +54,31 @@ test("a message sent from a Daebot screen reaches MIND as typed", async () => {
   } finally { await hosted.close(); }
 });
 
+test("text a button wrote is not the person's own, from the page and from a desktop whose chat runs in MIND Cloud", async () => {
+  const hosted = await hostedRig({ script: [{ text: "one" }, { text: "two" }, { text: "three" }] });
+  const desk = await deskRig(hosted, hosted.keys.alice);
+  const metaOf = (text: string) => (mindRows(hosted).flatMap((r) => r.messages).find((x) => x.content === text) as { meta?: unknown } | undefined)?.meta;
+  try {
+    const web = await hosted.as(hosted.keys.alice);
+    const id = JSON.parse((await web("POST", "/sessions", { surface: "web" })).body).sessionId as string;
+    await web("POST", `/sessions/${id}/send`, { text: "Using GitHub, list my repos", typed: false });
+    await until(() => mindRows(hosted).some((r) => said(r).includes("assistant:one")));
+    assert.deepEqual(metaOf("Using GitHub, list my repos"), { typed: false });
+    const d = await localSession(desk, { surface: "desktop", title: "Cloud chat" });
+    assert.equal((await desk.api("PATCH", `/sessions/${d}`, { home: "cloud" })).status, 200);
+    await desk.api("POST", `/sessions/${d}/send`, { text: "Take over this task", typed: false });
+    await until(() => mindRows(hosted).some((r) => said(r).includes("user:Take over this task")));
+    assert.deepEqual(metaOf("Take over this task"), { typed: false });
+  } finally { await desk.close(); await hosted.close(); }
+});
+
+test("the first-run prompt, Take over this task and Try it are sent as app-written", () => {
+  const web = (f: string) => readFileSync(new URL(`../../web/${f}`, import.meta.url), "utf8");
+  assert.match(web("app.js"), /sendMessage\(prompt, \[\], undefined, \{ firstRun: true, typed: false \}\)/);
+  assert.match(web("studio.js"), /dropBrief\(t, b\), t\.title, \{ typed: false \}\)/);
+  assert.match(web("mindwork.js"), /ask\(tryPrompt\(r\), \{ typed: false \}\)/);
+});
+
 test("a request the voice model worded in a live call is never the owner's own message, though its turn stays interactive", async () => {
   const { SessionManager } = await import("../../src/gateway/sessions.ts");
   const { createRuntime } = await import("../../src/runtime.ts");
