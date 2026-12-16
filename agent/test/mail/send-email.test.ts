@@ -77,8 +77,67 @@ test("route: from names the mailbox even when via is set, and a mismatch is refu
 test("route: a name we do not know is refused, never sent from the default mailbox", () => {
   const e = env({ machine: { where: "local", os: "mac" } });
   for (const from of ["iCloud", "my Yahoo", "my work account"]) assert.equal(planRoute({ from }, e).ok, false, from);
-  for (const via of ["mail-app", "apple-mail", "mac_mail", "outlook_app", "desktop_app", "Apple Mail"]) { const r = planRoute({ via }, e); assert.ok(r.ok && r.method !== "mind" || via === "outlook_app" && r.ok, via); }
+  for (const via of ["mail-app", "apple-mail", "mac_mail", "desktop_app", "Apple Mail"]) { const r = planRoute({ via }, e); assert.ok(r.ok && r.method === "mail_app", via); }
   for (const from of ["", "my email", "default", "my primary account", "me"]) { const r = planRoute({ from }, e); assert.ok(r.ok && r.method === "mind" && r.account === "owner@example.com", from); }
+});
+
+const MAC = { where: "local", os: "mac" } as const;
+const PC = { where: "local", os: "windows" } as const;
+const ONLY_GMAIL: Partial<RouteEnv> = { mind: { kind: "ok", mailboxes: [GMAIL], options: OPTS } };
+const refused = (req: Parameters<typeof planRoute>[0], e: RouteEnv, lists: RegExp = /owner@example\.com/): void => {
+  const r = planRoute(req, e);
+  assert.equal(r.ok, false, `${JSON.stringify(req)} went to ${JSON.stringify(r)}`);
+  assert.match((r as { message: string }).message, lists, "the refusal lists the connected mailboxes");
+};
+
+test("route: a mailbox word does not make an unknown account known", () => {
+  for (const from of ["my Yahoo mailbox", "iCloud inbox", "work mailbox", "my office mailbox", "my Hotmail", "my personal inbox", "me@", "my work Gmail", "Yahoo mail app", "Gmail or Outlook"]) refused({ from }, env({ machine: MAC }));
+  for (const from of ["my mailbox", "my inbox", "my Gmail account", "Google Workspace", "Gmail inbox"]) { const r = planRoute({ from }, env()); assert.ok(r.ok && r.method === "mind" && r.account === "owner@example.com", from); }
+  for (const from of ["Microsoft 365", "Outlook (Microsoft 365)", "my Office 365 mailbox", "outlook.com"]) { const r = planRoute({ from }, env()); assert.ok(r.ok && r.method === "mind" && r.account === "shared@company.example", from); }
+});
+
+test("route: via and from that name different accounts or routes are refused", () => {
+  const e = env({ machine: MAC, screenTools: ["browser"], resend: { tool: "resend__send-email" } });
+  for (const r of [{ via: "gmail", from: "my Outlook" }, { via: "outlook", from: "Gmail" }, { via: "gmail", from: "Apple Mail" }, { via: "computer", from: "Apple Mail" }, { via: "resend", from: "Gmail" }]) refused(r, e);
+  const same = planRoute({ via: "outlook", from: "my Outlook" }, e);
+  assert.ok(same.ok && same.method === "mind" && same.provider === "microsoft");
+  const generic = planRoute({ via: "mind", from: "my Outlook" }, e);
+  assert.ok(generic.ok && generic.method === "mind" && generic.provider === "microsoft");
+});
+
+test("route: Outlook that is not connected never becomes the mail app", () => {
+  for (const machine of [MAC, PC, { where: "desktop" } as const]) for (const req of [{ from: "my Outlook" }, { via: "outlook" }]) refused(req, env({ ...ONLY_GMAIL, machine }));
+});
+
+test("route: the mail app sends from the account the user named, or not at all", () => {
+  const e = env({ machine: MAC });
+  const o = planRoute({ via: "mail_app", from: "my Outlook" }, e);
+  assert.ok(o.ok && o.method === "mail_app" && o.from === "shared@company.example");
+  const g = planRoute({ via: "mail_app", from: "Gmail" }, e);
+  assert.ok(g.ok && g.method === "mail_app" && g.from === "owner@example.com");
+  refused({ via: "mail_app", from: "my Outlook" }, env({ ...ONLY_GMAIL, machine: MAC }));
+  const plain = planRoute({ via: "mail_app" }, e);
+  assert.ok(plain.ok && plain.method === "mail_app" && plain.from === undefined);
+  refused({ via: "outlook_app" }, e);                        // a Mac has Apple Mail, not classic Outlook
+  refused({ via: "Apple Mail" }, env({ machine: PC }));
+});
+
+test("route: the screen route says which account to send from", async () => {
+  const r = planRoute({ via: "computer", from: "my Outlook" }, env({ screenTools: ["browser"] }));
+  assert.ok(r.ok && r.method === "computer" && r.from === "shared@company.example");
+  const c = stub(() => STATUS);
+  const t = createSendEmailTool({ mind: () => c, status: new MailStatus(() => c), screenTools: () => ["browser"] });
+  const out = await t.run({ action: "draft", via: "computer", from: "my Outlook", to: ["a@x.io"], subject: "S", body_text: "B" }, CTX);
+  assert.match(out.output, /From: shared@company\.example/);
+  assert.match(out.output, /do NOT click Send/, "a draft was never approved for sending");
+  assert.doesNotMatch(out.output, /already approved/);
+  const sent = await t.run({ action: "send", via: "computer", from: "my Outlook", to: ["a@x.io"], subject: "S", body_text: "B" }, CTX);
+  assert.match(sent.output, /click Send, then check Sent/);
+});
+
+test("mail app: an account the app does not have is refused before a message is made", () => {
+  const script = appleMailArgv({ to: ["a@x.io"], cc: [], bcc: [], subject: "S", body: "B", attachments: [], from: "me@x.io" }).join("\n");
+  assert.ok(script.includes("DAEBOT_NO_SENDER") && script.indexOf("DAEBOT_NO_SENDER") < script.indexOf("make new outgoing message"));
 });
 
 test("route: an older MIND (no provider option) only sends from the primary, and says so", () => {
@@ -109,7 +168,7 @@ test("route: replies keep the thread only through the mailbox; a read-only mailb
   const ro = planRoute({}, env({ mind: { kind: "ok", mailboxes: [{ ...GMAIL, canSend: false }], options: OPTS } }));
   assert.equal(ro.ok, false);
   assert.match((ro as { message: string }).message, /read-only/);
-  assert.deepEqual(namedRoute("Apple Mail"), { method: "mail_app" });
+  assert.deepEqual(namedRoute("Apple Mail"), { method: "mail_app", app: "mac" });
   assert.deepEqual(namedRoute("auto"), {});
 });
 
