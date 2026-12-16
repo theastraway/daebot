@@ -140,6 +140,48 @@ test("mail app: an account the app does not have is refused before a message is 
   assert.ok(script.includes("DAEBOT_NO_SENDER") && script.indexOf("DAEBOT_NO_SENDER") < script.indexOf("make new outgoing message"));
 });
 
+test("route: words for the computer or its app never mean the default mailbox", () => {
+  const e = env({ machine: MAC });
+  for (const from of ["this Mac", "my PC", "Mac app", "Mail", "the web", "me@company.example or owner@example.com"]) refused({ from }, e);
+  for (const via of ["mac", "pc", "app", "Mail"]) refused({ via }, e);
+  refused({ via: "mind", from: "this Mac" }, e);
+  for (const from of ["Mail on my Mac", "the mail app on my Mac", "the app Mail.app"]) { const r = planRoute({ from }, e); assert.ok(r.ok && r.method === "mail_app", from); }
+});
+
+test("route: everyday spellings of Gmail and Outlook are understood", () => {
+  const at = (req: Parameters<typeof planRoute>[0]): string => { const r = planRoute(req, env()); return r.ok && r.method === "mind" ? r.account : JSON.stringify(r); };
+  for (const from of ["Outlook 365", "O365", "MS Outlook", "Microsoft Outlook", "Outlook!", "Outlook on my Mac"]) assert.equal(at({ from }), "shared@company.example", from);
+  for (const from of ["G-Mail", "googlemail", "Gmail.", "Gmail please", "Gmail on the web", "Gmail (owner@example.com)", "owner@example.com."]) assert.equal(at({ from }), "owner@example.com", from);
+  const r = planRoute({ from: "Gmail (owner@example.com)" }, env({ resend: { tool: "r" } }));
+  assert.ok(r.ok && r.method === "mind", "a bracketed address still matches its mailbox");
+  const inbox = planRoute({ via: "mail_app", from: "my inbox" }, env({ machine: MAC }));
+  assert.ok(inbox.ok && inbox.method === "mail_app" && inbox.from === undefined);
+});
+
+test("send: an account given in a shape or field we do not read is refused, never ignored", async () => {
+  const c = stub(() => STATUS);
+  const t = createSendEmailTool({ mind: () => c, status: new MailStatus(() => c) });
+  for (const x of [{ from: ["shared@company.example"] }, { from: { email: "shared@company.example" } }, { via: ["outlook"] }, { from_address: "shared@company.example" }, { account: "shared@company.example" }, { provider: "outlook" }, { sender: "my Outlook" }]) {
+    const r = await t.run({ action: "send", to: ["a@x.io"], subject: "S", body_text: "B", ...x }, CTX);
+    assert.equal(r.ok, false, JSON.stringify(x));
+    assert.match(r.output, /^NOT SENT.*owner@example\.com/s);
+  }
+  assert.ok(!c.calls.some((a) => a.action === "send"));
+  const ok = await t.run({ action: "draft", to: ["a@x.io"], subject: "S", body_text: "B", from: null, via: "", account: "" }, CTX);
+  assert.equal(ok.ok, true, "empty fields mean the default");
+});
+
+test("mail app: a desktop that does not answer gets nothing sent to it", async () => {
+  const c = stub(() => STATUS);
+  const cmds: string[] = [];
+  const device = { call: async (req: { args: Record<string, unknown> }) => { cmds.push(String(req.args.command)); return { ok: false as const, code: "timeout" as const, error: "timeout" }; } };
+  const t = createSendEmailTool({ mind: () => c, status: new MailStatus(() => c), hosted: true });
+  const r = await t.run({ action: "send", via: "Apple Mail", to: ["a@x.io"], subject: "S", body_text: "B" }, { ...CTX, capabilities: ["desktop"], device: device as never });
+  assert.equal(r.ok, false);
+  assert.match(r.output, /did not answer/);
+  assert.deepEqual(cmds, ["uname -s"]);
+});
+
 test("route: an older MIND (no provider option) only sends from the primary, and says so", () => {
   const r = planRoute({ from: "outlook" }, env({ mind: { kind: "ok", mailboxes: [GMAIL, OUTLOOK], options: [] } }));
   assert.equal(r.ok, false);
