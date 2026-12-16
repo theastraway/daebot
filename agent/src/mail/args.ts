@@ -6,9 +6,9 @@
 // only as a DRAFT (a recipient or a reply target plus a body), never as a send: sending must always be asked for by name.
 import { stripHtml } from "../mind/apps-tools.ts";
 
-const BODY_ALIASES = ["body", "text", "message", "content", "email_body", "plain_text", "body_plain"] as const;
-const NONE = /^(none|null|undefined|nil|n\/a|-)?$/i;
-const ID_KEYS = ["reply_to_message_id", "message_id", "thread_id", "draft_id"] as const;
+export const BODY_ALIASES = ["body", "text", "message", "content", "email_body", "plain_text", "body_plain"] as const;
+export const NONE = /^(none|null|undefined|nil|n\/a|-)?$/i;
+export const ID_KEYS = ["reply_to_message_id", "message_id", "thread_id", "draft_id"] as const;
 
 const hasText = (v: unknown): boolean => typeof v === "string" && v.trim() !== "";
 const hasList = (v: unknown): boolean => (Array.isArray(v) ? v.some((x) => hasText(String(x ?? ""))) : hasText(v));

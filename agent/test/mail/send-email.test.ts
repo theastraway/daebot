@@ -161,14 +161,38 @@ test("route: everyday spellings of Gmail and Outlook are understood", () => {
 test("send: an account given in a shape or field we do not read is refused, never ignored", async () => {
   const c = stub(() => STATUS);
   const t = createSendEmailTool({ mind: () => c, status: new MailStatus(() => c) });
-  for (const x of [{ from: ["shared@company.example"] }, { from: { email: "shared@company.example" } }, { via: ["outlook"] }, { from_address: "shared@company.example" }, { account: "shared@company.example" }, { provider: "outlook" }, { sender: "my Outlook" }]) {
+  for (const x of [{ from: ["shared@company.example"] }, { from: { email: "shared@company.example" } }, { via: ["outlook"] }, { from_address: "shared@company.example" }, { account: "shared@company.example" }, { provider: "outlook" }, { sender: "my Outlook" }, { send_from: "shared@company.example" }, { route: "outlook" }, { method: "outlook" }, { identity: { email: "shared@company.example" } }]) {
     const r = await t.run({ action: "send", to: ["a@x.io"], subject: "S", body_text: "B", ...x }, CTX);
     assert.equal(r.ok, false, JSON.stringify(x));
     assert.match(r.output, /^NOT SENT.*owner@example\.com/s);
   }
   assert.ok(!c.calls.some((a) => a.action === "send"));
-  const ok = await t.run({ action: "draft", to: ["a@x.io"], subject: "S", body_text: "B", from: null, via: "", account: "" }, CTX);
+  const ok = await t.run({ action: "draft", to: ["a@x.io"], subject: "S", body_text: "B", from: null, via: "", account: "", sender: "none", priority: "high" }, CTX);
   assert.equal(ok.ok, true, "empty fields mean the default");
+});
+
+test("route: an address is read whole or refused, never cut to another one", () => {
+  const ob: Mailbox = { provider: "google", account: "o'brien@company.example", canSend: true, primary: false };
+  const b: Mailbox = { provider: "microsoft", account: "brien@company.example", canSend: true, primary: true };
+  const both = env({ mind: { kind: "ok", mailboxes: [ob, b], options: OPTS } });
+  for (const from of ["o'brien@company.example", "Pat <O'Brien@company.example>", "'o'brien@company.example'", "mailto:o'brien@company.example"]) { const r = planRoute({ from }, both); assert.ok(r.ok && r.method === "mind" && r.account === ob.account, from); }
+  refused({ from: "o'brien@company.example" }, env({ mind: { kind: "ok", mailboxes: [b], options: OPTS } }), /brien@company\.example/);
+  const rs = env({ resend: { tool: "r" } });
+  for (const [from, want] of [["o'brien@brand.example", "o'brien@brand.example"], ["Pat <pat.o'neil@brand.example>", "Pat <pat.o'neil@brand.example>"], ["(o'brien@brand.example)", "o'brien@brand.example"]]) { const r = planRoute({ from }, rs); assert.ok(r.ok && r.method === "resend" && r.from === want, JSON.stringify(r)); }
+  for (const from of ["a:b@brand.example", "shared@company.example/owner@example.com", "x@y@brand.example"]) refused({ from }, rs);
+});
+
+test("route: words beside an address that contradict it are refused", () => {
+  for (const from of ["my Outlook, not owner@example.com", "not owner@example.com", "my Outlook <owner@example.com>"]) refused({ from }, env());
+  for (const from of ["Anthony <owner@example.com>", "Not Just Mail <owner@example.com>", "Google Team <owner@example.com>", "my Gmail owner@example.com"]) assert.ok(planRoute({ from }, env()).ok, from);
+});
+
+test("route: Apple Mail and G-Mail on my Mac; a placeholder means nothing was named", () => {
+  const e = env({ machine: MAC });
+  for (const from of ["Apple Mail on my Mac", "Apple Mail on this Mac"]) { const r = planRoute({ from }, e); assert.ok(r.ok && r.method === "mail_app", from); }
+  const g = planRoute({ from: "G-Mail on my Mac" }, e);
+  assert.ok(g.ok && g.method === "mind" && g.provider === "google");
+  for (const x of ["none", "null", "n/a", "undefined"]) { const r = planRoute({ from: x, via: x }, e); assert.ok(r.ok && r.method === "mind" && !r.named, x); }
 });
 
 test("mail app: a desktop that does not answer gets nothing sent to it", async () => {
