@@ -86,5 +86,19 @@
     { "about": "read-only blocks typing", "cmd": { "do": "type", "text": "x" }, "readOnly": true, "out": "refuse" },
     { "about": "read-only allows scrolling", "cmd": { "do": "scroll", "dir": "down" }, "readOnly": true, "out": "allow" },
     { "about": "a ref that is not in the list", "cmd": { "do": "click", "ref": "e99" }, "el": null, "out": "refuse" }
+  ],
+  "settled": [
+    {"say": "put milk in the item then", "out": "put milk in the item"},
+    {"say": "open Mail and then search for Nora and", "out": "open Mail"},
+    {"say": "scroll down and open", "out": "scroll down"},
+    {"say": "tell her the price and we can start", "out": null},
+    {"say": "scroll dow", "out": null}
+  ],
+  "direct": [
+    {"say": "put oat milk in the new item", "out": {"do": "type", "text": "oat milk", "ref": "e1"}},
+    {"say": "press add item", "out": {"do": "click", "ref": "e2"}},
+    {"say": "tick urgent", "out": {"do": "click", "ref": "e3"}},
+    {"say": "add milk to the list", "out": null},
+    {"say": "press send", "out": null}
   ]
 }

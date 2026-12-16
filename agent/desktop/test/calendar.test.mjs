@@ -195,7 +195,9 @@ test("the mac build compiles the helper (a mac release without it fails) and shi
   assert.match(stage, /platform === "mac" \|\| \(platform === "host" && process\.platform === "darwin"\)/);
   assert.deepEqual(targetsFor("mac"), ["bun-darwin-arm64", "bun-darwin-x64"]);
   const cfg = read("electron-builder.config.mjs");
-  assert.match(cfg, /filter: \["daebot-darwin-\*", "daebot-calendar"\]/);
+  assert.match(cfg, /filter: \["daebot-darwin-\*", "daebot-calendar", "astra-hands"\]/);
+  assert.match(stage, /buildHandsHelper\(\{ outDir: outdir, required: platform === "mac" \}\)/);
+  assert.match(cfg, /NSSpeechRecognitionUsageDescription/);
   assert.ok(!/win: \{[\s\S]*?daebot-calendar/.test(cfg), "Windows ships no Mac helper");
   assert.ok(!/linux: \{[\s\S]*?daebot-calendar/.test(cfg), "Linux ships no Mac helper");
 });

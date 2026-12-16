@@ -24,9 +24,22 @@ Commands map to the helper's `act` with `kind` = `do` and the same fields, excep
    **Half a clause only shows things.** While the user talks, a command that `early` does not allow (typing, shortcuts, menu choices, buttons they have not named) is held until the request ends or the added words match `nextClause`. If the clause itself grew instead, plan again.
    **Meant for me?** Only for speech that does not match `clear.start`: ask the `meant` judge before acting.
 5. **Decide** each command: refuse, wait, confirm or allow (below). Then `act`.
-6. After `look`, when a step fails, or after a click on a PopUpButton or MenuButton (its choices are new controls), take a fresh snapshot and go to 4. Stop after 12 calls. After `done`, the `done` judge may send it back once.
+6. After `look`, when a step fails, or after a click on a PopUpButton or MenuButton (its choices are new controls), take a fresh snapshot and go to 4. Stop after 16 calls. After `done`, the `done` judge may send it back once.
 
 **Never twice.** A toggle that was already clicked, a control the user already said yes to, or a click that changed nothing is not run again in the same task. Skip it, tell the model it was already done, and go on with the rest of its reply. After the third repeat, stop and say it got stuck; never say it is done.
+
+**Finished parts of a long sentence.** While the user talks, the words before the last place where the rest matches `clear.nextClause` are complete and may be
+carried out in full (`settled`). Never split words that match `clear.noSplit`. Words that match `clear.thenOnly` (dictated text) split only at "then".
+The whole request, once it has ended, splits the same way. Do the parts in order.
+
+**No model when the words name the control.** For each part, try `instant`, then `direct.rules`. A direct rule counts only when exactly one control of that kind has
+that label. If neither fits, give the model the rest, and do not try direct rules again in that request. If the words come to name a control while the model is still answering, do not wait for it.
+
+**Show something at once.** Put the task bubble up as soon as the request is clear, before any model call. Move the companion to a control the words name.
+
+**Menus.** The helper answers `covers` when a pop-up menu would open over the app the user is in. Ask once per request, then send the same `act` with `cover: true`.
+
+**Done means changed.** Compare the control list before and after the last step. If nothing changed, say so instead of reporting success.
 
 `stopWords` as the whole request stops the run.
 

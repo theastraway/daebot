@@ -50,6 +50,13 @@ interface Task {
   lastDone?: string;
 }
 
+/** What went wrong in words a person can use. Network codes mean nothing to them. */
+export function plainError(e: unknown): string {
+  const all = [e, (e as { cause?: unknown } | undefined)?.cause].map((x) => `${(x as { code?: string } | undefined)?.code ?? ""} ${x instanceof Error ? x.message : String(x ?? "")}`).join(" ");
+  if (/ENOTFOUND|EAI_AGAIN|ECONNREFUSED|ECONNRESET|ENETUNREACH|ENETDOWN|EHOSTUNREACH|ETIMEDOUT|fetch failed|socket hang up/i.test(all)) return "I could not reach the internet, so I stopped. Check the connection and try again.";
+  return e instanceof Error ? e.message : String(e);
+}
+
 export class HandsEngine extends EventEmitter {
   private d: EngineDeps;
   private now: () => number;
@@ -88,7 +95,7 @@ export class HandsEngine extends EventEmitter {
     this.wakeAll(t);
     if (!t.loop && (t.final || isClear(words) || matchInstant(words, false, this.isApp))) {
       const task = t;
-      t.loop = this.run(task).catch((e) => { if (!task.over) this.finish(task, "failed", e instanceof Error ? e.message : String(e)); });
+      t.loop = this.run(task).catch((e) => { if (!task.over) this.finish(task, "failed", plainError(e)); });
     }
     this.changed();
     return t.id;
@@ -148,7 +155,7 @@ export class HandsEngine extends EventEmitter {
   }
 
   private bubble(t: Task): void {
-    const note = t.message ? [{ text: t.message, state: t.over === "failed" ? "failed" : "done" }] : [];
+    const note = t.message ? [{ text: t.message, state: t.over === "finished" ? "done" : t.over === "stopped" ? "stopped" : "failed" }] : [];
     void this.d.helper.call("bubble", {
       title: t.say || "Listening", steps: t.steps.length || note.length ? [...t.steps.slice(-5), ...note] : [{ text: "Working it out", state: "doing" }],
       state: t.over ? "finished" : t.paused ? "paused" : "working",

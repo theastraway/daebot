@@ -43,12 +43,14 @@ Events have `ev` and no `id`. Coordinates are global screen points, origin top l
 | `listen.start`, `listen.stop` | `locale?` | on-device speech only |
 
 `act` kinds: `click`, `double_click`, `right_click` (`ref`, or `x,y`); `type` (`text`, `ref?`, `replace?`); `press` (`keys`, such as `cmd+t`);
-`scroll` (`dir`: up, down, left, right, top, bottom; `amount?` pages; `ref?`); `drag` (`ref` or `x,y`, then `toRef` or `toX,toY`); `open` (`app` or `url`); `menu` (`path`, such as `["File", "New"]`).
+`scroll` (`dir`: up, down, left, right, top, bottom; `amount?` pages; `ref?`); `drag` (`ref` or `x,y`, then `toRef` or `toX,toY`); `choose` (`ref` of a pop-up button, `text` of the choice); `open` (`app` or `url`); `menu` (`path`, such as `["File", "New"]`).
 
 Events: `{"ev":"hold","down":true}`, `{"ev":"stopped","reason":"esc"|"button"|"client"}`, `{"ev":"paused","reason":"mouse"|"keyboard"}`,
 `{"ev":"user_step"}` (guide runs: about 0.6 s after the user's last click or key in the target app), `{"ev":"bubble","action":"resume"}`, `{"ev":"bubble","action":"yes"|"no","ask":"<id>"}`, `{"ev":"speech","text":"...","final":false}`, `{"ev":"speech.error","error":"..."}`.
 
-Error codes: `bad_request`, `no_run`, `stopped`, `paused`, `no_permission`, `terminal`, `secure_field`, `needs_confirm`, `not_found`, `stale`, `unsupported`, `busy`, `failed`.
+Background runs: `click` on a pop-up button, and `choose`, answer `covers` when the menu would open over the app in front. Ask the user, then send it again with `cover: true`.
+
+Error codes: `covers`, `bad_request`, `no_run`, `stopped`, `paused`, `no_permission`, `terminal`, `secure_field`, `needs_confirm`, `not_found`, `stale`, `unsupported`, `busy`, `failed`.
 
 ## The planner is shared too
 

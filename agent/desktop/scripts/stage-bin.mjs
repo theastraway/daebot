@@ -42,6 +42,7 @@ if (process.argv[1] && realpathSync(fileURLToPath(import.meta.url)) === realpath
   const platform = process.argv[2] ?? "host";
   // A mac release without the helper would ship a Calendar button that cannot work: that build fails. A local host build only warns.
   if (platform === "mac" || (platform === "host" && process.platform === "darwin")) {
-    try { buildCalendarHelper({ outDir: outdir, required: platform === "mac" }); buildHandsHelper({ outDir: outdir, required: platform === "mac" }); } catch (e) { console.error(String(e.message || e)); process.exit(1); }
+    try { buildCalendarHelper({ outDir: outdir, required: platform === "mac" }); } catch (e) { console.error(String(e.message || e)); process.exit(1); }
+    try { buildHandsHelper({ outDir: outdir, required: platform === "mac" }); } catch (e) { console.error(String(e.message || e)); process.exit(1); }
   }
 }

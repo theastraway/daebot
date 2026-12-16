@@ -53,9 +53,16 @@ In background mode the user is expected to keep working elsewhere, so it pauses 
 
 ## Privacy
 
-- Sent to the chosen model: the request, the names of the visible controls in the one app being used, and, only when needed, a picture of that one window.
+- Sent to the model: the request, the names and contents of the controls in the one window being used, and, only when needed, a picture of that window.
+- Default model: Claude Haiku 5.5, only at Amazon Bedrock or Google, through MIND, which asks for hosts that keep nothing. The service may call DeepSeek v4.1 Flash only at three named US hosts.
 - Speech is turned into text on the Mac. Audio is never sent or saved.
 - Stays on the Mac: timings (`hands-timings.jsonl`: durations and command kinds, no text and no labels).
+
+## Speed and the first results (Dec 16 2026, Haiku 5.5, background mode, our own test app)
+
+24 of 24 tasks passed over three runs. First action came a median 1.9 s after the first complete instruction (slowest 3.8 s). "Scroll down" took 0.4 s.
+What made it faster: finished parts of a sentence run while the user talks, words that name a control skip the model, and the bubble appears at once.
+In a macOS 15 test machine, Esc twice stopped a running background task and nothing was added after it.
 
 ## Local protocol
 
@@ -74,4 +81,5 @@ environment, and must repeat it in the first message. The helper exits when its 
 - Background clicks on custom-drawn controls can be ignored by the app. The step then reports "could not confirm", it does not claim success.
 - Starting early can act on half a sentence. Only safe steps run early, and a changed request cancels the plan.
 - First step time depends on the chosen model. Timings are recorded so this is measured, not guessed.
+- MIND forces no retention on each call. If that code failed to load at startup, MIND would only log an error. Until that gap is closed, use made-up screens only.
 - macOS asks the user for Accessibility, Screen Recording, Microphone and Speech Recognition. Only the user can grant them.

@@ -75,7 +75,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     await act({ kind: "press", keys: "cmd+n" }).then((x) => { r = x; });
     const color = (await helper.call("snapshot", { pid: pad.pid })).elements.find((x) => x.role === "PopUpButton");
     for (const want of ["Blue", "Green", "Red"]) {
-      await act({ kind: "click", ref: color.ref });
+      await act({ kind: "click", ref: color.ref, cover: true }); // a pop-up opens over the app in front, so it must be allowed
       const list = (await helper.call("snapshot", { pid: pad.pid })).elements;
       const choice = list.find((x) => x.role === "MenuItem" && x.label === want);
       if (choice) await act({ kind: "click", ref: choice.ref });

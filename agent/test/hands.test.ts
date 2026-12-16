@@ -4,7 +4,7 @@ import { test } from "node:test";
 import cases from "../src/hands/shared/cases.json" with { type: "json" };
 import { CommandReader, clauseDone, compare, decide, describeScreen, isClear, matchInstant, parseCommand, runsEarly, settled, parts, direct } from "../src/hands/core.ts";
 import type { Command, Control } from "../src/hands/core.ts";
-import { HandsEngine } from "../src/hands/engine.ts";
+import { HandsEngine, plainError } from "../src/hands/engine.ts";
 import type { HandsMode, Timing } from "../src/hands/engine.ts";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -30,6 +30,15 @@ test("shared cases: instant", () => { for (const c of cases.instant as { say: st
 test("shared cases: clear", () => { for (const c of cases.clear) assert.equal(isClear(c.say), c.out, c.say); });
 test("shared cases: change", () => { for (const c of cases.change) assert.equal(compare(c.was, c.now), c.out, c.now); });
 test("shared cases: clause", () => { for (const c of cases.clause) assert.equal(clauseDone(c.was, c.now), c.out, c.now); });
+test("shared cases: settled", () => { for (const c of cases.settled) assert.equal(settled(c.say) ?? null, c.out, c.say); });
+test("shared cases: direct", () => {
+  const els = [["e1", "TextField", "New item"], ["e2", "Button", "Add item"], ["e3", "CheckBox", "Urgent"]].map(([ref, role, label]) => ({ ref, role, label, ...(role === "CheckBox" ? { value: "0" } : {}), x: 0, y: 0, w: 1, h: 1 }));
+  for (const c of cases.direct) assert.deepEqual(direct(c.say, els) ?? null, c.out, c.say);
+});
+test("a lost connection is said in plain words", () => {
+  assert.match(plainError(Object.assign(new Error("fetch failed"), { cause: new Error("getaddrinfo ENOTFOUND example.com") })), /could not reach the internet/);
+  assert.equal(plainError(new Error("The spending limit is reached, so this cannot run now.")), "The spending limit is reached, so this cannot run now.");
+});
 test("shared cases: early", () => { for (const c of cases.early as any[]) assert.equal(runsEarly(c.cmd, c.el ? { ref: "e1", x: 0, y: 0, w: 1, h: 1, ...c.el } : undefined, c.say), c.out, `${c.say} ${JSON.stringify(c.el)}`); });
 test("shared cases: decide", () => {
   for (const c of cases.decide as any[]) {
