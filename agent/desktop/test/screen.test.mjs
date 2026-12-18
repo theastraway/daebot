@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAC_SCREEN_SETTINGS_URL, permissionSettingsUrl, screenAccess } from "../src/lib/screen-permission.mjs";
 import { SIG_H, SIG_LEN, SIG_W, captureGeometry, cursorInFrame, frameQuery, redDotBitmap, signature } from "../src/lib/screen-frame.mjs";
-import { ScreenCapture, clampFps } from "../src/lib/screen-capture.mjs";
+import { BACKOFF_MAX_MS, ScreenCapture, backoffMs, clampFps } from "../src/lib/screen-capture.mjs";
 import { DEFAULT_CONFIG, loadConfig, normalizeConfig, saveWatchScreen } from "../src/lib/config.mjs";
 import { buildTrayTemplate, flatten } from "../src/lib/menu.mjs";
 
@@ -255,4 +255,63 @@ test("tray: a checkbox for the switch; while it is on the FIRST item is the red-
   on[0].item.click();
   on.find((i) => i.path === "Let Daebot watch my screen").item.click();
   assert.deepEqual(calls, [true, false, false]);
+});
+
+// ---------- no consent-alert storms (Dec 17 2026: ~30 stacked macOS "bypass the private window picker" alerts after the lid was shut) ----------
+test("capture: failed frames back off 1 s, 2 s, 4 s ... capped at 5 min, and a success returns to the normal rate", async () => {
+  let failing = true;
+  const { cap, calls, timers, fire } = rig({ extra: { grab: async ({ geo }) => { calls.sources.push(geo); if (failing) throw new Error("screencapture failed: not permitted"); return img(geo.width, geo.height); } } });
+  await cap.start();
+  const delays = [];
+  for (let i = 0; i < 12; i++) { await fire(); delays.push(timers.filter((t) => !t.off).pop().ms); }
+  assert.deepEqual(delays.slice(0, 5), [1000, 2000, 4000, 8000, 16000]);
+  assert.equal(delays.at(-1), BACKOFF_MAX_MS);
+  assert.equal(calls.sources.length, 12, "one attempt per timer, never a burst");
+  assert.equal(backoffMs(100), BACKOFF_MAX_MS);
+  // 10 hours stuck: at most ~130 attempts instead of 72,000 at 2 fps
+  let total = 0, n = 0, f = 1; while (total < 10 * 3600e3) { total += backoffMs(f++); n++; }
+  assert.ok(n < 130, `${n} attempts in 10 h`);
+  failing = false;
+  await fire();
+  assert.ok(timers.filter((t) => !t.off).pop().ms <= 500, "back to 2 fps after a good frame");
+  cap.stop();
+});
+
+test("capture: a failure re-reads the permission; if the OS took it back, captures stop and only the silent permission check runs", async () => {
+  let status = "granted";
+  const { cap, calls, fire } = rig({ fail: "boom", getAccess: () => screenAccess({ platform: "darwin", status }) });
+  await cap.start();
+  status = "denied";
+  await fire();
+  const n = calls.sources.length;
+  await fire(); await fire();
+  assert.equal(calls.sources.length, n, "no more capture attempts while permission is missing");
+  assert.equal(calls.reports.at(-1).permission, "needs-permission");
+  cap.stop();
+});
+
+test("capture: paused (sleep / lid shut / locked) means zero captures and no timers; resume starts again", async () => {
+  const { cap, calls, timers, fire } = rig();
+  await cap.start();
+  cap.pause("suspend");
+  assert.equal(timers.filter((t) => !t.off).length, 0, "nothing scheduled while paused");
+  assert.equal(cap.watching, true, "the user's switch is untouched");
+  cap.resume("resume");
+  await new Promise((r) => setImmediate(r));
+  await fire();
+  assert.equal(calls.sources.length, 1);
+  cap.stop();
+});
+
+test("capture: a locked screen is never captured, it just checks again every 5 s", async () => {
+  let locked = true;
+  const { cap, calls, timers, fire } = rig({ extra: { isLocked: () => locked } });
+  await cap.start();
+  await fire(); await fire();
+  assert.equal(calls.sources.length, 0);
+  assert.equal(timers.filter((t) => !t.off).pop().ms, 5000);
+  locked = false;
+  await fire();
+  assert.equal(calls.sources.length, 1);
+  cap.stop();
 });
