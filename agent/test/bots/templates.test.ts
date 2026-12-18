@@ -29,3 +29,45 @@ test("handoff card: parsed from the model's object, rendered as five labelled li
   assert.equal(parseCard("nope"), undefined);
   assert.equal(parseCard({ objective: "x", next: "y", tier: "god" })!.tier, undefined, "an unknown tier is dropped, not guessed");
 });
+
+import { STUDIO_DEPARTMENT } from "../../src/bots/templates.ts";
+import { reconcileLayout, emptyLayout, islandFor } from "../../src/studio/layout.ts";
+
+const STUDIO_IDS = ["studio-field-survey", "studio-field-media", "studio-house-model", "studio-walkthrough", "studio-estimate", "studio-review", "studio-reports"];
+
+test("registry loads every Studio engine bot, grouped under Olympus Studio", () => {
+  for (const id of STUDIO_IDS) {
+    const t = templateOf(id)!;
+    assert.ok(t, id);
+    assert.equal(t.department, STUDIO_DEPARTMENT);
+    assert.equal(STUDIO_DEPARTMENT, "Olympus Studio");
+    assert.equal(promptInjectionProblem(t.instructions), null);
+    for (const h of ["# Role", "# How you work", "# Never"]) assert.ok(t.instructions.includes(h), h);
+    assert.ok(Buffer.byteLength(t.instructions, "utf8") < 8 * 1024);
+  }
+  assert.equal(listTemplates().filter((x) => x.department === "Olympus Studio").length, STUDIO_IDS.length);
+  assert.equal(templateOf("reviewer")!.department, undefined);
+});
+
+test("each Studio bot's tools are an allowlist: listed in the prompt, reads by default, every write names a human approval, no sends or sign-offs", () => {
+  for (const id of STUDIO_IDS) {
+    const t = templateOf(id)!;
+    assert.ok(t.tools && t.tools.length > 0, id);
+    for (const tool of t.tools!) {
+      assert.match(tool.path, /^\/atlas\/(claims\/\{contact_id\}\/studio|studio)/, tool.path);
+      assert.ok(t.instructions.includes(`${tool.method} ${tool.path}`), `${id} prompt lists ${tool.path}`);
+      if (tool.method !== "GET") assert.ok(tool.approval, `${id} write ${tool.path} needs approval`);
+      assert.doesNotMatch(tool.path, /signoff|finalize|send|email|delete/i, tool.path);
+    }
+    assert.ok(t.tools!.some((x) => x.method === "GET"));
+    assert.ok(t.instructions.includes("allowlist"));
+  }
+});
+
+test("Studio bots render as one Olympus Studio island", () => {
+  const bots = STUDIO_IDS.map((id) => ({ id, name: templateOf(id)!.name, department: templateOf(id)!.department }));
+  const { layout } = reconcileLayout(emptyLayout(1), bots, 1);
+  const names = layout.islands.filter((i) => i.name === "Olympus Studio");
+  assert.equal(names.length, 1);
+  assert.deepEqual([...new Set(bots.map((b) => islandFor(layout, b)))], [names[0].slug]);
+});
