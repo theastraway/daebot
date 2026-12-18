@@ -106,7 +106,8 @@ export class PermissionService {
     }
   }
 
-  open(req: { sessionId: string; facts: CallFacts; args: Record<string, unknown> }): OpenRequest {
+  /** warning: a plain-words line shown as the card's top row (a second email to the same person, mail/repeat-send.ts). */
+  open(req: { sessionId: string; facts: CallFacts; args: Record<string, unknown>; warning?: string }): OpenRequest {
     if (this.pending.size >= MAX_PENDING) {
       const oldest = [...this.pending.values()][0];
       oldest?.settle({ allow: false, expired: true, by: "user" });
@@ -128,7 +129,7 @@ export class PermissionService {
     }
     const expiresAt = this.now() + this.ttlMs;
     const event: PermissionEvent = {
-      type: "permission", id, tool: f.tool, cls: f.cls, title: d.title, detail: d.detail, args: previewArgs(req.args),
+      type: "permission", id, tool: f.tool, cls: f.cls, title: d.title, detail: req.warning ? [{ label: "Warning", value: oneLineLabel(req.warning, 600) }, ...d.detail] : d.detail, args: previewArgs(req.args),
       allowOptions: allowOptions.map(opt), denyOptions: denyOptions.map(opt), ...(suggest ? { suggest } : {}), expiresAt,
     };
     let resolveFn!: (r: Resolution) => void;

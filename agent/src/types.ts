@@ -230,6 +230,7 @@ export interface TurnState {
   booted: boolean;                 // mind_context receipt exists
   turnIndex: number;
   userMessage: string;             // latest user message (raw)
+  latestUserText?: string;         // the user's newest TYPED words: the turn's message, or a steer sent mid-turn (the repeat-send guard reads it)
   userMessages?: string[];         // the user's earlier messages in this chat (their own figures, for attribution)
   userMessageIndex: number;        // increments per user message; confirmations bind to it
   calls: CallRecord[];             // calls made since the latest user message

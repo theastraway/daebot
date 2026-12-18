@@ -1,7 +1,7 @@
 /**
  * Dec 15 2026 (16:00 ET cycle): when a turn runs out of rewrites, the kernel's receipt gate ships the reply with "(I couldn't confirm this)"
  * after each sentence it could not tie to a source (kernel/receipt.ts markUnconfirmed). In a chat that is right. In an autopilot deliverable
- * the mark landed INSIDE copy written for other people: a LinkedIn post and an X post queued for the owner (Wick & Edge), outreach emails,
+ * the mark landed INSIDE copy written for other people: a LinkedIn post and an X post queued for the owner, outreach emails,
  * and EarthMind's KPI card 990a3d4d, which the grader then held at 5.5/10 for 20+ "placeholders" its author never wrote.
  * The autopilot lifts the marks out of the copy and keeps what they say: the marked sentences go to the grader, which checks them first, and
  * into the Why of an approval, where the owner reads them.

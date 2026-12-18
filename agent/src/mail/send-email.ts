@@ -22,6 +22,7 @@ import type { MindClient, Tool, ToolClass, ToolContext, ToolResult } from "../ty
 import { oneLineUntrusted } from "../tools/untrusted.ts";
 import { blockedAddress, blockedMailDomains } from "../mind/apps-tools.ts";
 import { BODY_ALIASES, draftExample, ID_KEYS, NONE, inferMailAction, normalizeMailArgs } from "./args.ts";
+import { SENT_NOTE } from "./repeat-send.ts";
 
 export const SEND_EMAIL = "send_email";
 export type Provider = "google" | "microsoft";
@@ -355,7 +356,7 @@ const WINDOWS_CMD_MAX = 30_000;
 /** What the mail app said, in words the user can act on. */
 export function mailAppOutcome(out: string, ok: boolean, app: string, m: MailMsg): ToolResult {
   const who = [...m.to, ...m.cc].join(", ") + (m.bcc.length ? ` (bcc ${m.bcc.join(", ")})` : "");
-  if (/DAEBOT_SENT/.test(out)) return { ok: true, output: `Sent with ${app}${m.from ? ` from ${m.from}` : " (its default account)"} to ${who}. It goes out from that app's Outbox; Sent shows it once delivered.` };
+  if (/DAEBOT_SENT/.test(out)) return { ok: true, output: `Sent with ${app}${m.from ? ` from ${m.from}` : " (its default account)"} to ${who}. It goes out from that app's Outbox; Sent shows it once delivered. ${SENT_NOTE}` };
   if (/DAEBOT_DRAFT/.test(out)) return { ok: true, output: `Opened a compose window in ${app} to ${who}, filled in and NOT sent: the user reviews it and clicks Send.` };
   if (/DAEBOT_NO_ACCOUNT/.test(out)) return { ok: false, output: `NOT SENT: ${app} has no email account set up on this computer. Add one in the app, or connect Gmail or Outlook in Apps > Connectors.` };
   if (/DAEBOT_NO_OUTLOOK/.test(out)) return { ok: false, output: "NOT SENT: classic Outlook is not installed on this PC (the new Outlook cannot be driven). Connect Gmail or Outlook in Apps > Connectors instead." };
@@ -545,8 +546,10 @@ function buildSendEmailTool(d: SendEmailDeps): Tool {
           const j = parseJ(await c.call("email", { action: "send", ...base, to, ...(cc.length ? { cc } : {}), ...(bcc.length ? { bcc } : {}), subject: msg.subject, body_text: body, ...(replyTo ? { reply_to_message_id: replyTo } : {}), ...(atts.length ? { attachments: atts } : {}) }, ctx.signal));
           const sentFrom = j?.account ? oneLineUntrusted(j.account, 120) : route.account;
           const sentVia = j?.provider === "google" || j?.provider === "microsoft" ? (j.provider as Provider) : route.provider;
-          if (provider && j && typeof j === "object" && j.provider && j.provider !== provider) return { ok: true, output: `Sent, but MIND reports it went from ${sentFrom} (${PROVIDER_NAME[sentVia]}), not ${route.account}. Tell the user.` };
-          return { ok: true, output: `Sent from ${sentFrom} (${PROVIDER_NAME[sentVia]} via MIND) to ${[...to, ...cc].join(", ") || "the thread"}${bcc.length ? `, bcc ${bcc.join(", ")}` : ""}${replyTo ? ", as a reply on the thread" : ""}${atts.length ? `, with ${atts.length} attachment${atts.length === 1 ? "" : "s"}` : ""}.` };
+          // The sent message's ids, when MIND returns them: proof it went, and what a later thread read can use (search may not cover Sent).
+          const ids = sentIds(j);
+          if (provider && j && typeof j === "object" && j.provider && j.provider !== provider) return { ok: true, output: `Sent, but MIND reports it went from ${sentFrom} (${PROVIDER_NAME[sentVia]}), not ${route.account}. Tell the user.${ids} ${SENT_NOTE}` };
+          return { ok: true, output: `Sent from ${sentFrom} (${PROVIDER_NAME[sentVia]} via MIND) to ${[...to, ...cc].join(", ") || "the thread"}${bcc.length ? `, bcc ${bcc.join(", ")}` : ""}${replyTo ? ", as a reply on the thread" : ""}${atts.length ? `, with ${atts.length} attachment${atts.length === 1 ? "" : "s"}` : ""}.${ids} ${SENT_NOTE}` };
         } catch (e) {
           const st = (e as { status?: number })?.status;
           const m = String((e as Error)?.message ?? e);
@@ -572,7 +575,7 @@ function buildSendEmailTool(d: SendEmailDeps): Tool {
         }
         const r = await t.run(resArgs, ctx);
         return r.ok
-          ? { ok: true, output: `Sent with Resend from ${oneLineUntrusted(route.from, 120)} to ${[...to, ...cc].join(", ")}${bcc.length ? `, bcc ${bcc.join(", ")}` : ""}. Resend said: ${oneLineUntrusted(r.output, 300)}` }
+          ? { ok: true, output: `Sent with Resend from ${oneLineUntrusted(route.from, 120)} to ${[...to, ...cc].join(", ")}${bcc.length ? `, bcc ${bcc.join(", ")}` : ""}. Resend said: ${oneLineUntrusted(r.output, 300)} ${SENT_NOTE}` }
           : { ok: false, output: `NOT SENT: Resend refused: ${oneLineUntrusted(r.output, 300)}` };
       }
 
@@ -624,6 +627,13 @@ function buildSendEmailTool(d: SendEmailDeps): Tool {
 }
 
 function parseJ(raw: string): any { try { return JSON.parse(raw); } catch { return undefined; } }
+/** " Message id X, thread id Y." from a MIND send answer (either may be missing), or "". */
+export function sentIds(j: any): string {
+  if (!j || typeof j !== "object") return "";
+  const pick = (...v: unknown[]): string => { const x = v.find((y) => typeof y === "string" && y.trim() || typeof y === "number"); return x === undefined ? "" : oneLineUntrusted(String(x), 120); };
+  const msg = pick(j.message_id, j.messageId, j.id, j.sent?.id), thread = pick(j.thread_id, j.threadId, j.sent?.threadId, j.sent?.thread_id);
+  return msg || thread ? ` ${[msg ? `Message id ${msg}` : "", thread ? `thread id ${thread}` : ""].filter(Boolean).join(", ")}.` : "";
+}
 
 async function readAttachments(paths: string[], maxTotal: number): Promise<{ filename: string; content_base64: string }[] | string> {
   const out: { filename: string; content_base64: string }[] = [];
