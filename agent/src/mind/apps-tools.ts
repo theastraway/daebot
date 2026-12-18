@@ -18,6 +18,7 @@ import { oneLineUntrusted, quoteUntrusted } from "../tools/untrusted.ts";
 import { APP_TOOLS, connectedAppsReport } from "./connected.ts";
 import type { ConnectedApps, ServerLite } from "./connected.ts";
 import { draftExample, inferMailAction, normalizeMailArgs } from "../mail/args.ts";
+import { SENT_NOTE } from "../mail/repeat-send.ts";
 
 const ok = (output: string): ToolResult => ({ ok: true, output });
 const fail = (output: string): ToolResult => ({ ok: false, output });
@@ -260,7 +261,8 @@ export function createMailTool(o: { clientFor(mind: string): MindClient; readOnl
             if (str("body_text").length > 20_000 || str("subject").length > 300) return fail("mind_mail send: the subject or body is too long");
             const j = parseJson(await c.call("email", { action, to, cc: cc.length ? cc : undefined, subject: str("subject"), body_text: str("body_text"), reply_to_message_id: str("reply_to_message_id") || undefined }, ctx.signal));
             const id = j && typeof j === "object" ? line(j.id ?? j.message_id ?? "", 60) : "";
-            return ok(`Sent to ${to.map((a) => line(a, 80)).join(", ")}${id ? ` (id ${id})` : ""}.`);
+            const thread = j && typeof j === "object" ? line(j.thread_id ?? j.threadId ?? "", 60) : "";
+            return ok(`Sent to ${to.map((a) => line(a, 80)).join(", ")}${id ? ` (id ${id}${thread ? `, thread ${thread}` : ""})` : thread ? ` (thread ${thread})` : ""}. ${SENT_NOTE}`);
           }
         }
         return fail(`mind_mail: unknown action '${action}'`);
