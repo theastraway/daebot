@@ -274,8 +274,8 @@ test("childEnv drops API keys and adds the tool folders; findClaude prefers ~/.l
 
 test("Windows: findClaude wants claude.exe (never npm's bare shell script), and the child keeps one PATH whatever Windows calls it", () => {
   const exe = (p: string) => /claude\.exe$/.test(p);
-  assert.match(String(findClaude({ HOME: "/u/atlas", PATH: "" }, exe, "win32")), /\.local.bin.claude\.exe$/);
-  assert.equal(findClaude({ HOME: "/u/atlas", PATH: "/npm" }, (p) => p === "/npm/claude", "win32"), undefined);
+  assert.match(String(findClaude({ HOME: "/u/owner", PATH: "" }, exe, "win32")), /\.local.bin.claude\.exe$/);
+  assert.equal(findClaude({ HOME: "/u/owner", PATH: "/npm" }, (p) => p === "/npm/claude", "win32"), undefined);
   const env = childEnv({ Path: "/git/cmd", HOME: "/h" }, "", "");
   assert.deepEqual(Object.keys(env).filter((k) => k.toUpperCase() === "PATH"), ["PATH"]);
   assert.ok(String(env.PATH).startsWith("/git/cmd"));
