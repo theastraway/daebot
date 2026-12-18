@@ -8,6 +8,13 @@ export const MAX_FPS = 5;
 export const MIN_FPS = 0.2;
 const RECHECK_MS = 3000;   // while permission is missing: look again for the user's grant
 const ERROR_AFTER = 3;     // consecutive failed frames before the problem is reported
+// A failed frame is retried later and later (1 s, 2 s, 4 s ... 5 min). On macOS a capture that the OS has to re-approve shows a consent alert;
+// retrying every half second stacked about 30 identical "Daebot is requesting to bypass the system private window picker" alerts while the
+// lid was closed (AJC M5 MAX, Dec 17 2026). With the backoff a stuck feed asks at most a handful of times, then once every 5 minutes.
+export const BACKOFF_BASE_MS = 1000;
+export const BACKOFF_MAX_MS = 5 * 60 * 1000;
+export const backoffMs = (fails) => Math.min(BACKOFF_MAX_MS, BACKOFF_BASE_MS * 2 ** Math.max(0, fails - 1));
+const LOCKED_RECHECK_MS = 5000; // while the screen is locked or the Mac is asleep: no capture at all, just look again
 
 export const clampFps = (n) => (typeof n === "number" && Number.isFinite(n) ? Math.min(MAX_FPS, Math.max(MIN_FPS, n)) : DEFAULT_FPS);
 
@@ -38,6 +45,25 @@ export class ScreenCapture {
     this.permission = "unknown";
     this.probed = false;
     this.inflight = false;
+    this.paused = false; // the Mac is asleep, the lid is shut or the screen is locked: never capture (it would only raise OS alerts)
+  }
+
+  /** The system went to sleep or the screen locked. Capture stops until resume(); the user's switch is untouched. */
+  pause(reason = "paused") {
+    if (this.paused) return;
+    this.paused = true;
+    this.clearTimer(this.timer);
+    this.timer = null;
+    this.log("screen feed paused:", reason);
+  }
+
+  /** The system woke or the screen unlocked. Start again from a clean slate (fresh permission read, no backoff carried over). */
+  resume(reason = "resumed") {
+    if (!this.paused) return;
+    this.paused = false;
+    this.fails = 0;
+    this.log("screen feed resumed:", reason);
+    if (this.mode !== "off") void this.#evaluate();
   }
 
   get running() { return this.mode === "running"; }
@@ -91,6 +117,7 @@ export class ScreenCapture {
   #report() { try { this.o.report(this.snapshot()); } catch (e) { this.log("report failed:", String(e?.message ?? e)); } }
 
   async #evaluate() {
+    if (this.paused) return;
     let access = this.o.getAccess();
     // macOS never asked yet: one capture attempt makes the OS show its own "record the screen" prompt, which the USER answers. We never grant it.
     if (access.askable && !this.probed) {
@@ -116,12 +143,15 @@ export class ScreenCapture {
 
   #schedule(ms) {
     this.clearTimer(this.timer);
+    if (this.paused) { this.timer = null; return; }
     this.timer = this.setTimer(() => { void this.#tick(); }, ms);
     this.timer?.unref?.();
   }
 
   async #tick() {
-    if (this.mode !== "running" || this.inflight) return;
+    if (this.mode !== "running" || this.inflight || this.paused) return;
+    // Screen locked (or the display is off with the lid shut): a capture here can only fail or raise an OS alert nobody can answer.
+    if (this.o.isLocked?.()) { this.#schedule(LOCKED_RECHECK_MS); return; }
     this.inflight = true;
     const t0 = this.now();
     try {
@@ -136,7 +166,15 @@ export class ScreenCapture {
     } finally {
       this.inflight = false;
     }
-    if (this.mode === "running") this.#schedule(Math.max(0, 1000 / this.fps - (this.now() - t0)));
+    if (this.mode !== "running") return;
+    if (this.fails > 0) {
+      // The OS may have taken the permission back: read it again (this never prompts). Not granted -> the slow permission wait, no captures.
+      const access = this.o.getAccess();
+      if (access.state !== "granted") { void this.#evaluate(); return; }
+      this.#schedule(backoffMs(this.fails));
+    } else {
+      this.#schedule(Math.max(0, 1000 / this.fps - (this.now() - t0)));
+    }
   }
 
   async #captureOnce() {

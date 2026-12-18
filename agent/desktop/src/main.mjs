@@ -790,6 +790,8 @@ const screenCapture = new ScreenCapture({
   desktopCapturer, screen,
   // macOS: frames come from a short-lived screencapture process; desktopCapturer in this process leaked WindowServer IOSurfaces (see screen-grab-mac.mjs).
   grab: process.platform === "darwin" ? createMacScreenGrab({ nativeImage }) : undefined,
+  // Locked screen: no capture. getSystemIdleState reports "locked" for the lock screen and for a shut lid kept awake by caffeinate.
+  isLocked: () => { try { return powerMonitor.getSystemIdleState(1) === "locked"; } catch { return false; } },
   getAccess: () => screenAccess({ platform: process.platform, status: process.platform === "darwin" ? systemPreferences.getMediaAccessStatus("screen") : undefined }),
   post: async (f) => {
     if (!gatewayInfo) return;
@@ -1181,6 +1183,9 @@ async function askMicAccess() {
 }
 
 app.whenReady().then(async () => {
+  // Sleep, lid shut, screen locked: stop capturing outright, start again on wake/unlock (Dec 17 2026: ~30 stacked consent alerts on wake).
+  for (const ev of ["suspend", "lock-screen"]) powerMonitor.on(ev, () => screenCapture.pause(ev));
+  for (const ev of ["resume", "unlock-screen"]) powerMonitor.on(ev, () => screenCapture.resume(ev));
   if (!gotLock) return;
   if (DEVICE_SHOTS?.error) { log("shots:", DEVICE_SHOTS.error); smokeFail(DEVICE_SHOTS.error); return; }
   nativeTheme.themeSource = "system";
