@@ -19,6 +19,7 @@ import { HANDOFF_FALLBACK } from "./kernel/coder-safety.ts";
 import { UNCONFIRMED_LEAD, UNCONFIRMED_MARK, markUnconfirmed, unconfirmedClaims } from "./kernel/receipt.ts";
 import { stampWrite, turnNote } from "./kernel/source.ts";
 import { describeCall, factsOf } from "./permissions/rules.ts";
+import { REPEAT_SEND_GATE, priorSends, repeatSendWarning, sendRecipients } from "./mail/repeat-send.ts";
 import type { CallFacts } from "./permissions/rules.ts";
 import type { TrustedDecision } from "./kernel/trusted.ts";
 import type { PermissionService, SessionPermMode } from "./permissions/index.ts";
@@ -343,7 +344,11 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
   // Each one reaches the model at the next round boundary as a new user message, so the work bends without being stopped.
   const steerInbox: string[] = [];
   const lateReplies: string[] = []; // MIND replies that arrived after a turn stopped waiting for them
-  const takeSteer = (): Message[] => steerInbox.splice(0).map((t) => ({ role: "user" as const, content: `[New message from the user while you were working. Read it now: adjust the work to it, and answer it in your reply.]\n${t}` }));
+  const takeSteer = (): Message[] => steerInbox.splice(0).map((t) => {
+    // A steer is the user's newest typed message: the repeat-send guard must read it, not the message that started the turn.
+    if (turnOrigin === "user") state.latestUserText = t;
+    return { role: "user" as const, content: `[New message from the user while you were working. Read it now: adjust the work to it, and answer it in your reply.]\n${t}` };
+  });
   const BUILD_TOOLS = new Set(["bash", "write_file", "edit_file", "github__push_files", "github__create_or_update_file", "github__create_pull_request"]);
   // A tool that needs a client capability is offered (and runs) only on a turn whose client listed it.
   const hasCap = (t: Pick<Tool, "requires">): boolean => !t.requires || turnCaps.includes(t.requires);
@@ -355,6 +360,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     // A bot-originated turn is NOT the human speaking: its text is never the "latest user message" the gates read
     // (no confirmation grant, no feed-post unlock, no attribution exemption for the receipt gate).
     state.userMessage = origin === "bot" ? "" : userMessage;
+    state.latestUserText = state.userMessage;
     state.userMessages = origin === "bot" ? [] : priorUser.slice(-40);
     turnFirstRun = isFirstRun(caps, origin, priorUser.length) && !messages.some((m) => m.role === "assistant");
     state.briefing = turnFirstRun;
@@ -944,7 +950,10 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         yield { type: "gate", verdict: { gate: "permission", action: "block", reason: "you already denied this exact request in this chat" }, enforced: true, tool: tool.spec.name, args };
         return "ok";
       } else if (turnInteractive) {
-        const req = perms.open({ sessionId: id, facts, args });
+        // A second email to someone this chat already emailed (the user asked for it, or the guard would have refused): the card says so first.
+        const to = sendRecipients(tool.spec.name, args);
+        const warning = to?.length ? repeatSendWarning(priorSends(state.allCalls, to)) : "";
+        const req = perms.open({ sessionId: id, facts, args, ...(warning ? { warning } : {}) });
         yield req.event;
         let res;
         try { res = await req.wait(currentSignal); } catch (e) { req.cancel(); throw e; }
@@ -989,7 +998,10 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
       if (enforced()) {
         if (v.action === "block") {
           blockedThisTurn.push({ tool: tool.spec.name, gate: v.gate });
-          messages.push(toolMsg(call, `blocked by ${v.gate}: ${v.reason} Only this one call was refused. Fix it and retry, or tell the user in plain words what was not done; never end the turn without a reply.`));
+          // The repeat-send refusal is not something to "fix and retry": the email already went out, and the reason says what to tell the user.
+          messages.push(toolMsg(call, v.gate === REPEAT_SEND_GATE
+            ? `not executed: ${v.reason} Never end the turn without a reply.`
+            : `blocked by ${v.gate}: ${v.reason} Only this one call was refused. Fix it and retry, or tell the user in plain words what was not done; never end the turn without a reply.`));
           return "ok";
         }
         if (v.action === "needs-confirmation") {

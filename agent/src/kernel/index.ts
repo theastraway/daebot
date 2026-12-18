@@ -12,6 +12,7 @@ import { existsSync } from "node:fs";
 import type { IsolationOptions } from "./isolation.ts";
 import { createOwnerGate } from "./owner.ts";
 import { receiptGate } from "./receipt.ts";
+import { repeatSendGate } from "../mail/repeat-send.ts";
 import { sourceGate } from "./source.ts";
 import { createTierGate, tierAllows } from "./tier.ts";
 import type { CoderGrant } from "./coder.ts";
@@ -45,7 +46,8 @@ export function createKernel(opts: {
   const fact = opts.fact && opts.fact !== "off" ? [createFactGate({ mode: opts.fact, exists: (p) => { try { return existsSync(p); } catch { return false; } } })] : [];
   // The same coder-safety instance checks tool calls and the answer. A preAnswer on it does nothing unless it is in answerGates.
   const coderSafety = createCoderSafetyGate({ cwd: opts.isolation?.cwd });
-  const preGates: Gate[] = [...(opts.hosted ? [hostedGate] : []), createTierGate(tier, opts.coder), bootGate, feedGate, createOwnerGate({ clientNames: opts.clientNames }), createIsolationGate(opts.isolation), coderSafety, sourceGate, ...fact, ...(opts.extraGates ?? [])];
+  // repeat-send sits before danger too: a refused second email never opens a card or consumes an approval.
+  const preGates: Gate[] = [...(opts.hosted ? [hostedGate] : []), createTierGate(tier, opts.coder), bootGate, feedGate, createOwnerGate({ clientNames: opts.clientNames }), createIsolationGate(opts.isolation), coderSafety, sourceGate, repeatSendGate, ...fact, ...(opts.extraGates ?? [])];
   const turnGates: Gate[] = [...preGates, dangerGate];
   // The source gate answers first: on a disputed fact, re-reading the source settles the receipts too.
   const answerGates: Gate[] = [coderSafety, sourceGate, receiptGate];
