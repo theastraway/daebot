@@ -11,7 +11,13 @@ export interface BotTemplate {
   /** The tier the bot's work belongs on (the router's floor for its turns when a handoff card names none). */
   tier: ModelTier;
   instructions: string;
+  /** The Studio island (BotRecord.department) the bot is created on. Absent = General. */
+  department?: string;
+  /** Olympus endpoints this bot may call: an allowlist. Anything not listed is refused. Reads by default; a write names the human approval step it needs. */
+  tools?: OlympusTool[];
 }
+
+export interface OlympusTool { method: "GET" | "POST" | "PUT" | "PATCH"; path: string; /** What the endpoint does, one line. */ does: string; /** Present only on a write: the human approval that gates it. A bot never self-approves. */ approval?: string }
 
 export const BOT_TEMPLATES: Record<string, BotTemplate> = {
   reviewer: {
@@ -83,7 +89,65 @@ export const BOT_TEMPLATES: Record<string, BotTemplate> = {
   },
 };
 
-export const listTemplates = (): { id: string; slug: string; name: string; purpose: string; tier: ModelTier }[] =>
-  Object.values(BOT_TEMPLATES).map((t) => ({ id: t.id, slug: t.slug, name: t.name, purpose: t.purpose, tier: t.tier }));
+export const STUDIO_DEPARTMENT = "Olympus Studio";
+const CLAIM = "/atlas/claims/{contact_id}/studio";
+
+function studioBot(id: string, name: string, engine: string, purpose: string, tools: OlympusTool[], extra: string[] = []): BotTemplate {
+  const allow = tools.map((t) => `- ${t.method} ${t.path}: ${t.does}${t.approval ? ` [WRITE, needs human approval: ${t.approval}]` : ""}`);
+  return {
+    id, slug: id, name, purpose, department: STUDIO_DEPARTMENT, tier: "reasoner", tools,
+    instructions: [
+      "# Role",
+      `You are ${name}, the Daebot for the Olympus Studio ${engine} engine. You explain its state, check its output and tell the property team what is missing or wrong. You work one claim at a time.`,
+      "# How you work",
+      "- Read first: call only the endpoints in the allowlist below, in order of need. Quote what the engine returned; never guess a number, room, price or date.",
+      "- A write only drafts or queues work in Studio. A person approves it in Studio; you never approve, sign off, finalize or send for them.",
+      ...extra,
+      "# Allowed Olympus endpoints (allowlist; anything else is refused)",
+      ...allow,
+      "# Never",
+      "- Call an endpoint that is not listed, send an email, text or report to anyone, or change the live claim outside Studio.",
+      "- Put a secret in a message, a lesson or an entry.",
+    ].join("\n"),
+  };
+}
+
+const read = (path: string, does: string): OlympusTool => ({ method: "GET", path: CLAIM + path, does });
+
+const STUDIO_BOTS: Record<string, BotTemplate> = Object.fromEntries([
+  studioBot("studio-field-survey", "Field Survey", "Field survey", "Reads the room-by-room voice survey for a claim and flags rooms or required fields still missing.", [
+    read("/survey", "the survey: rooms, fields, status"), read("/survey/data", "the survey as data"),
+    { method: "POST", path: CLAIM + "/survey/record", does: "add a recorded note to a room", approval: "the estimator confirms the note in the Survey tab" },
+  ]),
+  studioBot("studio-field-media", "Field Media", "Field media", "Checks what CompanyCam, DocuSketch and Hover have synced for a claim (ESX, photos) and what is missing.", [
+    read("/sources", "which media sources are linked"), read("/media", "all media for the claim"), read("/photos", "photos by room"),
+    read("/ingest", "ingested files"), read("/esx/sources", "ESX floor plan sources"),
+  ]),
+  studioBot("studio-house-model", "House Model", "House 3D model", "Explains the one 3D model of the house: rooms, measurements, edits and render status.", [
+    read("", "claim studio state"), read("/house", "house model record"), read("/floorplan", "floor plan"),
+    { method: "POST", path: CLAIM + "/house", does: "queue a model build", approval: "the property team starts it from the Model tab" },
+  ]),
+  studioBot("studio-walkthrough", "DocuSketch Walkthrough", "DocuSketch walkthrough", "Reads the walkthrough the engine wrote from the 360 panoramas, room by room, and checks it against the media.", [
+    read("/walkthrough", "the walkthrough report"), read("/walkthrough/run", "the run status"),
+    { method: "POST", path: CLAIM + "/walkthrough", does: "start a walkthrough run", approval: "the property team starts it from the Walkthrough tab" },
+  ]),
+  studioBot("studio-estimate", "Estimate", "Estimate", "Explains the priced scope: lines, quantities, sales tax and open findings, and what blocks sign-off.", [
+    read("/pricing-preview", "priced preview"), read("/estimate.csv", "estimate lines"), read("/estimate/price-search", "price lookup"),
+    read("/library/similar", "similar approved estimates"),
+    { method: "POST", path: CLAIM + "/estimate/draft", does: "draft an estimate", approval: "the estimator reviews every line before sign-off" },
+  ]),
+  studioBot("studio-review", "Review", "Review", "Shows the report for a claim, applies the edits the estimator asks for as drafts, and keeps approved edits as examples.", [
+    read("", "claim studio state"), read("/report.pdf", "the current report"), read("/library/similar", "similar approved reports"),
+    { method: "POST", path: CLAIM + "/report", does: "regenerate the report draft", approval: "the estimator approves the version in the Review tab" },
+  ]),
+  studioBot("studio-reports", "Reports", "Reports", "Finds and compares reports in the Studio report library (synopsis, walkthrough, final, differences, holdback, settlement).", [
+    { method: "GET", path: "/atlas/studio/reports", does: "every report" }, { method: "GET", path: "/atlas/studio/library", does: "the report and estimate library" },
+    { method: "GET", path: "/atlas/studio/library/{entry_id}", does: "one library entry" },
+  ]),
+].map((t) => [t.id, t]));
+Object.assign(BOT_TEMPLATES, STUDIO_BOTS);
+
+export const listTemplates = (): { id: string; slug: string; name: string; purpose: string; tier: ModelTier; department?: string }[] =>
+  Object.values(BOT_TEMPLATES).map((t) => ({ id: t.id, slug: t.slug, name: t.name, purpose: t.purpose, tier: t.tier, ...(t.department ? { department: t.department } : {}) }));
 
 export const templateOf = (id: unknown): BotTemplate | undefined => (typeof id === "string" ? BOT_TEMPLATES[id.trim().toLowerCase()] : undefined);

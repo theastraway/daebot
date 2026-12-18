@@ -332,7 +332,7 @@ export function createBotManageTool(d: BotManageDeps): Tool {
           const existing = bots.bySlug(slug);
           if (existing) return { ok: true, output: JSON.stringify({ exists: view(existing, d.threads(existing.id)), note: `"${slug}" already exists; use it as is (bot_talk) or update it.` }) };
           const rec = await bots.create({ slug, name: t.name, purpose: t.purpose, face: t.face });
-          try { bots.setInstructions(rec.id, t.instructions); }
+          try { bots.setInstructions(rec.id, t.instructions); if (t.department) bots.update(rec.id, { department: t.department }); }
           catch (e) { await bots.remove(rec.id).catch(() => {}); throw e; }
           return { ok: true, output: JSON.stringify({ created: view(rec, 0), template: t.id, tier: t.tier, where: "Bots tab, with a \"New thread with " + rec.name + "\" button", next: `bot_talk to "${slug}" with what to review.` }) };
         }
@@ -391,7 +391,7 @@ export function createBotManageTool(d: BotManageDeps): Tool {
           if (action === "create_from_template") {
             const t = templateOf(args.template);
             if (!t) return fail(`template must be one of ${listTemplates().map((x) => x.id).join(", ")}`);
-            specs = [{ slug: (str(args.slug) ?? t.slug).trim().toLowerCase(), name: t.name, purpose: t.purpose, face: t.face, instructions: t.instructions }];
+            specs = [{ slug: (str(args.slug) ?? t.slug).trim().toLowerCase(), name: t.name, purpose: t.purpose, face: t.face, instructions: t.instructions, ...(t.department ? { department: t.department } : {}) }];
           } else if (action === "create") specs = [args];
           else {
             specs = Array.isArray(args.bots) ? args.bots : [];
