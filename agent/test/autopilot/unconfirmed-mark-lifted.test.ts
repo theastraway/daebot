@@ -8,8 +8,8 @@ import { parseExecute } from "../../src/autopilot/execute.ts";
 import { gradePrompt } from "../../src/autopilot/quality.ts";
 import { liftUnconfirmed } from "../../src/autopilot/unconfirmed.ts";
 
-// Wick & Edge, card 23316b61, verbatim shape: the post is a fence nested in the deliverable's own fence.
-const POST = "The site is deployed and accessible now at wickandedge.com. The calculator works in your browser.";
+// A real card (23316b61), verbatim shape: the post is a fence nested in the deliverable's own fence.
+const POST = "The site is deployed and accessible now at example.com. The calculator works in your browser.";
 const DELIVERABLE = `\`\`\`markdown\n# Plan: grow home page visits\n\n### Draft: LinkedIn post\n\n\`\`\`\n${POST}\n\`\`\`\n\nMeasured: 2 visits.\n\`\`\``;
 
 test("the kernel's own marks come out exactly: the copy is what the author wrote", () => {
@@ -17,7 +17,7 @@ test("the kernel's own marks come out exactly: the copy is what the author wrote
   assert.ok(marked.includes(UNCONFIRMED_MARK), "the nested fence reads as chat text to the receipt gate (the bug's cause)");
   const l = liftUnconfirmed(marked);
   assert.equal(l.text, DELIVERABLE);
-  assert.deepEqual(l.claims, ["The site is deployed and accessible now at wickandedge.com"]);
+  assert.deepEqual(l.claims, ["The site is deployed and accessible now at example.com"]);
 });
 
 test("table rows, several marks on a line, the lead line, and clean text", () => {
