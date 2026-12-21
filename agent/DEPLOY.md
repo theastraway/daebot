@@ -153,6 +153,16 @@ State and the lock live in `$DATA_DIR/cc-release/` (the persistent disk), so a r
 
 One run by hand (same settings): `node src/cli.ts cc-release` (`--dry-run` forces a read-only run).
 
+- **Set `VERCEL_TOKEN` if you can.** Without it the frontend check watches the production page (entry asset hashes, `Last-Modified`).
+  On a backend-only release the page may not change, and the job then waits out the 30 minute frontend timeout before it
+  accepts that. The save-your-work notice stays up those ~30 extra minutes.
+- A night cut off half way (restart between the `release` move and the Render deploy) is alerted at startup (leftover lock, or a
+  claimed slot with no result). The next run sees `release` == `main` and Render behind it, and deploys it inside the window. It
+  never deploys a commit older than the one Render serves.
+- **Deploy risk (first rollout):** atlas-daebot is live on 0cf19cc (0.3.49, Nov 17 2026) with auto-deploy off. Deploying `main`
+  ships about 468 commits at once, not only this job. Deploy at night, smoke-test the gateway (the `/health` route, a chat, the
+  texting line), and keep `DAEBOT_CC_RELEASE_MODE=off` on that first deploy. Turn on `dry_run` only after the gateway checks out.
+
 ## Desktop Windows signing (opt-in, `DAEBOT_WIN_SIGN=azure`)
 
 This section is the Electron desktop installer. It is not the hosted Render service above, and it does not use the Render environment.

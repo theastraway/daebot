@@ -19,7 +19,7 @@
 // after a half-finished night picks up where it stopped (release already moved, a Render deploy of that commit already live or building).
 // Secrets are read from the environment, sent only as request headers, and scrubbed from every log line and alert.
 
-import { closeSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { envOf } from "../env-names.ts";
 import { nextRun, parseTiming, validTz, wallOf } from "../routines/clock.ts";
@@ -191,16 +191,25 @@ const short = (sha?: string): string => (sha ?? "").slice(0, 7);
 
 class StepError extends Error {}
 
+/** Removes every configured secret, and anything shaped like a GitHub, Render or MIND key, from a line. */
+export function scrubSecrets(cfg: Pick<CcReleaseConfig, "githubToken" | "renderApiKey" | "internalKey" | "vercelToken">, line: string): string {
+  let out = line;
+  for (const k of [cfg.githubToken, cfg.renderApiKey, cfg.internalKey, cfg.vercelToken]) if (k && k.length >= 4) out = out.split(k).join("[secret]");
+  return out.replace(/\b(gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|rnd_[A-Za-z0-9]{16,}|mind_[A-Za-z0-9]{12,})\b/g, "[secret]");
+}
+
+/** True when a live run may write now: inside 2-6 AM Eastern, or a target without the window, or a manual override. */
+function windowOpen(t: Target, now: number, ignore?: boolean): boolean {
+  if (!t.enforceWindow || ignore) return true;
+  const h = wallOf(now, "America/New_York").h;
+  return h >= 2 && h < 6;
+}
+
 export async function runCcRelease(cfg: CcReleaseConfig, deps: CcReleaseDeps): Promise<RunResult> {
   const t = cfg.target;
   const writes: string[] = [];
   const result = (outcome: Outcome, detail: string, extra: Partial<RunResult> = {}): RunResult => ({ outcome, detail, mode: cfg.mode, target: t.name, writes, ...extra });
-  const secrets = [cfg.githubToken, cfg.renderApiKey, cfg.internalKey, cfg.vercelToken].filter((x): x is string => !!x && x.length >= 4);
-  const scrub = (line: string): string => {
-    let out = line;
-    for (const k of secrets) out = out.split(k).join("[secret]");
-    return out.replace(/\b(gh[pousr]_[A-Za-z0-9]{16,}|github_pat_[A-Za-z0-9_]{20,}|rnd_[A-Za-z0-9]{16,}|mind_[A-Za-z0-9]{12,})\b/g, "[secret]");
-  };
+  const scrub = (line: string): string => scrubSecrets(cfg, line);
   const log = (line: string): void => deps.log(scrub(`[cc-release] ${cfg.mode} ${t.name}: ${line}`));
   const alert = async (subject: string, body: string): Promise<void> => {
     const subj = scrub(`CC nightly release (${t.name}): ${subject}`);
@@ -219,12 +228,19 @@ export async function runCcRelease(cfg: CcReleaseConfig, deps: CcReleaseDeps): P
   if (cfg.mode === "off") { log("mode off, nothing to do"); return result("off", "mode off"); }
 
   // ---- lock
-  const lock = acquireLock(deps.stateDir, deps.now(), (l) => log(l));
+  let lock: ReturnType<typeof acquireLock>;
+  try { lock = acquireLock(deps.stateDir, deps.now(), (l) => log(l)); }
+  catch (e) {
+    const d = `could not take the lock in ${deps.stateDir}: ${scrub(String((e as Error)?.message ?? e)).slice(0, 200)}`;
+    log(d);
+    if (cfg.mode === "live") await alert("not run: lock unavailable", d);
+    return result("failed", d);
+  }
   if (!lock) { log("another run holds the lock, not starting a second one"); return result("locked", "another run is in progress"); }
   try {
-    if (cfg.mode === "live" && t.enforceWindow && !deps.ignoreWindow) {
-      const h = wallOf(deps.now(), "America/New_York").h;
-      if (h < 2 || h >= 6) { log(`it is ${h}:xx in New York, outside the 2-6 AM window; not releasing`); return result("outside_window", "outside 2-6 AM Eastern"); }
+    if (cfg.mode === "live" && !windowOpen(t, deps.now(), deps.ignoreWindow)) {
+      log(`it is ${wallOf(deps.now(), "America/New_York").h}:xx in New York, outside the 2-6 AM window; not releasing`);
+      return result("outside_window", "outside 2-6 AM Eastern");
     }
     const missing: string[] = [];
     if (!cfg.githubToken) missing.push("DAEBOT_CC_RELEASE_GITHUB_TOKEN");
@@ -277,8 +293,35 @@ export async function runCcRelease(cfg: CcReleaseConfig, deps: CcReleaseDeps): P
     const previousSha: string | undefined = cmp.json.base_commit?.sha;
     const titles: string[] = (cmp.json.commits ?? []).map((c: any) => String(c?.commit?.message ?? "").split("\n")[0]).slice(-40);
     log(`${t.sourceBranch} ${short(targetSha)}, ${t.releaseBranch} ${short(previousSha)}: ahead ${ahead}, behind ${behind}`);
-    if (ahead === 0 && behind === 0) { log("nothing to release; stopping"); return result("nothing", "nothing new", { targetSha, previousSha }); }
-    if (behind > 0) {
+    // release already equals main. Usually nothing to do, but a night cut off between the ref move and the Render deploy (a restart)
+    // also looks like this: compare the commit Render serves with the release head before stopping.
+    let resume = false;
+    if (ahead === 0 && behind === 0) {
+      if (!cfg.renderApiKey) { log("nothing to release (no Render key, so the backend commit was not checked); stopping"); return result("nothing", "nothing new", { targetSha, previousSha }); }
+      const list = await http("GET", `${renderApi}/deploys?limit=10`, render);
+      const deploys: any[] = (Array.isArray(list.json) ? list.json : []).map((x: any) => x?.deploy ?? x);
+      if (!list.ok) {
+        const d = `${t.releaseBranch} equals ${t.sourceBranch} but Render's deploys are unreadable (${why(list)}); cannot tell whether the backend is on ${short(targetSha)}`;
+        log(d);
+        if (cfg.mode === "live") await alert("could not check the backend", d);
+        return result("failed", d, { targetSha, previousSha });
+      }
+      const liveDeploy = deploys.find((d) => d?.status === "live");
+      const liveSha: string = String(liveDeploy?.commit?.id ?? "");
+      const building = deploys.find((d) => d?.commit?.id === targetSha && RENDER_IN_PROGRESS.has(d.status));
+      if (liveSha === targetSha) { log(`nothing to release; Render is live on ${short(targetSha)} too; stopping`); return result("nothing", "nothing new", { targetSha, previousSha }); }
+      // Only finish the night when the backend is BEHIND the release head; never roll a newer backend back.
+      const rc = liveSha ? await compare(liveSha, targetSha) : undefined;
+      const behindRelease = !!building || (!!rc?.ok && Number(rc.json?.ahead_by ?? 0) > 0 && Number(rc.json?.behind_by ?? 0) === 0);
+      if (!behindRelease) {
+        const d = `${t.releaseBranch} is ${short(targetSha)} but Render is live on ${short(liveSha) || "nothing"}, which is not an ancestor of it; not deploying (that could roll the backend back)`;
+        log(d);
+        if (cfg.mode === "live") await alert("backend and release differ", `${d}.\nCheck by hand: DEPLOY_WINDOW.md.`);
+        return result("refused", d, { targetSha, previousSha });
+      }
+      resume = true;
+      log(`${t.releaseBranch} is already ${short(targetSha)} but Render is live on ${short(liveSha)}: a night that stopped half way; finishing it (deploy only)`);
+    } else if (behind > 0) {
       const d = `${t.releaseBranch} has ${behind} commit(s) ${t.sourceBranch} does not have (not an ancestor); refusing to move it`;
       log(d);
       if (cfg.mode === "live") await alert("refused: release is not an ancestor of main", `${d}.\n${t.sourceBranch} ${targetSha}\n${t.releaseBranch} ${previousSha ?? "?"}\nNothing was changed. See DEPLOY_WINDOW.md.`);
@@ -288,7 +331,11 @@ export async function runCcRelease(cfg: CcReleaseConfig, deps: CcReleaseDeps): P
     const files: any[] = Array.isArray(cmp.json.files) ? cmp.json.files : [];
     const frontendChanged = files.length >= 300 || files.length === 0 || files.some((f) => String(f?.filename ?? "").startsWith("frontend/"));
 
-    const front = frontendCheck(cfg, http, log);
+    const front0 = frontendCheck(cfg, http, log);
+    // Resuming: Vercel built when release moved, before the cut-off. The Vercel check reads state and still works; the page check
+    // compares with a baseline taken now, so it would only wait out its timeout.
+    const front = resume && front0?.name === "web" ? undefined : front0;
+    if (resume && front0 && !front) log("resuming: the web page check is skipped (the frontend built when release moved)");
     const baseline = front ? await front.baseline() : undefined;
 
     // ---- dry run: read-only checks, then say what would be written
@@ -296,7 +343,7 @@ export async function runCcRelease(cfg: CcReleaseConfig, deps: CcReleaseDeps): P
       const plan = [
         `POST ${t.apiUrl}/api/internal/maintenance {active: true, target_sha: ${targetSha}, starts_at: <now + ${cfg.noticeWaitMs / MIN} min>, minutes: ${cfg.noticeMinutes}} (X-Internal-Key ${cfg.internalKey ? "set" : "MISSING"})`,
         `wait ${cfg.noticeWaitMs / MIN} minutes`,
-        `PATCH ${ghApi}/git/refs/heads/${t.releaseBranch} {sha: ${targetSha}, force: false} (${short(previousSha)} -> ${short(targetSha)}, fast-forward of ${ahead})`,
+        resume ? `no PATCH: ${t.releaseBranch} is already ${short(targetSha)} (finishing a half-done night)` : `PATCH ${ghApi}/git/refs/heads/${t.releaseBranch} {sha: ${targetSha}, force: false} (${short(previousSha)} -> ${short(targetSha)}, fast-forward of ${ahead})`,
         `POST ${renderApi}/deploys {commitId: ${targetSha}, clearCache: do_not_clear} (Render key ${cfg.renderApiKey ? "set" : "MISSING"})`,
         `poll Render until live or failed (${cfg.renderTimeoutMs / MIN} min), then the frontend (${front ? front.name : "no check"}${frontendChanged ? "" : ", no frontend/ changes"})`,
         `POST ${t.apiUrl}/api/internal/maintenance {active: false, reason: <done|failed|timeout>} (always)`,
@@ -310,7 +357,7 @@ export async function runCcRelease(cfg: CcReleaseConfig, deps: CcReleaseDeps): P
         const now = await front.state(targetSha, baseline, deps.now());
         log(`step 7 check now: ${front.name} ${now.detail}`);
       } else log("step 7: no frontend check for this target (no web URL)");
-      return result("would_release", `would release ${short(previousSha)} -> ${short(targetSha)} (${ahead} commits)`, { targetSha, previousSha });
+      return result("would_release", resume ? `would deploy ${short(targetSha)} on Render (release already there)` : `would release ${short(previousSha)} -> ${short(targetSha)} (${ahead} commits)`, { targetSha, previousSha });
     }
 
     // ---- live
@@ -330,6 +377,7 @@ export async function runCcRelease(cfg: CcReleaseConfig, deps: CcReleaseDeps): P
       await deps.sleep(cfg.noticeWaitMs);
 
       log(`step 4: move ${t.releaseBranch} to ${short(targetSha)} (fast-forward only)`);
+      if (!windowOpen(t, deps.now(), deps.ignoreWindow)) throw new StepError(`the 2-6 AM Eastern window closed before ${t.releaseBranch} was moved; nothing moved or deployed`);
       const again = await compare(t.releaseBranch, targetSha);
       if (!again.ok || !again.json) throw new StepError(`could not re-check ${t.releaseBranch} before moving it (${why(again)})`);
       const ahead2 = Number(again.json.ahead_by ?? 0), behind2 = Number(again.json.behind_by ?? 0);
@@ -392,7 +440,7 @@ export async function runCcRelease(cfg: CcReleaseConfig, deps: CcReleaseDeps): P
         }
       } else log("step 7: no frontend check for this target (no web URL)");
       state = "done";
-      detail = `released ${short(previousSha)} -> ${short(targetSha)} (${ahead} commits)`;
+      detail = resume ? `finished a half-done night: Render deployed ${short(targetSha)}` : `released ${short(previousSha)} -> ${short(targetSha)} (${ahead} commits)`;
     } catch (e) {
       detail = String((e as Error)?.message ?? e);
       if (!(e instanceof StepError)) detail = `unexpected error: ${detail}`;
@@ -520,57 +568,88 @@ export class CcReleaseClock {
   private busy = false;
   private cfg: CcReleaseConfig;
   private d: ClockDeps;
+  /** The next slot, kept in memory too: when /data cannot be written the process still never runs a slot twice. */
+  private memNext?: number;
+  private diskWarned = false;
   constructor(cfg: CcReleaseConfig, d: ClockDeps) { this.cfg = cfg; this.d = d; }
 
+  private say(line: string): void { try { this.d.log(scrubSecrets(this.cfg, `[cc-release] ${line}`)); } catch { /* logging never throws out of the clock */ } }
+  private async shout(subject: string, body: string): Promise<void> {
+    const subj = scrubSecrets(this.cfg, `CC nightly release (${this.cfg.target.name}): ${subject}`), text = scrubSecrets(this.cfg, body);
+    this.say(`!!!!!!!! ALERT !!!!!!!! ${subj}\n${text}`);
+    if (!this.cfg.alertTo) return;
+    try { await this.d.alert(this.cfg.alertTo, subj, text); } catch (e) { this.say(`ALERT EMAIL FAILED (${scrubSecrets(this.cfg, String((e as Error)?.message ?? e)).slice(0, 200)})`); }
+  }
   private statePath(): string { return join(this.d.stateDir, "cc-release-state.json"); }
-  private readState(): { nextDueAt?: number; [k: string]: unknown } {
+  private readState(): { nextDueAt?: number; claimedSlot?: number; lastRun?: { slot?: number }; [k: string]: unknown } {
     try { return JSON.parse(readFileSync(this.statePath(), "utf8")); } catch { return {}; }
   }
-  private writeState(v: object): void {
-    mkdirSync(this.d.stateDir, { recursive: true });
-    const tmp = `${this.statePath()}.tmp`;
-    writeFileSync(tmp, JSON.stringify(v, null, 1));
-    renameSync(tmp, this.statePath());
+  /** Never throws: a full or missing /data is logged (and alerted once), and the clock goes on from memory. */
+  private writeState(v: object): boolean {
+    try {
+      mkdirSync(this.d.stateDir, { recursive: true });
+      const tmp = `${this.statePath()}.tmp`;
+      writeFileSync(tmp, JSON.stringify(v, null, 1));
+      renameSync(tmp, this.statePath());
+      return true;
+    } catch (e) {
+      const m = String((e as Error)?.message ?? e).slice(0, 200);
+      this.say(`could not save the clock state in ${this.d.stateDir}: ${m}`);
+      if (!this.diskWarned) { this.diskWarned = true; void this.shout("clock state not saved", `Writing ${this.statePath()} failed: ${m}. Slots are not claimed on disk, so no run starts until this is fixed.`); }
+      return false;
+    }
   }
 
   start(): boolean {
     if (this.timer || this.cfg.mode === "off") return false;
-    const st = this.readState();
-    const next = st.nextDueAt ?? nextRun(this.cfg.schedule, this.cfg.tz, this.d.now());
-    if (st.nextDueAt === undefined) this.writeState({ ...st, nextDueAt: next });
-    this.d.log(`[cc-release] clock on: mode ${this.cfg.mode}, target ${this.cfg.target.name}, "${this.cfg.schedule}" ${this.cfg.tz}, next ${next ? new Date(next).toISOString() : "never"}${this.cfg.errors.length ? `; settings problem: ${this.cfg.errors.join("; ")}` : ""}`);
-    this.timer = setInterval(() => { void this.tick(); }, this.d.tickMs ?? 30_000);
+    try {
+      const st = this.readState();
+      const next = st.nextDueAt ?? nextRun(this.cfg.schedule, this.cfg.tz, this.d.now());
+      this.memNext = next;
+      if (st.nextDueAt === undefined) this.writeState({ ...st, nextDueAt: next });
+      this.say(`clock on: mode ${this.cfg.mode}, target ${this.cfg.target.name}, "${this.cfg.schedule}" ${this.cfg.tz}, next ${next ? new Date(next).toISOString() : "never"}${this.cfg.errors.length ? `; settings problem: ${this.cfg.errors.join("; ")}` : ""}`);
+      // A run cut off by a restart or crash leaves its lock, or a claimed slot with no result. Say so now; the next run finishes the
+      // night (a release head Render is not on yet is deployed, inside the window).
+      if (existsSync(join(this.d.stateDir, "cc-release.lock"))) void this.shout("a run was cut off", `The lock ${join(this.d.stateDir, "cc-release.lock")} is still there at startup: a run stopped half way (restart or crash). Check the notice, the release branch and Render; the next run finishes the night, and a lock older than 3 hours is taken over.`);
+      else if (st.claimedSlot !== undefined && st.lastRun?.slot !== st.claimedSlot) void this.shout("a run was cut off", `The ${new Date(st.claimedSlot).toISOString()} slot was claimed but never recorded a result: a run stopped half way. The next run finishes the night.`);
+    } catch (e) { this.say(`clock start problem (going on): ${String((e as Error)?.message ?? e).slice(0, 200)}`); }
+    this.timer = setInterval(() => { this.tick().catch((e) => this.say(`tick failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`)); }, this.d.tickMs ?? 30_000);
     this.timer.unref?.();
     return true;
   }
   stop(): void { if (this.timer) clearInterval(this.timer); this.timer = undefined; }
 
-  /** One look at the clock. Returns the run's result when it started one. */
+  /** One look at the clock. Returns the run's result when it started one. Never rejects. */
   async tick(): Promise<RunResult | undefined> {
     if (this.busy || this.cfg.mode === "off") return undefined;
     this.busy = true;
     try {
       const now = this.d.now();
       const st = this.readState();
-      const due = st.nextDueAt ?? nextRun(this.cfg.schedule, this.cfg.tz, now);
-      if (due === undefined || due > now) { if (st.nextDueAt === undefined) this.writeState({ ...st, nextDueAt: due }); return undefined; }
+      const disk = st.nextDueAt;
+      const due = disk !== undefined && this.memNext !== undefined ? Math.max(disk, this.memNext) : disk ?? this.memNext ?? nextRun(this.cfg.schedule, this.cfg.tz, now);
+      if (due === undefined || due > now) { this.memNext = due; if (disk === undefined) this.writeState({ ...st, nextDueAt: due }); return undefined; }
       const next = nextRun(this.cfg.schedule, this.cfg.tz, now);
-      this.writeState({ ...st, nextDueAt: next, claimedSlot: due, claimedAt: now }); // claim first
+      this.memNext = next; // claimed in memory first: this process never runs the slot twice
+      if (!this.writeState({ ...st, nextDueAt: next, claimedSlot: due, claimedAt: now })) { this.say(`slot ${new Date(due).toISOString()} not run: it could not be claimed on disk`); return undefined; }
       if (now - due > (this.d.graceMs ?? 30 * MIN)) {
-        this.d.log(`[cc-release] missed the ${new Date(due).toISOString()} slot by ${Math.round((now - due) / MIN)} min (server was down); skipping it, next ${next ? new Date(next).toISOString() : "never"}`);
+        this.say(`missed the ${new Date(due).toISOString()} slot by ${Math.round((now - due) / MIN)} min (server was down); skipping it, next ${next ? new Date(next).toISOString() : "never"}`);
+        this.writeState({ ...this.readState(), lastRun: { slot: due, at: now, outcome: "skipped", detail: "missed: the server was down at the slot" } });
         return undefined;
       }
       let r: RunResult;
       try { r = await (this.d.run ?? runCcRelease)(this.cfg, this.d); }
       catch (e) {
-        // runCcRelease handles its own failures; this is a bug. Log loudly and alert.
-        const m = String((e as Error)?.message ?? e).slice(0, 300);
-        this.d.log(`[cc-release] !!!!!!!! ALERT !!!!!!!! run crashed: ${m}`);
-        if (this.cfg.alertTo) await this.d.alert(this.cfg.alertTo, "CC nightly release crashed", m).catch(() => {});
+        // runCcRelease handles its own failures; this is a bug. Log loudly and alert (scrubbed).
+        const m = scrubSecrets(this.cfg, String((e as Error)?.message ?? e)).slice(0, 300);
+        await this.shout("run crashed", m);
         r = { outcome: "failed", detail: m, mode: this.cfg.mode, target: this.cfg.target.name, writes: [] };
       }
       this.writeState({ ...this.readState(), lastRun: { slot: due, at: this.d.now(), outcome: r.outcome, detail: r.detail.slice(0, 300) } });
       return r;
+    } catch (e) {
+      this.say(`tick failed: ${scrubSecrets(this.cfg, String((e as Error)?.message ?? e)).slice(0, 200)}`);
+      return undefined;
     } finally { this.busy = false; }
   }
 }

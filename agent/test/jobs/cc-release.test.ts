@@ -140,11 +140,13 @@ test("mode off does nothing at all", async () => {
 // ---------------------------------------------------------------------------------------------------------------------------------
 // step 1
 
-test("nothing to release: reads main and the compare, then stops without writing", async () => {
-  const r = rig(env(), happy({ [`GET ${GH}/compare/release...${MAIN}`]: { json: { status: "identical", ahead_by: 0, behind_by: 0, base_commit: { sha: MAIN }, commits: [] } } }));
+const IDENTICAL = { json: { status: "identical", ahead_by: 0, behind_by: 0, base_commit: { sha: MAIN }, commits: [] } };
+
+test("nothing to release: reads main, the compare and Render's live commit, then stops without writing", async () => {
+  const r = rig(env(), happy({ [`GET ${GH}/compare/release...${MAIN}`]: IDENTICAL, [`GET ${RENDER}/deploys?limit=10`]: { json: [{ deploy: { id: "dep-x", status: "live", commit: { id: MAIN } } }] } }));
   const out = await r.run();
   assert.equal(out.outcome, "nothing");
-  assert.deepEqual(r.calls.map((c) => `${c.method} ${c.url}`), [`GET ${GH}/branches/main`, `GET ${GH}/compare/release...${MAIN}`]);
+  assert.deepEqual(r.calls.map((c) => `${c.method} ${c.url}`), [`GET ${GH}/branches/main`, `GET ${GH}/compare/release...${MAIN}`, `GET ${RENDER}/deploys?limit=10`]);
   assert.equal(r.alerts.length, 0);
   assert.equal(r.calls[0]!.headers.Authorization, `Bearer ${GH_TOKEN}`);
   assert.equal(r.calls[0]!.headers["User-Agent"], "astra-cc-nightly");
@@ -301,17 +303,63 @@ test("a network error carrying a secret is scrubbed from the logs", async () => 
   noSecrets(r.logs, r.alerts);
 });
 
-test("idempotent re-run: release already at main and Render already live on it, so no move and no second deploy", async () => {
+test("half-finished night: release already at main but Render still on the old commit, so it deploys (no move, no page wait)", async () => {
+  // The real state after a restart between the ref move and the Render deploy: ahead 0, Render live on the previous release.
   const r = rig(env(), happy({
-    [`GET ${GH}/compare/release...${MAIN}`]: seq({ json: { ahead_by: 1, behind_by: 0, base_commit: { sha: REL }, commits: [], files: [{ filename: "backend/x.py" }] } }, { json: { ahead_by: 0, behind_by: 0 } }),
-    [`GET ${RENDER}/deploys?limit=5`]: { json: [{ deploy: { id: "dep-new", status: "live", commit: { id: MAIN } } }] },
-    [`GET ${WEB}/?cc_release_check`]: page("SAME", "Sun, 20 Dec 2026 09:10:46 GMT"),
+    [`GET ${GH}/compare/release...${MAIN}`]: IDENTICAL,
+    [`GET ${RENDER}/deploys?limit=10`]: { json: [{ deploy: { id: "dep-old", status: "live", commit: { id: REL } } }] },
+    [`GET ${GH}/compare/${REL}...${MAIN}`]: { json: { ahead_by: 2, behind_by: 0 } },
   }));
   const out = await r.run();
   assert.equal(out.outcome, "released", out.detail);
+  assert.match(out.detail, /half-done night/);
+  assert.ok(!r.calls.some((c) => c.method === "PATCH"));
+  assert.deepEqual(r.writesMade().map((c) => `${c.method} ${c.url}`), [`POST ${API}/api/internal/maintenance`, `POST ${RENDER}/deploys`, `POST ${API}/api/internal/maintenance`]);
+  assert.ok(!r.calls.some((c) => c.url.startsWith(WEB)), "no page baseline or wait when resuming");
+  assert.equal(r.alerts.length, 0);
+});
+
+test("half-finished night in dry_run: logs the deploy it would make, writes nothing", async () => {
+  const r = rig(env({ DAEBOT_CC_RELEASE_MODE: "dry_run" }), happy({
+    [`GET ${GH}/compare/release...${MAIN}`]: IDENTICAL,
+    [`GET ${RENDER}/deploys?limit=10`]: { json: [{ deploy: { status: "live", commit: { id: REL } } }] },
+    [`GET ${GH}/compare/${REL}...${MAIN}`]: { json: { ahead_by: 2, behind_by: 0 } },
+  }));
+  const out = await r.run();
+  assert.equal(out.outcome, "would_release");
+  assert.equal(r.writesMade().length, 0);
+  assert.ok(r.logs.some((l) => /WOULD no PATCH/.test(l)));
+});
+
+test("release equals main but Render is on a commit that is not behind it: no deploy (no rollback), alert", async () => {
+  const NEWER = "c".repeat(40);
+  const r = rig(env(), happy({
+    [`GET ${GH}/compare/release...${MAIN}`]: IDENTICAL,
+    [`GET ${RENDER}/deploys?limit=10`]: { json: [{ deploy: { status: "live", commit: { id: NEWER } } }] },
+    [`GET ${GH}/compare/${NEWER}...${MAIN}`]: { json: { ahead_by: 0, behind_by: 3 } },
+  }));
+  const out = await r.run();
+  assert.equal(out.outcome, "refused");
+  assert.equal(r.writesMade().length, 0);
+  assert.equal(r.alerts.length, 1);
+  assert.match(r.alerts[0]!.subject, /backend and release differ/);
+});
+
+test("release equals main and Render's deploys are unreadable: failed with an alert, nothing written", async () => {
+  const r = rig(env(), happy({ [`GET ${GH}/compare/release...${MAIN}`]: IDENTICAL, [`GET ${RENDER}/deploys?limit=10`]: { status: 503 } }));
+  assert.equal((await r.run()).outcome, "failed");
+  assert.equal(r.writesMade().length, 0);
+  assert.equal(r.alerts.length, 1);
+});
+
+test("the window closes during the 10 minute wait: release is not moved, nothing deployed, notice off", async () => {
+  const r = rig(env(), happy(), { start: Date.parse("2026-12-21T10:55:00Z") }); // 5:55 AM ET; the move would be at 6:05
+  const out = await r.run();
+  assert.equal(out.outcome, "failed");
+  assert.match(out.detail, /window closed/);
   assert.ok(!r.calls.some((c) => c.method === "PATCH"));
   assert.ok(!r.calls.some((c) => c.method === "POST" && c.url.startsWith("https://api.render.com")));
-  assert.ok(r.logs.some((l) => /no frontend\/ files changed/.test(l)));
+  assert.deepEqual(r.calls.filter((c) => c.url.endsWith("/api/internal/maintenance")).map((c) => c.body.active), [true, false]);
 });
 
 test("a Render deploy of the commit already building is adopted, not duplicated", async () => {
@@ -447,4 +495,63 @@ test("clock: runs once at 3:15 AM ET, claims the slot before the run, never twic
   // a clock with mode off never starts
   const offDeps = { fetch: (async () => { throw new Error("no fetch"); }) as typeof fetch, sleep: async () => {}, now: () => now, log: () => {}, alert: async () => {}, stateDir: dir };
   assert.equal(new CcReleaseClock(loadCcReleaseConfig({}), offDeps).start(), false);
+});
+
+test("clock: a broken /data never throws out of start() or tick(), and no run starts without a claimed slot", async () => {
+  const base = mkdtempSync(join(tmpdir(), "cc-broken-"));
+  const notADir = join(base, "file");
+  writeFileSync(notADir, "x"); // stateDir under a FILE: every mkdir/write fails
+  const logs: string[] = [];
+  const alerts: string[] = [];
+  let runs = 0;
+  const clock = new CcReleaseClock(loadCcReleaseConfig(env()), {
+    fetch: (async () => { throw new Error("no fetch"); }) as typeof fetch, sleep: async () => {}, now: () => T315 + 1000, log: (l) => logs.push(l),
+    alert: async (_to, subject) => { alerts.push(subject); }, stateDir: join(notADir, "cc-release"), tickMs: 3_600_000,
+    run: async (c) => { runs++; return { outcome: "nothing", detail: "", mode: c.mode, target: c.target.name, writes: [] }; },
+  });
+  assert.equal(clock.start(), true);
+  clock.stop();
+  const r = await clock.tick();
+  assert.equal(r, undefined);
+  assert.equal(runs, 0);
+  assert.ok(logs.some((l) => /could not save the clock state/.test(l)));
+  await new Promise((res) => setImmediate(res));
+  assert.equal(alerts.filter((a) => /clock state not saved/.test(a)).length, 1, "alerted once");
+});
+
+test("clock: a crashing run is alerted with secrets scrubbed, and the slot is still recorded", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "cc-crash-"));
+  writeFileSync(join(dir, "cc-release-state.json"), JSON.stringify({ nextDueAt: T315 }));
+  const logs: string[] = [];
+  const alerts: { subject: string; body: string }[] = [];
+  const clock = new CcReleaseClock(loadCcReleaseConfig(env()), {
+    fetch: (async () => { throw new Error("no fetch"); }) as typeof fetch, sleep: async () => {}, now: () => T315 + 1000, log: (l) => logs.push(l),
+    alert: async (_to, subject, body) => { alerts.push({ subject, body }); }, stateDir: dir,
+    run: async () => { throw new Error(`boom with ${GH_TOKEN} and ${INTERNAL}`); },
+  });
+  const r = await clock.tick();
+  assert.equal(r?.outcome, "failed");
+  assert.equal(alerts.length, 1);
+  noSecrets(logs, alerts);
+  assert.equal(JSON.parse(readFileSync(join(dir, "cc-release-state.json"), "utf8")).lastRun.slot, T315);
+});
+
+test("clock start: a leftover lock or a claimed slot with no result raises a 'run was cut off' alert", async () => {
+  const mk = (dir: string, alerts: string[]) => new CcReleaseClock(loadCcReleaseConfig(env()), {
+    fetch: (async () => { throw new Error("no fetch"); }) as typeof fetch, sleep: async () => {}, now: () => T315 - 3600_000, log: () => {},
+    alert: async (_to, subject) => { alerts.push(subject); }, stateDir: dir, tickMs: 3_600_000,
+  });
+  const d1 = mkdtempSync(join(tmpdir(), "cc-cut1-"));
+  writeFileSync(join(d1, "cc-release.lock"), JSON.stringify({ pid: 1, at: T315 }));
+  const a1: string[] = []; const c1 = mk(d1, a1); c1.start(); c1.stop();
+  const d2 = mkdtempSync(join(tmpdir(), "cc-cut2-"));
+  writeFileSync(join(d2, "cc-release-state.json"), JSON.stringify({ nextDueAt: T315 + 86_400_000, claimedSlot: T315, lastRun: { slot: T315 - 86_400_000 } }));
+  const a2: string[] = []; const c2 = mk(d2, a2); c2.start(); c2.stop();
+  const d3 = mkdtempSync(join(tmpdir(), "cc-cut3-"));
+  writeFileSync(join(d3, "cc-release-state.json"), JSON.stringify({ nextDueAt: T315 + 86_400_000, claimedSlot: T315, lastRun: { slot: T315 } }));
+  const a3: string[] = []; const c3 = mk(d3, a3); c3.start(); c3.stop();
+  await new Promise((res) => setImmediate(res));
+  assert.equal(a1.filter((a) => /cut off/.test(a)).length, 1);
+  assert.equal(a2.filter((a) => /cut off/.test(a)).length, 1);
+  assert.equal(a3.length, 0, "a finished run raises nothing");
 });
