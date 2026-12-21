@@ -82,6 +82,7 @@ import { createWorkApi } from "./work.ts";
 import { createMindWorkApi } from "./mind-work.ts";
 import { createWorkflowsApi, createWorkflowHooks, HOOK_RE as WF_HOOK_RE } from "./workflows.ts";
 import { WorkflowScheduler } from "../workflows/scheduler.ts";
+import { startCcReleaseClock } from "../jobs/cc-release.ts";
 import { fetchUsage, setAdditional, UsageError, fetchPlans, startCheckout, checkoutStatus, fetchMode, setMode } from "./usage.ts";
 import { loadSkills } from "../skills/index.ts";
 import { fetchSpendCaps, putSpendCaps, SpendCapsError, toMindBody, validBotId } from "./spendcaps.ts";
@@ -4546,6 +4547,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   });
   routines?.runner.start(); // the one timer loop (unref'd; stopped in close)
   workflowClock?.start(); // workflow schedules (unref'd; stopped in close)
+  // Contents Counter nightly release (src/jobs/cc-release.ts). Off unless DAEBOT_CC_RELEASE_MODE is dry_run or live; a settings problem is logged, never thrown.
+  const ccRelease = await startCcReleaseClock().catch((e) => { process.stderr.write(`[cc-release] clock not started: ${String((e as Error)?.message ?? e).split("\n")[0]!.slice(0, 200)}\n`); return undefined; });
   // Company autopilot: a deploy or crash cuts off in-flight cycles. Resume them on their own once the runner has scanned the routine books
   // (its first tick), then look again every few minutes (a resume refused because the routine was busy is retried).
   const autopilotResume = (): void => {
@@ -4599,6 +4602,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (resumeEvery) clearInterval(resumeEvery);
       routines?.runner.stop();
       workflowClock?.stop();
+      ccRelease?.stop();
       engineer?.stop();
       life?.stop();
       if (!hosted) ccJobs.stopAll("Daebot is closing");
