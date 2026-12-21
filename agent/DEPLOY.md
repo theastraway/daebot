@@ -133,6 +133,26 @@ A separate Render web service built from this same repo serves "Daebot for Astra
 
 Limits: 2,000 characters per message, 12 turns of history per session, sessions expire after 30 minutes idle. Tools are an in-code allowlist (`WIDGET_TOOL_ALLOWLIST` in `src/widget/index.ts`): only `mind_query`.
 
+## Contents Counter nightly release (atlas-daebot only)
+
+`src/jobs/cc-release.ts` replaces the n8n workflow "CC - Nightly release 2-6 AM ET" (rules: DEPLOY_WINDOW.md in ContentsCounter).
+It is one unref'd timer in the gateway process, like the workflow clock, and it is off unless `DAEBOT_CC_RELEASE_MODE` is set.
+State and the lock live in `$DATA_DIR/cc-release/` (the persistent disk), so a restart never runs the same night twice.
+
+| Variable | Notes |
+|---|---|
+| `DAEBOT_CC_RELEASE_MODE` | `off` (default), `dry_run` (reads only, logs every write it would make), `live` |
+| `DAEBOT_CC_RELEASE_TARGET` | `production` (default: contentscounter-api-atlas, branch `release`) or `staging` (contentscounter-api-staging, branch `staging`) |
+| `DAEBOT_CC_RELEASE_GITHUB_TOKEN` | secret; contents read + write on theastraway/ContentsCounter (moves `release`) |
+| `DAEBOT_CC_RELEASE_RENDER_API_KEY` | secret; Render API key that can deploy the target service (live only) |
+| `DAEBOT_CC_INTERNAL_PROVISION_KEY` | secret; CC's `INTERNAL_PROVISION_KEY` for the target API (the save-your-work notice; live only) |
+| `DAEBOT_CC_RELEASE_ALERT_TO` | who gets the failure email (MIND mail, sent with this server's `MIND_API_KEY`); unset = log only |
+| `VERCEL_TOKEN` | optional; with it the frontend check uses the Vercel API, without it the production page itself |
+| `DAEBOT_CC_RELEASE_SCHEDULE`, `DAEBOT_CC_RELEASE_TZ` | optional; default `15 3 * * *`, `America/New_York` |
+| `DAEBOT_CC_RELEASE_BRANCH`, `_SOURCE_BRANCH`, `_API_URL`, `_WEB_URL`, `_RENDER_SERVICE_ID`, `_REPO` | optional overrides of the target |
+
+One run by hand (same settings): `node src/cli.ts cc-release` (`--dry-run` forces a read-only run).
+
 ## Desktop Windows signing (opt-in, `DAEBOT_WIN_SIGN=azure`)
 
 This section is the Electron desktop installer. It is not the hosted Render service above, and it does not use the Render environment.
