@@ -29,7 +29,8 @@ Borrowed skills keep their copyright line as the first line of the body and have
 - Builders: build-protocol, verification, review, change-impact, conventional-commits, debug-end-to-end, ship-pr-safely,
   codebase-explainer, write-tests, dependency-audit.
 - Property claims: claim-intake, claim-documents, estimate-review.
-- Media: media-studio, media-workflows and one card per image or video model (media-*). World intel: gods-eye.
+- Media: media-studio, media-workflows, blendit (BlendIt: 3D camera blockout and previz for AI video, beats to storyboard to
+  per-beat HappyWan; Blender optional) and one card per image or video model (media-*). World intel: gods-eye.
 
 Deliverables (`output: canvas`): the skill text in play ends with a delivery line (show it with canvas_show; or, with no canvas in the
 session, give it in the chat as markdown), and the loop moves a final draft that is the document itself onto the canvas once
