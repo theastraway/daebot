@@ -169,3 +169,14 @@ test("calendar skill wakes on schedule questions and never books without the use
   assert.equal(cal.triggers!.test("write a poem"), false);
   assert.match(cal.body, /wait for the user's yes/);
 });
+
+test("blendit skill: bundled, needs a shell, wakes on previz asks, and covers install, the no-Blender path and the paid gate", () => {
+  const { skills, problems } = loadSkills({}, true);
+  assert.deepEqual(problems, []);
+  const b = skills.find((s) => s.name === "blendit")!;
+  assert.ok(b, "blendit is bundled");
+  assert.deepEqual(b.needs, ["bash"]);
+  for (const t of ["use BlendIt to previz this", "make a blockout for the car chase", "plan the camera blocking for my script", "cut this into beats and make a shot sheet", "build a previz of the ad"]) assert.ok(b.triggers!.test(t), t);
+  for (const t of ["blend the smoothie recipe", "write a poem", "fix the login bug"]) assert.equal(b.triggers!.test(t), false, t);
+  for (const part of ["git clone https://github.com/theastraway/blendit.git", "## What works without Blender", "--storyboard", "BLENDIT_SEND=1", "user's explicit yes"]) assert.ok(b.body.includes(part), part);
+});
