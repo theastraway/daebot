@@ -1,11 +1,11 @@
-// Contents Counter nightly release (src/jobs/cc-release.ts): every branch with mocked HTTP. No real network: fetch is a fake router
+// Nightly release job (src/jobs/cc-release.ts): every branch with mocked HTTP. No real network: fetch is a fake router
 // that fails the test on any URL it does not know.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CcReleaseClock, TARGETS, acquireLock, loadCcReleaseConfig, runCcRelease } from "../../src/jobs/cc-release.ts";
+import { CcReleaseClock, acquireLock, loadCcReleaseConfig, runCcRelease } from "../../src/jobs/cc-release.ts";
 import type { CcReleaseConfig, CcReleaseDeps, RunResult } from "../../src/jobs/cc-release.ts";
 
 const GH_TOKEN = "ghp_FAKEtokenFAKEtokenFAKEtoken0001";
@@ -13,10 +13,14 @@ const RENDER_KEY = "rnd_FAKErenderFAKErenderKEY0002";
 const INTERNAL = "internal-FAKE-provision-key-0003";
 const MAIN = "a".repeat(40);
 const REL = "b".repeat(40);
-const GH = "https://api.github.com/repos/theastraway/ContentsCounter";
-const RENDER = "https://api.render.com/v1/services/srv-d9b60hnavr4c73bgi4ig";
-const API = "https://contentscounter-api-atlas.onrender.com";
-const WEB = "https://contentscounter.theastraway.com";
+const GH = "https://api.github.com/repos/acme/widgets";
+const RENDER = "https://api.render.com/v1/services/srv-prod0001";
+const API = "https://widgets-api.example.com";
+const WEB = "https://widgets.example.com";
+const TARGETS_JSON = JSON.stringify({
+  production: { repo: "acme/widgets", apiUrl: API, webUrl: WEB, renderServiceId: "srv-prod0001", vercelProjectId: "prj_test", vercelTeamId: "team_test" },
+  staging: { repo: "acme/widgets", apiUrl: "https://widgets-staging.example.com", renderServiceId: "srv-stage0002" },
+});
 // 3:15 AM in New York on Dec 21 2026 (EST, UTC-5)
 const T315 = Date.parse("2026-12-21T08:15:00Z");
 
@@ -24,7 +28,7 @@ interface Call { method: string; url: string; body?: any; headers: Record<string
 type Reply = { status?: number; json?: unknown; text?: string; headers?: Record<string, string> } | (() => { status?: number; json?: unknown; text?: string; headers?: Record<string, string> });
 
 function env(extra: Record<string, string> = {}): Record<string, string> {
-  return { DAEBOT_CC_RELEASE_MODE: "live", DAEBOT_CC_RELEASE_GITHUB_TOKEN: GH_TOKEN, DAEBOT_CC_RELEASE_RENDER_API_KEY: RENDER_KEY, DAEBOT_CC_INTERNAL_PROVISION_KEY: INTERNAL, DAEBOT_CC_RELEASE_ALERT_TO: "ops@example.com", ...extra };
+  return { DAEBOT_CC_RELEASE_MODE: "live", DAEBOT_CC_RELEASE_TARGETS: TARGETS_JSON, DAEBOT_CC_RELEASE_GITHUB_TOKEN: GH_TOKEN, DAEBOT_CC_RELEASE_RENDER_API_KEY: RENDER_KEY, DAEBOT_CC_INTERNAL_PROVISION_KEY: INTERNAL, DAEBOT_CC_RELEASE_ALERT_TO: "ops@example.com", ...extra };
 }
 
 function rig(cfgEnv: Record<string, string>, routes: Record<string, Reply>, o: { start?: number; stateDir?: string } = {}) {
@@ -75,7 +79,7 @@ function happy(over: Record<string, Reply> = {}): Record<string, Reply> {
     [`GET ${RENDER}/deploys/dep-new`]: seq({ json: { id: "dep-new", status: "build_in_progress" } }, { json: { id: "dep-new", status: "update_in_progress" } }, { json: { id: "dep-new", status: "live" } }),
     [`GET ${API}/api/system/maintenance`]: { json: { active: false, commit: MAIN.slice(0, 12) } },
     [`GET ${WEB}/?cc_release_check`]: seq(page("OLD111", "Sun, 20 Dec 2026 09:10:46 GMT"), page("OLD111", "Sun, 20 Dec 2026 09:10:46 GMT"), page("NEW222", "Mon, 21 Dec 2026 08:31:00 GMT")),
-    [`GET ${RENDER}`]: { json: { name: "contentscounter-api-atlas", autoDeploy: "no", branch: "main" } },
+    [`GET ${RENDER}`]: { json: { name: "widgets-api", autoDeploy: "no", branch: "main" } },
     ...over,
   };
 }
@@ -93,7 +97,7 @@ test("settings: off by default, production target, n8n's schedule; live only whe
   assert.equal(c.mode, "off");
   assert.equal(c.target.name, "production");
   assert.equal(c.target.releaseBranch, "release");
-  assert.equal(c.target.renderServiceId, "srv-d9b60hnavr4c73bgi4ig");
+  assert.equal(c.target.renderServiceId, "", "the app is not named in the code");
   assert.equal(c.schedule, "15 3 * * *");
   assert.equal(c.tz, "America/New_York");
   assert.equal(c.noticeWaitMs, 10 * 60_000);
@@ -108,19 +112,30 @@ test("settings: off by default, production target, n8n's schedule; live only whe
 });
 
 test("settings: staging target is the staging service and never moves release", () => {
-  const c = loadCcReleaseConfig({ DAEBOT_CC_RELEASE_TARGET: "staging" });
-  assert.equal(c.target.renderServiceId, TARGETS.staging.renderServiceId);
-  assert.equal(c.target.renderServiceId, "srv-d9uscoh42hec73fbeiv0");
-  assert.equal(c.target.apiUrl, "https://contentscounter-api-staging.onrender.com");
+  const c = loadCcReleaseConfig({ DAEBOT_CC_RELEASE_TARGETS: TARGETS_JSON, DAEBOT_CC_RELEASE_TARGET: "staging" });
+  assert.equal(c.target.renderServiceId, "srv-stage0002");
+  assert.equal(c.target.apiUrl, "https://widgets-staging.example.com");
   assert.equal(c.target.releaseBranch, "staging");
   assert.equal(c.target.enforceWindow, false);
   assert.deepEqual(c.errors, []);
-  assert.match(loadCcReleaseConfig({ DAEBOT_CC_RELEASE_TARGET: "staging", DAEBOT_CC_RELEASE_BRANCH: "release" }).errors.join(), /production Vercel/);
-  assert.match(loadCcReleaseConfig({ DAEBOT_CC_RELEASE_TARGET: "staging", DAEBOT_CC_RELEASE_RENDER_SERVICE_ID: "srv-d9b60hnavr4c73bgi4ig" }).errors.join(), /production Render/);
+  assert.match(loadCcReleaseConfig({ DAEBOT_CC_RELEASE_TARGETS: TARGETS_JSON, DAEBOT_CC_RELEASE_TARGET: "staging", DAEBOT_CC_RELEASE_BRANCH: "release" }).errors.join(), /production Vercel/);
+  assert.match(loadCcReleaseConfig({ DAEBOT_CC_RELEASE_TARGETS: TARGETS_JSON, DAEBOT_CC_RELEASE_TARGET: "staging", DAEBOT_CC_RELEASE_RENDER_SERVICE_ID: "srv-prod0001" }).errors.join(), /production Render/);
   assert.match(loadCcReleaseConfig({ DAEBOT_CC_RELEASE_TARGET: "prod" }).errors.join(), /not production or staging/);
-  const o = loadCcReleaseConfig({ DAEBOT_CC_RELEASE_TARGET: "staging", DAEBOT_CC_RELEASE_BRANCH: "cc-release-test", DAEBOT_CC_RELEASE_WEB_URL: "https://x.vercel.app/" });
+  const o = loadCcReleaseConfig({ DAEBOT_CC_RELEASE_TARGETS: TARGETS_JSON, DAEBOT_CC_RELEASE_TARGET: "staging", DAEBOT_CC_RELEASE_BRANCH: "cc-release-test", DAEBOT_CC_RELEASE_WEB_URL: "https://x.vercel.app/" });
   assert.equal(o.target.releaseBranch, "cc-release-test");
   assert.equal(o.target.webUrl, "https://x.vercel.app");
+});
+
+test("settings: a job that is on but does not know its app does not run", async () => {
+  for (const extra of [{ DAEBOT_CC_RELEASE_TARGETS: "" }, { DAEBOT_CC_RELEASE_TARGETS: "{nope" }, { DAEBOT_CC_RELEASE_TARGETS: "{}" }]) {
+    const r = rig(env(extra), {});
+    assert.equal((await r.run()).outcome, "config_error");
+    assert.equal(r.calls.length, 0);
+  }
+  const stagingOnly = JSON.stringify({ staging: JSON.parse(TARGETS_JSON).staging });
+  assert.match(loadCcReleaseConfig(env({ DAEBOT_CC_RELEASE_TARGETS: stagingOnly, DAEBOT_CC_RELEASE_TARGET: "staging" })).errors.join(), /describe production too/);
+  const p = JSON.parse(TARGETS_JSON); p.production.enforceWindow = false;
+  assert.equal(loadCcReleaseConfig(env({ DAEBOT_CC_RELEASE_TARGETS: JSON.stringify(p) })).target.enforceWindow, true);
 });
 
 test("a settings problem never runs, even in live", async () => {
@@ -383,7 +398,7 @@ test("frontend: a newer Last-Modified after the move counts as the new build eve
 });
 
 test("frontend: with VERCEL_TOKEN the Vercel API is the check (READY on the target commit); a Vercel ERROR fails the night", async () => {
-  const VURL = "https://api.vercel.com/v6/deployments?projectId=prj_zJk0GAkCXkaFJ9PuqlUTa50oaPUF&teamId=team_bhPK5MD5gDIxoMOwBe1xHJfo&target=production&limit=1";
+  const VURL = "https://api.vercel.com/v6/deployments?projectId=prj_test&teamId=team_test&target=production&limit=1";
   const ok = rig(env({ VERCEL_TOKEN: "vercel-FAKE-token-0004" }), happy({ [`GET ${VURL}`]: seq({ json: { deployments: [{ readyState: "BUILDING", meta: { githubCommitSha: MAIN } }] } }, { json: { deployments: [{ readyState: "READY", meta: { githubCommitSha: MAIN } }] } }) }));
   assert.equal((await ok.run()).outcome, "released");
   assert.ok(!ok.calls.some((c) => c.url.startsWith(WEB)));
@@ -405,8 +420,8 @@ test("live production outside 2-6 AM Eastern is refused (no calls); a manual run
 });
 
 test("staging target runs at any hour against the staging service", async () => {
-  const S = "https://api.render.com/v1/services/srv-d9uscoh42hec73fbeiv0";
-  const SAPI = "https://contentscounter-api-staging.onrender.com";
+  const S = "https://api.render.com/v1/services/srv-stage0002";
+  const SAPI = "https://widgets-staging.example.com";
   const r = rig(env({ DAEBOT_CC_RELEASE_TARGET: "staging" }), {
     [`GET ${GH}/branches/main`]: { json: { commit: { sha: MAIN } } },
     [`GET ${GH}/compare/staging...${MAIN}`]: { json: { ahead_by: 1, behind_by: 0, base_commit: { sha: REL }, commits: [] } },
@@ -419,7 +434,7 @@ test("staging target runs at any hour against the staging service", async () => 
   }, { start: Date.parse("2026-12-21T17:00:00Z") });
   const out = await r.run();
   assert.equal(out.outcome, "released", out.detail);
-  assert.ok(!r.calls.some((c) => c.url.includes("refs/heads/release") || c.url.includes("srv-d9b60hnavr4c73bgi4ig")));
+  assert.ok(!r.calls.some((c) => c.url.includes("refs/heads/release") || c.url.includes("srv-prod0001")));
 });
 
 // ---------------------------------------------------------------------------------------------------------------------------------
@@ -441,7 +456,7 @@ test("dry_run writes nothing: only GETs, and logs every write it would make", as
 });
 
 test("dry_run needs only the GitHub token, and never alerts", async () => {
-  const r = rig({ DAEBOT_CC_RELEASE_MODE: "dry_run", DAEBOT_CC_RELEASE_GITHUB_TOKEN: GH_TOKEN, DAEBOT_CC_RELEASE_ALERT_TO: "ops@example.com" }, happy({ [`GET ${GH}/compare/release...${MAIN}`]: { json: { ahead_by: 1, behind_by: 2, base_commit: { sha: REL } } } }));
+  const r = rig({ DAEBOT_CC_RELEASE_MODE: "dry_run", DAEBOT_CC_RELEASE_TARGETS: TARGETS_JSON, DAEBOT_CC_RELEASE_GITHUB_TOKEN: GH_TOKEN, DAEBOT_CC_RELEASE_ALERT_TO: "ops@example.com" }, happy({ [`GET ${GH}/compare/release...${MAIN}`]: { json: { ahead_by: 1, behind_by: 2, base_commit: { sha: REL } } } }));
   const out = await r.run();
   assert.equal(out.outcome, "refused");
   assert.equal(r.writesMade().length, 0);

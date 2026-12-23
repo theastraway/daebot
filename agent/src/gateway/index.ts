@@ -4547,7 +4547,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   });
   routines?.runner.start(); // the one timer loop (unref'd; stopped in close)
   workflowClock?.start(); // workflow schedules (unref'd; stopped in close)
-  // Contents Counter nightly release (src/jobs/cc-release.ts). Off unless DAEBOT_CC_RELEASE_MODE is dry_run or live; a settings problem is logged, never thrown.
+  // nightly app release (src/jobs/cc-release.ts). Off unless DAEBOT_CC_RELEASE_MODE is dry_run or live; a settings problem is logged, never thrown.
   const ccRelease = await startCcReleaseClock().catch((e) => { process.stderr.write(`[cc-release] clock not started: ${String((e as Error)?.message ?? e).split("\n")[0]!.slice(0, 200)}\n`); return undefined; });
   // Company autopilot: a deploy or crash cuts off in-flight cycles. Resume them on their own once the runner has scanned the routine books
   // (its first tick), then look again every few minutes (a resume refused because the routine was busy is retried).
