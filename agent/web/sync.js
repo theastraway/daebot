@@ -54,3 +54,20 @@ export function newUserTexts(prev, events) {
   for (let i = 0; i < seen.length; i++) if (next[i] !== seen[i]) return [];
   return next.slice(seen.length);
 }
+
+/**
+ * One reader per chat. A turn's events can reach this tab over more than one stream (the send itself, a re-attach); two readers
+ * drawing the same turn showed every answer and tool card twice. The newest claim wins, and only the owner draws or clears "busy".
+ */
+export function createDrivers() {
+  const by = new Map();
+  return {
+    claim(id, reader) { by.set(id, reader); },
+    owns(id, reader) { return by.get(id) === reader; },
+    /** True when `reader` still owned the chat (and now does not). */
+    release(id, reader) { if (by.get(id) !== reader) return false; by.delete(id); return true; },
+  };
+}
+
+/** Whether a failed "new chat" is the server refusing the chosen model, as opposed to a network or server fault. */
+export function modelRefused(status) { return status === 400 || status === 402 || status === 403; }
