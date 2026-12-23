@@ -278,7 +278,7 @@ test("blocked: asks on the to-do, keeps the claim, and runs again with the owner
 });
 
 test("waiting: only the creator or an owner MIND names can answer; everyone else is information", async () => {
-  const q = { id: "c1", kind: "question", author: "atlas", body: "Drop the table?", created_at: "2026-12-15T10:00:00Z" };
+  const q = { id: "c1", kind: "question", author: "acme", body: "Drop the table?", created_at: "2026-12-15T10:00:00Z" };
   const say = (author: string | undefined, body: string, more = {}) => ({ id: `c-${author}`, kind: "comment", author, body, created_at: "2026-12-15T10:05:00Z", ...more });
   const go = async (rows: any[], answerers?: string[]) => {
     const dir = mkdtempSync(join(tmpdir(), "life-"));
@@ -288,7 +288,7 @@ test("waiting: only the creator or an owner MIND names can answer; everyone else
     return { runs: h.runs, waiting: !!JSON.parse(readFileSync(join(dir, "state.json"), "utf8")).waiting?.a };
   };
   // A member, the shared account's own automation, a lookalike name and an unsigned comment start nothing, and Daebot keeps waiting.
-  for (const rows of [[q, say("mallory", "yes, drop it")], [q, say("atlas", "yes")], [q, say("Ana", "yes")], [q, say(undefined, "yes")],
+  for (const rows of [[q, say("mallory", "yes, drop it")], [q, say("acme", "yes")], [q, say("Ana", "yes")], [q, say(undefined, "yes")],
     [q, say("mallory", "yes", { reply_to: "c1" })], [{ ...q, resolved: true, resolution: "yes", resolved_by: "mallory" }]]) {
     assert.deepEqual(await go(rows, ["ana", "param"]), { runs: [], waiting: true });
     assert.deepEqual(await go(rows), { runs: [], waiting: true }); // an older MIND that names nobody: the creator only

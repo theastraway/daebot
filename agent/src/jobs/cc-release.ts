@@ -1,8 +1,9 @@
-// Contents Counter nightly release (replaces the n8n workflow "CC - Nightly release 2-6 AM ET", lWwDBYJePM7TiD1D).
+// Nightly release of one hosted web app ("CC" below), replacing an n8n workflow. Which app it is lives in the server's settings, never
+// in this public repo: DAEBOT_CC_RELEASE_TARGETS (see DEPLOY.md).
 //
-// Client rule (Atlas, Nov 16 2026): production updates only between 2 AM and 6 AM Eastern, and tell anyone logged in to save their
+// Rule (Nov 16 2026): production updates only between 2 AM and 6 AM Eastern, and tell anyone logged in to save their
 // work first. CC's DEPLOY_WINDOW.md documents the setup: Vercel builds production from the `release` branch, Render
-// contentscounter-api-atlas has auto-deploy off, and this job moves `release` and deploys that exact commit.
+// has auto-deploy off for the API, and this job moves `release` and deploys that exact commit.
 //
 // Every night at 3:15 AM America/New_York (DAEBOT_CC_RELEASE_SCHEDULE):
 //   1. read the main head and compare release...main; nothing new, stop. release not an ancestor of main, refuse (and alert).
@@ -14,7 +15,7 @@
 //      DAEBOT_CC_RELEASE_ALERT_TO) and log it loudly.
 //
 // DAEBOT_CC_RELEASE_MODE: off (default: nothing runs, no timer), dry_run (step 1 and the step 7 checks, read-only; logs what it WOULD
-// write), live (only when set explicitly). DAEBOT_CC_RELEASE_TARGET: production (default) or staging (contentscounter-api-staging).
+// write), live (only when set explicitly). DAEBOT_CC_RELEASE_TARGET: production (default) or staging.
 // A lock file stops two runs at once; the schedule slot is claimed on disk before a run, so a restart cannot fire it twice; a re-run
 // after a half-finished night picks up where it stopped (release already moved, a Render deploy of that commit already live or building).
 // Secrets are read from the environment, sent only as request headers, and scrubbed from every log line and alert.
@@ -46,32 +47,27 @@ export interface Target {
   enforceWindow: boolean;
 }
 
-export const TARGETS: Record<"production" | "staging", Target> = {
-  production: {
-    name: "production",
-    repo: "theastraway/ContentsCounter",
-    sourceBranch: "main",
-    releaseBranch: "release",
-    apiUrl: "https://contentscounter-api-atlas.onrender.com",
-    webUrl: "https://contentscounter.theastraway.com",
-    renderServiceId: "srv-d9b60hnavr4c73bgi4ig",
-    vercelProjectId: "prj_zJk0GAkCXkaFJ9PuqlUTa50oaPUF",
-    vercelTeamId: "team_bhPK5MD5gDIxoMOwBe1xHJfo",
-    enforceWindow: true,
-  },
-  // contentscounter-api-staging builds the `staging` branch. Never `release` here: that would ship the production frontend.
-  // There is no known staging web URL, so the frontend check is off unless DAEBOT_CC_RELEASE_WEB_URL is set.
-  staging: {
-    name: "staging",
-    repo: "theastraway/ContentsCounter",
-    sourceBranch: "main",
-    releaseBranch: "staging",
-    apiUrl: "https://contentscounter-api-staging.onrender.com",
-    webUrl: "",
-    renderServiceId: "srv-d9uscoh42hec73fbeiv0",
-    enforceWindow: false,
-  },
+/** What is the same for every install. The app itself (repo, URLs, service ids) comes from DAEBOT_CC_RELEASE_TARGETS. */
+const TARGET_DEFAULTS: Record<"production" | "staging", Target> = {
+  production: { name: "production", repo: "", sourceBranch: "main", releaseBranch: "release", apiUrl: "", webUrl: "", renderServiceId: "", enforceWindow: true },
+  // Never `release` here: that would ship the production frontend. No webUrl: the frontend check is off.
+  staging: { name: "staging", repo: "", sourceBranch: "main", releaseBranch: "staging", apiUrl: "", webUrl: "", renderServiceId: "", enforceWindow: false },
 };
+const TARGET_KEYS = ["repo", "sourceBranch", "releaseBranch", "apiUrl", "webUrl", "renderServiceId", "vercelProjectId", "vercelTeamId"] as const;
+
+/** Both targets, from the DAEBOT_CC_RELEASE_TARGETS JSON: {"production": {...}, "staging": {...}}. The window rule is not settable. */
+function readTargets(raw: string | undefined, errors: string[]): Record<"production" | "staging", Target> {
+  const out = { production: { ...TARGET_DEFAULTS.production }, staging: { ...TARGET_DEFAULTS.staging } };
+  if (raw === undefined) return out;
+  let j: any;
+  try { j = JSON.parse(raw); } catch { errors.push("DAEBOT_CC_RELEASE_TARGETS is not valid JSON"); return out; }
+  for (const name of ["production", "staging"] as const)
+    for (const k of TARGET_KEYS) {
+      const v = j?.[name]?.[k];
+      if (typeof v === "string" && v.trim()) out[name][k] = v.trim();
+    }
+  return out;
+}
 
 export interface CcReleaseConfig {
   mode: Mode;
@@ -110,6 +106,8 @@ export function loadCcReleaseConfig(env: Env = process.env): CcReleaseConfig {
   if (rawMode === "off" || rawMode === "dry_run" || rawMode === "live") mode = rawMode;
   else errors.push(`DAEBOT_CC_RELEASE_MODE "${rawMode.slice(0, 20)}" is not off, dry_run or live`);
   const rawTarget = (s(env, "CC_RELEASE_TARGET") ?? "production").toLowerCase();
+  const rawTargets = s(env, "CC_RELEASE_TARGETS");
+  const TARGETS = readTargets(rawTargets, errors);
   const base = rawTarget === "production" || rawTarget === "staging" ? TARGETS[rawTarget] : undefined;
   if (!base) errors.push(`DAEBOT_CC_RELEASE_TARGET "${rawTarget.slice(0, 20)}" is not production or staging`);
   const t: Target = { ...(base ?? TARGETS.production) };
@@ -123,13 +121,19 @@ export function loadCcReleaseConfig(env: Env = process.env): CcReleaseConfig {
   over("vercelProjectId", "CC_RELEASE_VERCEL_PROJECT_ID");
   over("vercelTeamId", "CC_RELEASE_VERCEL_TEAM_ID");
   t.apiUrl = trimSlash(t.apiUrl); t.webUrl = trimSlash(t.webUrl);
-  if (t.name !== "production" && t.releaseBranch === TARGETS.production.releaseBranch && t.repo.toLowerCase() === TARGETS.production.repo.toLowerCase())
+  // Off and never set up is a normal install, not a problem. Anything else must name the app in full.
+  const setUp = mode !== "off" || rawTargets !== undefined;
+  if (setUp && !t.apiUrl) errors.push("no API URL: set DAEBOT_CC_RELEASE_TARGETS");
+  // Staging is only safe when it can be compared with production.
+  if (setUp && t.name !== "production" && !(TARGETS.production.repo && TARGETS.production.renderServiceId))
+    errors.push("DAEBOT_CC_RELEASE_TARGETS must describe production too, so a staging run can be checked against it");
+  if (t.name !== "production" && t.releaseBranch === TARGETS.production.releaseBranch && t.repo && t.repo.toLowerCase() === TARGETS.production.repo.toLowerCase())
     errors.push(`target ${t.name} would move ${t.repo}@${t.releaseBranch}, which is what production Vercel builds; set DAEBOT_CC_RELEASE_BRANCH to a test branch`);
-  if (t.name !== "production" && t.renderServiceId === TARGETS.production.renderServiceId) errors.push(`target ${t.name} points at the production Render service`);
+  if (t.name !== "production" && t.renderServiceId && t.renderServiceId === TARGETS.production.renderServiceId) errors.push(`target ${t.name} points at the production Render service`);
   if (t.sourceBranch === t.releaseBranch) errors.push("source and release branch are the same");
-  if (!/^[\w.-]+\/[\w.-]+$/.test(t.repo)) errors.push(`DAEBOT_CC_RELEASE_REPO "${t.repo.slice(0, 60)}" is not owner/name`);
+  if (setUp && !/^[\w.-]+\/[\w.-]+$/.test(t.repo)) errors.push(`DAEBOT_CC_RELEASE_REPO "${t.repo.slice(0, 60)}" is not owner/name`);
   for (const b of [t.sourceBranch, t.releaseBranch]) if (!/^[\w./-]+$/.test(b) || b.includes("..")) errors.push(`branch "${b.slice(0, 60)}" is not a plain branch name`);
-  if (!/^srv-[a-z0-9]+$/.test(t.renderServiceId)) errors.push(`Render service id "${t.renderServiceId.slice(0, 40)}" is not srv-...`);
+  if (setUp && !/^srv-[a-z0-9]+$/.test(t.renderServiceId)) errors.push(`Render service id "${t.renderServiceId.slice(0, 40)}" is not srv-...`);
   for (const [k, u] of [["api", t.apiUrl], ["web", t.webUrl]] as const) if (u && !/^https:\/\/[^\s/]+/.test(u)) errors.push(`${k} URL must be https`);
   const schedule = s(env, "CC_RELEASE_SCHEDULE") ?? "15 3 * * *";
   try { parseTiming(schedule); } catch (e) { errors.push(`DAEBOT_CC_RELEASE_SCHEDULE: ${(e as Error).message}`); }
@@ -465,7 +469,7 @@ export async function runCcRelease(cfg: CcReleaseConfig, deps: CcReleaseDeps): P
         `target ${t.name}: ${t.repo} ${t.releaseBranch} ${previousSha ?? "?"} -> ${targetSha}`,
         `notice: ${noticeOn ? (noticeOffOk ? "turned off" : "OFF CALL FAILED (CC clears it at expires_at)") : "never turned on"}`,
         `writes made: ${writes.join(" | ") || "none"}`,
-        "Render keeps the old backend serving on a failed deploy. Rollback and emergency steps: DEPLOY_WINDOW.md in ContentsCounter.",
+        "Render keeps the old backend serving on a failed deploy. Rollback and emergency steps: DEPLOY_WINDOW.md in the app's repo.",
       ].join("\n"));
       return result("failed", detail, { targetSha, previousSha, noticeOn, noticeOffOk });
     }

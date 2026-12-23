@@ -133,17 +133,18 @@ A separate Render web service built from this same repo serves "Daebot for Astra
 
 Limits: 2,000 characters per message, 12 turns of history per session, sessions expire after 30 minutes idle. Tools are an in-code allowlist (`WIDGET_TOOL_ALLOWLIST` in `src/widget/index.ts`): only `mind_query`.
 
-## Contents Counter nightly release (atlas-daebot only)
+## Nightly release of a client web app (one client server only)
 
-`src/jobs/cc-release.ts` replaces the n8n workflow "CC - Nightly release 2-6 AM ET" (rules: DEPLOY_WINDOW.md in ContentsCounter).
+`src/jobs/cc-release.ts` replaces the n8n workflow "CC - Nightly release 2-6 AM ET" (rules: DEPLOY_WINDOW.md in the app's repo).
 It is one unref'd timer in the gateway process, like the workflow clock, and it is off unless `DAEBOT_CC_RELEASE_MODE` is set.
 State and the lock live in `$DATA_DIR/cc-release/` (the persistent disk), so a restart never runs the same night twice.
 
 | Variable | Notes |
 |---|---|
 | `DAEBOT_CC_RELEASE_MODE` | `off` (default), `dry_run` (reads only, logs every write it would make), `live` |
-| `DAEBOT_CC_RELEASE_TARGET` | `production` (default: contentscounter-api-atlas, branch `release`) or `staging` (contentscounter-api-staging, branch `staging`) |
-| `DAEBOT_CC_RELEASE_GITHUB_TOKEN` | secret; contents read + write on theastraway/ContentsCounter (moves `release`) |
+| `DAEBOT_CC_RELEASE_TARGET` | `production` (default, branch `release`) or `staging` (branch `staging`) |
+| `DAEBOT_CC_RELEASE_TARGETS` | which app this is, as JSON, because this repo is public: `{"production":{"repo":"owner/name","apiUrl":"https://...","webUrl":"https://...","renderServiceId":"srv-...","vercelProjectId":"prj_...","vercelTeamId":"team_..."},"staging":{"repo":"owner/name","apiUrl":"https://...","renderServiceId":"srv-..."}}`. Without it the job does not run. Staging needs production described too |
+| `DAEBOT_CC_RELEASE_GITHUB_TOKEN` | secret; contents read + write on the app's repo (moves `release`) |
 | `DAEBOT_CC_RELEASE_RENDER_API_KEY` | secret; Render API key that can deploy the target service (live only) |
 | `DAEBOT_CC_INTERNAL_PROVISION_KEY` | secret; CC's `INTERNAL_PROVISION_KEY` for the target API (the save-your-work notice; live only) |
 | `DAEBOT_CC_RELEASE_ALERT_TO` | who gets the failure email (MIND mail, sent with this server's `MIND_API_KEY`); unset = log only |
@@ -159,7 +160,7 @@ One run by hand (same settings): `node src/cli.ts cc-release` (`--dry-run` force
 - A night cut off half way (restart between the `release` move and the Render deploy) is alerted at startup (leftover lock, or a
   claimed slot with no result). The next run sees `release` == `main` and Render behind it, and deploys it inside the window. It
   never deploys a commit older than the one Render serves.
-- **Deploy risk (first rollout):** atlas-daebot is live on 0cf19cc (0.3.49, Nov 17 2026) with auto-deploy off. Deploying `main`
+- **Deploy risk (first rollout):** that server is live on 0cf19cc (0.3.49, Nov 17 2026) with auto-deploy off. Deploying `main`
   ships about 468 commits at once, not only this job. Deploy at night, smoke-test the gateway (the `/health` route, a chat, the
   texting line), and keep `DAEBOT_CC_RELEASE_MODE=off` on that first deploy. Turn on `dry_run` only after the gateway checks out.
 
