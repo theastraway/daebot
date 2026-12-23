@@ -183,7 +183,7 @@ test("web wiring: app.js loads the modules and routes through them", () => {
   assert.match(app, /from "\/models\.js"/);
   assert.match(app, /generalSessions\(state\.sessions\)/, "the Sessions list hides bot threads");
   assert.match(app, /bots\.view\(\) === "bots"/, "refreshSessions and the New button are view-aware");
-  assert.match(app, /body\.bot = state\.curBot/, "a thread started from a bot is created with its bot");
+  assert.match(app, /state\.curBot \? \{ bot: state\.curBot \}/, "a thread started from a bot is created with its bot");
   assert.match(app, /models\.answered\(/, "the badge follows the model that actually served the answer");
 });
 
