@@ -16,7 +16,7 @@ import { initMcp } from "/mcp.js";
 import { buildAppCard } from "/appcard.js";
 import { initConnectors } from "/connectors.js";
 import { openConnectorDetail } from "/connector-detail.js";
-import { newUserTexts, transcriptBehind } from "/sync.js";
+import { createDrivers, modelRefused, newUserTexts, transcriptBehind } from "/sync.js";
 import { lruPut, raceAbort, windowPlan, scrollMemory } from "/switchcache.js";
 import { confirmDialog, editInline, isRenaming, sessionDeleteText } from "/manage.js";
 import { createSharedThreads, parseSender, roleHint } from "/sharedthreads.js";
@@ -1349,21 +1349,32 @@ function newBotThread(botId) {
 function notify(text) { addItem(tkey(), { kind: "notice", level: "warn", text }); }
 
 // ---------- sending ----------
+/**
+ * Open a new, empty chat on the server. The one place that does it, so a new chat always carries the chosen model.
+ * The server refusing that model (off the plan, gone from the list) starts the chat on the default and says so; any other
+ * failure is reported, never answered by quietly dropping the model.
+ */
+async function openNewChat() {
+  const body = { surface: "web", title: "New session", ...(state.curBot ? { bot: state.curBot } : {}) };
+  const dm = models.defaultForNew();
+  const res = await api("/sessions", { method: "POST", body: JSON.stringify(dm ? { ...body, model: dm } : body) });
+  if (res.ok) return { sessionId: (await res.json()).sessionId };
+  const why = (await res.json().catch(() => ({}))).error || `HTTP ${res.status}`;
+  if (!dm || !modelRefused(res.status)) throw new Error(why);
+  const { sessionId } = await json("/sessions", { method: "POST", body: JSON.stringify(body) });
+  return { sessionId, notice: `${models.labelOf(dm)} is not available right now (${why}). This chat uses the default model.` };
+}
 let opening = null; // one in-flight session open, shared by the boot prewarm and the first send
 async function ensureSession() {
   if (state.currentId) { const r = resuming.get(state.currentId); if (r) await r; return state.currentId; } // a saved chat must be live before it can take a message
   if (!opening) {
     opening = (async () => {
-      const body = { surface: "web", title: "New session" };
-      if (state.curBot) body.bot = state.curBot;
-      const dm = models.defaultForNew();
-      let sessionId;
-      try { ({ sessionId } = await json("/sessions", { method: "POST", body: JSON.stringify(dm ? { ...body, model: dm } : body) })); }
-      catch (e) { if (!dm || e.message === "unauthorized") throw e; ({ sessionId } = await json("/sessions", { method: "POST", body: JSON.stringify(body) })); } // a remembered model the plan no longer allows: start on the default
+      const { sessionId, notice } = await openNewChat();
       // migrate draft transcript
       const draft = state.transcripts.get(DRAFT);
       if (draft && !state.transcripts.has(sessionId)) { state.transcripts.set(sessionId, draft); state.transcripts.delete(DRAFT); }
       state.currentId = sessionId;
+      if (notice) notify(notice);
       simPane.sync();
       browserPane.sync();
       return sessionId;
@@ -1425,6 +1436,7 @@ async function resyncFromServer(id) {
 }
 // Pick up a turn that is running on the server but not driven by this tab (reload, app reopened, another device).
 const attached = new Set();
+const drivers = createDrivers(); // which reader draws each chat: the newest one, never two
 async function attachRun(id, baseEvents) {
   if (attached.has(id) || state.busy.has(id)) return;
   attached.add(id); state.busy.add(id);
@@ -1435,19 +1447,23 @@ async function attachRun(id, baseEvents) {
   const ctx = {
     seq: 0, sawDone: false, lost: false, asst: null, tools: new Map(),
     handle(ev) {
+      if (!drivers.owns(id, ctx)) return;
       if (ev.type === "user") { addItem(id, { kind: "user", text: ev.text, ...(ev.typed === false ? { typed: false } : {}), ...(ev.photos?.length ? { photos: ev.photos } : {}) }); if (ev.text) tellCall(id, { type: "user", text: ev.text }); return; }
       if (ev.type === "device_call") { void deviceCalls.handle(id, ev); return; } // the device runs it; the turn keeps streaming
       ctx.asst = onEvent(id, ev, ctx.asst, ctx.tools);
     },
   };
+  drivers.claim(id, ctx);
   try {
     const res = await api(`/sessions/${encodeURIComponent(id)}/events?after=0`);
     if (res.ok) await pumpRun(id, ctx, res); else ctx.lost = true;
   } catch (e) { if (!e || e.message !== "unauthorized") ctx.lost = true; }
   finally {
     if (ctx.asst) { ctx.asst.streaming = false; if (ctx.asst.node) updateAssistant(ctx.asst.node, ctx.asst); }
-    if (ctx.lost || !ctx.sawDone) await resyncFromServer(id);
-    state.busy.delete(id); attached.delete(id); void resolveIds(id); setBusyUi(); markInflight(id, false); streamEnded(id);
+    if (drivers.owns(id, ctx) && (ctx.lost || !ctx.sawDone)) await resyncFromServer(id);
+    attached.delete(id);
+    if (drivers.release(id, ctx)) { state.busy.delete(id); markInflight(id, false); } // a newer turn in this chat keeps its own busy mark
+    void resolveIds(id); setBusyUi(); streamEnded(id);
     renderQueue();
     drainQueue(id);
     transcript(id).syncDones = undefined;
@@ -1497,6 +1513,7 @@ async function sendMessage(text, attached = [], quote, opts = {}) {
   const ctx = {
     seq: 0, sawDone: false, lost: false, asst: null, tools: new Map(),
     handle(ev) {
+      if (!drivers.owns(id, ctx)) return; // another reader took this chat over: it draws the turn
       // The server stored the photos: remember their ids so the thumbnails can be loaded again after a reload.
       if (ev.type === "photos") { (userItem.photos || []).forEach((p, i) => { if (ev.photos?.[i]) p.id = ev.photos[i].id; }); return; }
       if (ev.type === "device_call") { void deviceCalls.handle(id, ev); return; } // the device runs it; the turn keeps streaming
@@ -1504,6 +1521,7 @@ async function sendMessage(text, attached = [], quote, opts = {}) {
       ctx.asst = onEvent(id, ev, ctx.asst, ctx.tools);
     },
   };
+  drivers.claim(id, ctx);
   let refused = false; // the server turned the message away before any turn started
   try {
     const capabilities = [...calendarCapabilities()]; // ["apple_calendar"] inside the iPhone and Mac apps, [] anywhere else
@@ -1514,11 +1532,18 @@ async function sendMessage(text, attached = [], quote, opts = {}) {
     let res = await api(`/sessions/${encodeURIComponent(id)}/send`, { method: "POST", body: JSON.stringify(body) });
     if (res.status === 404 && (await res.clone().json().catch(() => ({}))).error === "no such session") {
       // The server dropped this empty chat (idle timeout or a restart) before anything was saved: nothing is lost, so start a fresh one and send there.
-      const fresh = await json("/sessions", { method: "POST", body: JSON.stringify({ surface: "web", title: "New session", ...(state.curBot ? { bot: state.curBot } : {}) }) });
+      const fresh = await openNewChat();
       const old = id; markInflight(old, false); markInflight(fresh.sessionId, true);
       if (state.currentId === old) state.currentId = fresh.sessionId;
       const t = state.transcripts.get(old);
       if (t && !state.transcripts.has(fresh.sessionId)) { state.transcripts.set(fresh.sessionId, t); state.transcripts.delete(old); }
+      // The new chat is the busy one now. Without this the 4 s sync saw a running turn nobody was reading and attached a second reader (every answer twice).
+      state.busy.delete(old); state.busy.add(fresh.sessionId);
+      drivers.release(old, ctx); drivers.claim(fresh.sessionId, ctx);
+      if (queue[old]) { queue[fresh.sessionId] = [...(queue[fresh.sessionId] || []), ...queue[old]]; delete queue[old]; saveQueue(); }
+      moveCraft(craftStore, old, fresh.sessionId);
+      setBusyUi();
+      if (fresh.notice) addItem(fresh.sessionId, { kind: "notice", level: "warn", text: fresh.notice });
       id = fresh.sessionId;
       res = await api(`/sessions/${encodeURIComponent(id)}/send`, { method: "POST", body: JSON.stringify(body) });
     }
@@ -1542,9 +1567,11 @@ async function sendMessage(text, attached = [], quote, opts = {}) {
     dropWaiting();
     const asst = ctx.asst;
     if (asst) { asst.streaming = false; if (asst.node) updateAssistant(asst.node, asst); }
-    state.busy.delete(id); setBusyUi(); markInflight(id, false); streamEnded(id);
+    const mine = drivers.release(id, ctx);
+    if (mine) { state.busy.delete(id); markInflight(id, false); } // a newer turn in this chat keeps its own busy mark
+    setBusyUi(); streamEnded(id);
     renderQueue();
-    if (ctx.lost) await resyncFromServer(id); // the run is gone from the server (restart): show what it saved, including the interrupted note
+    if (mine && ctx.lost) await resyncFromServer(id); // the run is gone from the server (restart): show what it saved, including the interrupted note
     transcript(id).syncDones = undefined; // this tab just ran the turn itself: re-baseline instead of re-rendering it
     transcript(id).syncText = undefined;
     saveTranscript(id);
