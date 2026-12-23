@@ -446,13 +446,13 @@ export async function main(argv: string[]): Promise<number> {
     }
     return chat(cfg, flags.has("--plain"));
   }
-  // Not in HELP: one Contents Counter nightly release run now, with the DAEBOT_CC_RELEASE_* settings (src/jobs/cc-release.ts).
+  // Not in HELP: one nightly app release run now, with the DAEBOT_CC_RELEASE_* settings (src/jobs/cc-release.ts).
   // --dry-run runs it read-only whatever the mode says; live only when DAEBOT_CC_RELEASE_MODE=live. --outside-window lets a live
   // production run start outside 2-6 AM Eastern (an emergency fix only). Prints the result as JSON; exit 1 when it failed or refused.
   if (cmd === "cc-release") {
     const j = await import("./jobs/cc-release.ts");
-    const c = j.loadCcReleaseConfig(process.env);
-    if (flags.has("--dry-run")) c.mode = "dry_run";
+    // The mode goes in before the settings are read, so a dry run gets the same settings checks as a scheduled one.
+    const c = j.loadCcReleaseConfig(flags.has("--dry-run") ? { ...process.env, DAEBOT_CC_RELEASE_MODE: "dry_run" } : process.env);
     const deps = await j.defaultDeps(process.env);
     const r = await j.runCcRelease(c, { ...deps, ignoreWindow: flags.has("--outside-window") });
     process.stdout.write(`${JSON.stringify(r, null, 1)}\n`);
