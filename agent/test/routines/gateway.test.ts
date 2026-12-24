@@ -280,3 +280,17 @@ test("routine thread ids: the same account, bot and routine give one id on every
   assert.notEqual(accountThreadIdOf("anthonyjconti", "ledger", "Heartbeat"), a);
   assert.notEqual(accountThreadIdOf("anthonyjconti", "forge", "Routine: Inbox"), a);
 });
+
+test("a routine whose AI call is refused is recorded as an error with the reason, never as ok with no reply", async () => {
+  const refuse = (() => { throw new Error("402 in_flight_budget_exhausted"); }) as any;
+  const r = await rig([refuse]);
+  try {
+    const add = (await r.j("POST", `/bots/${r.bot.id}/routines`, { name: "Morning", prompt: "Write the report.", kind: "timed", timing: { expression: "0 9 * * *", tz: "UTC" } })).json.routine;
+    assert.equal((await r.j("POST", `/bots/${r.bot.id}/routines/${add.id}/run`)).status < 300, true);
+    const last = async () => (await r.j("GET", `/bots/${r.bot.id}/routines`)).json.routines.find((x: any) => x.id === add.id);
+    let row: any;
+    for (let i = 0; i < 120; i++) { row = await last(); if (row.lastStatus && row.lastStatus !== "running") break; await new Promise((f) => setTimeout(f, 50)); }
+    assert.equal(row.lastStatus, "error", JSON.stringify(row));
+    assert.match(row.lastResult, /in_flight_budget_exhausted/);
+  } finally { await r.close(); }
+});

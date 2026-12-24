@@ -103,7 +103,8 @@ export function createRoutineGateway(d: RoutineGatewayDeps) {
         run.publish(ev);
         d.broadcast(id, ev);
         if (onActivity) try { activityOf(ev, onActivity); } catch { /* watching never breaks the turn */ }
-        if (ev.type === "done") final = ev.finalText;
+        // A refused or broken model call ends the turn with a "done" that says so; before Dec 23 2026 such a run was recorded as ok with no reply.
+        if (ev.type === "done") { final = ev.finalText; if (ev.failed) failed = ev.failed; }
         else if (ev.type === "notice" && /^Turn failed/.test(ev.text)) failed = ev.text;
       }, signal, origin, false, undefined, client);
     } catch (e) {
