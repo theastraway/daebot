@@ -92,6 +92,25 @@ test("mind_docs: get reads the full text quoted as data; update falls back to a 
   assert.equal(post.body.folder, "f1");
 });
 
+test("mind_docs: a bot opens a teammate's report by mind, with or without the document: prefix; changes stay in main", async () => {
+  const seen: string[] = [];
+  const { calls, rest } = restStub((c) => (c.path.endsWith("/documents") ? { documents: [{ id: "d9", title: "Card pick" }], total: 1 } : { id: "d9", title: "Card pick", content: "No pick today." }));
+  const docs = (readOnly: boolean) => createWorkspaceTools({ clientFor: (m) => { seen.push(m); return client(rest); }, roster: () => [{ slug: "card-scout" }], readOnly }).find((t) => t.spec.name === "mind_docs")!;
+  const l = await docs(true).run({ action: "list", mind: "card-scout" }, CTX);
+  assert.ok(l.ok && /card-scout/.test(l.output) && /id=d9/.test(l.output), l.output);
+  const g = await docs(true).run({ action: "get", mind: "card-scout", doc_id: "document:d9" }, CTX);
+  assert.ok(g.ok && /No pick today/.test(g.output), g.output);
+  assert.ok(calls.at(-1)!.path.endsWith("/documents/d9"), calls.at(-1)!.path);
+  assert.deepEqual(seen, ["card-scout", "card-scout"]);
+  const bad = await docs(true).run({ action: "list", mind: "someone-else" }, CTX);
+  assert.ok(!bad.ok && /unknown MIND/.test(bad.output), bad.output);
+  const w = await docs(false).run({ action: "create", mind: "card-scout", title: "x", content: "long enough text" }, CTX);
+  assert.ok(!w.ok && /only the main MIND/.test(w.output), w.output);
+  assert.equal(seen.length, 2, "nothing reached MIND for the refused calls");
+  await docs(true).run({ action: "list" }, CTX);
+  assert.equal(seen.at(-1), "main");
+});
+
 test("mind_repos write sends base64 to the repo file route; push returns the commit; bad paths are refused", async () => {
   const s = restStub((c) => (c.path.endsWith("/push") ? { committed: true, commit_sha: "abcdef1234567", files_pushed: 2, html_url: "https://github.com/a/b/commit/abc" } : { path: c.body?.path, created: true }));
   const t = tool("mind_repos", s.rest);
