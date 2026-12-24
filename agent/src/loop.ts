@@ -467,6 +467,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     lastCallSig = ""; sameCallCount = 0; loopNudges = []; failedByTool = new Map(); failSigs = new Map(); blockedToolsThisTurn = new Set();
 
     let finalText: string | undefined;
+    let failure = "";
     let pendingNarration = "";
     let regenerations = 0;
     let answerChain: (typeof answerChains)[number] | undefined; // this turn's chain of final-draft blocks (see answerChains)
@@ -704,7 +705,8 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         finalText = "";
         // A billing refusal (MIND plan/credits) carries its own user-facing line; everything else is a plain error.
         const userNotice = (e as { userNotice?: unknown })?.userNotice;
-        yield { type: "notice", level: "warn", text: typeof userNotice === "string" && userNotice ? userNotice : `error: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 400)}` };
+        failure = typeof userNotice === "string" && userNotice ? userNotice : `error: ${String((e as Error)?.message ?? e).split("\n")[0].slice(0, 400)}`;
+        yield { type: "notice", level: "warn", text: failure };
       }
     }
 
@@ -764,7 +766,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
       finalText = finalText ? `${finalText}\n\n${secretLine}` : secretLine;
       yield { type: "text", delta: finalText === secretLine ? secretLine : `\n\n${secretLine}` };
     }
-    yield { type: "done", finalText: finalText ?? "" };
+    yield { type: "done", finalText: finalText ?? "", ...(failure ? { failed: failure } : {}) };
   }
 
   /** This chat's context fill, for the composer's auto-compact meter. */
