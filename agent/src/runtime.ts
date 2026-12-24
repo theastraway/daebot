@@ -1035,7 +1035,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         screenTools: () => [...builtinTools.filter((t) => SCREEN_NAMES.has(t.spec.name)).map((t) => t.spec.name), ...(hosted?.browser ? ["browser"] : [])],
       }),
       // mind_maps, mind_docs, mind_repos: what Daebot builds lands in the user's own MIND apps (the Workspace's Maps, Docs and Code tabs). A bot reads only.
-      ...(appsOn() ? createWorkspaceTools({ clientFor: clientForMind, readOnly: !!selfBot }) : []),
+      ...(appsOn() ? createWorkspaceTools({ clientFor: clientForMind, roster: () => botStore?.roster() ?? [], readOnly: !!selfBot }) : []),
       // mind_sessions: the user's own Agent Sessions (their Grok bots). Main sessions only: a bot or a peer-driven turn never directs the user's other agents.
       ...(!selfBot && !peerMain ? [createMindSessionsTool({ client: () => clientForMind("main"), replyClient: () => sessionClient, user: hosted?.username })] : []),
       // astra_board: the Astra AI projects board, for the owner / admin main session only (static class outward keeps it from staff and public; a bot or a peer-driven turn never gets it). Offered only when PORTAL_DAEBOT_TOKEN is set.
