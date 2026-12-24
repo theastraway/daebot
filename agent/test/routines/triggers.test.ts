@@ -2,6 +2,7 @@
 // trigger, the polled MIND sources, and the desktop sources (app opened, wake, folder, screen).
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { localTime } from "../../src/routines/runner.ts";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -290,4 +291,11 @@ test("screen_change: a big change that holds still runs the routine once; small 
   await new Promise((res) => setTimeout(res, 20));
   assert.equal(r.turns.length, 2);
   local.stop();
+});
+
+test("a run is told its local date: 9:56 PM Eastern is still the 23rd, though UTC says the 24th", () => {
+  const t = Date.parse("2026-12-24T02:56:00Z");
+  assert.match(localTime(t, "America/New_York"), /^Wednesday, December 23, 2026, 9:56\sPM America\/New_York$/);
+  assert.match(localTime(t, "UTC"), /^Thursday, December 24, 2026/);
+  assert.match(localTime(t, "Not/AZone"), /^Wednesday, December 23, 2026/);
 });
