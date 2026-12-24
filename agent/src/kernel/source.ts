@@ -222,16 +222,19 @@ function checkWrite(s: TurnState, call: ToolCall, now: number): { block?: GateVe
   const kind = sourceKindOf(confirm.c, confirm.at);
   const ref = sourceRef(confirm.c, confirm.at);
   const stamp = isoET(now);
-  const footer = `\n\nConfirmed ${stamp} (ET) against ${ref} (receipt #${confirm.c.receiptId}).`;
+  // A finished report (type "document") is read by a person, and ordinary words like "the table ... has" match the source test. Unless it
+  // corrects something, its confirmation goes in the tags and the tool note, never as a receipt line at the end of the page.
+  const report = a.type === "document" && !/\b(?:correct(?:ion|ed|ing)|mis-?read)\b/i.test(text);
+  const footer = report ? "" : `\n\nConfirmed ${stamp} (ET) against ${ref} (receipt #${confirm.c.receiptId}).`;
   const tags = Array.isArray(a.tags) ? a.tags.filter((t): t is string => typeof t === "string") : [];
   const subject = tags.find((t) => /^(?:project|entity|subject):/.test(t))?.replace(/^(?:project|entity|subject):/, "") ?? slug(title || content);
-  const wantTags = [...(CORRECTION.test(text) ? ["correction"] : []), `subject:${subject}`, `source:${kind}`];
+  const wantTags = [...(CORRECTION.test(text) ? ["correction"] : []), `subject:${subject}`, `source:${kind}`, ...(report ? [`confirmed:${stamp.slice(0, 10)}`] : [])];
   const newTags = [...new Set([...tags, ...wantTags])];
   const sup = Array.isArray(a.supersedes) ? a.supersedes : undefined;
   const autoSup = sup ?? supersededIds(s, figs);
   const rewriteArgs: Record<string, unknown> = {
     ...a,
-    content: content.includes(`Confirmed ${stamp}`) ? content : `${content.trimEnd()}${footer}`,
+    content: content.includes(`Confirmed ${stamp}`) ? content : report ? content : `${content.trimEnd()}${footer}`,
     tags: newTags,
     ...(autoSup.length || sup ? { supersedes: autoSup } : {}),
   };

@@ -240,3 +240,17 @@ test("kernel: the source gate blocks the false correction write and the post-mor
   const av = k.preAnswer(s, FALSE_POSTMORTEM);
   assert.equal(av[0]?.gate, "source");
 });
+
+test("a finished report keeps its confirmation in the tags, with no receipt line on the page; a correction still shows it", () => {
+  const read = call("c8", "web_fetch", { url: "https://shop.example/senejac" }, "Chateau Senejac 2021, $23.99 in stock", "surface");
+  const s = state({ calls: [read], allCalls: [read], userMessage: "write the weekend table" });
+  const args = { action: "create", type: "document", title: "Weekend Table", content: "A story for the table: the family has owned it since 1826. Senejac 2021, $23.99. It actually suits lamb." };
+  const now = Date.UTC(2026, 11, 24, 2, 50, 0);
+  const a = stampWrite(s, { id: "t", name: "mind_remember", args }, now)!;
+  assert.equal(a.content, args.content);
+  assert.ok((a.tags as string[]).includes("confirmed:2026-12-23"), JSON.stringify(a.tags));
+  const fix = stampWrite(s, { id: "t", name: "mind_remember", args: { ...args, content: "CORRECTION: the page lists Senejac 2021 at $23.99." } }, now)!;
+  assert.match(String(fix.content), /Confirmed 2026-12-23T21:50:00-05:00 \(ET\)/);
+  // A report that states a figure no read holds is still refused.
+  assert.equal(writeVerdict(s, { id: "t", name: "mind_remember", args: { ...args, content: "The page lists Senejac 2021 at $99.50." } })?.action, "block");
+});
