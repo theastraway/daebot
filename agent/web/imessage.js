@@ -140,6 +140,7 @@ export function initImessage({ json, h, notify, item, closeMenu }) {
 
     function paintLive(v) {
       const l = v.line, err = status();
+      title.textContent = "iMessage";
       const acts = h("div", "cap-acts");
       const msg = h("a", "btn-primary", "Text your Daebot"); msg.href = `sms:${l.number}`;
       acts.append(msg, button("Copy number", "btn-quiet", async () => { await writeClipboard(l.number); notify("Number copied."); }));
