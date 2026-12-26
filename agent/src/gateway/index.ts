@@ -83,7 +83,7 @@ import { createMindWorkApi } from "./mind-work.ts";
 import { createWorkflowsApi, createWorkflowHooks, HOOK_RE as WF_HOOK_RE } from "./workflows.ts";
 import { WorkflowScheduler } from "../workflows/scheduler.ts";
 import { startCcReleaseClock } from "../jobs/cc-release.ts";
-import { fetchUsage, setAdditional, UsageError, fetchPlans, startCheckout, checkoutStatus, fetchMode, setMode } from "./usage.ts";
+import { fetchUsage, setAdditional, UsageError, fetchPlans, startCheckout, checkoutStatus, fetchMode, setMode, changeImessageLine, fetchImessageLine, imessageCheckoutStatus, startImessageCheckout } from "./usage.ts";
 import { loadSkills } from "../skills/index.ts";
 import { fetchSpendCaps, putSpendCaps, SpendCapsError, toMindBody, validBotId } from "./spendcaps.ts";
 import { createMindClient } from "../mind/client.ts";
@@ -2423,7 +2423,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     // ---- API surface: everything below needs the token (except opted-out webhooks)
-    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/canvas/ticket" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever" || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/settings/life" || path === "/settings/life/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/brain" || path === "/studio/mymind" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/audit" || path === "/studio/layout" || path === "/studio/agents" || path.startsWith("/studio/agents/") || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path === "/simulator" || path.startsWith("/simulator/") || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/desktop/idle" || path === "/envs/rename" || path.startsWith("/work/") || path.startsWith("/ws/mind/") || path === "/ws/workflows" || path.startsWith("/ws/workflows/");
+    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/canvas/ticket" || path === "/home/brief" || path === "/usage" || path === "/usage/additional" || path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever" || path === "/imessage-line" || path.startsWith("/imessage-line/") || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/settings/life" || path === "/settings/life/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/brain" || path === "/studio/mymind" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/audit" || path === "/studio/layout" || path === "/studio/agents" || path.startsWith("/studio/agents/") || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path === "/simulator" || path.startsWith("/simulator/") || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/desktop/idle" || path === "/envs/rename" || path.startsWith("/work/") || path.startsWith("/ws/mind/") || path === "/ws/workflows" || path.startsWith("/ws/workflows/");
     if (isApi) {
       if (!openHook && !authorized(req, query, false)) {
         res.setHeader("www-authenticate", "Bearer");
@@ -2558,7 +2558,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   // plan is re-read at once, so paid models unlock in the picker without a reload.
   async function billingApi(req: IncomingMessage, res: ServerResponse, path: string, method: string, me: Principal): Promise<void> {
     const isMode = path.startsWith("/billing/mode");
-    const want = path === "/billing/checkout" ? ["POST"] : path === "/billing/mode" ? ["GET", "DELETE"] : isMode ? ["PUT"] : ["GET"];
+    const isLine = path.startsWith("/imessage-line");
+    const want = isLine ? (path === "/imessage-line/phone" ? ["PUT"] : path === "/imessage-line/checkout" || path === "/imessage-line/cancel" ? ["POST"] : ["GET"]) : path === "/billing/checkout" ? ["POST"] : path === "/billing/mode" ? ["GET", "DELETE"] : isMode ? ["PUT"] : ["GET"];
     if (!want.includes(method)) return sendJson(res, 405, { error: "method not allowed" });
     let key: string | undefined;
     if (hosted) {
@@ -2573,6 +2574,16 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     const replan = async () => { try { await auth?.credits?.get(key!, true); } catch { /* the next turn re-reads it */ } };
     try {
       if (path === "/billing/plans") return sendJson(res, 200, await fetchPlans(base, key, f));
+      if (isLine) {
+        if (path === "/imessage-line") return sendJson(res, 200, await fetchImessageLine(base, key, f));
+        if (path.startsWith("/imessage-line/checkout/")) return sendJson(res, 200, await imessageCheckoutStatus(base, key, decodeURIComponent(path.slice("/imessage-line/checkout/".length)), f));
+        const b = await readJson(req);
+        const phone = typeof b.phone === "string" ? b.phone : "";
+        if (path === "/imessage-line/checkout") return sendJson(res, 200, await startImessageCheckout(base, key, phone, f));
+        if (path === "/imessage-line/phone") return sendJson(res, 200, await changeImessageLine(base, key, { phone }, f));
+        if (path === "/imessage-line/cancel") return sendJson(res, 200, await changeImessageLine(base, key, { keep: b.keep === true }, f));
+        return sendJson(res, 404, { error: "not found" });
+      }
       if (isMode) {
         if (method === "GET") return sendJson(res, 200, await fetchMode(base, key, f));
         const which = method === "DELETE" ? "off" : path.endsWith("/db-only") ? "db-only" : "free-forever";
@@ -3497,7 +3508,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       return sendJson(res, 200, b ?? { name: "", line: "", starters: [], source: "empty", at: Date.now() });
     }
     if (path === "/usage" || path === "/usage/additional") return usageApi(req, res, path, method, me);
-    if (path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever") return billingApi(req, res, path, method, me);
+    if (path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever" || path === "/imessage-line" || path.startsWith("/imessage-line/")) return billingApi(req, res, path, method, me);
     if (path === "/spend-caps") return spendCapsApi(req, res, method, me, new URLSearchParams((req.url ?? "").includes("?") ? req.url!.slice(req.url!.indexOf("?") + 1) : ""));
     if (path === "/routing") {
       // The model router's mode and policy table (read-only; the operator changes it with env or DAEBOT_ROUTING_POLICY).

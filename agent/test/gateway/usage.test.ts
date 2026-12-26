@@ -193,3 +193,32 @@ test("hosted /billing/checkout: a paying user changes plan in place (no second c
     assert.equal(r.fake.usage.get("alice")!.plan, "max");
   } finally { await r.close(); }
 });
+
+test("hosted /imessage-line: offer, checkout, the live number, phone change and cancel, only ever the signed-in user's own", async () => {
+  const r = await hostedRig();
+  try {
+    assert.equal((await http(r.gw.url, "GET", "/imessage-line", { headers: H })).status, 401);
+    const as = async (who: "alice" | "bob") => {
+      const cookie = await r.cookie(r.keys[who]);
+      return async (method: string, path: string, body?: unknown) => {
+        const x = await http(r.gw.url, method, path, { headers: { ...H, cookie }, ...(body ? { body } : {}) });
+        return { status: x.status, j: JSON.parse(x.body) };
+      };
+    };
+    const bob = await as("bob"), alice = await as("alice");
+    assert.deepEqual((await bob("GET", "/imessage-line")).j, { available: true, priceUsd: 120, line: null });
+    const bad = await bob("POST", "/imessage-line/checkout", {});
+    assert.equal(bad.status, 400); assert.match(bad.j.error, /area code/);
+    assert.equal((await bob("GET", "/imessage-line/cancel")).status, 405);
+    assert.deepEqual((await bob("POST", "/imessage-line/checkout", { phone: "+19145550123" })).j, { status: "embedded", clientSecret: "cs_test_bob_secret_x", sessionId: "cs_test_bob", publishableKey: "pk_test_fake123" });
+    const st = (await bob("GET", "/imessage-line/checkout/cs_test_bob")).j;
+    assert.equal(st.status, "complete");
+    assert.deepEqual(st.line, { status: "live", number: "+15550001111", phone: "+19145550123", cancelsAtPeriodEnd: false, pastDue: false });
+    assert.equal((await alice("GET", "/imessage-line/checkout/cs_test_bob")).status, 404);
+    assert.equal((await alice("GET", "/imessage-line")).j.line, null);
+    assert.equal((await alice("POST", "/imessage-line/cancel", {})).status, 404);
+    assert.equal((await bob("PUT", "/imessage-line/phone", { phone: "+12125550199" })).j.line.phone, "+12125550199");
+    assert.equal((await bob("POST", "/imessage-line/cancel", {})).j.line.cancelsAtPeriodEnd, true);
+    assert.equal((await bob("POST", "/imessage-line/cancel", { keep: true })).j.line.cancelsAtPeriodEnd, false);
+  } finally { await r.close(); }
+});

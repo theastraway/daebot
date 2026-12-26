@@ -55,6 +55,8 @@ export interface FakeMind {
   referralStatus?: number;
   /** GET/PUT /developer/v1/usage, per username: plan, percent used, switch state. A user missing here answers a free plan at 2% used. */
   spendCaps?: Map<string, { account: unknown; bots: Record<string, unknown> }>;
+  /** The caller's Connect iMessage line, per username. */
+  lines: Map<string, any>;
   usage: Map<string, { plan: string; percentUsed: number; unlimited?: boolean; resetAt?: string; available: boolean; enabled: boolean; automatic?: boolean; rateNote?: string; putStatus?: number }>;
   /** LIFE board, Focuses and documents per username (GET/POST/PATCH/DELETE /life/items, /focuses, /documents). */
   life: Map<string, { focuses: Map<string, any>; items: Map<string, any>; docs: Map<string, any> }>;
@@ -84,7 +86,7 @@ const json = (res: ServerResponse, status: number, v: unknown, extra: Record<str
 export async function startFakeMind(initial: Record<string, string> = {}): Promise<FakeMind> {
   const m: FakeMind = {
     url: "", base: "", seen: [], keys: new Map(Object.entries(initial)), registered: [], consentUser: "", codes: new Map(), refreshTokens: new Map(),
-    minted: [], agentSessions: new Map(), sessionShares: [], chatScopeless: new Set(), adminKeys: new Set(), bots: new Map(), integrations: new Map(), usage: new Map(), life: new Map(),
+    minted: [], agentSessions: new Map(), sessionShares: [], chatScopeless: new Set(), adminKeys: new Set(), bots: new Map(), integrations: new Map(), usage: new Map(), lines: new Map(), life: new Map(),
     byo: { enabled: false, status: new Map(), seen: [], set(status, key) { m.byo.enabled = true; if (key) m.byo.status.set(m.keys.get(key) ?? "", status); else m.byo.status.set("*", status); } },
     bridges: { available: true, db: new Map(), seen: [] },
     newKey(username) { const k = "mind_" + randomBytes(24).toString("base64url"); m.keys.set(k, username); return k; },
@@ -248,6 +250,22 @@ export async function startFakeMind(initial: Record<string, string> = {}): Promi
         const sid = rest.slice("/billing/checkout/".length);
         if (sid !== `cs_test_${username}`) return json(res, 404, { detail: "no such checkout" });
         return json(res, 200, { status: "complete", payment_status: "paid", tier: "plus", current_tier: tier });
+      }
+      if (rest === "/imessage-line" || rest.startsWith("/imessage-line/")) {
+        const L = m.lines;
+        const view = () => ({ available: true, price_usd: 120, interval: "month", line: L.get(username) ?? null });
+        if (rest === "/imessage-line") return json(res, 200, view());
+        if (rest === "/imessage-line/checkout") {
+          if (!parsed?.phone) return json(res, 400, { detail: { error: "bad_phone", message: "Enter the mobile number you'll text from, with its area code." } });
+          L.set(username, { status: "live", number: "+15550001111", phone: parsed.phone, cancels_at_period_end: false, past_due: false });
+          return json(res, 200, { status: "embedded", client_secret: `cs_test_${username}_secret_x`, session_id: `cs_test_${username}`, publishable_key: "pk_test_fake123" });
+        }
+        if (rest.startsWith("/imessage-line/checkout/")) return rest.endsWith(`/cs_test_${username}`) ? json(res, 200, { status: "complete", ...view() }) : json(res, 404, { detail: "no such checkout" });
+        const l = L.get(username);
+        if (!l) return json(res, 404, { detail: { error: "no_line", message: "You don't have an iMessage line." } });
+        if (rest === "/imessage-line/phone") l.phone = parsed?.phone;
+        if (rest === "/imessage-line/cancel") l.cancels_at_period_end = parsed?.keep !== true;
+        return json(res, 200, view());
       }
       if (rest === "/usage" || rest === "/usage/additional") {
         const u = m.usage.get(username) ?? m.usage.set(username, { plan: "free", percentUsed: 2, available: false, enabled: false }).get(username)!;

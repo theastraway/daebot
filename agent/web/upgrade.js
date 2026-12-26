@@ -25,7 +25,7 @@ export function suggestedTier(plans) {
 }
 
 let stripeLoad = null;
-function loadStripe() {
+export function loadStripe() {
   if (globalThis.Stripe) return Promise.resolve(globalThis.Stripe);
   if (stripeLoad) return stripeLoad;
   stripeLoad = new Promise((resolve, reject) => {
