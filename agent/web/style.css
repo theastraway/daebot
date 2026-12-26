@@ -3684,7 +3684,9 @@ a.ws-link { cursor: pointer; }
 /* Connect iMessage (web/imessage.js) */
 .bot-card.im-card { width: min(520px, 100%); gap: 12px; }
 .im-body > .btn-primary { justify-self: start; }
-.im-number { margin: 0; font: 500 28px var(--serif); color: var(--ink); }
+.im-card .im-number { margin: 0; font: 650 28px var(--sans); font-variant-numeric: tabular-nums; color: var(--ink); }
+.im-card a.btn-primary { text-decoration: none; }
+.im-phone .btn-quiet { height: 41px; }
 .im-phone { display: flex; align-items: flex-end; gap: 8px; }
 .im-phone .cap-f { flex: 1; min-width: 0; }
 .mmr-item.locked:not([aria-disabled="true"]) { cursor: pointer; }
