@@ -148,6 +148,50 @@ export async function checkoutStatus(base: string, key: string, sessionId: strin
   return { status: str(j?.status, 20), tier: str(j?.tier, 40), currentTier: str(j?.current_tier, 40) || "free" };
 }
 
+// ---------- Connect iMessage: the user's own iMessage line for texting their Daebot, a separate monthly subscription.
+// MIND (MINDapp dev_imessage_line_routes.py) sells it, buys the number and answers the texts; this only proxies.
+
+export interface ImessageLine {
+  available: boolean; priceUsd: number;
+  line: { status: "setting_up" | "live" | "needs_attention"; number: string; phone: string; cancelsAtPeriodEnd: boolean; pastDue: boolean } | null;
+}
+
+function lineView(j: any): ImessageLine {
+  const l = j?.line;
+  return {
+    available: !!j?.available, priceUsd: n(j?.price_usd) ?? 0,
+    line: l && typeof l === "object" ? {
+      status: l.status === "live" || l.status === "needs_attention" ? l.status : "setting_up",
+      number: str(l.number, 20), phone: str(l.phone, 20), cancelsAtPeriodEnd: !!l.cancels_at_period_end, pastDue: !!l.past_due,
+    } : null,
+  };
+}
+
+const noLine = () => new UsageError("Connect iMessage is not available yet.", 404);
+
+export async function fetchImessageLine(base: string, key: string, f: typeof fetch = fetch): Promise<ImessageLine> {
+  return lineView(await mindCall(base, key, "/imessage-line", { method: "GET" }, f, noLine()));
+}
+
+export async function startImessageCheckout(base: string, key: string, phone: string, f: typeof fetch = fetch): Promise<{ status: "embedded"; clientSecret: string; sessionId: string; publishableKey: string } | { status: "simulated"; sessionId: string }> {
+  const j = await mindCall(base, key, "/imessage-line/checkout", { method: "POST", body: JSON.stringify({ phone: phone.slice(0, 40) }) }, f, noLine());
+  if (j?.status === "embedded" && typeof j.client_secret === "string" && typeof j.session_id === "string") {
+    return { status: "embedded", clientSecret: j.client_secret, sessionId: j.session_id, publishableKey: str(j.publishable_key, 300) };
+  }
+  if (j?.status === "simulated" && typeof j.session_id === "string") return { status: "simulated", sessionId: j.session_id }; // the sandbox: no card, no real number
+  throw new UsageError("The checkout could not start right now.", 502);
+}
+
+export async function imessageCheckoutStatus(base: string, key: string, sessionId: string, f: typeof fetch = fetch): Promise<ImessageLine & { status: string }> {
+  if (!/^cs_[A-Za-z0-9_]{1,190}$/.test(sessionId)) throw new UsageError("bad session id", 400);
+  const j = await mindCall(base, key, `/imessage-line/checkout/${encodeURIComponent(sessionId)}`, { method: "GET" }, f, new UsageError("No such checkout.", 404));
+  return { status: str(j?.status, 20), ...lineView(j) };
+}
+
+export async function changeImessageLine(base: string, key: string, what: { phone: string } | { keep: boolean }, f: typeof fetch = fetch): Promise<ImessageLine> {
+  const [path, method] = "phone" in what ? ["/imessage-line/phone", "PUT"] : ["/imessage-line/cancel", "POST"];
+  return lineView(await mindCall(base, key, path, { method, body: JSON.stringify(what) }, f, new UsageError("You don't have an iMessage line.", 404)));
+}
 
 // ---------- MIND Free: Database Only and Free Forever (the MIND Free screen). MIND's /billing/mode* (MINDapp dev_billing_routes.py),
 // thin wrappers over its pricing_mode_service. The key travels only in the PUT body, to MIND, which verifies and stores it encrypted.
