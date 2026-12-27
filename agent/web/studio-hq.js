@@ -191,7 +191,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const nm = h("strong", "hq-name", bot.name);
     const word = duty === "working" && bot.running ? `At work: ${bot.running.name}`
       : duty === "idle" && bot.id === "main" ? "On call"
-      : duty === "idle" && latest && latest.status === "ok" ? `Reported ${whenText(latest.at, t)}`
+      : duty === "idle" && latest && latest.status === "ok" ? `Reported ${whenText(latest.at, t).replace(/^yesterday\b/, "yest.")}`
       : duty === "idle" && latest ? `Last run failed ${whenText(latest.at, t)}`
       : duty === "idle" && bot.next ? `First run ${nextText(bot.next.at, t)}`
       : duty === "fresh" ? `Just reported, ${whenText(latest.at, t)}` : DUTY_WORD[duty];
@@ -273,7 +273,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
   // The Brain: MIND in the middle of the building. Each bot is a node; its link lights when it reported today.
   function brain(v, t) {
     const el = h("section", "hq-room hq-brain");
-    el.style.gridColumn = "span 12";
+    el.style.gridColumn = "span 6";
     const head = h("header", "hq-room-head");
     head.append(h("h3", "", "The Brain"));
     const filedToday = (v.today && v.today.filed) || 0;
@@ -365,8 +365,8 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       const top = h("span", "hq-item-top"); top.append(h("b", "", x.botName), h("time", "", nb(whenText(x.at, t))));
       body.append(top, h("span", "hq-item-head", x.status === "ok" ? x.headline : `Failed: ${x.headline}`));
       if (x.detail) body.append(h("span", "hq-item-detail", x.detail));
-      const foot = h("span", "hq-item-foot", `${x.name}${x.filed ? " · filed to MIND" : ""}`);
-      if (x.threadId) { foot.append(document.createTextNode(" · ")); foot.append(h("span", "hq-open", "Open report")); }
+      const foot = h("span", "hq-item-foot"); foot.append(h("span", "hq-item-src", `${x.name}${x.filed ? " · filed to MIND" : ""}`));
+      if (x.threadId) foot.append(h("span", "hq-open", "Open report"));
       body.append(foot);
       btn.append(body);
       if (x.threadId) btn.addEventListener("click", () => openReport(x.threadId)); else btn.disabled = true;
@@ -388,7 +388,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       const btn = h("button", `hq-chip ${duty}`); btn.type = "button";
       btn.style.setProperty("--bc", safeColor(b.color));
       const f = h("span", "hq-chip-face"); f.append(avatarFor(h, b, 38), h("i", ""));
-      if (b.id !== "main") { const bd = S("svg", { viewBox: "0 -30 30 30", class: "hq-badge", "aria-hidden": "true" }); bd.style.setProperty("--bc", safeColor(b.color)); bd.append(prop(propOf(b), 0, 0)); f.append(bd); }
+
       btn.append(f, h("span", "hq-chip-name", b.name));
       const word = { working: "at work", blocked: "needs you", paused: "paused", off: "no job yet", fresh: "just reported" }[duty];
       if (word && !(duty === "off" && !(v.scheduled || []).length)) btn.append(h("span", "hq-chip-state", word));
