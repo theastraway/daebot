@@ -4775,3 +4775,13 @@ button.hq-day-run { padding-left: 4px; }
 .hq-mini span { font: 500 12px var(--sans); color: var(--o-ink-2); }
 .hq-mini:focus-visible { outline: 2px solid var(--o-led); outline-offset: 2px; }
 .hq.phone .hq-strip > .hq-chip { flex: 0 0 20%; }
+
+/* HQ v50 (critic pass 49) */
+.studio .hq-desk.working .hq-face { animation: hq-bob6 1.6s ease-in-out infinite; }
+@keyframes hq-bob6 { 0%, 100% { transform: translateY(0) rotate(0); } 25% { transform: translateY(-10px) rotate(-10deg); } 50% { transform: translateY(-3px) rotate(0); } 75% { transform: translateY(-10px) rotate(10deg); } }
+.studio .hq-desk.working .hq-sit { animation: hq-sit6 .8s ease-in-out infinite; transform-box: fill-box; transform-origin: 50% 100%; }
+@keyframes hq-sit6 { 0%, 100% { transform: translateY(0) scaleY(1); } 50% { transform: translateY(-3px) scaleY(1.03); } }
+.hq-room:not(.hq-brain)::after { opacity: .45; }
+.hq:not(.phone) .hq-ws { width: min(100%, 150px); }
+.hq:not(.phone) .hq-desk .hq-nm { margin-top: 0; }
+@media (prefers-reduced-motion: reduce) { .studio .hq-desk.working .hq-face, .studio .hq-desk.working .hq-sit { animation: none !important; } }

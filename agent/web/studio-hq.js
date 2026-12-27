@@ -333,7 +333,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     card.append(desk(bot, duty === "paused" ? "off" : duty));
     const plate = h("div", "hq-plate");
     const nm = h("strong", "hq-name", bot.name);
-    const word = duty === "working" && bot.running ? `At work: ${bot.running.name}`
+    const word = duty === "working" && bot.running ? "At work"
       : duty === "idle" && bot.id === "main" ? "On call"
       : duty === "idle" && latest && latest.status === "ok" ? `Reported ${whenText(latest.at, t).replace(/^yesterday\b.*/, "yesterday")}`
       : duty === "idle" && latest ? `Last run failed ${whenText(latest.at, t)}`
@@ -588,7 +588,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
   /** Bots running a job right now, with when each started and how long it has run (real run state only). */
   function nowBox(v, t) {
     const busy = (v.bots || []).filter((b) => b.status === "working" && b.running);
-    if (!busy.length) return null;
+    if (busy.length < (phone ? 1 : 2)) return null; // one running job already leads the desktop header and its desk
     const now = h("section", "hq-nowbox"); now.setAttribute("aria-label", "At work now");
     now.append(h("h3", "", "At work now"));
     for (const b of busy) {
