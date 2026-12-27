@@ -194,7 +194,13 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     // A screen lit in the bot's colour, and a printed page on the desk, only when it really reported today.
     const today = !!(bot.latest && bot.latest.status === "ok" && new Date(bot.latest.at).toDateString() === new Date(now()).toDateString());
     svg.append(S("rect", { x: 115, y: 27, width: 50, height: 28, rx: 1.5, class: `hq-scr ${duty}${today ? " today" : ""}` }));
-    for (let i = 0; i < 3; i++) svg.append(S("rect", { x: 119, y: 32 + i * 6.5, width: [36, 24, 30][i], height: 2.4, rx: 1, class: "hq-scr-line" }));
+    if (duty === "working") {
+      // a running job's screen scrolls (clipped to the screen); the lines are not real output, only motion while the job really runs
+      const g = S("g", { class: "hq-scroll", "clip-path": "inset(0)" });
+      const cl = S("svg", { x: 115, y: 27, width: 50, height: 28, viewBox: "0 0 50 28", overflow: "hidden" });
+      for (let i = 0; i < 8; i++) cl.append(S("rect", { x: 4, y: 3 + i * 6.5, width: [36, 24, 30, 18, 33, 26, 38, 20][i], height: 2.4, rx: 1, class: "hq-scr-line hq-roll" }));
+      g.append(cl); svg.append(g);
+    } else for (let i = 0; i < 3; i++) svg.append(S("rect", { x: 119, y: 32 + i * 6.5, width: [36, 24, 30][i], height: 2.4, rx: 1, class: "hq-scr-line" }));
     svg.append(S("circle", { cx: 162, cy: 57.5, r: 1.3, class: `hq-led ${duty}` }));
     svg.append(S("rect", { x: 136, y: 60, width: 8, height: 3, class: "hq-mon" }));
     if (duty === "working") {
@@ -204,7 +210,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       svg.append(S("rect", { x: 117, y: 50, width: 14, height: 3, rx: 1.5, class: "hq-bar" }));
     }
     svg.append(S("rect", { x: 54, y: 66, width: 36, height: 5, rx: 1.5, class: "hq-kbd" }));
-    if (today && duty !== "working") { svg.append(S("path", { d: "M94 64 L122 62.5 L125 80 L97 81.5 Z", class: "hq-sheet" })); for (let i = 0; i < 4; i++) svg.append(S("path", { d: `M${99 + i * 0.3} ${67 + i * 3.3} L${119 + i * 0.3 - (i === 3 ? 7 : 0)} ${66 + i * 3.3}`, class: "hq-sheet-l" })); }
+    if (today && duty !== "working") { svg.append(S("path", { d: "M90 62 L128 60 L132 84 L94 86 Z", class: "hq-sheet" })); svg.append(S("path", { d: "M90 62 L128 60 L128.6 63.5 L90.6 65.5 Z", class: "hq-sheet-top" })); for (let i = 0; i < 4; i++) svg.append(S("path", { d: `M${96 + i * 0.4} ${69 + i * 4} L${124 + i * 0.4 - (i === 3 ? 10 : 0)} ${67.6 + i * 4}`, class: "hq-sheet-l" })); }
     if (duty === "working") for (let i = 0; i < 3; i++) svg.append(S("circle", { cx: 64 + i * 8, cy: 63, r: 1.8, class: "hq-type", vars: { "animation-delay": `${i * 0.18}s` } }));
     svg.append(prop(propOf(bot), 4, 64, 1.6));
     wrap.append(svg);

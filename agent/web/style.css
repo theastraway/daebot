@@ -4523,3 +4523,21 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .hq-wb b { font-size: 11px; }
 .hq-wb.empty span { color: var(--o-ink-2); font-weight: 500; }
 .hq-wb { white-space: nowrap; }
+
+/* HQ v27 (critic pass 26) */
+.hq-roll { animation: hq-roll 2.6s linear infinite; }
+@keyframes hq-roll { from { transform: translateY(0); } to { transform: translateY(-26px); } }
+.studio .hq-desk.working .hq-face { animation: hq-bob4 1.2s ease-in-out infinite; }
+@keyframes hq-bob4 { 0%, 100% { transform: translateY(0) rotate(0); } 25% { transform: translateY(-4px) rotate(-3deg); } 75% { transform: translateY(-1px) rotate(3deg); } }
+.hq-desk.working .hq-note { background-image: linear-gradient(90deg, transparent, var(--o-led), transparent); background-size: 40% 3px; background-repeat: no-repeat; background-position: -40% 0; animation: hq-edge 1.6s linear infinite; }
+@keyframes hq-edge { to { background-position: 140% 0; } }
+@media (prefers-reduced-motion: reduce) { .hq-roll, .studio .hq-desk.working .hq-face, .hq-desk.working .hq-note { animation: none !important; } }
+.hq-tag { left: 2px; right: auto; top: 2px; }
+.hq:not(.phone) .hq-wall { height: 36px; margin-bottom: 0; } .hq:not(.phone) .hq-wi { height: 34px; }
+.hq:not(.phone) .hq-room:not(.hq-brain) { padding-top: 11px; background-position: 0 0, 0 -20px, 0 -20px, 0 0, 0 0, 0 0; }
+.hq:not(.phone) .hq-room:not(.hq-brain)::after { inset: 79px 0 0 0; }
+.hq:not(.phone) .hq-room-head { margin-bottom: 4px; }
+.hq-desk.off > .hq-note { flex: 1 1 auto; }
+.hq-sheet-top { fill: var(--bc); }
+.hq-sheet-l { stroke-width: 1.5; }
+.wi-tick { stroke-width: 1.4; } .wi-hand { stroke-width: 1.8; } .wi-hand.h { stroke-width: 2.8; }
