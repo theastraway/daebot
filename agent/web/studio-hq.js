@@ -359,6 +359,10 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     } else if (bot.task) {
       note.append(h("p", "hq-find", bot.task.title));
       note.append(h("p", "hq-when", bot.id === "main" ? "Your main Daebot" : "Working on it"));
+    } else if (duty === "working" && bot.running) {
+      // a desk running its first job shows the run itself: the job's own name, when it started, how long so far
+      note.append(h("span", "hq-note-k run", "Running now"));
+      note.append(h("p", "hq-find", bot.running.name));
     } else {
       // The main desk already says "Daebot · On call"; drop the "Your main Daebot:" lead so its job reads in two lines.
       const pur = bot.id === "main" && bot.purpose ? bot.purpose.replace(/^your main daebot:\s*/i, "").replace(/^./, (c) => c.toUpperCase()) : bot.purpose;
@@ -402,8 +406,9 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       wb.append(h("b", "", "Next"), h("span", "", nb(nextText(nexts[0].next.at, t))));
     }
     const wallEl = wall(d, bots.length, t);
+    if (!wb && d.slug !== "paused") { wb = h("div", "hq-wb blank"); wb.setAttribute("aria-label", `${d.name}: no run scheduled`); wb.append(h("b", "", "Next"), h("span", "", "—")); }
     if (wb) {
-      // the board takes a window's place; phones keep only the room's own item beside it
+      // the board has a fixed spot on every wall (blank when nothing is scheduled), so the decor never moves; phones keep only the room's own item beside it
       if (phone && wallEl.children.length >= 2) { const keep = wallEl.children[1]; wallEl.replaceChildren(keep); }
       else if (wallEl.children.length >= 3) wallEl.lastChild.remove(); else if (wallEl.children.length === 2) wallEl.firstChild.remove();
       wallEl.prepend(wb);

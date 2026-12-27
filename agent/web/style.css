@@ -4689,3 +4689,9 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .hq:not(.phone) .hq-floor { -webkit-mask-image: linear-gradient(to bottom, var(--o-ink) calc(100% - 64px), transparent calc(100% - 6px)); mask-image: linear-gradient(to bottom, var(--o-ink) calc(100% - 64px), transparent calc(100% - 6px)); }
 .hq-chip.paused .hq-chip-face i { border-radius: 2px; background-color: var(--o-bg); box-shadow: 0 0 0 2px var(--o-bg); }
 .hq-next-at { display: block; font-weight: inherit; }
+
+/* HQ v42 (critic pass 41) */
+.hq-note-k.run { color: color-mix(in srgb, var(--o-led) 45%, var(--o-ink)); }
+.studio:not([data-office="light"]) .hq-note-k.run { color: var(--o-led); }
+.hq-wall .hq-wb.blank span { color: var(--o-ink-3); font-weight: 500; }
+.studio:not([data-office="light"]) .hq .hq-room { --hq-wall-c: color-mix(in srgb, var(--rc, var(--o-led)) 8%, color-mix(in srgb, var(--o-panel), var(--o-ink) 9%)); --hq-floor-c: color-mix(in srgb, var(--rc, var(--o-led)) 3%, color-mix(in srgb, var(--o-panel), var(--o-ink) 5%)); }
