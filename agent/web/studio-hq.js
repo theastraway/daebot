@@ -176,7 +176,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
   // A workstation: the bot's face in its chair (the chair is the bot's colour), a desk with its prop, a monitor whose screen shows what it is doing.
   function desk(bot, duty) {
     const wrap = h("div", "hq-ws");
-    const svg = S("svg", { viewBox: "0 0 180 100", class: "hq-ws-art", "aria-hidden": "true" });
+    const svg = S("svg", { viewBox: "2 2 172 92", class: "hq-ws-art", "aria-hidden": "true" });
     svg.style.setProperty("--bc", safeColor(bot.color));
     svg.append(S("ellipse", { cx: 90, cy: 93, rx: 80, ry: 6, class: "hq-shadow" }));
     svg.append(S("rect", { x: 46, y: 6, width: 52, height: 56, rx: 16, class: "hq-chair" }));
@@ -460,6 +460,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       btn.append(f, h("span", "hq-chip-name", b.name));
       const today = !!(b.latest && b.latest.status === "ok" && new Date(b.latest.at).toDateString() === new Date(t).toDateString());
       if (duty === "idle" && !today && b.id !== "main") btn.classList.add("waiting");
+      if (today) btn.classList.add("today");
       const when = duty === "idle" && b.latest && b.latest.status === "ok" ? (today ? `today ${clockText(b.latest.at)}` : `reported ${whenText(b.latest.at, t).replace(/^yesterday\b.*/, "yest.").replace(/^(\w{3}) .*/, "$1")}`) : "";
       const word = (duty === "off" && quiet ? "ready" : { working: "at work", blocked: "needs you", paused: "paused", off: "no job yet", fresh: "just reported" }[duty]) || (b.id === "main" ? "on call" : when ? nb(when) : "");
       if (word) btn.append(h("span", "hq-chip-state", word));
@@ -485,7 +486,13 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const lf = leadFind(v, t);
     const rest = dl.slice(1).filter((x) => !/^\d+ at work now/.test(x));
     if (dl.length) line.append(h("span", "hq-day-lead", dl[0]));
-    if (lf || rest.length) {
+    if (opts.phone && (lf || rest.length)) {
+      // Phones: two short lines, who reported last and what runs next; the report card below carries the title.
+      const lx = lf && (v.results || []).find((r) => r.status === "ok" && r.headline);
+      if (lx) { const a = h(lx.threadId ? "button" : "span", "hq-day-rest hq-day-find", nb(`Newest · ${lx.botName}, ${whenText(lx.at, t)}`)); if (lx.threadId) { a.type = "button"; a.addEventListener("click", () => openReport(lx.threadId)); } line.append(a); }
+      const nx = upcoming(v, t)[0];
+      if (nx) line.append(h("span", "hq-day-rest", nb(`Next · ${nx.botName}, ${nextText(nx.nextDueAt, t)}`)));
+    } else if (lf || rest.length) {
       const sub = h("span", "hq-day-rest");
       if (lf) {
         sub.append(document.createTextNode("Newest: "));
