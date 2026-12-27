@@ -4754,3 +4754,13 @@ button.hq-day-run:focus-visible { outline: 2px solid var(--o-led); outline-offse
 .hq-floor .hq-ws .hq-face { filter: drop-shadow(0 0 1.2px var(--o-white)) drop-shadow(0 1px 1px color-mix(in srgb, var(--o-ink) 30%, transparent)); }
 .studio:not([data-office="light"]) .hq-floor .hq-ws .hq-face { filter: drop-shadow(0 0 1.5px color-mix(in srgb, var(--o-white) 80%, transparent)); }
 .studio:not([data-office="light"]) .hq-room .hq-duty { color: color-mix(in srgb, var(--o-ink) 88%, var(--o-bg)); }
+
+/* HQ v48 (critic pass 47) */
+.hq-rail .oc-add-text, .hq-rail .oc-add input, .hq-rail .oc-add textarea { border-radius: 8px; }
+button.hq-day-run { padding-left: 4px; }
+.hq:not(.phone) .hq-floor .hq-desk .hq-find:not(.dim) { -webkit-line-clamp: 2; line-clamp: 2; }
+.studio:not([data-office="light"]) .hq-desk-top { fill: color-mix(in srgb, var(--o-hq-desk) 78%, var(--o-white)); }
+.studio:not([data-office="light"]) .hq-desk-edge { fill: color-mix(in srgb, var(--o-hq-desk-e) 85%, var(--o-white)); }
+.studio:not([data-office="light"]) .hq-body { stroke: color-mix(in srgb, var(--o-white) 35%, transparent); stroke-width: 1.2; }
+.studio:not([data-office="light"]) .hq-mon { stroke: color-mix(in srgb, var(--o-white) 22%, transparent); stroke-width: 1; }
+.studio:not([data-office="light"]) .hq .hq-room { --hq-floor-c: color-mix(in srgb, var(--o-panel), var(--o-white) 4%); }

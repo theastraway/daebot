@@ -352,7 +352,8 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       const fp = h("p", `hq-find${latest.status !== "ok" ? " bad" : ""}`, take); fp.title = latest.status === "ok" ? `${latest.headline}${latest.detail ? ` \u2014 ${latest.detail}` : ""}` : take;
       note.append(fp);
       const meta = h("p", "hq-when");
-      meta.append(h("span", "", latest.name));
+      // the job name shows in the right column with the full finding; the desk keeps the headline and what runs next
+      if (!bot.next) meta.append(h("span", "", latest.name));
       // the next run names its own job when it is not the one that just reported
       if (bot.next) {
         const other = bot.next.name && bot.next.name !== latest.name;
