@@ -363,6 +363,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       // a desk running its first job shows the run itself: the job's own name, when it started, how long so far
       note.append(h("span", "hq-note-k run", "Running now"));
       note.append(h("p", "hq-find", bot.running.name));
+      if (bot.purpose) { note.append(h("span", "hq-note-k sub", "What it does")); note.append(h("p", "hq-find dim two", cutWords(bot.purpose, 60))); }
     } else {
       // The main desk already says "Daebot · On call"; drop the "Your main Daebot:" lead so its job reads in two lines.
       const pur = bot.id === "main" && bot.purpose ? bot.purpose.replace(/^your main daebot:\s*/i, "").replace(/^./, (c) => c.toUpperCase()) : bot.purpose;
@@ -406,7 +407,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       wb.append(h("b", "", "Next"), h("span", "", nb(nextText(nexts[0].next.at, t))));
     }
     const wallEl = wall(d, bots.length, t);
-    if (!wb && d.slug !== "paused") { wb = h("div", "hq-wb blank"); wb.setAttribute("aria-label", `${d.name}: no run scheduled`); wb.append(h("b", "", "Next"), h("span", "", "—")); }
+    if (!wb && d.slug !== "paused" && d.slug !== "manager-office") { wb = h("div", "hq-wb blank"); wb.setAttribute("aria-label", `${d.name}: no run scheduled`); wb.append(h("b", "", "Next"), h("span", "", "No run set")); }
     if (wb) {
       // the board has a fixed spot on every wall (blank when nothing is scheduled), so the decor never moves; phones keep only the room's own item beside it
       if (phone && wallEl.children.length >= 2) { const keep = wallEl.children[1]; wallEl.replaceChildren(keep); }
@@ -642,7 +643,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const lf = leadFind(v, t);
     const rest = dl.slice(1).filter((x) => !/^\d+ at work now/.test(x));
     const runners = (v.bots || []).filter((b) => b.status === "working" && b.running);
-    if (runners.length) { const rl = h("span", "hq-day-run"); rl.append(h("i", "")); runners.slice(0, 2).forEach((b, i) => { rl.append(document.createTextNode(nb(`${i ? " · " : ""}${b.name} is running ${b.running.name} · `)), liveSince(b.running.at)); }); line.append(rl); }
+    if (runners.length) { const rl = h("button", "hq-day-run"); rl.type = "button"; rl.title = "Show the desk at work"; rl.addEventListener("click", () => { const dk = document.querySelector(".hq-desk.working"); if (dk) dk.scrollIntoView({ behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth", block: "center" }); }); rl.append(h("i", "")); runners.slice(0, 2).forEach((b, i) => { rl.append(document.createTextNode(nb(`${i ? " · " : ""}${b.name} is running ${b.running.name} · `)), liveSince(b.running.at)); }); line.append(rl); }
     if (dl.length) line.append(h("span", `hq-day-lead${runners.length ? " second" : ""}`, dl[0]));
     if (opts.phone && (lf || rest.length) && !runners.length) {
       // Phones: two short lines, who reported last and what runs next; the report card below carries the title.
