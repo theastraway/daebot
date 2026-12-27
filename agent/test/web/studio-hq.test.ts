@@ -79,7 +79,7 @@ test("the building: Manager office, then the Brain, then departments by size; ro
     { slug: "cards", name: "Cards and Wine", bots: ["c", "d", "e", "f", "g"] },
     { slug: "empty", name: "Empty", bots: [] },
   ] });
-  assert.deepEqual(plan.map((r: { kind: string; dept?: { slug: string } }) => r.kind === "dept" ? r.dept!.slug : r.kind), ["manager-office", "cards", "paused", "brain", "board"]);
+  assert.deepEqual(plan.map((r: { kind: string; dept?: { slug: string } }) => r.kind === "dept" ? r.dept!.slug : r.kind), ["manager-office", "cards", "brain", "paused", "board"]);
   assert.equal(roomSpan("brain", 0), 6);
   assert.equal(roomSpan("board", 0), 6);
   assert.equal(roomSpan("dept", 3), 9);

@@ -109,7 +109,8 @@ export function roomPlan(v) {
   // Departments by size; a Paused room (bots with their jobs switched off) always comes last.
   const rest = depts.filter((d) => d.slug !== "manager-office").sort((a, b) => (a.slug === "paused") - (b.slug === "paused") || b.bots.length - a.bots.length || a.name.localeCompare(b.name));
   // Desks first, so a screen share opens on the people; the Brain and the Coming up board follow.
-  return [...mgr.map((d) => ({ kind: "dept", dept: d })), ...rest.map((d) => ({ kind: "dept", dept: d })), { kind: "brain" }, { kind: "board" }];
+  const depts2 = rest.map((d) => ({ kind: "dept", dept: d }));
+  return [...mgr.map((d) => ({ kind: "dept", dept: d })), ...depts2.slice(0, 1), { kind: "brain" }, ...depts2.slice(1), { kind: "board" }];
 }
 /** How many of the floor's 12 grid columns a room takes. */
 export function roomSpan(kind, n) {
@@ -175,6 +176,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const face = avatarFor(h, bot, 44); face.classList.add("hq-face");
     wrap.append(face);
     if (duty === "blocked") wrap.append(h("i", "hq-ring"));
+    if (duty === "working") wrap.append(h("span", "hq-tag", "At work"));
     return wrap;
   }
 
