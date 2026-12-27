@@ -318,6 +318,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     card.append(desk(bot, duty === "paused" ? "off" : duty));
     const plate = h("div", "hq-plate");
     const nm = h("strong", "hq-name", bot.name);
+    if (String(bot.name || "").length > 18) nm.classList.add("long");
     const word = duty === "working" && bot.running ? `At work: ${bot.running.name}`
       : duty === "idle" && bot.id === "main" ? "On call"
       : duty === "idle" && latest && latest.status === "ok" ? `Reported ${whenText(latest.at, t).replace(/^yesterday\b.*/, "yesterday")}`

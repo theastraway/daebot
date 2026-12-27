@@ -4620,3 +4620,14 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .studio:not([data-office="light"]) .hq-room-head h3 { color: color-mix(in srgb, var(--rc, var(--o-ink)) 55%, var(--o-ink)); }
 .hq-floor .hq-ws .hq-face { left: calc(72 / 180 * 100% - 17px); top: 1%; }
 .hq.phone .hq-floor .hq-ws .hq-face { --av: 30px; left: calc(72 / 180 * 100% - 15px); }
+
+/* HQ v36 (critic pass 35): long names on one line, a still outline with a busier screen, a shorter room, darker grey text */
+.hq:not(.phone) .hq-name.long { font-size: 12.5px; letter-spacing: -.01em; }
+.hq-floor .hq-desk.working::before { content: none; }
+.hq-roll { animation-duration: 1.6s; fill: color-mix(in srgb, var(--bc) 45%, var(--o-white)); }
+.hq:not(.phone) .hq-wall { height: 26px; } .hq:not(.phone) .hq-wi { height: 24px; }
+.hq:not(.phone) .hq-room:not(.hq-brain)::after { inset: 69px 0 0 0; }
+.hq:not(.phone) .hq-room:not(.hq-brain) { background-position: 0 0, 0 -30px, 0 -30px, 0 0, 0 0, 0 0; }
+.hq:not(.phone) .hq-ws { width: min(100%, 172px); }
+.studio[data-office="light"] .hq-room:not(.hq-brain) .hq-duty { color: color-mix(in srgb, var(--o-ink) 88%, var(--o-bg)); }
+.hq:not(.phone) .hq-floor .hq-name { min-height: 35px; }
