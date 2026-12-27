@@ -4371,3 +4371,12 @@ button.hq-day-find:hover { text-decoration: underline; text-underline-offset: 4p
 .hq-desk.working .hq-ws { position: relative; }
 .hq-item-src, .hq-item-foot { font-size: 12.5px; color: var(--o-ink-2); }
 button.hq-day-find { font-family: var(--sans); font-weight: 700; }
+
+/* HQ v17 (critic pass 16) */
+.hq-day-rest button.hq-day-find { display: inline; font: inherit; font-weight: 650; color: var(--o-ink); text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--o-ink) 35%, transparent); text-underline-offset: 3px; }
+.hq-desk { display: flex; flex-direction: column; }
+.hq-desk > .hq-note { flex: 1; display: flex; flex-direction: column; }
+.hq-desk > .hq-note > .hq-when:first-of-type { margin-top: auto; }
+.hq-desk > .hq-note > .hq-find + .hq-when { margin-top: auto; padding-top: 4px; }
+.studio:not([data-office="light"]) .hq-mon { stroke: color-mix(in srgb, var(--o-ink) 22%, transparent); stroke-width: .8; }
+.hq.phone .hq-duty { white-space: nowrap; font-size: 12px; }
