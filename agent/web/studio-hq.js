@@ -637,7 +637,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       if (duty === "idle" && !today && b.id !== "main") btn.classList.add("waiting");
       if (today) btn.classList.add("today");
       if (b.id === "main" && duty === "idle") btn.classList.add("oncall");
-      const when = duty === "idle" && b.latest && b.latest.status === "ok" ? (today ? `today ${clockText(b.latest.at)}` : `reported ${whenText(b.latest.at, t).replace(/^yesterday\b.*/, "yesterday").replace(/^(\w{3}) .*/, "$1")}`) : "";
+      const when = duty === "idle" && b.latest && b.latest.status === "ok" ? (today ? clockText(b.latest.at) : `reported ${whenText(b.latest.at, t).replace(/^yesterday\b.*/, "yesterday").replace(/^(\w{3}) .*/, "$1")}`) : "";
       const word = ({ working: "at work", blocked: "needs you", paused: "paused", off: "no job yet", fresh: "just reported" }[duty]) || (b.id === "main" ? "on call" : when ? nb(when) : "");
       if (word) btn.append(h("span", "hq-chip-state", word));
       btn.title = `${b.name}: ${DUTY_WORD[duty]}`;
