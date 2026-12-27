@@ -226,7 +226,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       : duty === "idle" && latest ? `Last run failed ${whenText(latest.at, t)}`
       : duty === "idle" && bot.next ? `First run ${nextText(bot.next.at, t)}`
       : duty === "fresh" ? `Just reported, ${whenText(latest.at, t)}` : DUTY_WORD[duty];
-    const st = h("span", `hq-duty ${duty}`); st.append(h("i", ""), document.createTextNode(nb(word)));
+    const st = h("span", `hq-duty ${duty}${duty === "idle" && bot.id !== "main" && !(latest && latest.status === "ok" && new Date(latest.at).toDateString() === new Date(t).toDateString()) ? " older" : ""}`); st.append(h("i", ""), document.createTextNode(nb(word)));
     if (duty === "off") { st.lastChild.textContent = nb("No daily job yet"); if (quiet) st.hidden = true; } // a quiet office says it once, in the headline
     plate.append(nm, st);
     card.append(plate);

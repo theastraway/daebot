@@ -4407,3 +4407,12 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .hq.phone .hq-day button.hq-day-find { font: 600 14px var(--sans); color: var(--o-ink); text-decoration: underline; text-underline-offset: 3px; text-decoration-color: color-mix(in srgb, var(--o-ink) 35%, transparent); }
 .hq-chip.today .hq-chip-face { box-shadow: 0 0 0 3px var(--bc), 0 0 10px color-mix(in srgb, var(--bc) 60%, transparent); }
 .hq-rail { padding-bottom: 18px; }
+
+/* HQ v20 (critic pass 19) */
+.hq-desk.paused .hq-ws { opacity: 1; filter: grayscale(.9) brightness(1.04); }
+.studio:not([data-office="light"]) .hq-desk.paused .hq-ws { filter: grayscale(.9) brightness(.8); }
+.hq-desk > .hq-note > .hq-find + .hq-when { border-top: 1px dashed color-mix(in srgb, var(--o-ink) 18%, transparent); padding-top: 6px; margin-top: auto; }
+.hq-duty.older i { background: var(--o-ink-3); }
+.studio:not([data-office="light"]) .hq .hq-room { --hq-wall-c: color-mix(in srgb, var(--rc, var(--o-led)) 13%, var(--o-hq-wall)); }
+.studio:not([data-office="light"]) .hq-room:not(.hq-brain) { background-color: color-mix(in srgb, var(--rc, var(--o-led)) 4%, var(--hq-floor)); }
+.studio:not([data-office="light"]) .hq-when, .studio:not([data-office="light"]) .hq-item-src, .studio:not([data-office="light"]) .hq-item-foot, .studio:not([data-office="light"]) .hq-duty { color: color-mix(in srgb, var(--o-ink) 82%, var(--o-bg)); }
