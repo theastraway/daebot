@@ -96,6 +96,8 @@ test("a desk prop comes from the bot's own name or purpose, a mug when nothing m
   assert.equal(propOf({ name: "Travel Scout" }), "plane");
   assert.equal(propOf({ name: "Chief of Staff" }), "clipboard");
   assert.equal(propOf({ name: "Deal Desk" }), "tag");
+  assert.equal(propOf({ name: "Wine Investor" }), "chart");
+  assert.equal(propOf({ name: "Card Collection Manager" }), "binder");
   assert.equal(propOf({ name: "Quinn", purpose: "Triage new TCPA claims" }), "mug");
 });
 

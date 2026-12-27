@@ -142,7 +142,7 @@ export function roomSpan(kind, n) {
 /** A desk prop that says what the bot does, read from its own name and purpose (decoration only, never activity). */
 export function propOf(bot) {
   const s = `${(bot && bot.name) || ""} ${(bot && bot.purpose) || ""}`.toLowerCase();
-  const rules = [["wine", /\b(wine|sommelier|vino|cellar)/], ["card", /\b(card|collect|grading|psa)/], ["plane", /\b(travel|trip|flight|hotel)/], ["calendar", /\b(weekend|planner|schedule|calendar|family|event)/], ["clipboard", /\b(chief|brief|staff|assistant|ops)/], ["tag", /\b(deal|offer|sale|price|buy)/], ["coins", /\b(ledger|invoice|finance|cfo|money|budget|fundrais)/], ["scale", /\b(legal|law|contract|ip\b|compliance)/], ["lens", /\b(research|scout|search|analy)/], ["shield", /\b(qa|reliab|sre|security|hygiene)/]];
+  const rules = [["chart", /\b(invest|portfolio|market|trend)/], ["binder", /\b(collection|binder|inventory|catalog)/], ["wine", /\b(wine|sommelier|vino|cellar)/], ["card", /\b(card|collect|grading|psa)/], ["plane", /\b(travel|trip|flight|hotel)/], ["calendar", /\b(weekend|planner|schedule|calendar|family|event)/], ["clipboard", /\b(chief|brief|staff|assistant|ops)/], ["tag", /\b(deal|offer|sale|price|buy)/], ["coins", /\b(ledger|invoice|finance|cfo|money|budget|fundrais)/], ["scale", /\b(legal|law|contract|ip\b|compliance)/], ["lens", /\b(research|scout|search|analy)/], ["shield", /\b(qa|reliab|sre|security|hygiene)/]];
   for (const [k, re] of rules) if (re.test(s)) return k;
   return "mug";
 }
@@ -164,6 +164,8 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       case "calendar": P("rect", { x: 3, y: -20, width: 20, height: 19, rx: 2, class: "pl" }); P("rect", { x: 3, y: -20, width: 20, height: 6, rx: 2, class: "pf" }); for (let i = 0; i < 6; i++) P("rect", { x: 6 + (i % 3) * 5.5, y: -11 + Math.floor(i / 3) * 4.5, width: 3, height: 2.6, class: "pd" }); break;
       case "clipboard": P("rect", { x: 4, y: -22, width: 17, height: 21, rx: 2, class: "pd" }); P("rect", { x: 6, y: -19, width: 13, height: 16, class: "pl" }); P("rect", { x: 9, y: -24, width: 7, height: 4, rx: 1, class: "pf" }); P("path", { d: "M8 -14 L17 -14 M8 -10 L17 -10 M8 -6 L14 -6", class: "ps" }); break;
       case "tag": P("path", { d: "M3 -14 L11 -22 L24 -22 L24 -6 L11 -6 Z", class: "pf" }); P("circle", { cx: 20, cy: -14, r: 2, class: "pl" }); break;
+      case "chart": P("rect", { x: 2, y: -24, width: 22, height: 23, rx: 2, class: "pl" }); P("rect", { x: 5, y: -9, width: 4, height: 6, class: "pf" }); P("rect", { x: 11, y: -14, width: 4, height: 11, class: "pd" }); P("rect", { x: 17, y: -20, width: 4, height: 17, class: "pf" }); break;
+      case "binder": P("rect", { x: 3, y: -24, width: 19, height: 23, rx: 2, class: "pd" }); P("rect", { x: 7, y: -21, width: 13, height: 17, rx: 1, class: "pl" }); for (let i = 0; i < 3; i++) P("circle", { cx: 5, cy: -19 + i * 7, r: 1.2, class: "pf" }); P("rect", { x: 9, y: -18, width: 4, height: 5, class: "pf" }); P("rect", { x: 14, y: -18, width: 4, height: 5, class: "pf" }); P("rect", { x: 9, y: -11, width: 4, height: 5, class: "pf" }); break;
       case "coins": for (let i = 0; i < 4; i++) P("ellipse", { cx: 13, cy: -4 - i * 4, rx: 9, ry: 3, class: i % 2 ? "pd" : "pf" }); break;
       case "scale": P("path", { d: "M13 -24 L13 -2 M6 -1 L20 -1 M3 -20 L23 -20", class: "ps" }); P("path", { d: "M1 -13 L3 -20 L5 -13 Z M21 -13 L23 -20 L25 -13 Z", class: "pf" }); break;
       case "lens": P("circle", { cx: 11, cy: -14, r: 7, class: "pl" }); P("circle", { cx: 11, cy: -14, r: 7, class: "ps" }); P("path", { d: "M16 -9 L23 -2", class: "ps thick" }); break;
@@ -283,6 +285,13 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     }
     head.append(sub);
     el.append(head);
+    // A whiteboard on the room's wall with the room's next scheduled run (real schedule, nothing when none).
+    const nexts = bots.filter((b) => b.next && b.next.at).sort((a, b) => a.next.at - b.next.at);
+    if (nexts.length && d.slug !== "paused") {
+      const wb = h("div", "hq-wb"); wb.setAttribute("aria-label", `${d.name}: next run`);
+      wb.append(h("b", "", "Next"), h("span", "", nb(phone ? shortNext(nexts[0].next.at, t) : nextText(nexts[0].next.at, t))));
+      head.append(wb);
+    }
     const grid = h("div", "hq-desks");
     for (const b of bots) grid.append(workstation(b, t, d.slug === "paused"));
     el.append(grid);
