@@ -82,7 +82,7 @@ export function dayLine(v, now = Date.now()) {
       const team = (v.bots || []).filter((b) => b.id !== "main").length;
       const timed = ((v.scheduled || []).length) > 0;
       if (!team) parts.push("No reports yet");
-      else if (!timed) parts.push(`${team} ${team === 1 ? "bot" : "bots"} on the team, none on a schedule yet. Give one a daily job and its reports land here`);
+      else if (!timed) parts.push(`${team} ${team === 1 ? "bot" : "bots"} ready. Give one a daily job to start.`);
       else parts.push("No reports yet");
     }
   }
@@ -174,12 +174,15 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     svg.append(S("path", { d: "M8 62 L172 62 L164 80 L16 80 Z", class: "hq-desk-top" }));
     svg.append(S("path", { d: "M16 80 L164 80 L164 85 L16 85 Z", class: "hq-desk-edge" }));
     svg.append(S("rect", { x: 112, y: 24, width: 56, height: 36, rx: 3, class: "hq-mon" }));
-    svg.append(S("rect", { x: 115, y: 27, width: 50, height: 28, rx: 1.5, class: `hq-scr ${duty}` }));
+    // A screen lit in the bot's colour, and a printed page on the desk, only when it really reported today.
+    const today = !!(bot.latest && bot.latest.status === "ok" && new Date(bot.latest.at).toDateString() === new Date(now()).toDateString());
+    svg.append(S("rect", { x: 115, y: 27, width: 50, height: 28, rx: 1.5, class: `hq-scr ${duty}${today ? " today" : ""}` }));
     for (let i = 0; i < 3; i++) svg.append(S("rect", { x: 119, y: 32 + i * 6.5, width: [36, 24, 30][i], height: 2.4, rx: 1, class: "hq-scr-line" }));
     svg.append(S("circle", { cx: 162, cy: 57.5, r: 1.3, class: `hq-led ${duty}` }));
     svg.append(S("rect", { x: 136, y: 60, width: 8, height: 3, class: "hq-mon" }));
     if (duty === "working") svg.append(S("rect", { x: 115, y: 27, width: 14, height: 28, class: "hq-sweep" }));
     svg.append(S("rect", { x: 54, y: 66, width: 36, height: 5, rx: 1.5, class: "hq-kbd" }));
+    if (today && duty !== "working") { svg.append(S("path", { d: "M100 65 L118 64 L120 76 L102 77 Z", class: "hq-paper" })); for (let i = 0; i < 3; i++) svg.append(S("path", { d: `M${104 + i * 0.2} ${68 + i * 2.6} L${115 + i * 0.2 - (i === 2 ? 4 : 0)} ${67.4 + i * 2.6}`, class: "hq-paper-l" })); }
     if (duty === "working") for (let i = 0; i < 3; i++) svg.append(S("circle", { cx: 64 + i * 8, cy: 63, r: 1.8, class: "hq-type", vars: { "animation-delay": `${i * 0.18}s` } }));
     svg.append(prop(propOf(bot), 4, 64, 1.6));
     wrap.append(svg);
@@ -190,6 +193,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     return wrap;
   }
 
+  let quiet = false; // no bot on a schedule: the headline says so once, so desks do not repeat it
   function workstation(bot, t, paused = false) {
     const raw = dutyOf(bot, t);
     const duty = paused && raw !== "working" && raw !== "blocked" ? "paused" : raw;
@@ -208,7 +212,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       : duty === "idle" && bot.next ? `First run ${nextText(bot.next.at, t)}`
       : duty === "fresh" ? `Just reported, ${whenText(latest.at, t)}` : DUTY_WORD[duty];
     const st = h("span", `hq-duty ${duty}`); st.append(h("i", ""), document.createTextNode(nb(word)));
-    if (duty === "off") st.lastChild.textContent = nb("No daily job yet");
+    if (duty === "off") { st.lastChild.textContent = nb("No daily job yet"); if (quiet) st.hidden = true; } // a quiet office says it once, in the headline
     plate.append(nm, st);
     card.append(plate);
     const note = h("div", "hq-note");
@@ -227,7 +231,9 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       note.append(h("p", "hq-find", bot.task.title));
       note.append(h("p", "hq-when", bot.id === "main" ? "Your main Daebot" : "Working on it"));
     } else {
-      note.append(h("p", "hq-find dim", bot.purpose || (bot.id === "main" ? "Plans, builds and directs your bots" : "No report yet")));
+      // The main desk already says "Daebot · On call"; drop the "Your main Daebot:" lead so its job reads in two lines.
+      const pur = bot.id === "main" && bot.purpose ? bot.purpose.replace(/^your main daebot:\s*/i, "").replace(/^./, (c) => c.toUpperCase()) : bot.purpose;
+      note.append(h("p", "hq-find dim", pur || (bot.id === "main" ? "Plans, builds and directs your bots" : "No report yet")));
       if (duty !== "off") note.append(h("p", "hq-when", bot.next ? nb(`First report ${nextText(bot.next.at, t)}`) : bot.id === "main" ? "On call any time" : duty === "paused" ? "Its jobs are switched off." : ""));
     }
     if (duty === "working" && bot.running && !latest) { const p = h("p", "hq-when hq-now-t"); p.append(h("span", "", nb(`${bot.running.name} · started ${clockText(bot.running.at)}`)), h("span", "", nb(elapsedText(bot.running.at, t)))); note.append(p); }
@@ -421,7 +427,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
 
       btn.append(f, h("span", "hq-chip-name", b.name));
       const word = { working: "at work", blocked: "needs you", paused: "paused", off: "no job yet", fresh: "just reported" }[duty];
-      if (word) btn.append(h("span", "hq-chip-state", word));
+      if (word && !(duty === "off" && !(v.scheduled || []).length)) btn.append(h("span", "hq-chip-state", word));
       btn.title = `${b.name}: ${DUTY_WORD[duty]}`;
       btn.addEventListener("click", () => { if (duty === "blocked") openNeeds(); else if (b.latest && b.latest.threadId) openReport(b.latest.threadId); else openBot(b); });
       el.append(btn);
@@ -435,6 +441,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const sig = JSON.stringify([v.bots.map((b) => [b.id, b.name, b.color, b.face, b.status, b.needs, b.latest && b.latest.id, b.next && b.next.at, b.running && b.running.name, b.task && b.task.title]), v.departments.map((d) => [d.slug, d.name, d.palette, d.bots]), (v.results || []).map((r) => r.id), (v.scheduled || []).map((s) => s.nextDueAt), (v.needsYou || []).length, v.today, Math.floor(t / 60_000), !!opts.phone]);
     if (sig === lastSig && lastEl) { if (opts.taskBox && opts.taskBox.parentElement !== lastEl.querySelector(".hq-rail")) { const rl = lastEl.querySelector(".hq-rail"); const fd = rl && rl.querySelector(".hq-feed"); if (rl) rl.insertBefore(opts.taskBox, fd ? fd.nextSibling : null); } return lastEl; }
     lastSig = sig;
+    quiet = !(v.scheduled || []).length;
     const root = h("div", `hq${opts.phone ? " phone" : ""}`);
     const line = h("p", "hq-day"); line.setAttribute("role", "status");
     const dl = dayLine(v, t);
@@ -445,7 +452,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const floor = h("div", "hq-floor"); floor.setAttribute("aria-label", "The office");
     for (const r of roomPlan(v)) { if (r.kind === "board") continue; floor.append(r.kind === "brain" ? brain(v, t) : r.kind === "board" ? whiteboard(v, t) : room(r.dept, v, t)); }
     // Phones read top to bottom: what the bots found comes before the building.
-    if (opts.phone) main.append(strip(v, t), rail(v, t, opts.taskBox, true), floor); else main.append(floor, rail(v, t, opts.taskBox, false));
+    if (opts.phone) main.append(strip(v, t), floor, rail(v, t, opts.taskBox, true)); else main.append(floor, rail(v, t, opts.taskBox, false));
     root.append(main);
     primed = true;
     lastEl = root;

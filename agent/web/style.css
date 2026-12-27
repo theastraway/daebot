@@ -4334,3 +4334,11 @@ button.wf-item-main:hover .wf-item-n { text-decoration: underline; text-underlin
 .hq-duty.off { color: var(--o-ink-2); }
 
 .hq-brain-art { max-height: 210px; }
+
+/* HQ v14 (critic pass 13): a real report today lights the screen and leaves a page on the desk */
+.hq-scr.today { fill: color-mix(in srgb, var(--bc) 34%, var(--o-mon)); }
+.hq-scr.today ~ .hq-scr-line { fill: color-mix(in srgb, var(--bc) 55%, var(--o-bg)); opacity: .9; }
+.hq-paper { fill: var(--o-bg); stroke: color-mix(in srgb, var(--o-ink) 25%, transparent); stroke-width: .6; }
+.hq-paper-l { stroke: color-mix(in srgb, var(--bc) 70%, var(--o-ink)); stroke-width: 1.1; stroke-linecap: round; }
+.hq-note .hq-find.dim { -webkit-line-clamp: 3; line-clamp: 3; }
+.hq-floor > .hq-room:first-child .hq-find.dim { -webkit-line-clamp: 3; line-clamp: 3; }

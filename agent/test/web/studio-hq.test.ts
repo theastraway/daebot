@@ -69,7 +69,7 @@ test("a quiet day still explains itself: the last report and the next run, never
   assert.deepEqual(dayLine(view({ results: [], scheduled: [], bots: [], today: { completed: 0 } }), NOW), ["No reports yet"]);
   assert.deepEqual(upcoming(view(), NOW).map((s: { name: string }) => s.name), ["Weekly scorecard"]);
   // a team with no schedule says so in words, and how to change it
-  assert.deepEqual(dayLine(view({ results: [], scheduled: [], today: { completed: 0 } }), NOW), ["2 bots on the team, none on a schedule yet. Give one a daily job and its reports land here", "1 at work now: Deal Desk (Setup check)"]);
+  assert.deepEqual(dayLine(view({ results: [], scheduled: [], today: { completed: 0 } }), NOW), ["2 bots ready. Give one a daily job to start.", "1 at work now: Deal Desk (Setup check)"]);
 });
 
 test("the building: Manager office, then the Brain, then departments by size; room widths on a 12-column floor", () => {
