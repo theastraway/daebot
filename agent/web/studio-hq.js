@@ -210,6 +210,53 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     return wrap;
   }
 
+  /** The room's wall: a few large things that belong to the room. Decoration only; the clock shows the real time. */
+  function wall(d, n, t) {
+    const key = `${d.slug} ${d.name}`.toLowerCase();
+    const theme = /card/.test(key) ? "shelf" : /wine|cellar|somm/.test(key) ? "rack" : /manager/.test(key) ? "clock" : /paused/.test(key) ? "blinds" : /front|office|staff|ops|plan/.test(key) ? "board" : "art";
+    const items = n <= 1 ? [theme] : n === 2 ? ["window", theme] : ["window", theme, theme === "board" ? "art" : "window"];
+    const el = h("div", "hq-wall"); el.setAttribute("aria-hidden", "true");
+    for (const k of items) el.append(wallItem(k, t));
+    return el;
+  }
+  function wallItem(k, t) {
+    const W = k === "clock" ? 44 : k === "art" ? 56 : 104;
+    const svg = S("svg", { viewBox: `0 0 ${W} 44`, class: `hq-wi hq-wi-${k}` });
+    svg.style.setProperty("width", `${W}px`);
+    const A = (tag, at) => svg.append(S(tag, at));
+    if (k === "window" || k === "blinds") {
+      A("rect", { x: 1, y: 1, width: W - 2, height: 42, rx: 2, class: "wi-frame" });
+      A("rect", { x: 5, y: 5, width: (W - 14) / 2, height: 34, class: "wi-sky" }); A("rect", { x: 9 + (W - 14) / 2, y: 5, width: (W - 14) / 2, height: 34, class: "wi-sky" });
+      if (k === "blinds") for (let i = 0; i < 8; i++) A("rect", { x: 4, y: 6 + i * 4.2, width: W - 8, height: 2.6, class: "wi-slat" });
+      else { A("path", { d: `M10 34 L22 10 L28 10 L16 34 Z`, class: "wi-glare" }); A("path", { d: `M${W / 2 + 10} 34 L${W / 2 + 20} 14 L${W / 2 + 24} 14 L${W / 2 + 14} 34 Z`, class: "wi-glare" }); }
+      A("rect", { x: 0, y: 41, width: W, height: 3, rx: 1, class: "wi-sill" });
+    } else if (k === "shelf") {
+      for (let r = 0; r < 2; r++) {
+        for (let i = 0; i < 6; i++) { const x = 6 + i * 16; A("rect", { x, y: 3 + r * 21, width: 12, height: 16, rx: 1.5, class: "wi-slab" }); A("rect", { x: x + 1.5, y: 4.5 + r * 21, width: 9, height: 3, class: `wi-label c${(i + r) % 4}` }); A("rect", { x: x + 2.5, y: 9 + r * 21, width: 7, height: 8, class: "wi-card" }); }
+        A("rect", { x: 1, y: 19 + r * 21, width: W - 2, height: 3, rx: 1, class: "wi-plank" });
+      }
+    } else if (k === "rack") {
+      A("rect", { x: 1, y: 1, width: W - 2, height: 42, rx: 3, class: "wi-rack" });
+      A("rect", { x: 4, y: 4, width: W - 8, height: 36, rx: 2, class: "wi-rack-glow" });
+      for (let r = 0; r < 4; r++) for (let i = 0; i < 9; i++) A("circle", { cx: 10 + i * 10.6, cy: 9 + r * 9, r: 3.4, class: `wi-bottle${(r * 9 + i) % 5 === 2 ? " light" : ""}` });
+    } else if (k === "board") {
+      A("rect", { x: 1, y: 1, width: W - 2, height: 42, rx: 2, class: "wi-cork" });
+      const notes = [[8, 6], [30, 10], [54, 5], [78, 9], [14, 24], [44, 25], [70, 24]];
+      notes.forEach(([x, y], i) => { A("rect", { x, y, width: 16, height: 13, rx: 1, class: `wi-note c${i % 4}` }); A("circle", { cx: x + 8, cy: y + 1.5, r: 1.3, class: "wi-pin" }); });
+      A("path", { d: "M16 8 L38 12 L62 7 L86 11 M22 26 L52 27 L78 26", class: "wi-thread" });
+    } else if (k === "clock") {
+      const d0 = new Date(t), mm = d0.getMinutes(), hh = (d0.getHours() % 12) + mm / 60;
+      A("circle", { cx: 22, cy: 22, r: 20, class: "wi-clock" }); A("circle", { cx: 22, cy: 22, r: 17, class: "wi-face" });
+      for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; A("path", { d: `M${22 + Math.sin(a) * 14} ${22 - Math.cos(a) * 14} L${22 + Math.sin(a) * 16} ${22 - Math.cos(a) * 16}`, class: "wi-tick" }); }
+      const ha = (hh / 12) * Math.PI * 2, ma = (mm / 60) * Math.PI * 2;
+      A("path", { d: `M22 22 L${22 + Math.sin(ha) * 8} ${22 - Math.cos(ha) * 8}`, class: "wi-hand h" }); A("path", { d: `M22 22 L${22 + Math.sin(ma) * 13} ${22 - Math.cos(ma) * 13}`, class: "wi-hand" });
+      A("circle", { cx: 22, cy: 22, r: 1.6, class: "wi-pin" });
+    } else {
+      A("rect", { x: 1, y: 3, width: W - 2, height: 38, rx: 1.5, class: "wi-frame" }); A("rect", { x: 5, y: 7, width: W - 10, height: 30, class: "wi-canvas" });
+      A("circle", { cx: 20, cy: 20, r: 7, class: "wi-note c1" }); A("path", { d: `M5 37 L22 24 L32 31 L42 22 L${W - 5} 33 L${W - 5} 37 Z`, class: "wi-note c2" });
+    }
+    return svg;
+  }
   let phone = false; // narrow screens get the short day ("Mon 10:04 AM") so "Next:" stays on one line
   const shortNext = (at, t) => nextText(at, t).replace(/^tomorrow /, `${new Date(at).toLocaleDateString("en-US", { weekday: "short" })} `);
   /** A job description cut at a word, never mid-word. */
@@ -289,9 +336,10 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const nexts = bots.filter((b) => b.next && b.next.at).sort((a, b) => a.next.at - b.next.at);
     if (nexts.length && d.slug !== "paused") {
       const wb = h("div", "hq-wb"); wb.setAttribute("aria-label", `${d.name}: next run`);
-      wb.append(h("b", "", "Next"), h("span", "", nb(phone ? shortNext(nexts[0].next.at, t) : nextText(nexts[0].next.at, t))));
+      wb.append(h("b", "", "Next"), h("span", "", nb(shortNext(nexts[0].next.at, t))));
       head.append(wb);
     }
+    el.append(wall(d, bots.length, t));
     const grid = h("div", "hq-desks");
     for (const b of bots) grid.append(workstation(b, t, d.slug === "paused"));
     el.append(grid);
@@ -510,7 +558,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       if (nx) line.append(h("span", "hq-day-rest", nb(`Next · ${nx.botName}, ${nextText(nx.nextDueAt, t)}`)));
     } else if (lf || rest.length) {
       const sub = h("span", "hq-day-rest");
-      if (lf) {
+      if (false && lf) { // the newest finding leads the right column; the desktop header does not repeat it
         sub.append(document.createTextNode("Newest: "));
         const a = h(lf.threadId ? "button" : "span", "hq-day-find", lf.text);
         if (lf.threadId) { a.type = "button"; a.title = "Open this report"; a.addEventListener("click", () => openReport(lf.threadId)); }

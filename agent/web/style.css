@@ -4461,3 +4461,48 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .hq-rail .hq-item-head { display: block; -webkit-line-clamp: unset; line-clamp: unset; overflow: visible; }
 .hq-desk.off .hq-note { border-top-style: solid; }
 .hq-room-head h3 { order: 0; } .hq-room-head .hq-room-sub { order: 2; }
+
+/* HQ v25 (picture pass): a wall with things that belong to the room, room light, soft shadows, floor depth */
+.hq-wall { display: flex; justify-content: space-around; align-items: flex-end; gap: 10px; height: 48px; margin: 0 4px 6px; overflow: hidden; }
+.hq-wi { height: 44px; flex: 0 0 auto; }
+.hq-room:not(.hq-brain), .studio:not([data-office="light"]) .hq-room:not(.hq-brain) {
+  background:
+    radial-gradient(120% 70% at 18% 0%, var(--hq-light), transparent 62%),
+    linear-gradient(to bottom, transparent 0 96px, color-mix(in srgb, var(--rc, var(--o-led)) 55%, var(--hq-desk-e)) 96px 99px, color-mix(in srgb, var(--o-ink) 7%, transparent) 99px 110px, transparent 110px),
+    linear-gradient(to bottom, var(--hq-wall-c) 0 96px, transparent 96px),
+    linear-gradient(var(--o-dots) 1px, transparent 1px) 0 0 / 22px 22px,
+    linear-gradient(90deg, var(--o-dots) 1px, transparent 1px) 0 0 / 22px 22px,
+    var(--hq-floor-c);
+}
+.hq .hq-room { --hq-light: color-mix(in srgb, var(--o-white) 55%, transparent); --hq-floor-c: color-mix(in srgb, var(--rc, var(--o-led)) 5%, var(--hq-floor)); }
+.studio:not([data-office="light"]) .hq .hq-room { --hq-light: color-mix(in srgb, var(--o-led) 9%, transparent); --hq-floor-c: color-mix(in srgb, var(--o-hq-floor) 50%, var(--o-hq-wall)); }
+.hq-room:not(.hq-brain)::after { inset: 99px 0 0 0; background: linear-gradient(to bottom, transparent 20%, color-mix(in srgb, var(--o-ink) 8%, transparent)); }
+.hq.phone .hq-room:not(.hq-brain) { background-size: auto, auto, auto, 22px 22px, 22px 22px, auto; }
+.wi-frame { fill: color-mix(in srgb, var(--hq-desk-e) 80%, var(--o-ink)); }
+.wi-sky { fill: color-mix(in srgb, var(--o-pal-teal) 30%, var(--o-white)); }
+.studio:not([data-office="light"]) .wi-sky { fill: color-mix(in srgb, var(--o-pal-indigo) 35%, var(--o-bg)); }
+.wi-glare { fill: color-mix(in srgb, var(--o-white) 55%, transparent); }
+.studio:not([data-office="light"]) .wi-glare { fill: color-mix(in srgb, var(--o-white) 10%, transparent); }
+.wi-sill, .wi-plank { fill: var(--hq-desk-e); }
+.wi-slat { fill: color-mix(in srgb, var(--hq-desk) 80%, var(--o-ink)); }
+.wi-slab { fill: color-mix(in srgb, var(--o-white) 70%, var(--o-pal-teal)); stroke: color-mix(in srgb, var(--o-ink) 30%, transparent); stroke-width: .6; }
+.studio:not([data-office="light"]) .wi-slab { fill: color-mix(in srgb, var(--o-white) 30%, var(--o-hq-wall)); }
+.wi-card { fill: color-mix(in srgb, var(--o-pal-yellow) 45%, var(--o-pal-pink)); }
+.wi-label.c0, .wi-note.c0 { fill: var(--o-pal-yellow); } .wi-label.c1, .wi-note.c1 { fill: var(--o-pal-pink); } .wi-label.c2, .wi-note.c2 { fill: var(--o-pal-teal); } .wi-label.c3, .wi-note.c3 { fill: var(--o-pal-green); }
+.wi-rack { fill: color-mix(in srgb, var(--hq-desk-e) 75%, var(--o-ink)); }
+.wi-rack-glow { fill: color-mix(in srgb, var(--o-pal-yellow) 30%, var(--hq-desk-e)); }
+.studio:not([data-office="light"]) .wi-rack-glow { fill: color-mix(in srgb, var(--o-pal-yellow) 28%, var(--o-hq-wall)); filter: drop-shadow(0 0 4px color-mix(in srgb, var(--o-pal-yellow) 50%, transparent)); }
+.wi-bottle { fill: color-mix(in srgb, var(--o-pal-pink) 45%, var(--o-ink)); stroke: color-mix(in srgb, var(--o-pal-yellow) 40%, transparent); stroke-width: .6; }
+.wi-bottle.light { fill: color-mix(in srgb, var(--o-pal-yellow) 70%, var(--o-white)); }
+.wi-cork { fill: color-mix(in srgb, var(--o-pal-orange) 35%, var(--hq-desk)); stroke: var(--hq-desk-e); stroke-width: 1.5; }
+.wi-pin { fill: var(--o-ink); }
+.wi-thread { fill: none; stroke: color-mix(in srgb, var(--o-pal-pink) 70%, var(--o-ink)); stroke-width: .8; }
+.wi-clock { fill: var(--hq-desk-e); } .wi-face { fill: var(--o-panel); }
+.studio[data-office="light"] .wi-face { fill: var(--o-white); }
+.wi-tick, .wi-hand { stroke: var(--o-ink); stroke-width: 1; stroke-linecap: round; } .wi-hand.h { stroke-width: 2; }
+.wi-canvas { fill: color-mix(in srgb, var(--o-pal-teal) 18%, var(--o-panel)); }
+.hq-shadow { opacity: .55; filter: blur(2px); }
+.hq-desk.working .hq-face { animation: hq-bob 1.6s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) { .hq-desk.working .hq-face { animation: none; } }
+.hq.phone .hq-wall { height: 40px; } .hq.phone .hq-wi { height: 36px; }
+.hq-wi { transform-origin: bottom center; } .hq:not(.phone) .hq-wall { height: 54px; } .hq:not(.phone) .hq-wi { height: 50px; }
