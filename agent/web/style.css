@@ -4683,3 +4683,9 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .studio:not([data-office="light"]) .wi-digi-box { fill: color-mix(in srgb, var(--o-bg) 80%, var(--o-ink)); }
 .hq.phone .hq-floor .hq-desk .hq-find:not(.dim) { -webkit-line-clamp: 3; line-clamp: 3; }
 .wi-digi { font-size: 19px; letter-spacing: 0; } 
+
+/* HQ v41 (critic pass 40): a pause mark for paused bots (grey dot stays "reported earlier"), a firmer scroll fade */
+.hq-duty.paused i, .hq-chip.paused .hq-chip-face i { border-radius: 1px; border: 0; box-shadow: none; background: linear-gradient(90deg, var(--o-ink-2) 0 36%, transparent 36% 64%, var(--o-ink-2) 64%); }
+.hq:not(.phone) .hq-floor { -webkit-mask-image: linear-gradient(to bottom, var(--o-ink) calc(100% - 64px), transparent calc(100% - 6px)); mask-image: linear-gradient(to bottom, var(--o-ink) calc(100% - 64px), transparent calc(100% - 6px)); }
+.hq-chip.paused .hq-chip-face i { border-radius: 2px; background-color: var(--o-bg); box-shadow: 0 0 0 2px var(--o-bg); }
+.hq-next-at { display: block; font-weight: inherit; }

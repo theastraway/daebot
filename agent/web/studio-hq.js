@@ -347,7 +347,13 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       note.append(fp);
       const meta = h("p", "hq-when");
       meta.append(h("span", "", latest.name));
-      if (bot.next) meta.append(h("span", "hq-next", nb(`Next: ${nextText(bot.next.at, t)}`)));
+      // the next run names its own job when it is not the one that just reported
+      if (bot.next) {
+        const other = bot.next.name && bot.next.name !== latest.name;
+        const nx = h("span", "hq-next", other ? `Next: ${bot.next.name}` : nb(`Next: ${nextText(bot.next.at, t)}`));
+        if (other) nx.append(h("span", "hq-next-at", nb(nextText(bot.next.at, t))));
+        meta.append(nx);
+      }
       note.append(meta);
       if (duty === "working" && bot.running) { const m = h("span", "hq-now-t", nb(`Started ${clockText(bot.running.at)} · `)); m.append(liveSince(bot.running.at)); meta.append(m); }
     } else if (bot.task) {
