@@ -212,6 +212,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       meta.append(h("span", "", latest.name));
       if (bot.next) meta.append(h("span", "hq-next", nb(`Next: ${nextText(bot.next.at, t)}`)));
       note.append(meta);
+      if (duty === "working" && bot.running) meta.append(h("span", "hq-now-t", nb(`Started ${clockText(bot.running.at)}`)));
     } else if (bot.task) {
       note.append(h("p", "hq-find", bot.task.title));
       note.append(h("p", "hq-when", bot.id === "main" ? "Your main Daebot" : "Working on it"));
@@ -219,6 +220,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       note.append(h("p", "hq-find dim", bot.purpose || (bot.id === "main" ? "Plans, builds and directs your bots" : "No report yet")));
       if (duty !== "off") note.append(h("p", "hq-when", bot.next ? nb(`First report ${nextText(bot.next.at, t)}`) : bot.id === "main" ? "On call any time" : duty === "paused" ? "Its jobs are switched off." : ""));
     }
+    if (duty === "working" && bot.running && !latest) note.append(h("p", "hq-when hq-now-t", nb(`${bot.running.name} · started ${clockText(bot.running.at)}`)));
     card.append(note);
     // A report that came in a moment ago rises toward the Brain, once.
     if (latest && latest.status === "ok" && !seen.has(latest.id)) {
@@ -312,8 +314,12 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     });
     svg.append(S("circle", { cx, cy, r: 22, class: "hq-core" }));
     const word = S("text", { x: cx, y: cy + 4, class: "hq-core-t", "text-anchor": "middle" }); word.textContent = "MIND"; svg.append(word);
-    const lastFiled = (v.results || []).find((r) => r.filed && r.status === "ok");
-    if (lastFiled) { const lf = h("p", "hq-brain-last"); lf.append(h("span", "", "Newest in MIND: "), h("b", "", lastFiled.headline), h("span", "", ` · ${lastFiled.botName}, ${whenText(lastFiled.at, t)}`)); el.append(lf); }
+    const filed = (v.results || []).filter((r) => r.filed && r.status === "ok").slice(0, 3);
+    if (filed.length) {
+      const ol = h("ol", "hq-filed"); ol.setAttribute("aria-label", "Newest in MIND");
+      for (const f of filed) { const li = h("li", ""); li.append(h("b", "", f.headline), h("span", "", nb(`${f.botName} · ${whenText(f.at, t)}`))); ol.append(li); }
+      el.append(h("p", "hq-filed-t", "Newest in your MIND"), ol);
+    }
     const open = h("button", "hq-link-btn", "Explore your MIND"); open.type = "button"; open.addEventListener("click", () => openRoom("mymind"));
     el.append(open);
     return el;
@@ -326,6 +332,18 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       n.append(h("strong", "", `${v.needsYou.length} waiting on you`), h("span", "", v.needsYou[0].title));
       n.addEventListener("click", () => openNeeds());
       r.append(n);
+    }
+    const busy = (v.bots || []).filter((b) => b.status === "working" && b.running);
+    if (busy.length) {
+      const now = h("section", "hq-nowbox"); now.setAttribute("aria-label", "At work now");
+      now.append(h("h3", "", "At work now"));
+      for (const b of busy) {
+        const row = h("button", "hq-now-row"); row.type = "button"; row.style.setProperty("--bc", safeColor(b.color));
+        row.append(avatarFor(h, b, 26));
+        const tx = h("span", ""); tx.append(h("b", "", b.name), h("span", "", nb(`${b.running.name} · started ${clockText(b.running.at)}`)));
+        row.append(tx); row.addEventListener("click", () => openBot(b)); now.append(row);
+      }
+      r.append(now);
     }
     if (upcoming(v, t).length) r.append(whiteboard(v, t));
     const found = h("section", "hq-feed");
