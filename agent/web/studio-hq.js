@@ -409,7 +409,12 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     }
     const wallEl = wall(d, bots.length, t);
     // an empty board when nothing is scheduled: the decor stays put and the wall does not shout a negative
-    if (!wb && d.slug !== "paused" && d.slug !== "manager-office") { wb = h("div", "hq-wb blank"); wb.setAttribute("aria-label", `${d.name}: no run scheduled`); }
+    if (!wb && d.slug !== "paused" && d.slug !== "manager-office") {
+      // nothing scheduled in this room: the board offers the one real action, giving a bot a daily job
+      wb = h("div", "hq-wb blank"); wb.setAttribute("aria-label", `${d.name}: no run scheduled`);
+      const free = bots.find((b) => dutyOf(b, t) === "off") || bots[0];
+      if (free) { const go = h("button", "hq-give", "Give one a job"); go.type = "button"; go.style.setProperty("--bc", safeColor(free.color)); go.addEventListener("click", () => openBot(free)); wb.append(go); }
+    }
     if (wb) {
       // the board has a fixed spot on every wall (blank when nothing is scheduled), so the decor never moves; phones keep only the room's own item beside it
       if (phone && wallEl.children.length >= 2) { const keep = wallEl.children[1]; wallEl.replaceChildren(keep); }

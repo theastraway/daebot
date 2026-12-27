@@ -4727,3 +4727,13 @@ button.hq-day-run:focus-visible { outline: 2px solid var(--o-led); outline-offse
 .hq-wall .hq-wb.blank { min-width: 64px; min-height: 17px; }
 .studio:not([data-office="light"]) .hq-wall .hq-wb { background: color-mix(in srgb, var(--o-panel), var(--o-white) 10%); color: var(--o-ink); }
 .studio:not([data-office="light"]) .hq-wall .hq-wb b { color: color-mix(in srgb, var(--rc, var(--o-ink)) 55%, var(--o-ink)); }
+
+/* HQ v45 (critic pass 44) */
+.hq-wall .hq-wb.blank .hq-give { font: 700 11.5px var(--sans); color: var(--o-ink); }
+.hq-desk.working { animation: hq-frame2 1s ease-in-out infinite; }
+@keyframes hq-frame2 { 0%, 100% { box-shadow: 0 0 0 3px var(--o-led), 0 0 8px color-mix(in srgb, var(--o-led) 25%, transparent); background-color: color-mix(in srgb, var(--o-led) 4%, transparent); } 50% { box-shadow: 0 0 0 3px var(--o-led), 0 0 34px color-mix(in srgb, var(--o-led) 80%, transparent); background-color: color-mix(in srgb, var(--o-led) 16%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .hq-desk.working { animation: none !important; box-shadow: 0 0 0 3px var(--o-led); } }
+.hq.phone button.hq-day-run .hq-tick { display: block; padding-left: 19px; }
+.hq-floor .hq-desk.working::before { content: none; }
+.hq-wall .hq-wb.blank .hq-give { all: unset; cursor: pointer; font: 700 11.5px var(--sans); color: var(--o-ink); text-decoration: underline; text-decoration-color: var(--bc); text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.hq-wall .hq-wb.blank .hq-give:focus-visible { outline: 2px solid var(--o-led); outline-offset: 2px; }
