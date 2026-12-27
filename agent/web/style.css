@@ -4579,3 +4579,7 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .studio:not([data-office="light"]) .hq .hq-room { --hq-floor-c: color-mix(in srgb, var(--rc, var(--o-led)) 10%, color-mix(in srgb, var(--o-hq-floor) 50%, var(--o-hq-wall))); --hq-wall-c: color-mix(in srgb, var(--rc, var(--o-led)) 12%, color-mix(in srgb, var(--o-hq-wall) 85%, var(--o-ink))); }
 .studio:not([data-office="light"]) .hq-wall .hq-wi { filter: brightness(1.25) saturate(1.15); }
 .studio:not([data-office="light"]) .hq-wb { filter: brightness(1.1); }
+
+/* HQ v32 (critic pass 31) */
+.hq-tick { font: inherit; letter-spacing: inherit; text-transform: none; padding: 0; border: 0; font-variant-numeric: tabular-nums; }
+.hq.phone .hq-desks > .hq-desk:last-child:nth-child(odd):not(:only-child) { grid-column: 1 / -1; justify-self: center; width: calc(50% - 4px); }

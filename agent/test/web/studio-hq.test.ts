@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error plain browser module
-import { leadFind, elapsedText, propOf, readLook, clockText, whenText, nextText, dutyOf, dayLine, upcoming, roomPlan, roomSpan, FRESH_MS, OFF_MS } from "../../web/studio-hq.js";
+import { leadFind, elapsedText, tickText, propOf, readLook, clockText, whenText, nextText, dutyOf, dayLine, upcoming, roomPlan, roomSpan, FRESH_MS, OFF_MS } from "../../web/studio-hq.js";
 
 // Times are built in local time so the tests read the same in any zone.
 const at = (y: number, mo: number, d: number, h: number, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
@@ -116,11 +116,10 @@ test("the line over the floor leads with today's newest real finding, and says n
   assert.equal(leadFind(view({ results: [{ id: "d", botName: "Wine Investor", headline: "x", at: at(2026, 12, 26, 6, 30), status: "ok" }] }), NOW), null);
 });
 
-test("tickText is a real stopwatch of the running job", async () => {
-  const { tickText } = await import("../../web/studio-hq.js");
-  assert.equal(tickText(0), "0:00");
-  assert.equal(tickText(247_000), "4:07");
-  assert.equal(tickText(3_729_000), "1:02:09");
+test("tickText is a real stopwatch of the running job", () => {
+  assert.equal(tickText(0), "0 s");
+  assert.equal(tickText(247_000), "4 min 07 s");
+  assert.equal(tickText(3_729_000), "1 h 02 min");
   assert.equal(tickText(-5), "");
   assert.equal(tickText(NaN), "");
 });

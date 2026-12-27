@@ -125,12 +125,12 @@ export function roomPlan(v) {
   return [...mgr.map((d) => ({ kind: "dept", dept: d })), ...live, { kind: "brain" }, ...off, { kind: "board" }];
 }
 /** How long a job has been running, from its real start time ("4 min so far"). */
-/** A running job's real elapsed time as a ticking stopwatch: "4:07", "1:02:09". */
+/** A running job's real elapsed time, ticking each second: "42 s", "16 min 34 s", "1 h 02 min". */
 export function tickText(ms) {
   if (!Number.isFinite(ms) || ms < 0) return "";
   const s = Math.floor(ms / 1000), hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
   const p = (n) => String(n).padStart(2, "0");
-  return hh ? `${hh}:${p(mm)}:${p(ss)}` : `${mm}:${p(ss)}`;
+  return hh ? `${hh} h ${p(mm)} min` : mm ? `${mm} min ${p(ss)} s` : `${ss} s`;
 }
 let tickTimer = 0;
 function startTick() {
@@ -138,10 +138,18 @@ function startTick() {
   tickTimer = setInterval(() => {
     const els = document.querySelectorAll(".hq-tick[data-since]");
     if (!els.length) { clearInterval(tickTimer); tickTimer = 0; return; }
-    for (const e of els) e.textContent = tickText(Date.now() - Number(e.dataset.since));
+    for (const e of els) e.textContent = nb(`${tickText(Date.now() - Number(e.dataset.since))} so far`);
   }, 1000);
 }
 
+/** One live "16 min 34 s so far" element; every running-time spot uses it, so they always agree. */
+function liveSince(at, cls = "") {
+  const since = new Date(at).getTime();
+  const el = document.createElement("span"); el.className = `hq-tick ${cls}`.trim();
+  if (!Number.isFinite(since)) return el;
+  el.dataset.since = String(since); el.textContent = nb(`${tickText(Date.now() - since)} so far`); startTick();
+  return el;
+}
 export function elapsedText(at, t) {
   const start = new Date(at).getTime();
   if (!Number.isFinite(start)) return "";
@@ -299,12 +307,6 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     card.title = latest && latest.threadId ? `Open ${bot.name}'s report` : `Open ${bot.name}`;
     card.addEventListener("click", () => { if (duty === "blocked") openNeeds(); else if (latest && latest.threadId) openReport(latest.threadId); else openBot(bot); });
     card.append(desk(bot, duty === "paused" ? "off" : duty));
-    if (duty === "working") {
-      const tag = h("span", "hq-tag", "At work");
-      const since = bot.running ? new Date(bot.running.at).getTime() : NaN;
-      if (Number.isFinite(since)) { const tk = h("span", "hq-tick", tickText(Date.now() - since)); tk.dataset.since = String(since); tag.append(tk); startTick(); }
-      card.append(tag);
-    }
     const plate = h("div", "hq-plate");
     const nm = h("strong", "hq-name", bot.name);
     const word = duty === "working" && bot.running ? `At work: ${bot.running.name}`
@@ -328,7 +330,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       meta.append(h("span", "", latest.name));
       if (bot.next) meta.append(h("span", "hq-next", nb(`Next: ${nextText(bot.next.at, t)}`)));
       note.append(meta);
-      if (duty === "working" && bot.running) meta.append(h("span", "hq-now-t", nb(`Started ${clockText(bot.running.at)} · ${elapsedText(bot.running.at, t)}`)));
+      if (duty === "working" && bot.running) { const m = h("span", "hq-now-t", nb(`Started ${clockText(bot.running.at)} · `)); m.append(liveSince(bot.running.at)); meta.append(m); }
     } else if (bot.task) {
       note.append(h("p", "hq-find", bot.task.title));
       note.append(h("p", "hq-when", bot.id === "main" ? "Your main Daebot" : "Working on it"));
@@ -339,7 +341,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       note.append(h("p", "hq-find dim", cutWords(pur) || (bot.id === "main" ? "Plans, builds and directs your bots" : "No report yet")));
       if (duty !== "off") note.append(h("p", "hq-when", bot.next ? nb(`First report ${nextText(bot.next.at, t)}`) : bot.id === "main" ? "On call any time" : duty === "paused" ? "Its jobs are switched off." : ""));
     }
-    if (duty === "working" && bot.running && !latest) { const p = h("p", "hq-when hq-now-t"); p.append(h("span", "", nb(`Started ${clockText(bot.running.at)}`)), h("span", "", nb(elapsedText(bot.running.at, t)))); note.append(p); }
+    if (duty === "working" && bot.running && !latest) { const p = h("p", "hq-when hq-now-t"); p.append(h("span", "", nb(`Started ${clockText(bot.running.at)}`)), liveSince(bot.running.at)); note.append(p); }
     card.append(note);
     // A report that came in a moment ago rises toward the Brain, once.
     if (latest && latest.status === "ok" && !seen.has(latest.id)) {
@@ -464,7 +466,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     if (upcoming(v, t).length) r.append(whiteboard(v, t));
     const found = h("section", "hq-feed");
     const fh = h("header", "hq-rail-head"); fh.append(h("h3", "", "What your bots found"));
-    const allBtn = h("button", "hq-link-btn", "Today"); allBtn.type = "button"; allBtn.addEventListener("click", () => openRoom("today"));
+    const allBtn = h("button", "hq-link-btn", "All reports"); allBtn.type = "button"; allBtn.addEventListener("click", () => openRoom("today"));
     fh.append(allBtn);
     found.append(fh);
     const results = (v.results || []).slice(0, phone ? 4 : 12);
@@ -527,7 +529,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     for (const b of busy) {
       const row = h("button", "hq-now-row"); row.type = "button"; row.style.setProperty("--bc", safeColor(b.color));
       row.append(avatarFor(h, b, 26));
-      const tx = h("span", ""); tx.append(h("b", "", b.name), h("span", "", nb(`${b.running.name} · started ${clockText(b.running.at)}`)), h("span", "hq-now-t", nb(elapsedText(b.running.at, t))));
+      const tx = h("span", ""); tx.append(h("b", "", b.name), h("span", "", nb(`${b.running.name} · started ${clockText(b.running.at)}`)), liveSince(b.running.at, "hq-now-t"));
       row.append(tx); row.addEventListener("click", () => openBot(b)); now.append(row);
     }
     return now;
@@ -590,7 +592,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const rest = dl.slice(1).filter((x) => !/^\d+ at work now/.test(x));
     const runners = (v.bots || []).filter((b) => b.status === "working" && b.running);
     if (dl.length) line.append(h("span", "hq-day-lead", dl[0]));
-    if (runners.length) { const rl = h("span", "hq-day-run"); rl.append(h("i", ""), document.createTextNode(nb(runners.slice(0, 2).map((b) => `${b.name} is running ${b.running.name} · ${elapsedText(b.running.at, t)}`).join(" · ")))); line.append(rl); }
+    if (runners.length) { const rl = h("span", "hq-day-run"); rl.append(h("i", "")); runners.slice(0, 2).forEach((b, i) => { rl.append(document.createTextNode(nb(`${i ? " · " : ""}${b.name} is running ${b.running.name} · `)), liveSince(b.running.at)); }); line.append(rl); }
     if (opts.phone && (lf || rest.length)) {
       // Phones: two short lines, who reported last and what runs next; the report card below carries the title.
       const lx = lf && (v.results || []).find((r) => r.status === "ok" && r.headline);
