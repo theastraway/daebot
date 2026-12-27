@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error plain browser module
-import { leadFind, elapsedText, tickText, propOf, readLook, clockText, whenText, nextText, dutyOf, dayLine, upcoming, roomPlan, roomSpan, FRESH_MS, OFF_MS } from "../../web/studio-hq.js";
+import { leadFind, elapsedText, tickText, propOf, readLook, clockText, whenText, nextText, dutyOf, onCall, dayLine, upcoming, roomPlan, roomSpan, FRESH_MS, OFF_MS } from "../../web/studio-hq.js";
 
 // Times are built in local time so the tests read the same in any zone.
 const at = (y: number, mo: number, d: number, h: number, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
@@ -122,4 +122,16 @@ test("tickText is a real stopwatch of the running job", () => {
   assert.equal(tickText(3_729_000), "1 h 02 min");
   assert.equal(tickText(-5), "");
   assert.equal(tickText(NaN), "");
+});
+
+test("a bot with a purpose and no timed routine is on call, not idle without a job", () => {
+  const NOW = Date.now();
+  const desk = { id: "deal", status: "idle", purpose: "Send it any card or bottle for sale", lastSeen: NOW - OFF_MS - 1 };
+  assert.equal(onCall(desk), true);
+  assert.equal(dutyOf(desk, NOW), "idle");
+  assert.equal(onCall({ ...desk, next: { at: NOW + 1000 } }), false, "a timed routine means it is not on demand");
+  assert.equal(onCall({ ...desk, department: "paused" }), false, "paused stays paused");
+  assert.equal(onCall({ id: "b", purpose: "" }), false);
+  assert.equal(dutyOf({ id: "b", status: "idle", lastSeen: NOW - OFF_MS - 1 }, NOW), "off", "no purpose: still no job yet");
+  assert.equal(onCall({ id: "main" }), true);
 });
