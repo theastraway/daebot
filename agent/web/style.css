@@ -4380,3 +4380,21 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .hq-desk > .hq-note > .hq-find + .hq-when { margin-top: auto; padding-top: 4px; }
 .studio:not([data-office="light"]) .hq-mon { stroke: color-mix(in srgb, var(--o-ink) 22%, transparent); stroke-width: .8; }
 .hq.phone .hq-duty { white-space: nowrap; font-size: 12px; }
+
+/* HQ v18 (critic pass 17): rooms read as places — a back wall and a skirting line the desks stand in front of — and a lit screen glows */
+.hq-room:not(.hq-brain), .studio:not([data-office="light"]) .hq-room:not(.hq-brain) {
+  background:
+    linear-gradient(to bottom, transparent 0 68px, color-mix(in srgb, var(--rc, var(--o-led)) 55%, var(--hq-desk-e)) 68px 71px, color-mix(in srgb, var(--o-ink) 6%, transparent) 71px 80px, transparent 80px),
+    linear-gradient(to bottom, var(--hq-wall-c) 0 68px, transparent 68px),
+    linear-gradient(var(--o-dots) 1px, transparent 1px) 0 0 / 22px 22px,
+    linear-gradient(90deg, var(--o-dots) 1px, transparent 1px) 0 0 / 22px 22px,
+    color-mix(in srgb, var(--rc, var(--o-led)) 7%, var(--hq-floor));
+}
+.hq .hq-room { --hq-wall-c: color-mix(in srgb, var(--rc, var(--o-led)) 20%, var(--o-bg)); }
+.studio:not([data-office="light"]) .hq .hq-room { --hq-wall-c: color-mix(in srgb, var(--rc, var(--o-led)) 22%, var(--o-hq-wall)); }
+.hq-glow { fill: var(--bc); opacity: .42; filter: blur(7px); }
+.studio:not([data-office="light"]) .hq-glow { opacity: .55; }
+.hq-floor .hq-desk .hq-find:not(.dim) { -webkit-line-clamp: 3; line-clamp: 3; }
+.hq-cta-tx b { text-wrap: balance; }
+.hq-chip-face { box-shadow: 0 0 0 3px color-mix(in srgb, var(--bc) 85%, transparent); }
+.studio:not([data-office="light"]) .hq-room:not(.hq-brain) { --hq-floor-mix: 6%; }
