@@ -197,7 +197,12 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     for (let i = 0; i < 3; i++) svg.append(S("rect", { x: 119, y: 32 + i * 6.5, width: [36, 24, 30][i], height: 2.4, rx: 1, class: "hq-scr-line" }));
     svg.append(S("circle", { cx: 162, cy: 57.5, r: 1.3, class: `hq-led ${duty}` }));
     svg.append(S("rect", { x: 136, y: 60, width: 8, height: 3, class: "hq-mon" }));
-    if (duty === "working") svg.append(S("rect", { x: 115, y: 27, width: 14, height: 28, class: "hq-sweep" }));
+    if (duty === "working") {
+      svg.insertBefore(S("ellipse", { cx: 90, cy: 90, rx: 78, ry: 9, class: "hq-floorglow" }), svg.firstChild);
+      svg.append(S("rect", { x: 115, y: 27, width: 14, height: 28, class: "hq-sweep" }));
+      svg.append(S("rect", { x: 117, y: 50, width: 46, height: 3, rx: 1.5, class: "hq-bar-track" }));
+      svg.append(S("rect", { x: 117, y: 50, width: 14, height: 3, rx: 1.5, class: "hq-bar" }));
+    }
     svg.append(S("rect", { x: 54, y: 66, width: 36, height: 5, rx: 1.5, class: "hq-kbd" }));
     if (today && duty !== "working") { svg.append(S("path", { d: "M94 64 L122 62.5 L125 80 L97 81.5 Z", class: "hq-sheet" })); for (let i = 0; i < 4; i++) svg.append(S("path", { d: `M${99 + i * 0.3} ${67 + i * 3.3} L${119 + i * 0.3 - (i === 3 ? 7 : 0)} ${66 + i * 3.3}`, class: "hq-sheet-l" })); }
     if (duty === "working") for (let i = 0; i < 3; i++) svg.append(S("circle", { cx: 64 + i * 8, cy: 63, r: 1.8, class: "hq-type", vars: { "animation-delay": `${i * 0.18}s` } }));

@@ -4506,3 +4506,20 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 @media (prefers-reduced-motion: reduce) { .hq-desk.working .hq-face { animation: none; } }
 .hq.phone .hq-wall { height: 40px; } .hq.phone .hq-wi { height: 36px; }
 .hq-wi { transform-origin: bottom center; } .hq:not(.phone) .hq-wall { height: 54px; } .hq:not(.phone) .hq-wi { height: 50px; }
+
+/* HQ v26 (critic pass 25): a running desk you can see across a Zoom call */
+.hq-floorglow { fill: var(--o-led); opacity: .35; filter: blur(6px); animation: hq-floorpulse 2.2s ease-in-out infinite; }
+@keyframes hq-floorpulse { 0%, 100% { opacity: .22; } 50% { opacity: .55; } }
+.hq-bar-track { fill: color-mix(in srgb, var(--o-white) 25%, transparent); }
+.hq-bar { fill: var(--o-white); animation: hq-bar 1.8s ease-in-out infinite; }
+@keyframes hq-bar { 0% { transform: translateX(0); } 50% { transform: translateX(32px); } 100% { transform: translateX(0); } }
+.hq-type { r: 2.4; }
+@media (prefers-reduced-motion: reduce) { .hq-floorglow, .hq-bar { animation: none !important; } }
+.hq-tag { left: auto; right: 6px; top: 6px; transform: none; }
+.studio[data-office="light"] .hq-desk.working .hq-duty, .studio[data-office="light"] .hq-now-t, .studio[data-office="light"] .hq-desk.working .hq-when { color: color-mix(in srgb, var(--o-led) 30%, var(--o-ink)); }
+.hq:not(.phone) .hq-wall { height: 46px; margin-bottom: 2px; } .hq:not(.phone) .hq-wi { height: 42px; }
+.hq-room:not(.hq-brain), .studio:not([data-office="light"]) .hq-room:not(.hq-brain) { background-position: 0 0, 0 -8px, 0 -8px, 0 0, 0 0, 0 0; }
+.hq-room:not(.hq-brain)::after { inset: 91px 0 0 0; }
+.hq-wb b { font-size: 11px; }
+.hq-wb.empty span { color: var(--o-ink-2); font-weight: 500; }
+.hq-wb { white-space: nowrap; }
