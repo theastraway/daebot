@@ -75,7 +75,14 @@ export function dayLine(v, now = Date.now()) {
     parts.push(`${today.length} report${today.length === 1 ? "" : "s"} in today from ${list(names.slice(0, 4))}${names.length > 4 ? ` and ${names.length - 4} more` : ""}`);
   } else {
     const last = results.find((r) => r.status === "ok");
-    parts.push(last ? `Quiet so far today. Last report: ${last.botName}, ${whenText(last.at, now)}` : "No reports yet");
+    if (last) parts.push(`Quiet so far today. Last report: ${last.botName}, ${whenText(last.at, now)}`);
+    else {
+      const team = (v.bots || []).filter((b) => b.id !== "main").length;
+      const timed = ((v.scheduled || []).length) > 0;
+      if (!team) parts.push("No reports yet");
+      else if (!timed) parts.push(`${team} ${team === 1 ? "bot" : "bots"} on the team, none on a schedule yet. Give one a daily job and its reports land here`);
+      else parts.push("No reports yet");
+    }
   }
   const done = v.today ? Math.max(0, v.today.completed - today.length) : 0;
   if (done > 0) parts.push(`${done} task${done === 1 ? "" : "s"} finished`);
@@ -98,11 +105,12 @@ export function roomPlan(v) {
   const depts = ((v && v.departments) || []).filter((d) => d && d.bots && d.bots.length);
   const mgr = depts.filter((d) => d.slug === "manager-office");
   const rest = depts.filter((d) => d.slug !== "manager-office").sort((a, b) => b.bots.length - a.bots.length || a.name.localeCompare(b.name));
-  return [...mgr.map((d) => ({ kind: "dept", dept: d })), { kind: "brain" }, ...rest.map((d) => ({ kind: "dept", dept: d }))];
+  return [...mgr.map((d) => ({ kind: "dept", dept: d })), { kind: "brain" }, { kind: "board" }, ...rest.map((d) => ({ kind: "dept", dept: d }))];
 }
 /** How many of the floor's 12 grid columns a room takes. */
 export function roomSpan(kind, n) {
   if (kind === "brain") return 6;
+  if (kind === "board") return 12;
   if (n <= 2) return 6;
   return 12;
 }
@@ -120,6 +128,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     svg.style.setProperty("--bc", safeColor(bot.color));
     svg.append(S("ellipse", { cx: 80, cy: 86, rx: 70, ry: 5, class: "hq-shadow" }));
     svg.append(S("rect", { x: 30, y: 42, width: 64, height: 10, rx: 5, class: "hq-chair" }));
+    svg.append(S("rect", { x: 30, y: 42, width: 64, height: 3, rx: 1.5, class: "hq-chair-top" }));
     svg.append(S("path", { d: "M10 60 L150 60 L144 76 L16 76 Z", class: "hq-desk-top" }));
     svg.append(S("path", { d: "M16 76 L144 76 L144 80 L16 80 Z", class: "hq-desk-edge" }));
     // monitor (the screen faces you)
@@ -165,9 +174,10 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       note.append(h("p", "hq-when", bot.id === "main" ? "Your main Daebot" : "Working on it"));
     } else {
       note.append(h("p", "hq-find dim", bot.purpose || (bot.id === "main" ? "Plans, builds and directs your bots" : "No report yet")));
-      note.append(h("p", "hq-when", bot.next ? `First report ${nextText(bot.next.at, t)}` : "No schedule yet"));
+      note.append(h("p", "hq-when", bot.next ? `First report ${nextText(bot.next.at, t)}` : bot.id === "main" ? "Answers you any time" : "No schedule yet"));
     }
     card.append(note);
+    if (duty === "working") card.append(h("span", "hq-bubble", bot.running ? `${bot.running.name}…` : bot.task ? `${bot.task.title}…` : "Working…"));
     // A report that came in a moment ago rises toward the Brain, once.
     if (latest && latest.status === "ok" && !seen.has(latest.id)) {
       if (primed && t - latest.at <= FRESH_MS) card.append(h("i", "hq-paper"));
@@ -178,29 +188,55 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
 
   function room(d, v, t) {
     const bots = d.bots.map((id) => v.bots.find((b) => b.id === id)).filter(Boolean);
+    const onDuty = bots.filter((b) => dutyOf(b, t) !== "off");
+    const resting = bots.filter((b) => dutyOf(b, t) === "off");
     const el = h("section", `hq-room pal-${d.palette || "indigo"}`);
-    el.style.gridColumn = `span ${roomSpan("dept", bots.length)}`;
+    el.style.gridColumn = `span ${onDuty.length ? roomSpan("dept", onDuty.length) : resting.length > 4 ? 12 : 6}`;
     const head = h("header", "hq-room-head");
     const at = bots.filter((b) => b.status === "working").length;
     head.append(h("h3", "", d.name));
-    const sub = h("span", "hq-room-sub", `${bots.length} ${bots.length === 1 ? "desk" : "desks"}${at ? ` · ${at} at work` : ""}${d.needsYou ? ` · ${d.needsYou} waiting on you` : ""}`);
+    const sub = h("span", "hq-room-sub", `${bots.length} ${bots.length === 1 ? "bot" : "bots"}${at ? ` · ${at} at work` : ""}${d.needsYou ? ` · ${d.needsYou} waiting on you` : ""}`);
     head.append(sub);
     el.append(head);
-    const grid = h("div", "hq-desks");
-    for (const b of bots) grid.append(workstation(b, t));
-    el.append(grid);
-    if (d.slug === "manager-office") el.append(whiteboard(v, t));
+    if (onDuty.length) {
+      const grid = h("div", "hq-desks");
+      for (const b of onDuty) grid.append(workstation(b, t));
+      el.append(grid);
+    }
+    if (resting.length) {
+      const ro = h("div", "hq-roster");
+      ro.append(h("p", "hq-roster-t", onDuty.length ? "Not on a schedule yet" : `${resting.length === 1 ? "This bot is" : `These ${resting.length} bots are`} hired but not on a schedule yet. Give one a daily job and its desk lights up with what it finds.`));
+      const ul = h("div", "hq-roster-list");
+      for (const b of resting) {
+        const btn = h("button", "hq-mate"); btn.type = "button"; btn.title = `Open ${b.name}`;
+        btn.style.setProperty("--bc", safeColor(b.color));
+        btn.append(avatarFor(h, b, 26), h("span", "", b.name));
+        btn.addEventListener("click", () => openBot(b));
+        ul.append(btn);
+      }
+      ro.append(ul);
+      el.append(ro);
+    }
     return el;
   }
 
   // The Manager office's whiteboard: what runs next, soonest first.
   function whiteboard(v, t) {
-    const wb = h("section", "hq-board"); wb.setAttribute("aria-label", "Coming up");
-    wb.append(h("h4", "", "Coming up"));
-    const next = upcoming(v, t).slice(0, 5);
-    if (!next.length) { wb.append(h("p", "hq-empty", "Nothing timed yet. When a bot gets a routine, its next run shows here.")); return wb; }
+    const wb = h("section", "hq-room hq-board"); wb.setAttribute("aria-label", "Coming up");
+    wb.style.gridColumn = `span ${roomSpan("board")}`;
+    const head = h("header", "hq-room-head"); head.append(h("h3", "", "Coming up"));
+    const all = upcoming(v, t);
+    if (all.length) head.append(h("span", "hq-room-sub", `${all.length} timed ${all.length === 1 ? "run" : "runs"} ahead`));
+    wb.append(head);
+    const next = all.slice(0, 5);
+    if (!next.length) { wb.append(h("p", "hq-empty", "Nothing timed yet. When a bot gets a daily or weekly job, its next run shows here.")); return wb; }
     const ol = h("ol", "hq-times");
-    for (const s of next) { const li = h("li", ""); li.append(h("time", "", nextText(s.nextDueAt, t)), h("span", "", `${s.botName}: ${s.name}`)); ol.append(li); }
+    for (const s of next) {
+      const b = (v.bots || []).find((y) => y.name === s.botName);
+      const li = h("li", ""); li.style.setProperty("--bc", safeColor(b && b.color));
+      li.append(h("time", "", nextText(s.nextDueAt, t)), h("b", "", s.botName), h("span", "", s.name));
+      ol.append(li);
+    }
     wb.append(ol);
     return wb;
   }
@@ -216,7 +252,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     el.append(head);
     const bots = v.bots.filter((b) => b.id !== "main");
     const since = (v.today && v.today.since) || startOfDay(t);
-    const svg = S("svg", { viewBox: "-62 -4 364 160", class: "hq-brain-art", role: "img", "aria-label": `The Brain: your MIND. ${bots.length} bots report into it.` });
+    const svg = S("svg", { viewBox: "-66 -22 372 182", class: "hq-brain-art", role: "img", "aria-label": `The Brain: your MIND. ${bots.length} bots report into it.` });
     const cx = 120, cy = 75, R = 56;
     const active = bots.some((b) => b.latest && b.latest.at >= since);
     const ring = S("g", { class: `hq-brain-ring${active ? " turning" : ""}` });
@@ -234,7 +270,13 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       svg.append(n);
       const lx = x + (Math.cos(a) >= 0 ? 7 : -7), ly = y + (Math.abs(Math.cos(a)) < 0.3 ? (Math.sin(a) < 0 ? -7 : 12) : 3);
       const lab = S("text", { x: Math.abs(Math.cos(a)) < 0.3 ? x : lx, y: ly, class: `hq-node-t${lit ? " lit" : ""}`, "text-anchor": Math.abs(Math.cos(a)) < 0.3 ? "middle" : Math.cos(a) >= 0 ? "start" : "end" });
-      lab.textContent = b.name.length > 16 ? `${b.name.slice(0, 15)}…` : b.name;
+      const words = b.name.split(" ");
+      if (b.name.length > 14 && words.length > 1) {
+        let cut = 1, best = Infinity;
+        for (let k = 1; k < words.length; k++) { const d = Math.abs(words.slice(0, k).join(" ").length - words.slice(k).join(" ").length); if (d < best) { best = d; cut = k; } }
+        const up = Math.sin(a) < -0.3 && Math.abs(Math.cos(a)) < 0.3;
+        [words.slice(0, cut).join(" "), words.slice(cut).join(" ")].forEach((w, k) => { const ts = S("tspan", { x: lab.getAttribute("x"), dy: k ? "1.1em" : up ? "-1.1em" : Math.abs(Math.cos(a)) >= 0.3 ? "-0.45em" : "0" }); ts.textContent = w; lab.append(ts); });
+      } else lab.textContent = b.name;
       svg.append(lab);
     });
     svg.append(S("circle", { cx, cy, r: 22, class: "hq-core" }));
@@ -259,7 +301,12 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     fh.append(allBtn);
     found.append(fh);
     const results = (v.results || []).slice(0, phone ? 4 : 12);
-    if (!results.length) found.append(h("p", "hq-empty", "Reports your bots file on their schedule show up here, newest first."));
+    if (!results.length) {
+      found.append(h("p", "hq-empty", "Nothing filed yet. This is how reports get here:"));
+      const steps = h("ol", "hq-steps");
+      for (const s of ["Give a bot a daily or weekly job, like a morning brief or a price check.", "It runs on time, even while you are away.", "What it finds lands here, newest first, and is filed in your MIND."]) steps.append(h("li", "", s));
+      found.append(steps);
+    }
     const ul = h("ol", "hq-items");
     for (const x of results) {
       const li = h("li", `hq-item${x.status !== "ok" ? " bad" : ""}`);
@@ -282,6 +329,22 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     return r;
   }
 
+  // Phones: every bot in one row, its status dot on its face; a tap opens its latest report.
+  function strip(v, t) {
+    const el = h("nav", "hq-strip"); el.setAttribute("aria-label", "Your bots");
+    for (const b of v.bots) {
+      const duty = dutyOf(b, t);
+      const btn = h("button", `hq-chip ${duty}`); btn.type = "button";
+      btn.style.setProperty("--bc", safeColor(b.color));
+      const f = h("span", "hq-chip-face"); f.append(avatarFor(h, b, 38), h("i", ""));
+      btn.append(f, h("span", "hq-chip-name", b.name));
+      btn.title = `${b.name}: ${DUTY_WORD[duty]}`;
+      btn.addEventListener("click", () => { if (duty === "blocked") openNeeds(); else if (b.latest && b.latest.threadId) openReport(b.latest.threadId); else openBot(b); });
+      el.append(btn);
+    }
+    return el;
+  }
+
   /** The whole HQ for one view. Reuses the last tree when nothing it shows has changed (so running animations do not restart). */
   function render(v, opts = {}) {
     const t = now();
@@ -294,9 +357,9 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     root.append(line);
     const main = h("div", "hq-main");
     const floor = h("div", "hq-floor"); floor.setAttribute("aria-label", "The office");
-    for (const r of roomPlan(v)) floor.append(r.kind === "brain" ? brain(v, t) : room(r.dept, v, t));
+    for (const r of roomPlan(v)) floor.append(r.kind === "brain" ? brain(v, t) : r.kind === "board" ? whiteboard(v, t) : room(r.dept, v, t));
     // Phones read top to bottom: what the bots found comes before the building.
-    if (opts.phone) main.append(rail(v, t, opts.taskBox, true), floor); else main.append(floor, rail(v, t, opts.taskBox, false));
+    if (opts.phone) main.append(strip(v, t), rail(v, t, opts.taskBox, true), floor); else main.append(floor, rail(v, t, opts.taskBox, false));
     root.append(main);
     primed = true;
     lastEl = root;

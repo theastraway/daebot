@@ -68,6 +68,8 @@ test("a quiet day still explains itself: the last report and the next run, never
   assert.ok(line.every((p: string) => !/^0 /.test(p)));
   assert.deepEqual(dayLine(view({ results: [], scheduled: [], bots: [], today: { completed: 0 } }), NOW), ["No reports yet"]);
   assert.deepEqual(upcoming(view(), NOW).map((s: { name: string }) => s.name), ["Weekly scorecard"]);
+  // a team with no schedule says so in words, and how to change it
+  assert.deepEqual(dayLine(view({ results: [], scheduled: [], today: { completed: 0 } }), NOW), ["2 bots on the team, none on a schedule yet. Give one a daily job and its reports land here", "1 at work now: Deal Desk (Setup check)"]);
 });
 
 test("the building: Manager office, then the Brain, then departments by size; room widths on a 12-column floor", () => {
@@ -77,7 +79,7 @@ test("the building: Manager office, then the Brain, then departments by size; ro
     { slug: "cards", name: "Cards and Wine", bots: ["c", "d", "e", "f", "g"] },
     { slug: "empty", name: "Empty", bots: [] },
   ] });
-  assert.deepEqual(plan.map((r: { kind: string; dept?: { slug: string } }) => r.kind === "brain" ? "brain" : r.dept!.slug), ["manager-office", "brain", "cards", "paused"]);
+  assert.deepEqual(plan.map((r: { kind: string; dept?: { slug: string } }) => r.kind === "dept" ? r.dept!.slug : r.kind), ["manager-office", "brain", "board", "cards", "paused"]);
   assert.equal(roomSpan("brain", 0), 6);
   assert.equal(roomSpan("dept", 1), 6);
   assert.equal(roomSpan("dept", 2), 6);

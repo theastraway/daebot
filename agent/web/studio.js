@@ -480,7 +480,7 @@ export function initStudio({ json, h, ago, app, els }) {
   // ---- the right column: a new task, the filters, the cards (or the agent communication log) ----
   const aside = h("aside", "oc-col"); aside.setAttribute("aria-label", "Task status and agent communication");
   const taskBox = h("form", "oc-add"); taskBox.setAttribute("aria-label", "New task for the team");
-  const taskArea = h("input", "oc-add-text"); taskArea.type = "text"; taskArea.placeholder = "Give the team a task… @ a bot or a teammate"; taskArea.setAttribute("aria-label", "The task"); taskArea.maxLength = 4000;
+  const taskArea = h("input", "oc-add-text"); taskArea.type = "text"; taskArea.placeholder = "Give the team a task…"; taskArea.title = "Give the team a task. Type @ to pick a bot or a teammate."; taskArea.setAttribute("aria-label", "The task"); taskArea.maxLength = 4000;
   taskArea.setAttribute("autocomplete", "off"); taskArea.setAttribute("role", "combobox"); taskArea.setAttribute("aria-autocomplete", "list"); taskArea.setAttribute("aria-expanded", "false");
   const mentionBox = h("ul", "sp-mentions"); mentionBox.id = "sp-mentions"; mentionBox.setAttribute("role", "listbox"); mentionBox.hidden = true; taskArea.setAttribute("aria-controls", mentionBox.id);
   const taskRow = h("div", "oc-add-row");
