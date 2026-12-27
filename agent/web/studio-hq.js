@@ -244,8 +244,9 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     if (duty === "working") for (let i = 0; i < 3; i++) svg.append(S("circle", { cx: 64 + i * 8, cy: 63, r: 1.8, class: "hq-type", vars: { "animation-delay": `${i * 0.18}s` } }));
     if (duty === "working") {
       // hands on the keyboard, only while a job really runs
-      svg.append(S("path", { d: "M53 50 Q54 62 61 67", class: "hq-arm a" }));
-      svg.append(S("path", { d: "M91 50 Q90 62 83 67", class: "hq-arm b" }));
+      const arm = (d, hx, cls) => { const g = S("g", { class: `hq-arm ${cls}` }); g.append(S("path", { d, class: "hq-arm-s" }), S("circle", { cx: hx, cy: 67.5, r: 3, class: "hq-hand" })); svg.append(g); };
+      arm("M50 57 Q52 66 60 67.5", 61, "a");
+      arm("M94 57 Q92 66 84 67.5", 83, "b");
     }
     svg.append(prop(propOf(bot), 4, 64, 1.6));
     wrap.append(svg);
@@ -318,7 +319,6 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     card.append(desk(bot, duty === "paused" ? "off" : duty));
     const plate = h("div", "hq-plate");
     const nm = h("strong", "hq-name", bot.name);
-    if (String(bot.name || "").length > 18) nm.classList.add("long");
     const word = duty === "working" && bot.running ? `At work: ${bot.running.name}`
       : duty === "idle" && bot.id === "main" ? "On call"
       : duty === "idle" && latest && latest.status === "ok" ? `Reported ${whenText(latest.at, t).replace(/^yesterday\b.*/, "yesterday")}`

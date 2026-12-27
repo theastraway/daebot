@@ -4653,3 +4653,18 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .hq-arm { animation-duration: .45s; }
 @media (prefers-reduced-motion: reduce) { .studio .hq-desk.working .hq-face { animation: none !important; } }
 .hq.phone .hq-floor .hq-name { min-height: 35px; }
+
+/* HQ v38 (critic pass 37) */
+.hq-arm { stroke-width: 6; transform-origin: right center; animation: hq-tap2 .45s ease-in-out infinite alternate; }
+.hq-arm.b { transform-origin: left center; }
+@keyframes hq-tap2 { from { transform: translateY(-2.5px); } to { transform: translateY(.5px); } }
+@media (prefers-reduced-motion: reduce) { .hq-arm { animation: none !important; } }
+.hq-floor .hq-desk.working::before { content: ""; animation-duration: 3.2s; }
+@media (prefers-reduced-motion: reduce) { .hq-floor .hq-desk.working::before { content: none; } }
+.studio:not([data-office="light"]) .hq .hq-room { --hq-floor-c: color-mix(in srgb, var(--rc, var(--o-led)) 6%, color-mix(in srgb, var(--o-panel), var(--o-ink) 5%)); --hq-wall-c: color-mix(in srgb, var(--rc, var(--o-led)) 14%, color-mix(in srgb, var(--o-panel), var(--o-ink) 9%)); }
+.studio:not([data-office="light"]) .hq-floor .hq-note { box-shadow: 0 0 0 1px color-mix(in srgb, var(--o-ink) 18%, transparent), 0 6px 14px -12px var(--o-shadow); }
+.hq:not(.phone) .hq-floor { -webkit-mask-image: linear-gradient(to bottom, var(--o-ink) calc(100% - 36px), transparent); mask-image: linear-gradient(to bottom, var(--o-ink) calc(100% - 36px), transparent); }
+.hq:not(.phone) .hq-floor .hq-name, .hq:not(.phone) .hq-name.long { font-size: 13px; letter-spacing: -.005em; }
+.hq-arm { fill: none; stroke: none; }
+.hq-arm-s { fill: none; stroke: var(--bc); stroke-width: 6; stroke-linecap: round; }
+.hq-hand { fill: color-mix(in srgb, var(--bc) 35%, var(--o-white)); stroke: color-mix(in srgb, var(--bc) 70%, var(--o-ink)); stroke-width: .8; }
