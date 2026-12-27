@@ -343,6 +343,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       // The takeaway (the line under the headline) when it is a whole sentence; a fragment falls back to the headline.
       const whole = latest.detail && /^["\u201c$\d\p{Lu}]/u.test(latest.detail) && latest.detail.length >= 24;
       const take = latest.status === "ok" ? latest.headline : `Last run failed: ${latest.headline}`; void whole;
+      note.append(h("span", "hq-note-k found", latest.status === "ok" ? "Latest report" : "Last run"));
       const fp = h("p", `hq-find${latest.status !== "ok" ? " bad" : ""}`, take); fp.title = latest.status === "ok" ? `${latest.headline}${latest.detail ? ` \u2014 ${latest.detail}` : ""}` : take;
       note.append(fp);
       const meta = h("p", "hq-when");
@@ -407,7 +408,8 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       wb.append(h("b", "", "Next"), h("span", "", nb(nextText(nexts[0].next.at, t))));
     }
     const wallEl = wall(d, bots.length, t);
-    if (!wb && d.slug !== "paused" && d.slug !== "manager-office") { wb = h("div", "hq-wb blank"); wb.setAttribute("aria-label", `${d.name}: no run scheduled`); wb.append(h("b", "", "Next"), h("span", "", "No run set")); }
+    // an empty board when nothing is scheduled: the decor stays put and the wall does not shout a negative
+    if (!wb && d.slug !== "paused" && d.slug !== "manager-office") { wb = h("div", "hq-wb blank"); wb.setAttribute("aria-label", `${d.name}: no run scheduled`); }
     if (wb) {
       // the board has a fixed spot on every wall (blank when nothing is scheduled), so the decor never moves; phones keep only the room's own item beside it
       if (phone && wallEl.children.length >= 2) { const keep = wallEl.children[1]; wallEl.replaceChildren(keep); }
