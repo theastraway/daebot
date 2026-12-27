@@ -286,7 +286,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const nm = h("strong", "hq-name", bot.name);
     const word = duty === "working" && bot.running ? `At work: ${bot.running.name}`
       : duty === "idle" && bot.id === "main" ? "On call"
-      : duty === "idle" && latest && latest.status === "ok" ? `Reported ${whenText(latest.at, t).replace(/^yesterday\b/, "yest.")}`
+      : duty === "idle" && latest && latest.status === "ok" ? `Reported ${whenText(latest.at, t).replace(/^yesterday\b.*/, "yesterday")}`
       : duty === "idle" && latest ? `Last run failed ${whenText(latest.at, t)}`
       : duty === "idle" && bot.next ? `First run ${nextText(bot.next.at, t)}`
       : duty === "fresh" ? `Just reported, ${whenText(latest.at, t)}` : DUTY_WORD[duty];
@@ -514,6 +514,12 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const el = h("div", "hq-phone-top");
     const nb2 = nowBox(v, t); if (nb2) el.append(nb2);
     const x = (v.results || [])[0];
+    if (!x && quiet) {
+      // a quiet office says how to start, on the first screen
+      const sec = h("section", "hq-newest hq-start"); sec.append(h("h3", "", "How reports get here"));
+      const ol = h("ol", "hq-steps"); for (const step of ["Tap a bot and give it a daily job.", "It runs on time, even while you are away.", "What it finds lands here and in your MIND."]) ol.append(h("li", "", step));
+      sec.append(ol); el.append(sec);
+    }
     if (x) { const sec = h("section", "hq-newest"); sec.append(h("h3", "", "Newest report")); const ol = h("ol", "hq-items"); ol.append(feedItem(v, x, t)); sec.append(ol); el.append(sec); }
     return el.childNodes.length ? el : null;
   }
@@ -534,7 +540,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       if (duty === "idle" && !today && b.id !== "main") btn.classList.add("waiting");
       if (today) btn.classList.add("today");
       if (b.id === "main" && duty === "idle") btn.classList.add("oncall");
-      const when = duty === "idle" && b.latest && b.latest.status === "ok" ? (today ? `today ${clockText(b.latest.at)}` : `reported ${whenText(b.latest.at, t).replace(/^yesterday\b.*/, "yest.").replace(/^(\w{3}) .*/, "$1")}`) : "";
+      const when = duty === "idle" && b.latest && b.latest.status === "ok" ? (today ? `today ${clockText(b.latest.at)}` : `reported ${whenText(b.latest.at, t).replace(/^yesterday\b.*/, "yesterday").replace(/^(\w{3}) .*/, "$1")}`) : "";
       const word = (duty === "off" && quiet ? "ready" : { working: "at work", blocked: "needs you", paused: "paused", off: "no job yet", fresh: "just reported" }[duty]) || (b.id === "main" ? "on call" : when ? nb(when) : "");
       if (word) btn.append(h("span", "hq-chip-state", word));
       btn.title = `${b.name}: ${DUTY_WORD[duty]}`;

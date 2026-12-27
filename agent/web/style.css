@@ -4547,3 +4547,19 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .hq-bar { height: 5px; y: 49px; width: 18px; fill: var(--o-led); animation: hq-bar 1.4s ease-in-out infinite; }
 .hq-desk.working { animation: hq-frame 1.8s ease-in-out infinite; }
 @keyframes hq-frame { 0%, 100% { box-shadow: 0 0 0 3px var(--o-led), 0 0 10px color-mix(in srgb, var(--o-led) 30%, transparent); } 50% { box-shadow: 0 0 0 3px var(--o-led), 0 0 38px color-mix(in srgb, var(--o-led) 75%, transparent); } }
+
+/* HQ v29 (critic pass 28) */
+.hq-floor .hq-desk .hq-find:not(.dim) { -webkit-line-clamp: 2; line-clamp: 2; }
+.hq-desk.off > .hq-note { flex: 0 0 auto; }
+.hq:not(.phone) .hq-wall { height: 32px; } .hq:not(.phone) .hq-wi { height: 30px; }
+.hq:not(.phone) .hq-room:not(.hq-brain) { padding-bottom: 10px; background-position: 0 0, 0 -24px, 0 -24px, 0 0, 0 0, 0 0; }
+.hq:not(.phone) .hq-room:not(.hq-brain)::after { inset: 75px 0 0 0; }
+.studio:not([data-office="light"]) .hq .hq-room { --hq-wall-c: color-mix(in srgb, var(--rc, var(--o-led)) 6%, color-mix(in srgb, var(--o-hq-wall) 85%, var(--o-ink))); }
+.studio:not([data-office="light"]) .hq-room-head h3 { color: color-mix(in srgb, var(--rc, var(--o-ink)) 35%, var(--o-ink)); }
+.studio:not([data-office="light"]) .hq-room-sub { color: color-mix(in srgb, var(--o-ink) 80%, var(--o-bg)); }
+.hq-roll { height: 3.4px; fill: color-mix(in srgb, var(--o-white) 85%, transparent); }
+@keyframes hq-bob4 { 0%, 100% { transform: translateY(0) rotate(0); } 25% { transform: translateY(-5px) rotate(-5deg); } 75% { transform: translateY(-1px) rotate(5deg); } }
+.hq-strip { display: flex; flex-wrap: wrap; justify-content: center; }
+.hq-strip > .hq-chip { flex: 0 0 25%; }
+.hq-steps { margin: 4px 0 0; padding-left: 18px; font: 500 13px/1.45 var(--sans); color: var(--o-ink); }
+.hq-strip { column-gap: 0; } .hq-strip > .hq-chip { flex: 0 0 25%; min-width: 0; }
