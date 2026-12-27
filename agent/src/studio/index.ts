@@ -165,6 +165,9 @@ export function runHeadline(r: { title?: string; result?: string; status?: strin
   }
   const clean = (x: string) => x.replace(/\*\*/g, "").replace(/(^|\s)#{1,6}\s+/g, " ").replace(/\s+/g, " ").replace(/^[\s:;,.\-\u2013\u2014]+/, "").trim();
   head = clean(head).replace(/[\s:\-\u2013\u2014]+$/, "");
+  // "Confirmed: the document "Travel Deals - 2026-12-22" is filed" reads better as the document's own name.
+  const doc = /^(?:confirmed:?\s*)?(?:the\s+)?(?:document|report|entry)\s+["\u201c]([^"\u201d]{6,120})["\u201d]?/i.exec(head);
+  if (doc) head = doc[1].trim();
   const r2 = clean(rest);
   const sent = /^(.{30,200}?[.!?])(\s|$)/.exec(r2);
   return { headline: oneLine(head, 160), detail: oneLine(sent ? sent[1] : r2, 200) };
