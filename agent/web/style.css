@@ -4583,3 +4583,22 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 /* HQ v32 (critic pass 31) */
 .hq-tick { font: inherit; letter-spacing: inherit; text-transform: none; padding: 0; border: 0; font-variant-numeric: tabular-nums; }
 .hq.phone .hq-desks > .hq-desk:last-child:nth-child(odd):not(:only-child) { grid-column: 1 / -1; justify-self: center; width: calc(50% - 4px); }
+
+/* HQ v33 (critic pass 32): a running desk you can see in a Zoom tile, one-run timer line, larger note text */
+@property --hq-a { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+.hq-floor .hq-desk.working::before { content: ""; position: absolute; inset: -4px; border-radius: 14px; padding: 4px; pointer-events: none; z-index: 2;
+  background: conic-gradient(from var(--hq-a), transparent 0deg 250deg, color-mix(in srgb, var(--o-led) 60%, transparent) 300deg, var(--o-white) 340deg, var(--o-led) 350deg, transparent 360deg);
+  -webkit-mask: linear-gradient(var(--o-ink) 0 0) content-box, linear-gradient(var(--o-ink) 0 0); -webkit-mask-composite: xor; mask-composite: exclude;
+  animation: hq-orbit 2.4s linear infinite; }
+@keyframes hq-orbit { to { --hq-a: 360deg; } }
+@keyframes hq-bob4 { 0%, 100% { transform: translateY(0) rotate(0); } 25% { transform: translateY(-7px) rotate(-6deg); } 75% { transform: translateY(-1px) rotate(6deg); } }
+@media (prefers-reduced-motion: reduce) { .hq-floor .hq-desk.working::before { animation: none; background: none; } }
+.hq-day-run { display: block; }
+.hq-day-run i { display: inline-block; vertical-align: 1px; margin-right: 8px; }
+.hq:not(.phone) .hq-floor .hq-find { font-size: 13.5px; }
+.hq:not(.phone) .hq-floor .hq-note { font-size: 13px; }
+.hq-note-k { font-size: 10.5px; }
+.hq-tick { white-space: nowrap; }
+.hq-floor .hq-desk.working::before { inset: -10px; border-radius: 18px; padding: 4px; background: conic-gradient(from var(--hq-a), transparent 0deg 200deg, color-mix(in srgb, var(--o-led) 50%, transparent) 280deg, var(--o-led) 330deg, var(--bc) 352deg, transparent 360deg); }
+.hq-floor .hq-desk.working::before { padding: 5px; background: conic-gradient(from var(--hq-a), transparent 0deg 210deg, color-mix(in srgb, var(--bc) 35%, transparent) 270deg, var(--bc) 340deg, var(--o-led) 356deg, transparent 360deg); filter: drop-shadow(0 0 4px color-mix(in srgb, var(--bc) 60%, transparent)); }
+@media (prefers-reduced-motion: reduce) { .hq-floor .hq-desk.working::before { animation: none; background: none; filter: none; } }
