@@ -4239,3 +4239,25 @@ button.wf-item-main:hover .wf-item-n { text-decoration: underline; text-underlin
 .hq-rail .oc-add { order: 2; padding: 12px 0 0; border-bottom: 0; border-top: 1px solid var(--o-line); }
 .hq-rail .hq-feed { order: 1; }
 .hq-rail .hq-needs { order: 0; }
+
+/* HQ v8 (critic pass 7) */
+.hq-room-sub .hq-give { border: 0; background: none; padding: 0; font: 650 12px var(--sans); cursor: pointer; }
+.hq-floor > .hq-room:first-child { display: flex; flex-direction: column; }
+.hq-floor > .hq-room:first-child > .hq-desks { flex: none; }
+.hq-board { margin-top: 10px; padding: 9px 10px 8px; border-radius: 8px; background: color-mix(in srgb, var(--o-panel) 70%, transparent); box-shadow: inset 0 0 0 1px var(--o-line-2); }
+.hq-board .hq-room-head { margin-bottom: 6px; }
+.hq-board .hq-room-head h3 { font-size: 11px; color: var(--o-ink-2); }
+.hq-board .hq-times li { padding-left: 8px; }
+.hq-board .hq-times time { font-size: 11.5px; }
+.hq-board .hq-times b, .hq-board .hq-times span { font-size: 12px; }
+.studio:not([data-office="light"]) .hq-face { filter: drop-shadow(0 0 1.5px color-mix(in srgb, var(--o-white) 55%, transparent)); }
+.studio:not([data-office="light"]) .hq-room:not(.hq-brain) { background: linear-gradient(var(--o-dots) 1px, transparent 1px) 0 0 / 22px 22px, linear-gradient(90deg, var(--o-dots) 1px, transparent 1px) 0 0 / 22px 22px, color-mix(in srgb, var(--rc, var(--o-led)) 6%, var(--hq-floor)); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--rc, var(--o-line-2)) 28%, transparent); }
+.hq-chip-state { font: 500 10px/1.1 var(--sans); color: var(--o-ink-2); text-align: center; }
+.hq-ctas .hq-more { font: 500 12px var(--sans); color: var(--o-ink-2); }
+.hq-rail .hq-board { order: 0; margin: 0; padding: 0 0 12px; background: none; box-shadow: none; border-bottom: 1px solid var(--o-line); border-radius: 0; }
+.hq-rail .hq-board .hq-room-head h3 { font: 700 12px var(--sans); letter-spacing: .09em; color: var(--o-ink); }
+.hq-rail .hq-board .hq-times { gap: 6px; }
+.hq-rail .hq-board .hq-times li { display: grid; grid-template-columns: 9.2em minmax(0, 1fr); column-gap: 8px; align-items: baseline; }
+.hq-rail .hq-board .hq-times time { grid-row: span 2; }
+.hq-rail .hq-needs { order: -1; }
+.hq.phone .hq-rail .hq-feed { order: 0; } .hq.phone .hq-rail .hq-board { order: 1; border-bottom: 0; border-top: 1px solid var(--o-line); padding: 12px 0 0; } .hq.phone .hq-rail .oc-add { order: 2; }
