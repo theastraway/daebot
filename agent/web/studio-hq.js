@@ -387,7 +387,12 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       wb.append(h("b", "", "Next"), h("span", "", nb(nextText(nexts[0].next.at, t))));
     }
     const wallEl = wall(d, bots.length, t);
-    if (wb) { if (wallEl.children.length >= 3) wallEl.lastChild.remove(); else if (wallEl.children.length === 2) wallEl.firstChild.remove(); wallEl.prepend(wb); }
+    if (wb) {
+      // the board takes a window's place; phones keep only the room's own item beside it
+      if (phone && wallEl.children.length >= 2) { const keep = wallEl.children[1]; wallEl.replaceChildren(keep); }
+      else if (wallEl.children.length >= 3) wallEl.lastChild.remove(); else if (wallEl.children.length === 2) wallEl.firstChild.remove();
+      wallEl.prepend(wb);
+    }
     el.append(wallEl);
     const grid = h("div", "hq-desks");
     for (const b of bots) grid.append(workstation(b, t, d.slug === "paused"));
@@ -483,16 +488,18 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       for (const b of v.bots.filter((x) => x.id !== "main")) { const lit = !!(b.latest && b.latest.status === "ok" && b.latest.at >= since); const i = h("i", lit ? "lit" : ""); i.style.setProperty("--bc", safeColor(b.color)); dots.append(i); }
       const filedToday = (v.today && v.today.filed) || 0;
       const tx = h("span", "hq-mind-tx"); tx.append(h("b", "", "Your MIND"), h("span", "", v.brain.inMind ? nb(`${v.brain.inMind} filed in 2 weeks${filedToday ? ` · ${filedToday} today` : ""}`) : "Nothing filed by bots yet"));
-      mb.append(h("span", "hq-mind-core", "M"), tx, dots, h("span", "hq-mind-go", "Explore →"));
+      mb.append(h("span", "hq-mind-core", "M"), tx, h("span", "hq-mind-go", "Explore →"));
       r.append(mb);
     }
-    if (upcoming(v, t).length) r.append(whiteboard(v, t));
+    // findings lead the column; what runs next follows them
+    const board = upcoming(v, t).length ? whiteboard(v, t) : null;
+    if (board && phone) r.append(board);
     const found = h("section", "hq-feed");
     const fh = h("header", "hq-rail-head"); fh.append(h("h3", "", "What your bots found"));
     const allBtn = h("button", "hq-link-btn", "All reports"); allBtn.type = "button"; allBtn.addEventListener("click", () => openRoom("today"));
     fh.append(allBtn);
     found.append(fh);
-    const results = (v.results || []).slice(0, phone ? 4 : 12);
+    const results = (v.results || []).slice(0, phone ? 4 : 5);
     if (!results.length) {
       found.append(h("p", "hq-empty", "Nothing filed yet. This is how reports get here:"));
       const steps = h("ol", "hq-steps");
@@ -520,6 +527,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     for (const x of results) ul.append(feedItem(v, x, t));
     found.append(ul);
     r.append(found);
+    if (board && !phone) r.append(board);
     if (taskBox) r.append(taskBox);
     return r;
   }
