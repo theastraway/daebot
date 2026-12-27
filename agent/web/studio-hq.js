@@ -219,14 +219,14 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     card.addEventListener("click", () => { if (duty === "blocked") openNeeds(); else if (latest && latest.threadId) openReport(latest.threadId); else openBot(bot); });
     card.append(desk(bot, duty === "paused" ? "off" : duty));
     const plate = h("div", "hq-plate");
-    const nm = h("strong", "hq-name", bot.name);
+    const nm = h("strong", `hq-name${bot.name.length > 18 ? " long" : ""}`, bot.name);
     const word = duty === "working" && bot.running ? `At work: ${bot.running.name}`
       : duty === "idle" && bot.id === "main" ? "On call"
       : duty === "idle" && latest && latest.status === "ok" ? `Reported ${whenText(latest.at, t).replace(/^yesterday\b/, "yest.")}`
       : duty === "idle" && latest ? `Last run failed ${whenText(latest.at, t)}`
       : duty === "idle" && bot.next ? `First run ${nextText(bot.next.at, t)}`
       : duty === "fresh" ? `Just reported, ${whenText(latest.at, t)}` : DUTY_WORD[duty];
-    const st = h("span", `hq-duty ${duty}${duty === "idle" && bot.id !== "main" && !(latest && latest.status === "ok" && new Date(latest.at).toDateString() === new Date(t).toDateString()) ? " older" : ""}`); st.append(h("i", ""), document.createTextNode(nb(word)));
+    const st = h("span", `hq-duty ${duty}${bot.id === "main" && duty === "idle" ? " oncall" : ""}${duty === "idle" && bot.id !== "main" && !(latest && latest.status === "ok" && new Date(latest.at).toDateString() === new Date(t).toDateString()) ? " older" : ""}`); st.append(h("i", ""), document.createTextNode(nb(word)));
     if (duty === "off") { st.lastChild.textContent = nb("No daily job yet"); if (quiet) st.hidden = true; } // a quiet office says it once, in the headline
     plate.append(nm, st);
     card.append(plate);
@@ -239,7 +239,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       note.append(fp);
       const meta = h("p", "hq-when");
       meta.append(h("span", "", latest.name));
-      if (bot.next) meta.append(h("span", "hq-next", nb(`Next: ${phone ? shortNext(bot.next.at, t) : nextText(bot.next.at, t)}`)));
+      if (bot.next) meta.append(h("span", "hq-next", nb(`Next: ${shortNext(bot.next.at, t)}`)));
       note.append(meta);
       if (duty === "working" && bot.running) meta.append(h("span", "hq-now-t", nb(`Started ${clockText(bot.running.at)} · ${elapsedText(bot.running.at, t)}`)));
     } else if (bot.task) {
@@ -461,6 +461,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       const today = !!(b.latest && b.latest.status === "ok" && new Date(b.latest.at).toDateString() === new Date(t).toDateString());
       if (duty === "idle" && !today && b.id !== "main") btn.classList.add("waiting");
       if (today) btn.classList.add("today");
+      if (b.id === "main" && duty === "idle") btn.classList.add("oncall");
       const when = duty === "idle" && b.latest && b.latest.status === "ok" ? (today ? `today ${clockText(b.latest.at)}` : `reported ${whenText(b.latest.at, t).replace(/^yesterday\b.*/, "yest.").replace(/^(\w{3}) .*/, "$1")}`) : "";
       const word = (duty === "off" && quiet ? "ready" : { working: "at work", blocked: "needs you", paused: "paused", off: "no job yet", fresh: "just reported" }[duty]) || (b.id === "main" ? "on call" : when ? nb(when) : "");
       if (word) btn.append(h("span", "hq-chip-state", word));
@@ -485,7 +486,9 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     // The state of the day leads; today's newest real finding follows as a link. Who is at work shows on its desk and in the At work box, not here again.
     const lf = leadFind(v, t);
     const rest = dl.slice(1).filter((x) => !/^\d+ at work now/.test(x));
+    const runners = (v.bots || []).filter((b) => b.status === "working" && b.running);
     if (dl.length) line.append(h("span", "hq-day-lead", dl[0]));
+    if (runners.length) { const rl = h("span", "hq-day-run"); rl.append(h("i", ""), document.createTextNode(nb(runners.slice(0, 2).map((b) => `${b.name} is running ${b.running.name} · ${elapsedText(b.running.at, t)}`).join(" · ")))); line.append(rl); }
     if (opts.phone && (lf || rest.length)) {
       // Phones: two short lines, who reported last and what runs next; the report card below carries the title.
       const lx = lf && (v.results || []).find((r) => r.status === "ok" && r.headline);
