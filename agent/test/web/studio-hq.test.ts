@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error plain browser module
-import { propOf, readLook, clockText, whenText, nextText, dutyOf, dayLine, upcoming, roomPlan, roomSpan, FRESH_MS, OFF_MS } from "../../web/studio-hq.js";
+import { leadFind, elapsedText, tickText, propOf, readLook, clockText, whenText, nextText, dutyOf, dayLine, upcoming, roomPlan, roomSpan, FRESH_MS, OFF_MS } from "../../web/studio-hq.js";
 
 // Times are built in local time so the tests read the same in any zone.
 const at = (y: number, mo: number, d: number, h: number, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
@@ -69,7 +69,7 @@ test("a quiet day still explains itself: the last report and the next run, never
   assert.deepEqual(dayLine(view({ results: [], scheduled: [], bots: [], today: { completed: 0 } }), NOW), ["No reports yet"]);
   assert.deepEqual(upcoming(view(), NOW).map((s: { name: string }) => s.name), ["Weekly scorecard"]);
   // a team with no schedule says so in words, and how to change it
-  assert.deepEqual(dayLine(view({ results: [], scheduled: [], today: { completed: 0 } }), NOW), ["2 bots on the team, none on a schedule yet. Give one a daily job and its reports land here", "1 at work now: Deal Desk (Setup check)"]);
+  assert.deepEqual(dayLine(view({ results: [], scheduled: [], today: { completed: 0 } }), NOW), ["2 bots ready. Give one a daily job to start.", "1 at work now: Deal Desk (Setup check)"]);
 });
 
 test("the building: Manager office, then the Brain, then departments by size; room widths on a 12-column floor", () => {
@@ -78,8 +78,10 @@ test("the building: Manager office, then the Brain, then departments by size; ro
     { slug: "manager-office", name: "Manager office", bots: ["main"] },
     { slug: "cards", name: "Cards and Wine", bots: ["c", "d", "e", "f", "g"] },
     { slug: "empty", name: "Empty", bots: [] },
+    { slug: "wine", name: "Wine", bots: ["h", "i"] },
   ] });
-  assert.deepEqual(plan.map((r: { kind: string; dept?: { slug: string } }) => r.kind === "dept" ? r.dept!.slug : r.kind), ["manager-office", "cards", "brain", "paused", "board"]);
+  // every working room first (so they fit on one screen), then the Brain, then Paused
+  assert.deepEqual(plan.map((r: { kind: string; dept?: { slug: string } }) => r.kind === "dept" ? r.dept!.slug : r.kind), ["manager-office", "cards", "wine", "brain", "paused", "board"]);
   assert.equal(roomSpan("brain", 0), 6);
   assert.equal(roomSpan("board", 0), 6);
   assert.equal(roomSpan("dept", 3), 9);
@@ -94,5 +96,30 @@ test("a desk prop comes from the bot's own name or purpose, a mug when nothing m
   assert.equal(propOf({ name: "Travel Scout" }), "plane");
   assert.equal(propOf({ name: "Chief of Staff" }), "clipboard");
   assert.equal(propOf({ name: "Deal Desk" }), "tag");
+  assert.equal(propOf({ name: "Wine Investor" }), "chart");
+  assert.equal(propOf({ name: "Card Collection Manager" }), "binder");
   assert.equal(propOf({ name: "Quinn", purpose: "Triage new TCPA claims" }), "mug");
+});
+
+test("a running job says how long it has run, from its real start time", () => {
+  const t = Date.parse("2026-12-27T17:30:00Z");
+  assert.equal(elapsedText("2026-12-27T17:29:40Z", t), "under a minute so far");
+  assert.equal(elapsedText("2026-12-27T17:26:00Z", t), "4 min so far");
+  assert.equal(elapsedText("2026-12-27T16:05:00Z", t), "1 h 25 min so far");
+  assert.equal(elapsedText(t - 7 * 60_000, t), "7 min so far");
+  assert.equal(elapsedText("not a time", t), "");
+});
+
+test("the line over the floor leads with today's newest real finding, and says nothing on a day without one", () => {
+  const v = view({ results: [{ id: "a", botName: "Card Scout", headline: "Caleb Williams 2024 Panini Prizm #301 PSA 10", threadId: "t1", at: at(2026, 12, 27, 6, 15), status: "ok" }] });
+  assert.deepEqual(leadFind(v, NOW), { text: "Card Scout: Caleb Williams 2024 Panini Prizm #301 PSA 10", threadId: "t1" });
+  assert.equal(leadFind(view({ results: [{ id: "d", botName: "Wine Investor", headline: "x", at: at(2026, 12, 26, 6, 30), status: "ok" }] }), NOW), null);
+});
+
+test("tickText is a real stopwatch of the running job", () => {
+  assert.equal(tickText(0), "0 s");
+  assert.equal(tickText(247_000), "4 min 07 s");
+  assert.equal(tickText(3_729_000), "1 h 02 min");
+  assert.equal(tickText(-5), "");
+  assert.equal(tickText(NaN), "");
 });
