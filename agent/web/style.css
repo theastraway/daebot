@@ -4764,3 +4764,14 @@ button.hq-day-run { padding-left: 4px; }
 .studio:not([data-office="light"]) .hq-body { stroke: color-mix(in srgb, var(--o-white) 35%, transparent); stroke-width: 1.2; }
 .studio:not([data-office="light"]) .hq-mon { stroke: color-mix(in srgb, var(--o-white) 22%, transparent); stroke-width: 1; }
 .studio:not([data-office="light"]) .hq .hq-room { --hq-floor-c: color-mix(in srgb, var(--o-panel), var(--o-white) 4%); }
+
+/* HQ v49 (critic pass 48) */
+.hq-desk.off > .hq-note { flex: 1 1 auto; }
+.studio:not([data-office="light"]) .hq-note-k { color: color-mix(in srgb, var(--o-ink) 80%, var(--o-bg)); }
+.studio:not([data-office="light"]) .hq-room .hq-duty.older { color: color-mix(in srgb, var(--o-ink) 85%, var(--o-bg)); }
+.hq-found-mini { display: flex; flex-direction: column; gap: 6px; }
+.hq-mini { all: unset; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border-radius: 8px; background: var(--o-panel); box-shadow: inset 0 0 0 1px var(--o-line-2); cursor: pointer; }
+.hq-mini b { font: 650 14px/1.3 var(--sans); color: var(--o-ink); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.hq-mini span { font: 500 12px var(--sans); color: var(--o-ink-2); }
+.hq-mini:focus-visible { outline: 2px solid var(--o-led); outline-offset: 2px; }
+.hq.phone .hq-strip > .hq-chip { flex: 0 0 20%; }

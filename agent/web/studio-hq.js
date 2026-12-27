@@ -340,7 +340,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       : duty === "idle" && bot.next ? `First run ${nextText(bot.next.at, t)}`
       : duty === "fresh" ? `Just reported, ${whenText(latest.at, t)}` : DUTY_WORD[duty];
     const st = h("span", `hq-duty ${duty}${bot.id === "main" && duty === "idle" ? " oncall" : ""}${duty === "idle" && bot.id !== "main" && !(latest && latest.status === "ok" && new Date(latest.at).toDateString() === new Date(t).toDateString()) ? " older" : ""}`); st.append(h("i", ""), document.createTextNode(nb(word)));
-    if (duty === "off") st.lastChild.textContent = nb(quiet ? "Ready" : "No daily job yet"); // a quiet office says it once, in the headline
+    if (duty === "off") st.lastChild.textContent = nb("No job yet"); // one label everywhere for a bot without a daily job
     plate.append(nm, st);
     card.append(plate);
     const note = h("div", "hq-note");
@@ -604,6 +604,12 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
   function phoneTop(v, t) {
     const el = h("div", "hq-phone-top");
     // the running job leads the phone header and its desk; no third copy here
+    const found = (v.results || []).filter((r) => r.status === "ok" && r.headline).slice(0, 2);
+    if (found.length) {
+      const sec = h("section", "hq-newest hq-found-mini"); sec.append(h("h3", "", "What your bots found"));
+      for (const r of found) { const b = h(r.threadId ? "button" : "div", "hq-mini"); if (r.threadId) { b.type = "button"; b.addEventListener("click", () => openReport(r.threadId)); } b.append(h("b", "", r.headline), h("span", "", nb(`${r.botName} · ${whenText(r.at, t)}`))); sec.append(b); }
+      el.append(sec);
+    }
     const x = (v.results || [])[0];
     if (!x && quiet) {
       // a quiet office says how to start, on the first screen
@@ -632,7 +638,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       if (today) btn.classList.add("today");
       if (b.id === "main" && duty === "idle") btn.classList.add("oncall");
       const when = duty === "idle" && b.latest && b.latest.status === "ok" ? (today ? `today ${clockText(b.latest.at)}` : `reported ${whenText(b.latest.at, t).replace(/^yesterday\b.*/, "yesterday").replace(/^(\w{3}) .*/, "$1")}`) : "";
-      const word = (duty === "off" && quiet ? "ready" : { working: "at work", blocked: "needs you", paused: "paused", off: "no job yet", fresh: "just reported" }[duty]) || (b.id === "main" ? "on call" : when ? nb(when) : "");
+      const word = ({ working: "at work", blocked: "needs you", paused: "paused", off: "no job yet", fresh: "just reported" }[duty]) || (b.id === "main" ? "on call" : when ? nb(when) : "");
       if (word) btn.append(h("span", "hq-chip-state", word));
       btn.title = `${b.name}: ${DUTY_WORD[duty]}`;
       btn.addEventListener("click", () => { if (duty === "blocked") openNeeds(); else if (b.latest && b.latest.threadId) openReport(b.latest.threadId); else openBot(b); });
