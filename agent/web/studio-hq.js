@@ -133,6 +133,17 @@ export function tickText(ms) {
   const p = (n) => String(n).padStart(2, "0");
   return hh ? `${hh} h ${p(mm)} min` : mm ? `${mm} min ${p(ss)} s` : `${ss} s`;
 }
+/** The wall clock's text: the real local time, "2:51 PM". */
+export function wallTime(t) { return new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }); }
+let wallTimer = 0;
+function startWallClock() {
+  if (wallTimer || typeof document === "undefined") return;
+  wallTimer = setInterval(() => {
+    const els = document.querySelectorAll(".wi-digi");
+    if (!els.length) { clearInterval(wallTimer); wallTimer = 0; return; }
+    const txt = wallTime(Date.now()); for (const e of els) if (e.textContent !== txt) e.textContent = txt;
+  }, 5000);
+}
 let tickTimer = 0;
 function startTick() {
   if (tickTimer || typeof document === "undefined") return;
@@ -266,7 +277,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     return el;
   }
   function wallItem(k, t) {
-    const W = k === "clock" ? 44 : k === "art" ? 56 : 104;
+    const W = k === "clock" ? 92 : k === "art" ? 56 : 104;
     const svg = S("svg", { viewBox: `0 0 ${W} 44`, class: `hq-wi hq-wi-${k}` });
     svg.style.setProperty("width", `${W}px`);
     const A = (tag, at) => svg.append(S(tag, at));
@@ -291,12 +302,10 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       notes.forEach(([x, y], i) => { A("rect", { x, y, width: 16, height: 13, rx: 1, class: `wi-note c${i % 4}` }); A("circle", { cx: x + 8, cy: y + 1.5, r: 1.3, class: "wi-pin" }); });
       A("path", { d: "M16 8 L38 12 L62 7 L86 11 M22 26 L52 27 L78 26", class: "wi-thread" });
     } else if (k === "clock") {
-      const d0 = new Date(t), mm = d0.getMinutes(), hh = (d0.getHours() % 12) + mm / 60;
-      A("circle", { cx: 22, cy: 22, r: 20, class: "wi-clock" }); A("circle", { cx: 22, cy: 22, r: 17, class: "wi-face" });
-      for (let i = 0; i < 12; i++) { const a = (i / 12) * Math.PI * 2; A("path", { d: `M${22 + Math.sin(a) * 14} ${22 - Math.cos(a) * 14} L${22 + Math.sin(a) * 16} ${22 - Math.cos(a) * 16}`, class: "wi-tick" }); }
-      const ha = (hh / 12) * Math.PI * 2, ma = (mm / 60) * Math.PI * 2;
-      A("path", { d: `M22 22 L${22 + Math.sin(ha) * 8} ${22 - Math.cos(ha) * 8}`, class: "wi-hand h" }); A("path", { d: `M22 22 L${22 + Math.sin(ma) * 13} ${22 - Math.cos(ma) * 13}`, class: "wi-hand" });
-      A("circle", { cx: 22, cy: 22, r: 1.6, class: "wi-pin" });
+      // a digital wall clock with the real local time, kept current every few seconds
+      A("rect", { x: 1, y: 3, width: W - 2, height: 38, rx: 5, class: "wi-digi-box" });
+      const tx = S("text", { x: W / 2, y: 29, "text-anchor": "middle", class: "wi-digi" }); tx.textContent = wallTime(t); svg.append(tx);
+      startWallClock();
     } else {
       A("rect", { x: 1, y: 3, width: W - 2, height: 38, rx: 1.5, class: "wi-frame" }); A("rect", { x: 5, y: 7, width: W - 10, height: 30, class: "wi-canvas" });
       A("circle", { cx: 20, cy: 20, r: 7, class: "wi-note c1" }); A("path", { d: `M5 37 L22 24 L32 31 L42 22 L${W - 5} 33 L${W - 5} 37 Z`, class: "wi-note c2" });
@@ -569,7 +578,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
   /** Phones: what is happening and the newest report, right under the faces. */
   function phoneTop(v, t) {
     const el = h("div", "hq-phone-top");
-    const nb2 = nowBox(v, t); if (nb2) el.append(nb2);
+    // the running job leads the phone header and its desk; no third copy here
     const x = (v.results || [])[0];
     if (!x && quiet) {
       // a quiet office says how to start, on the first screen
@@ -624,13 +633,14 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const runners = (v.bots || []).filter((b) => b.status === "working" && b.running);
     if (runners.length) { const rl = h("span", "hq-day-run"); rl.append(h("i", "")); runners.slice(0, 2).forEach((b, i) => { rl.append(document.createTextNode(nb(`${i ? " · " : ""}${b.name} is running ${b.running.name} · `)), liveSince(b.running.at)); }); line.append(rl); }
     if (dl.length) line.append(h("span", `hq-day-lead${runners.length ? " second" : ""}`, dl[0]));
-    if (opts.phone && (lf || rest.length)) {
+    if (opts.phone && (lf || rest.length) && !runners.length) {
       // Phones: two short lines, who reported last and what runs next; the report card below carries the title.
       const lx = lf && (v.results || []).find((r) => r.status === "ok" && r.headline);
       if (lx) { const a = h(lx.threadId ? "button" : "span", "hq-day-rest hq-day-find", nb(`Newest · ${lx.botName}, ${whenText(lx.at, t)}`)); if (lx.threadId) { a.type = "button"; a.addEventListener("click", () => openReport(lx.threadId)); } line.append(a); }
       const nx = upcoming(v, t)[0];
       if (nx) line.append(h("span", "hq-day-rest", nb(`Next · ${nx.botName}, ${nextText(nx.nextDueAt, t)}`)));
-    } else if (lf || rest.length) {
+    } else if (!opts.phone && (lf || rest.length) && !runners.length) {
+      // while a job runs, the running line leads and the next run stays in Coming up
       const sub = h("span", "hq-day-rest");
       if (false && lf) { // the newest finding leads the right column; the desktop header does not repeat it
         sub.append(document.createTextNode("Newest: "));

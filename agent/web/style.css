@@ -4676,3 +4676,10 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .hq-mindbar { grid-template-areas: "core tx go"; }
 .hq.phone .hq-wall { overflow: hidden; }
 .hq:not(.phone) .hq-rail .hq-board { order: 1; border-bottom: 0; border-top: 1px solid var(--o-line); padding: 12px 0 0; }
+
+/* HQ v40 (critic pass 39): a readable digital wall clock, longer phone findings, a calmer running header */
+.wi-digi-box { fill: color-mix(in srgb, var(--o-ink) 88%, var(--o-bg)); stroke: color-mix(in srgb, var(--o-hq-desk-e) 70%, var(--o-ink)); stroke-width: 2; }
+.wi-digi { font: 800 25px ui-monospace, SFMono-Regular, Menlo, monospace; fill: var(--o-led); letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+.studio:not([data-office="light"]) .wi-digi-box { fill: color-mix(in srgb, var(--o-bg) 80%, var(--o-ink)); }
+.hq.phone .hq-floor .hq-desk .hq-find:not(.dim) { -webkit-line-clamp: 3; line-clamp: 3; }
+.wi-digi { font-size: 19px; letter-spacing: 0; } 
