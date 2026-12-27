@@ -37,13 +37,15 @@ export interface FixtureReview { accepted: Set<string>; reopened: Set<string>; /
 /** Bots hired and proposals filed in the dev server (dev-fake-bots.ts), laid over the seeded office. */
 export interface StudioExtras { bots?: StudioInput["bots"]; proposals?: StudioInput["proposals"] }
 
+let fixedShift: number | undefined;
 export function studioFixtureInput(now = Date.now(), review?: FixtureReview, extra: StudioExtras = {}): StudioInput {
   // DEV_FAKE_STUDIO_INPUT=<file.json>: preview another office shape (a StudioInput saved with "at": its capture time; every time in it is
   // shifted so it reads as captured just now). Local screenshots only; the file never ships.
   const file = process.env.DEV_FAKE_STUDIO_INPUT;
   if (file) {
     const raw = JSON.parse(readFileSync(file, "utf8")) as StudioInput & { at: number };
-    const dt = now - raw.at;
+    // Shift once per process, so every render shows the same clock times; elapsed time still moves with now.
+    const dt = (fixedShift ??= now - raw.at);
     const sh = <T extends { at?: number; updatedAt?: number; nextDueAt?: number }>(x: T): T => ({ ...x, ...(x.at ? { at: x.at + dt } : {}), ...(x.updatedAt ? { updatedAt: x.updatedAt + dt } : {}), ...(x.nextDueAt ? { nextDueAt: x.nextDueAt + dt } : {}) });
     return { ...raw, now, ...(raw.dayStart ? { dayStart: raw.dayStart + dt } : {}), sessions: raw.sessions.map(sh), rows: raw.rows.map(sh), runs: (raw.runs ?? []).map(sh), scheduled: (raw.scheduled ?? []).map(sh), runningRoutines: (raw.runningRoutines ?? []).map(sh) };
   }

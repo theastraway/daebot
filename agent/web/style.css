@@ -4541,3 +4541,9 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .hq-sheet-top { fill: var(--bc); }
 .hq-sheet-l { stroke-width: 1.5; }
 .wi-tick { stroke-width: 1.4; } .wi-hand { stroke-width: 1.8; } .wi-hand.h { stroke-width: 2.8; }
+
+/* HQ v28 (critic pass 27): a running job you can see through Zoom compression */
+.hq-bar-track { height: 5px; y: 49px; }
+.hq-bar { height: 5px; y: 49px; width: 18px; fill: var(--o-led); animation: hq-bar 1.4s ease-in-out infinite; }
+.hq-desk.working { animation: hq-frame 1.8s ease-in-out infinite; }
+@keyframes hq-frame { 0%, 100% { box-shadow: 0 0 0 3px var(--o-led), 0 0 10px color-mix(in srgb, var(--o-led) 30%, transparent); } 50% { box-shadow: 0 0 0 3px var(--o-led), 0 0 38px color-mix(in srgb, var(--o-led) 75%, transparent); } }

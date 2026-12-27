@@ -303,7 +303,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       note.append(fp);
       const meta = h("p", "hq-when");
       meta.append(h("span", "", latest.name));
-      if (bot.next) meta.append(h("span", "hq-next", nb(`Next: ${shortNext(bot.next.at, t)}`)));
+      if (bot.next) meta.append(h("span", "hq-next", nb(`Next: ${phone ? shortNext(bot.next.at, t) : nextText(bot.next.at, t)}`)));
       note.append(meta);
       if (duty === "working" && bot.running) meta.append(h("span", "hq-now-t", nb(`Started ${clockText(bot.running.at)} · ${elapsedText(bot.running.at, t)}`)));
     } else if (bot.task) {
@@ -347,7 +347,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const nexts = bots.filter((b) => b.next && b.next.at).sort((a, b) => a.next.at - b.next.at);
     if (nexts.length && d.slug !== "paused") {
       const wb = h("div", "hq-wb"); wb.setAttribute("aria-label", `${d.name}: next run`);
-      wb.append(h("b", "", "Next"), h("span", "", nb(shortNext(nexts[0].next.at, t))));
+      wb.append(h("b", "", "Next"), h("span", "", nb(phone ? shortNext(nexts[0].next.at, t) : nextText(nexts[0].next.at, t))));
       head.append(wb);
     }
     el.append(wall(d, bots.length, t));
