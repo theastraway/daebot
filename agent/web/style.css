@@ -4602,3 +4602,7 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .hq-floor .hq-desk.working::before { inset: -10px; border-radius: 18px; padding: 4px; background: conic-gradient(from var(--hq-a), transparent 0deg 200deg, color-mix(in srgb, var(--o-led) 50%, transparent) 280deg, var(--o-led) 330deg, var(--bc) 352deg, transparent 360deg); }
 .hq-floor .hq-desk.working::before { padding: 5px; background: conic-gradient(from var(--hq-a), transparent 0deg 210deg, color-mix(in srgb, var(--bc) 35%, transparent) 270deg, var(--bc) 340deg, var(--o-led) 356deg, transparent 360deg); filter: drop-shadow(0 0 4px color-mix(in srgb, var(--bc) 60%, transparent)); }
 @media (prefers-reduced-motion: reduce) { .hq-floor .hq-desk.working::before { animation: none; background: none; filter: none; } }
+/* HQ v34: the orbit light runs on the yellow outline itself; a bigger running dot */
+.hq-floor .hq-desk.working::before { inset: -3px; border-radius: 15px; padding: 3px; filter: none; }
+.hq-desk.working .hq-duty i { width: 9px; height: 9px; background: var(--o-led); box-shadow: 0 0 0 3px color-mix(in srgb, var(--o-led) 35%, transparent); vertical-align: 0; }
+@media (prefers-reduced-motion: reduce) { .hq-floor .hq-desk.working::before { animation: none; background: none; } }
