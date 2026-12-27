@@ -125,6 +125,23 @@ export function roomPlan(v) {
   return [...mgr.map((d) => ({ kind: "dept", dept: d })), ...live, { kind: "brain" }, ...off, { kind: "board" }];
 }
 /** How long a job has been running, from its real start time ("4 min so far"). */
+/** A running job's real elapsed time as a ticking stopwatch: "4:07", "1:02:09". */
+export function tickText(ms) {
+  if (!Number.isFinite(ms) || ms < 0) return "";
+  const s = Math.floor(ms / 1000), hh = Math.floor(s / 3600), mm = Math.floor((s % 3600) / 60), ss = s % 60;
+  const p = (n) => String(n).padStart(2, "0");
+  return hh ? `${hh}:${p(mm)}:${p(ss)}` : `${mm}:${p(ss)}`;
+}
+let tickTimer = 0;
+function startTick() {
+  if (tickTimer || typeof document === "undefined") return;
+  tickTimer = setInterval(() => {
+    const els = document.querySelectorAll(".hq-tick[data-since]");
+    if (!els.length) { clearInterval(tickTimer); tickTimer = 0; return; }
+    for (const e of els) e.textContent = tickText(Date.now() - Number(e.dataset.since));
+  }, 1000);
+}
+
 export function elapsedText(at, t) {
   const start = new Date(at).getTime();
   if (!Number.isFinite(start)) return "";
@@ -218,7 +235,6 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const face = avatarFor(h, bot, 44); face.classList.add("hq-face");
     wrap.append(face);
     if (duty === "blocked") wrap.append(h("i", "hq-ring"));
-    if (duty === "working") wrap.append(h("span", "hq-tag", "At work"));
     return wrap;
   }
 
@@ -283,6 +299,12 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     card.title = latest && latest.threadId ? `Open ${bot.name}'s report` : `Open ${bot.name}`;
     card.addEventListener("click", () => { if (duty === "blocked") openNeeds(); else if (latest && latest.threadId) openReport(latest.threadId); else openBot(bot); });
     card.append(desk(bot, duty === "paused" ? "off" : duty));
+    if (duty === "working") {
+      const tag = h("span", "hq-tag", "At work");
+      const since = bot.running ? new Date(bot.running.at).getTime() : NaN;
+      if (Number.isFinite(since)) { const tk = h("span", "hq-tick", tickText(Date.now() - since)); tk.dataset.since = String(since); tag.append(tk); startTick(); }
+      card.append(tag);
+    }
     const plate = h("div", "hq-plate");
     const nm = h("strong", "hq-name", bot.name);
     const word = duty === "working" && bot.running ? `At work: ${bot.running.name}`
@@ -522,7 +544,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       const ol = h("ol", "hq-steps"); for (const step of ["Tap a bot and give it a daily job.", "It runs on time, even while you are away.", "What it finds lands here and in your MIND."]) ol.append(h("li", "", step));
       sec.append(ol); el.append(sec);
     }
-    if (x) { const sec = h("section", "hq-newest"); sec.append(h("h3", "", "Newest report")); const ol = h("ol", "hq-items"); ol.append(feedItem(v, x, t)); sec.append(ol); el.append(sec); }
+    // the newest report already leads the phone header and the findings list; no third copy here
     return el.childNodes.length ? el : null;
   }
 

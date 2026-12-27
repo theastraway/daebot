@@ -4572,3 +4572,10 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .hq.phone .hq-next { font-size: 11.5px; letter-spacing: -.01em; }
 .hq.phone .hq-note { padding-left: 7px; padding-right: 6px; }
 .hq-room:not(.hq-brain) .hq-duty { color: color-mix(in srgb, var(--o-ink) 78%, var(--o-bg)); }
+
+/* HQ v31 (critic pass 30): a live stopwatch on the running desk, tag on the frame edge, richer dark rooms */
+.hq-floor .hq-desk.working > .hq-tag { position: absolute; left: 50%; right: auto; top: -11px; transform: translateX(-50%); z-index: 3; display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 4px; font: 800 10.5px/1.2 var(--sans); box-shadow: 0 2px 6px color-mix(in srgb, var(--o-ink) 25%, transparent); }
+.hq-tick { font: 800 11px/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0; text-transform: none; padding-left: 6px; border-left: 1px solid color-mix(in srgb, currentColor 35%, transparent); font-variant-numeric: tabular-nums; }
+.studio:not([data-office="light"]) .hq .hq-room { --hq-floor-c: color-mix(in srgb, var(--rc, var(--o-led)) 10%, color-mix(in srgb, var(--o-hq-floor) 50%, var(--o-hq-wall))); --hq-wall-c: color-mix(in srgb, var(--rc, var(--o-led)) 12%, color-mix(in srgb, var(--o-hq-wall) 85%, var(--o-ink))); }
+.studio:not([data-office="light"]) .hq-wall .hq-wi { filter: brightness(1.25) saturate(1.15); }
+.studio:not([data-office="light"]) .hq-wb { filter: brightness(1.1); }

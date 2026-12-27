@@ -115,3 +115,12 @@ test("the line over the floor leads with today's newest real finding, and says n
   assert.deepEqual(leadFind(v, NOW), { text: "Card Scout: Caleb Williams 2024 Panini Prizm #301 PSA 10", threadId: "t1" });
   assert.equal(leadFind(view({ results: [{ id: "d", botName: "Wine Investor", headline: "x", at: at(2026, 12, 26, 6, 30), status: "ok" }] }), NOW), null);
 });
+
+test("tickText is a real stopwatch of the running job", async () => {
+  const { tickText } = await import("../../web/studio-hq.js");
+  assert.equal(tickText(0), "0:00");
+  assert.equal(tickText(247_000), "4:07");
+  assert.equal(tickText(3_729_000), "1:02:09");
+  assert.equal(tickText(-5), "");
+  assert.equal(tickText(NaN), "");
+});
