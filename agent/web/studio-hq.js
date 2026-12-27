@@ -189,8 +189,14 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     card.append(desk(bot, duty === "paused" ? "off" : duty));
     const plate = h("div", "hq-plate");
     const nm = h("strong", "hq-name", bot.name);
-    const st = h("span", `hq-duty ${duty}`); st.append(h("i", ""), document.createTextNode(duty === "working" && bot.running ? `At work: ${bot.running.name}` : DUTY_WORD[duty]));
-    if (duty === "off") st.hidden = true; // the room says it once
+    const word = duty === "working" && bot.running ? `At work: ${bot.running.name}`
+      : duty === "idle" && bot.id === "main" ? "On call"
+      : duty === "idle" && latest && latest.status === "ok" ? `Reported ${whenText(latest.at, t)}`
+      : duty === "idle" && latest ? `Last run failed ${whenText(latest.at, t)}`
+      : duty === "idle" && bot.next ? `First run ${nextText(bot.next.at, t)}`
+      : duty === "fresh" ? `Just reported, ${whenText(latest.at, t)}` : DUTY_WORD[duty];
+    const st = h("span", `hq-duty ${duty}`); st.append(h("i", ""), document.createTextNode(nb(word)));
+    if (duty === "off") st.hidden = true; // the room (or the headline) says it once
     plate.append(nm, st);
     card.append(plate);
     const note = h("div", "hq-note");
@@ -201,7 +207,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       const fp = h("p", `hq-find${latest.status !== "ok" ? " bad" : ""}`, take); fp.title = latest.status === "ok" ? `${latest.headline}${latest.detail ? ` \u2014 ${latest.detail}` : ""}` : take;
       note.append(fp);
       const meta = h("p", "hq-when");
-      meta.append(h("span", "", nb(`${latest.name} · ${whenText(latest.at, t)}`)));
+      meta.append(h("span", "", latest.name));
       if (bot.next) meta.append(h("span", "hq-next", nb(`Next: ${nextText(bot.next.at, t)}`)));
       note.append(meta);
     } else if (bot.task) {
@@ -229,7 +235,8 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const off = bots.filter((b) => dutyOf(b, t) === "off").length;
     head.append(h("h3", "", d.name));
     const sub = h("span", "hq-room-sub", `${bots.length} ${bots.length === 1 ? "bot" : "bots"}${at ? ` · ${at} at work` : ""}${d.needsYou ? ` · ${d.needsYou} waiting on you` : ""}`);
-    const idle = d.slug === "paused" ? [] : bots.filter((b) => dutyOf(b, t) === "off");
+    const quiet = !(v.scheduled || []).length;
+    const idle = d.slug === "paused" || quiet ? [] : bots.filter((b) => dutyOf(b, t) === "off");
     if (idle.length) {
       sub.append(document.createTextNode(` · ${idle.length === bots.length ? "no daily job yet" : `${idle.length} without a daily job`} · `));
       const go = h("button", "hq-give", "Give one a job"); go.type = "button"; go.style.setProperty("--bc", safeColor(idle[0].color));
@@ -336,8 +343,11 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
         found.append(h("p", "hq-cta-t", "Start with one:"));
         const ul = h("div", "hq-ctas");
         for (const b of free) {
-          const go = h("button", "hq-cta", `Give ${b.name} a daily job`); go.type = "button";
+          const go = h("button", "hq-cta hq-cta-card"); go.type = "button";
           go.style.setProperty("--bc", safeColor(b.color));
+          const tx = h("span", "hq-cta-tx"); tx.append(h("b", "", `Give ${b.name} a daily job`));
+          if (b.purpose) tx.append(h("span", "", b.purpose));
+          go.append(avatarFor(h, b, 30), tx);
           go.addEventListener("click", () => openBot(b));
           ul.append(go);
         }
@@ -381,7 +391,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       if (b.id !== "main") { const bd = S("svg", { viewBox: "0 -30 30 30", class: "hq-badge", "aria-hidden": "true" }); bd.style.setProperty("--bc", safeColor(b.color)); bd.append(prop(propOf(b), 0, 0)); f.append(bd); }
       btn.append(f, h("span", "hq-chip-name", b.name));
       const word = { working: "at work", blocked: "needs you", paused: "paused", off: "no job yet", fresh: "just reported" }[duty];
-      if (word) btn.append(h("span", "hq-chip-state", word));
+      if (word && !(duty === "off" && !(v.scheduled || []).length)) btn.append(h("span", "hq-chip-state", word));
       btn.title = `${b.name}: ${DUTY_WORD[duty]}`;
       btn.addEventListener("click", () => { if (duty === "blocked") openNeeds(); else if (b.latest && b.latest.threadId) openReport(b.latest.threadId); else openBot(b); });
       el.append(btn);
