@@ -2,6 +2,7 @@
 // and a phone without a MIND account. Real assembler (studio/index.ts), fake facts: a small agency with five departments, a dozen
 // tasks in every state, two things waiting on the user, bot talk between islands, a pipeline, counters and a few teammates.
 // Nothing here is imported by the gateway itself.
+import { readFileSync } from "node:fs";
 import { assembleStudio, PROTOCOL_RULES } from "../studio/index.ts";
 import { withActivity } from "../studio/activity.ts";
 import type { BotActivity } from "../studio/activity.ts";
@@ -37,6 +38,15 @@ export interface FixtureReview { accepted: Set<string>; reopened: Set<string>; /
 export interface StudioExtras { bots?: StudioInput["bots"]; proposals?: StudioInput["proposals"] }
 
 export function studioFixtureInput(now = Date.now(), review?: FixtureReview, extra: StudioExtras = {}): StudioInput {
+  // DEV_FAKE_STUDIO_INPUT=<file.json>: preview another office shape (a StudioInput saved with "at": its capture time; every time in it is
+  // shifted so it reads as captured just now). Local screenshots only; the file never ships.
+  const file = process.env.DEV_FAKE_STUDIO_INPUT;
+  if (file) {
+    const raw = JSON.parse(readFileSync(file, "utf8")) as StudioInput & { at: number };
+    const dt = now - raw.at;
+    const sh = <T extends { at?: number; updatedAt?: number; nextDueAt?: number }>(x: T): T => ({ ...x, ...(x.at ? { at: x.at + dt } : {}), ...(x.updatedAt ? { updatedAt: x.updatedAt + dt } : {}), ...(x.nextDueAt ? { nextDueAt: x.nextDueAt + dt } : {}) });
+    return { ...raw, now, ...(raw.dayStart ? { dayStart: raw.dayStart + dt } : {}), sessions: raw.sessions.map(sh), rows: raw.rows.map(sh), runs: (raw.runs ?? []).map(sh), scheduled: (raw.scheduled ?? []).map(sh), runningRoutines: (raw.runningRoutines ?? []).map(sh) };
+  }
   const proof = { at: now - 4 * MIN, calls: 9, failed: 0, blocked: 0, unverified: false, verified: true, model: "qwen/qwen3.8-flash", tier: "coder" } as StudioRowIn["proof"];
   const rows: StudioRowIn[] = [
     row("t1", undefined, "s-main", "Plan the spring launch", "Split the launch into tasks for the team", "ready_to_test", 50, now, { project: PROJECTS.launch, lifeId: "l1", proof }),
@@ -90,7 +100,20 @@ export function studioFixtureInput(now = Date.now(), review?: FixtureReview, ext
         { name: "Review", status: "todo", at: now },
       ], log: [{ at: now - 300 * MIN, stage: "Research", status: "done", by: "Scout" }, { at: now - 2 * MIN, stage: "Draft", status: "running", by: "Quill" }] },
     },
-    scheduled: [{ id: "r1", name: "Monday numbers", bot: "b-ledger", nextDueAt: now + 18 * 60 * MIN, enabled: true }],
+    scheduled: [
+      { id: "r1", name: "Monday numbers", bot: "b-ledger", nextDueAt: now + 18 * 60 * MIN, enabled: true },
+      { id: "r2", name: "Morning competitor brief", bot: "b-scout", nextDueAt: now + 20 * 60 * MIN, enabled: true },
+      { id: "r3", name: "Weekly content plan", bot: "b-quill", nextDueAt: now + 50 * 60 * MIN, enabled: true },
+      { id: "r4", name: "Nightly dependency check", bot: "b-lens", nextDueAt: now + 9 * 60 * MIN, enabled: true },
+    ],
+    // Scheduled reports (routine runs): what the bots found on their own timers. Fake, like everything in this file.
+    runs: [
+      { bot: "b-scout", routine: "r2", name: "Morning competitor brief", at: now - 4 * 60 * MIN, status: "ok", model: true, threadId: "s-scout", filed: 1, title: "Competitor brief - two rivals cut prices this week", result: "Competitor brief - two rivals cut prices this week **Acme dropped its starter plan to $19.** Northwind added a free tier with a 3-seat cap." },
+      { bot: "b-ledger", routine: "r1", name: "Monday numbers", at: now - 6 * 60 * MIN, status: "ok", model: true, threadId: "s-ledger", filed: 1, title: "Weekly numbers - revenue $18,420, up 6%", result: "Weekly numbers - revenue $18,420, up 6% **Five invoices are open, $3,150 in total.** The oldest is 21 days past due." },
+      { bot: "b-lens", routine: "r4", name: "Nightly dependency check", at: now - 11 * 60 * MIN, status: "ok", model: true, threadId: "s-lens", filed: 0, title: "Dependency check - one high-severity advisory", result: "Dependency check - one high-severity advisory **Upgrade the image library to 4.2.1.** No other advisories." },
+      { bot: "b-quill", routine: "r3", name: "Weekly content plan", at: now - 26 * 60 * MIN, status: "ok", model: true, threadId: "s-quill", filed: 1, title: "Content plan - five posts for the launch week", result: "Content plan - five posts for the launch week **Lead with the 5-minute setup story.**" },
+    ],
+    runningRoutines: [],
   };
 }
 

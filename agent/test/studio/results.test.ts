@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { assembleStudio, dayStartIn, runFiled, runHeadline, MAIN_ID } from "../../src/studio/index.ts";
+import { assembleStudio, dayStartIn, runFiled, runHeadline, trimHeadline, MAIN_ID } from "../../src/studio/index.ts";
 import type { StudioInput, StudioRunIn } from "../../src/studio/index.ts";
 import { titleOf } from "../../src/routines/runner.ts";
 
@@ -49,7 +49,7 @@ test("each bot carries its latest finding, its next timed run and a run in fligh
     runningRoutines: [{ bot: "b_deal", routine: "r_4", name: "Setup check", at: NOW - 60_000 }],
   }));
   const scout = v.bots.find((b) => b.id === "b_scout")!;
-  assert.equal(scout.latest?.headline, "Card Scout - 2026-12-27 - Caleb Williams 2024 Panini Prizm #301 PSA 10");
+  assert.equal(scout.latest?.headline, "Caleb Williams 2024 Panini Prizm #301 PSA 10");
   assert.equal(scout.latest?.detail, "Look for this card at $324 or less.");
   assert.equal(scout.latest?.threadId, "th_scout");
   assert.deepEqual(scout.next, { name: "Daily card pick", at: NOW + 19 * H });
@@ -96,4 +96,11 @@ test("a run's title is the first plain line of its reply", () => {
   assert.equal(titleOf("# Weekend Table: December 24\n\nA bone-in leg of lamb."), "Weekend Table: December 24");
   assert.equal(titleOf("**MIND✓ #c22**\nCard Scout - 2026-12-27 - [Caleb Williams](https://x.y) PSA 10\nmore"), "Card Scout - 2026-12-27 - Caleb Williams PSA 10");
   assert.equal(titleOf(""), "");
+});
+
+test("a headline drops the bot's own name and date in front", () => {
+  assert.equal(trimHeadline("Card Scout - 2026-12-27 - Caleb Williams 2024 Panini Prizm #301 PSA 10", "Card Scout"), "Caleb Williams 2024 Panini Prizm #301 PSA 10");
+  assert.equal(trimHeadline("Wine Investor: no pick this week", "Wine Investor"), "No pick this week");
+  assert.equal(trimHeadline("Morning Brief — Sunday, December 27, 2026", "Chief of Staff"), "Morning Brief — Sunday, December 27, 2026");
+  assert.equal(trimHeadline("Card Scout - ok", "Card Scout"), "Card Scout - ok");
 });

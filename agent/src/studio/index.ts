@@ -170,6 +170,15 @@ export function runHeadline(r: { title?: string; result?: string; status?: strin
   return { headline: oneLine(head, 160), detail: oneLine(sent ? sent[1] : r2, 200) };
 }
 
+/** A headline without the bot's own name and the date in front ("Card Scout - 2026-12-27 - X" reads "X" under Card Scout's name). */
+export function trimHeadline(headline: string, botName: string): string {
+  const name = botName.trim();
+  if (!name || !headline.toLowerCase().startsWith(name.toLowerCase())) return headline;
+  const rest = headline.slice(name.length).replace(/^\s*[-:\u2013\u2014|]\s*/, "").replace(new RegExp(`^${DATE_RE.source}\\s*[-:\\u2013\\u2014|]\\s*`), "");
+  if (rest === headline.slice(name.length) || rest.length < 8) return headline;
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
+}
+
 /** Did a run file its report to MIND? true/false when recorded or plainly said; undefined when the record does not tell. */
 export function runFiled(r: { filed?: number; result?: string }): boolean | undefined {
   if (typeof r.filed === "number") return r.filed > 0;
@@ -327,7 +336,7 @@ export function assembleStudio(raw: StudioInput): StudioView {
     const w = who(b === MAIN_ID ? undefined : b);
     const hl = runHeadline(r);
     const filed = r.status === "ok" ? runFiled(r) : false;
-    results.push({ id: `${oneLine(r.routine, 40)}:${r.at}`, bot: w.bot, botName: w.botName, department: w.department, routine: oneLine(r.routine, 40), name: oneLine(r.name, 120), at: r.at, status: r.status as StudioResult["status"], headline: hl.headline || oneLine(r.name, 120), detail: hl.detail, ...(r.threadId ? { threadId: oneLine(r.threadId, 80) } : {}), ...(filed !== undefined ? { filed } : {}) });
+    results.push({ id: `${oneLine(r.routine, 40)}:${r.at}`, bot: w.bot, botName: w.botName, department: w.department, routine: oneLine(r.routine, 40), name: oneLine(r.name, 120), at: r.at, status: r.status as StudioResult["status"], headline: trimHeadline(hl.headline, w.botName) || oneLine(r.name, 120), detail: hl.detail, ...(r.threadId ? { threadId: oneLine(r.threadId, 80) } : {}), ...(filed !== undefined ? { filed } : {}) });
   }
   results.sort((a, b) => b.at - a.at);
   const since = typeof input.dayStart === "number" && input.dayStart <= now ? input.dayStart : now - DAY_MS;
