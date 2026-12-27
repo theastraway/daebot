@@ -188,7 +188,6 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     svg.append(S("path", { d: "M8 62 L172 62 L164 80 L16 80 Z", class: "hq-desk-top" }));
     svg.append(S("path", { d: "M16 80 L164 80 L164 85 L16 85 Z", class: "hq-desk-edge" }));
     svg.append(S("path", { d: "M14 64.5 L166 64.5", class: "hq-desk-hi" }));
-    if (bot.latest && bot.latest.status === "ok" && new Date(bot.latest.at).toDateString() === new Date(now()).toDateString() && duty !== "working") svg.append(S("ellipse", { cx: 140, cy: 44, rx: 44, ry: 30, class: "hq-glow" }));
     svg.append(S("rect", { x: 112, y: 24, width: 56, height: 36, rx: 3, class: "hq-mon" }));
     // A screen lit in the bot's colour, and a printed page on the desk, only when it really reported today.
     const today = !!(bot.latest && bot.latest.status === "ok" && new Date(bot.latest.at).toDateString() === new Date(now()).toDateString());

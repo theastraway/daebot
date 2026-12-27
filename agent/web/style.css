@@ -4442,3 +4442,13 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .hq-desk.off > .hq-note { flex: 0 0 auto; }
 .studio:not([data-office="light"]) .hq-room:not(.hq-brain) { background-color: color-mix(in srgb, var(--rc, var(--o-led)) 5%, color-mix(in srgb, var(--o-hq-floor) 55%, var(--o-hq-wall))); }
 .studio:not([data-office="light"]) .hq .hq-room { --hq-wall-c: color-mix(in srgb, var(--rc, var(--o-led)) 12%, color-mix(in srgb, var(--o-hq-wall) 80%, var(--o-ink))); }
+
+/* HQ v23 (critic pass 22) */
+.hq-day-run, .studio:not([data-office="light"]) .hq-day-run { color: var(--o-ink); }
+.hq-scr.today, .studio[data-office="light"] .hq-scr.today { fill: color-mix(in srgb, var(--bc) 82%, var(--o-white)); filter: drop-shadow(0 0 2.5px color-mix(in srgb, var(--bc) 80%, transparent)); }
+.hq-scr.today ~ .hq-scr-line, .studio:not([data-office="light"]) .hq-scr.today ~ .hq-scr-line { fill: var(--o-white); opacity: .8; }
+.hq-floor > .hq-room:first-child > .hq-desks { flex: 1; align-content: center; }
+.hq-duty.oncall i { box-shadow: inset 0 0 0 2px var(--o-pal-teal); }
+.hq-chip.oncall .hq-chip-face i { box-shadow: 0 0 0 2px var(--o-bg), inset 0 0 0 2.5px var(--o-pal-teal); }
+.hq-rail .hq-item-head { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+.hq-rail .hq-item-detail { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
