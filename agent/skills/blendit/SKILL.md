@@ -1,6 +1,6 @@
 ---
 name: blendit
-description: BlendIt, MIND's free open-source 3D camera blockout and previz editor for AI video - transcript or video to beats, one shot per beat, storyboard, blockout MP4, per-beat HappyWan renders. Blender optional.
+description: 3D previz and camera blockout for AI video. BlendIt is MIND's free open-source editor: transcript or video to beats, one shot per beat, storyboard, blockout MP4, per-beat HappyWan renders. Blender optional.
 triggers: \b(?:blend ?it|previz|pre-viz|pre-visuali[sz]\w*|block-?outs?|camera blocking|camera plan(?:ning)?|shot sheet|key-?frame sheet|grey-?box (?:scene|blockout)|cut (?:it|this|the \w+) into beats|reference video for (?:happywan|seedance|wan))\b
 tools: bash
 needs: bash
