@@ -65,6 +65,15 @@ export const nb = (x) => String(x).replace(/ (AM|PM)\b/g, "\u00a0$1").replace(/\
 const list = (names) => (names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 const uniq = (a) => [...new Set(a)];
 
+/** The newest real finding from today, for the line over the floor ("Card Scout: Caleb Williams …"). Null on a day with no report. */
+export function leadFind(v, now = Date.now()) {
+  const since = (v && v.today && v.today.since) || startOfDay(now);
+  const x = ((v && v.results) || []).find((r) => r.at >= since && r.status === "ok" && r.headline);
+  if (!x) return null;
+  const head = x.headline.length > 96 ? `${x.headline.slice(0, 95).replace(/\s+\S*$/, "")}\u2026` : x.headline;
+  return { text: `${x.botName}: ${head}`, threadId: x.threadId || null };
+}
+
 /** The one sentence over the floor: what happened today, who is at work, what runs next. Never a row of zeros. */
 export function dayLine(v, now = Date.now()) {
   if (!v) return [];
@@ -237,7 +246,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       note.append(h("p", "hq-find dim", pur || (bot.id === "main" ? "Plans, builds and directs your bots" : "No report yet")));
       if (duty !== "off") note.append(h("p", "hq-when", bot.next ? nb(`First report ${nextText(bot.next.at, t)}`) : bot.id === "main" ? "On call any time" : duty === "paused" ? "Its jobs are switched off." : ""));
     }
-    if (duty === "working" && bot.running && !latest) { const p = h("p", "hq-when hq-now-t"); p.append(h("span", "", nb(`${bot.running.name} · started ${clockText(bot.running.at)}`)), h("span", "", nb(elapsedText(bot.running.at, t)))); note.append(p); }
+    if (duty === "working" && bot.running && !latest) { const p = h("p", "hq-when hq-now-t"); p.append(h("span", "", nb(`Started ${clockText(bot.running.at)}`)), h("span", "", nb(elapsedText(bot.running.at, t)))); note.append(p); }
     card.append(note);
     // A report that came in a moment ago rises toward the Brain, once.
     if (latest && latest.status === "ok" && !seen.has(latest.id)) {
@@ -463,11 +472,19 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     if (sig === lastSig && lastEl) { if (opts.taskBox && opts.taskBox.parentElement !== lastEl.querySelector(".hq-rail")) { const rl = lastEl.querySelector(".hq-rail"); const fd = rl && rl.querySelector(".hq-feed"); if (rl) rl.insertBefore(opts.taskBox, fd ? fd.nextSibling : null); } return lastEl; }
     lastSig = sig;
     quiet = !(v.scheduled || []).length;
-    const root = h("div", `hq${opts.phone ? " phone" : ""}`);
+    const root = h("div", `hq${opts.phone ? " phone" : ""}${quiet ? " quiet" : ""}`);
     const line = h("p", "hq-day"); line.setAttribute("role", "status");
     const dl = dayLine(v, t);
-    if (dl.length) line.append(h("span", "hq-day-lead", dl[0]));
-    if (dl.length > 1) line.append(h("span", "hq-day-rest", dl.slice(1).join(" · ")));
+    // Lead with what was found today (real report headline, one click to it); the counts and next run follow.
+    const lf = leadFind(v, t);
+    if (lf) {
+      const lead = h(lf.threadId ? "button" : "span", "hq-day-lead hq-day-find", lf.text);
+      if (lf.threadId) { lead.type = "button"; lead.title = "Open this report"; lead.addEventListener("click", () => openReport(lf.threadId)); }
+      line.append(lead, h("span", "hq-day-rest", [dl[0].replace(/ from .*/, ""), ...dl.slice(1)].join(" · ")));
+    } else {
+      if (dl.length) line.append(h("span", "hq-day-lead", dl[0]));
+      if (dl.length > 1) line.append(h("span", "hq-day-rest", dl.slice(1).join(" · ")));
+    }
     root.append(line);
     const main = h("div", "hq-main");
     const floor = h("div", "hq-floor"); floor.setAttribute("aria-label", "The office");

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error plain browser module
-import { elapsedText, propOf, readLook, clockText, whenText, nextText, dutyOf, dayLine, upcoming, roomPlan, roomSpan, FRESH_MS, OFF_MS } from "../../web/studio-hq.js";
+import { leadFind, elapsedText, propOf, readLook, clockText, whenText, nextText, dutyOf, dayLine, upcoming, roomPlan, roomSpan, FRESH_MS, OFF_MS } from "../../web/studio-hq.js";
 
 // Times are built in local time so the tests read the same in any zone.
 const at = (y: number, mo: number, d: number, h: number, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
@@ -106,4 +106,10 @@ test("a running job says how long it has run, from its real start time", () => {
   assert.equal(elapsedText("2026-12-27T16:05:00Z", t), "1 h 25 min so far");
   assert.equal(elapsedText(t - 7 * 60_000, t), "7 min so far");
   assert.equal(elapsedText("not a time", t), "");
+});
+
+test("the line over the floor leads with today's newest real finding, and says nothing on a day without one", () => {
+  const v = view({ results: [{ id: "a", botName: "Card Scout", headline: "Caleb Williams 2024 Panini Prizm #301 PSA 10", threadId: "t1", at: at(2026, 12, 27, 6, 15), status: "ok" }] });
+  assert.deepEqual(leadFind(v, NOW), { text: "Card Scout: Caleb Williams 2024 Panini Prizm #301 PSA 10", threadId: "t1" });
+  assert.equal(leadFind(view({ results: [{ id: "d", botName: "Wine Investor", headline: "x", at: at(2026, 12, 26, 6, 30), status: "ok" }] }), NOW), null);
 });

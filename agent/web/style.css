@@ -4358,3 +4358,16 @@ button.wf-item-main:hover .wf-item-n { text-decoration: underline; text-underlin
 .hq-newest h3 { margin: 0 0 4px; font: 800 11px var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--o-ink); }
 .hq-newest .hq-items { margin: 0; padding: 0; list-style: none; }
 .studio[data-office="light"] .hq-scr.today { fill: color-mix(in srgb, var(--bc) 62%, var(--o-bg)); }
+
+/* HQ v16 (critic pass 15) */
+.hq-day-find { display: block; border: 0; background: none; padding: 0; margin: 0; text-align: left; color: var(--o-ink); cursor: pointer; }
+button.hq-day-find:hover { text-decoration: underline; text-underline-offset: 4px; }
+.hq-chip.paused .hq-chip-face i { background: var(--o-ink-3); }
+.hq-chip.working .hq-chip-face { box-shadow: 0 0 0 3px var(--o-led); border-radius: 50%; }
+.hq-chip-face { border-radius: 50%; background: color-mix(in srgb, var(--bc) 55%, var(--o-panel)); }
+.hq.quiet .hq-chip-face i { display: none; }
+.hq-desk.working { box-shadow: 0 0 0 2.5px var(--o-led), 0 0 28px color-mix(in srgb, var(--o-led) 45%, transparent); }
+.hq-desk.working .hq-ws::after { content: ""; position: absolute; left: 50%; top: 18%; width: 60%; height: 70%; transform: translateX(-10%); background: radial-gradient(closest-side, color-mix(in srgb, var(--o-led) 30%, transparent), transparent); pointer-events: none; }
+.hq-desk.working .hq-ws { position: relative; }
+.hq-item-src, .hq-item-foot { font-size: 12.5px; color: var(--o-ink-2); }
+button.hq-day-find { font-family: var(--sans); font-weight: 700; }
