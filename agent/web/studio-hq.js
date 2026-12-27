@@ -58,7 +58,7 @@ export function dutyOf(bot, now = Date.now()) {
   if (bot.id !== "main" && !bot.next && !bot.task && (!bot.lastSeen || now - bot.lastSeen > OFF_MS) && (!bot.latest || now - bot.latest.at > OFF_MS)) return "off";
   return "idle";
 }
-export const DUTY_WORD = { working: "At work", blocked: "Needs you", fresh: "Just reported", idle: "At desk", off: "Off duty" };
+export const DUTY_WORD = { working: "At work", blocked: "Needs you", fresh: "Just reported", idle: "At desk", off: "Ready, no job yet", paused: "Paused" };
 
 const list = (names) => (names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 const uniq = (a) => [...new Set(a)];
@@ -177,14 +177,15 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     return wrap;
   }
 
-  function workstation(bot, t) {
-    const duty = dutyOf(bot, t);
+  function workstation(bot, t, paused = false) {
+    const raw = dutyOf(bot, t);
+    const duty = paused && raw !== "working" && raw !== "blocked" ? "paused" : raw;
     const card = h("button", `hq-desk ${duty}`); card.type = "button";
     card.style.setProperty("--bc", safeColor(bot.color));
     const latest = bot.latest;
     card.title = latest && latest.threadId ? `Open ${bot.name}'s report` : `Open ${bot.name}`;
     card.addEventListener("click", () => { if (duty === "blocked") openNeeds(); else if (latest && latest.threadId) openReport(latest.threadId); else openBot(bot); });
-    card.append(desk(bot, duty));
+    card.append(desk(bot, duty === "paused" ? "off" : duty));
     const plate = h("div", "hq-plate");
     const nm = h("strong", "hq-name", bot.name);
     const st = h("span", `hq-duty ${duty}`); st.append(h("i", ""), document.createTextNode(duty === "working" && bot.running ? `At work: ${bot.running.name}` : DUTY_WORD[duty]));
@@ -202,7 +203,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       note.append(h("p", "hq-when", bot.id === "main" ? "Your main Daebot" : "Working on it"));
     } else {
       note.append(h("p", "hq-find dim", bot.purpose || (bot.id === "main" ? "Plans, builds and directs your bots" : "No report yet")));
-      note.append(h("p", "hq-when", bot.next ? `First report ${nextText(bot.next.at, t)}` : bot.id === "main" ? "On call any time" : "No daily job yet. Give it one and its findings land here."));
+      note.append(h("p", "hq-when", bot.next ? `First report ${nextText(bot.next.at, t)}` : bot.id === "main" ? "On call any time" : duty === "paused" ? "Its jobs are switched off." : "No daily job yet. Give it one and its findings land here."));
     }
     card.append(note);
     // A report that came in a moment ago rises toward the Brain, once.
@@ -224,7 +225,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     head.append(h("span", "hq-room-sub", `${bots.length} ${bots.length === 1 ? "bot" : "bots"}${at ? ` · ${at} at work` : ""}${off && off === bots.length ? " · no daily job yet" : ""}${d.needsYou ? ` · ${d.needsYou} waiting on you` : ""}`));
     el.append(head);
     const grid = h("div", "hq-desks");
-    for (const b of bots) grid.append(workstation(b, t));
+    for (const b of bots) grid.append(workstation(b, t, d.slug === "paused"));
     el.append(grid);
     return el;
   }
@@ -315,6 +316,12 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       const steps = h("ol", "hq-steps");
       for (const s of ["Give a bot a daily or weekly job, like a morning brief or a price check.", "It runs on time, even while you are away.", "What it finds lands here, newest first, and is filed in your MIND."]) steps.append(h("li", "", s));
       found.append(steps);
+      const first = (v.bots || []).find((b) => b.id !== "main" && !b.next);
+      if (first) {
+        const go = h("button", "hq-cta", `Give ${first.name} a daily job`); go.type = "button";
+        go.addEventListener("click", () => openBot(first));
+        found.append(go);
+      }
     }
     const ul = h("ol", "hq-items");
     for (const x of results) {
@@ -326,7 +333,8 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       const top = h("span", "hq-item-top"); top.append(h("b", "", x.botName), h("time", "", whenText(x.at, t)));
       body.append(top, h("span", "hq-item-head", x.status === "ok" ? x.headline : `Failed: ${x.headline}`));
       if (x.detail) body.append(h("span", "hq-item-detail", x.detail));
-      const foot = h("span", "hq-item-foot", `${x.name}${x.filed ? " · filed to MIND" : ""}${x.threadId ? " · Open report" : ""}`);
+      const foot = h("span", "hq-item-foot", `${x.name}${x.filed ? " · filed to MIND" : ""}`);
+      if (x.threadId) { foot.append(document.createTextNode(" · ")); foot.append(h("span", "hq-open", "Open report")); }
       body.append(foot);
       btn.append(body);
       if (x.threadId) btn.addEventListener("click", () => openReport(x.threadId)); else btn.disabled = true;
@@ -341,6 +349,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
   // Phones: every bot in one row, its status dot on its face; a tap opens its latest report.
   function strip(v, t) {
     const el = h("nav", "hq-strip"); el.setAttribute("aria-label", "Your bots");
+    el.style.setProperty("--n", String(Math.min(4, v.bots.length)));
     for (const b of v.bots) {
       const duty = dutyOf(b, t);
       const btn = h("button", `hq-chip ${duty}`); btn.type = "button";
