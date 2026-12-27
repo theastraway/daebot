@@ -110,7 +110,17 @@ export function roomPlan(v) {
   const rest = depts.filter((d) => d.slug !== "manager-office").sort((a, b) => (a.slug === "paused") - (b.slug === "paused") || b.bots.length - a.bots.length || a.name.localeCompare(b.name));
   // Desks first, so a screen share opens on the people; the Brain and the Coming up board follow.
   const depts2 = rest.map((d) => ({ kind: "dept", dept: d }));
-  return [...mgr.map((d) => ({ kind: "dept", dept: d })), ...depts2.slice(0, 1), { kind: "brain" }, ...depts2.slice(1), { kind: "board" }];
+  const live = depts2.filter((r) => r.dept.slug !== "paused"), off = depts2.filter((r) => r.dept.slug === "paused");
+  // Every working room fits on one screen first; the Brain follows them, then any Paused room.
+  return [...mgr.map((d) => ({ kind: "dept", dept: d })), ...live, { kind: "brain" }, ...off, { kind: "board" }];
+}
+/** How long a job has been running, from its real start time ("4 min so far"). */
+export function elapsedText(at, t) {
+  const start = new Date(at).getTime();
+  if (!Number.isFinite(start)) return "";
+  const m = Math.max(0, Math.floor((t - start) / 60_000));
+  if (m < 1) return "under a minute so far";
+  return m < 60 ? `${m} min so far` : `${Math.floor(m / 60)} h ${m % 60} min so far`;
 }
 /** How many of the floor's 12 grid columns a room takes. */
 export function roomSpan(kind, n) {
@@ -198,7 +208,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       : duty === "idle" && bot.next ? `First run ${nextText(bot.next.at, t)}`
       : duty === "fresh" ? `Just reported, ${whenText(latest.at, t)}` : DUTY_WORD[duty];
     const st = h("span", `hq-duty ${duty}`); st.append(h("i", ""), document.createTextNode(nb(word)));
-    if (duty === "off") st.hidden = true; // the room (or the headline) says it once
+    if (duty === "off") st.lastChild.textContent = nb("No daily job yet");
     plate.append(nm, st);
     card.append(plate);
     const note = h("div", "hq-note");
@@ -212,7 +222,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       meta.append(h("span", "", latest.name));
       if (bot.next) meta.append(h("span", "hq-next", nb(`Next: ${nextText(bot.next.at, t)}`)));
       note.append(meta);
-      if (duty === "working" && bot.running) meta.append(h("span", "hq-now-t", nb(`Started ${clockText(bot.running.at)}`)));
+      if (duty === "working" && bot.running) meta.append(h("span", "hq-now-t", nb(`Started ${clockText(bot.running.at)} · ${elapsedText(bot.running.at, t)}`)));
     } else if (bot.task) {
       note.append(h("p", "hq-find", bot.task.title));
       note.append(h("p", "hq-when", bot.id === "main" ? "Your main Daebot" : "Working on it"));
@@ -220,7 +230,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       note.append(h("p", "hq-find dim", bot.purpose || (bot.id === "main" ? "Plans, builds and directs your bots" : "No report yet")));
       if (duty !== "off") note.append(h("p", "hq-when", bot.next ? nb(`First report ${nextText(bot.next.at, t)}`) : bot.id === "main" ? "On call any time" : duty === "paused" ? "Its jobs are switched off." : ""));
     }
-    if (duty === "working" && bot.running && !latest) note.append(h("p", "hq-when hq-now-t", nb(`${bot.running.name} · started ${clockText(bot.running.at)}`)));
+    if (duty === "working" && bot.running && !latest) { const p = h("p", "hq-when hq-now-t"); p.append(h("span", "", nb(`${bot.running.name} · started ${clockText(bot.running.at)}`)), h("span", "", nb(elapsedText(bot.running.at, t)))); note.append(p); }
     card.append(note);
     // A report that came in a moment ago rises toward the Brain, once.
     if (latest && latest.status === "ok" && !seen.has(latest.id)) {
@@ -340,7 +350,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       for (const b of busy) {
         const row = h("button", "hq-now-row"); row.type = "button"; row.style.setProperty("--bc", safeColor(b.color));
         row.append(avatarFor(h, b, 26));
-        const tx = h("span", ""); tx.append(h("b", "", b.name), h("span", "", nb(`${b.running.name} · started ${clockText(b.running.at)}`)));
+        const tx = h("span", ""); tx.append(h("b", "", b.name), h("span", "", nb(`${b.running.name} · started ${clockText(b.running.at)}`)), h("span", "hq-now-t", nb(elapsedText(b.running.at, t))));
         row.append(tx); row.addEventListener("click", () => openBot(b)); now.append(row);
       }
       r.append(now);
@@ -386,7 +396,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       body.append(top, h("span", "hq-item-head", x.status === "ok" ? x.headline : `Failed: ${x.headline}`));
       if (x.detail) body.append(h("span", "hq-item-detail", x.detail));
       const foot = h("span", "hq-item-foot"); foot.append(h("span", "hq-item-src", `${x.name}${x.filed ? " · filed to MIND" : ""}`));
-      if (x.threadId) foot.append(h("span", "hq-open", "Open report"));
+      if (x.threadId) foot.append(h("span", "hq-open", "Open report \u2192"));
       body.append(foot);
       btn.append(body);
       if (x.threadId) btn.addEventListener("click", () => openReport(x.threadId)); else btn.disabled = true;
@@ -411,7 +421,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
 
       btn.append(f, h("span", "hq-chip-name", b.name));
       const word = { working: "at work", blocked: "needs you", paused: "paused", off: "no job yet", fresh: "just reported" }[duty];
-      if (word && !(duty === "off" && !(v.scheduled || []).length)) btn.append(h("span", "hq-chip-state", word));
+      if (word) btn.append(h("span", "hq-chip-state", word));
       btn.title = `${b.name}: ${DUTY_WORD[duty]}`;
       btn.addEventListener("click", () => { if (duty === "blocked") openNeeds(); else if (b.latest && b.latest.threadId) openReport(b.latest.threadId); else openBot(b); });
       el.append(btn);

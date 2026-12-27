@@ -4318,3 +4318,19 @@ button.wf-item-main:hover .wf-item-n { text-decoration: underline; text-underlin
 .hq-open { display: block; margin: 2px 0 0; }
 .hq-item-foot, .hq-chip-state { color: var(--o-ink-2); }
 .hq-chip-state { font-size: 10.5px; font-weight: 600; }
+
+/* HQ v13 (critic pass 12): Zoom-readable sizes, a status on every desk, no orphan desks on phones */
+.hq-node-t { font-size: 13.5px; fill: var(--o-ink); font-weight: 600; }
+.hq-node-t:not(.lit) { fill: color-mix(in srgb, var(--o-ink) 78%, transparent); }
+.hq.phone .hq-node-t { font-size: 15px; }
+.hq-when { font-size: 13px; }
+.hq-duty { font-size: 13px; }
+.hq-chip-state { font-size: 11.5px; }
+.hq-filed b { font-size: 13.5px; } .hq-filed span { font-size: 12.5px; }
+.hq-now-row > span > span { font-size: 13px; }
+.hq-open { font-weight: 650; color: var(--o-ink); text-decoration: none; }
+.hq-open:hover { text-decoration: underline; }
+.hq.phone .hq-room .hq-desks > :last-child:nth-child(odd) { grid-column: 1 / -1; justify-self: center; width: calc(50% - 4px); }
+.hq-duty.off { color: var(--o-ink-2); }
+
+.hq-brain-art { max-height: 210px; }

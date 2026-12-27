@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error plain browser module
-import { propOf, readLook, clockText, whenText, nextText, dutyOf, dayLine, upcoming, roomPlan, roomSpan, FRESH_MS, OFF_MS } from "../../web/studio-hq.js";
+import { elapsedText, propOf, readLook, clockText, whenText, nextText, dutyOf, dayLine, upcoming, roomPlan, roomSpan, FRESH_MS, OFF_MS } from "../../web/studio-hq.js";
 
 // Times are built in local time so the tests read the same in any zone.
 const at = (y: number, mo: number, d: number, h: number, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
@@ -78,8 +78,10 @@ test("the building: Manager office, then the Brain, then departments by size; ro
     { slug: "manager-office", name: "Manager office", bots: ["main"] },
     { slug: "cards", name: "Cards and Wine", bots: ["c", "d", "e", "f", "g"] },
     { slug: "empty", name: "Empty", bots: [] },
+    { slug: "wine", name: "Wine", bots: ["h", "i"] },
   ] });
-  assert.deepEqual(plan.map((r: { kind: string; dept?: { slug: string } }) => r.kind === "dept" ? r.dept!.slug : r.kind), ["manager-office", "cards", "brain", "paused", "board"]);
+  // every working room first (so they fit on one screen), then the Brain, then Paused
+  assert.deepEqual(plan.map((r: { kind: string; dept?: { slug: string } }) => r.kind === "dept" ? r.dept!.slug : r.kind), ["manager-office", "cards", "wine", "brain", "paused", "board"]);
   assert.equal(roomSpan("brain", 0), 6);
   assert.equal(roomSpan("board", 0), 6);
   assert.equal(roomSpan("dept", 3), 9);
@@ -95,4 +97,13 @@ test("a desk prop comes from the bot's own name or purpose, a mug when nothing m
   assert.equal(propOf({ name: "Chief of Staff" }), "clipboard");
   assert.equal(propOf({ name: "Deal Desk" }), "tag");
   assert.equal(propOf({ name: "Quinn", purpose: "Triage new TCPA claims" }), "mug");
+});
+
+test("a running job says how long it has run, from its real start time", () => {
+  const t = Date.parse("2026-12-27T17:30:00Z");
+  assert.equal(elapsedText("2026-12-27T17:29:40Z", t), "under a minute so far");
+  assert.equal(elapsedText("2026-12-27T17:26:00Z", t), "4 min so far");
+  assert.equal(elapsedText("2026-12-27T16:05:00Z", t), "1 h 25 min so far");
+  assert.equal(elapsedText(t - 7 * 60_000, t), "7 min so far");
+  assert.equal(elapsedText("not a time", t), "");
 });
