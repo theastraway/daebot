@@ -374,8 +374,9 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     } else {
       // The main desk already says "Daebot · On call"; drop the "Your main Daebot:" lead so its job reads in two lines.
       const pur = bot.id === "main" && bot.purpose ? bot.purpose.replace(/^your main daebot:\s*/i, "").replace(/^./, (c) => c.toUpperCase()) : bot.purpose;
-      note.append(h("span", "hq-note-k", "What it does"));
-      note.append(h("p", "hq-find dim", cutWords(pur) || (bot.id === "main" ? "Plans, builds and directs your bots" : "No report yet")));
+      const hasJob = !!(pur || bot.id === "main");
+      note.append(h("span", "hq-note-k", hasJob ? "What it does" : "No reports yet")); // a bot with no purpose gets an honest label, not "What it does: No report yet"
+      note.append(h("p", "hq-find dim", cutWords(pur) || (bot.id === "main" ? "Plans, builds and directs your bots" : "Give it a daily job and its reports land here.")));
       if (duty !== "off") note.append(h("p", "hq-when", bot.next ? nb(`First report ${nextText(bot.next.at, t)}`) : bot.id === "main" ? "On call any time" : duty === "paused" ? "Its jobs are switched off." : ""));
     }
     if (duty === "working" && bot.running && !latest) { const p = h("p", "hq-when hq-now-t"); p.append(h("span", "", nb(`Started ${clockText(bot.running.at)}`)), liveSince(bot.running.at)); note.append(p); }
