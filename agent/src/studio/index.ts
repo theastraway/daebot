@@ -151,6 +151,8 @@ export function runHeadline(r: { title?: string; result?: string; status?: strin
     .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
     .replace(/[`>|]+/g, " ").replace(/\s+/g, " ").trim()
     .replace(/^#+\s*/, "");
+  // Drop the agent's own chatter before the report ("Now I have the sources. Let me compile...").
+  for (let i = 0; i < 3; i++) t = t.replace(/^(?:now |let me |i'll |i will |i have |okay|ok[,.]|perfect|great|done[.!]|good morning)[^.!?]*[.!?]\s*/i, "");
   if (r.status && r.status !== "ok") return { headline: oneLine(t.replace(/\*\*/g, ""), 160) || "The run did not finish", detail: "" };
   let head = r.title ? oneLine(r.title, 160) : "", rest = t;
   if (head) {
@@ -168,9 +170,23 @@ export function runHeadline(r: { title?: string; result?: string; status?: strin
   // "Confirmed: the document "Travel Deals - 2026-12-22" is filed" reads better as the document's own name.
   const doc = /^(?:confirmed:?\s*)?(?:the\s+)?(?:document|report|entry)\s+["\u201c]([^"\u201d]{6,120})["\u201d]?/i.exec(head);
   if (doc) head = doc[1].trim();
+  head = head.replace(/\s+(?:is\s+|was\s+)?(?:filed|saved|exists)\s+(?:in|to)\s+(?:your\s+|his\s+|her\s+|my\s+(?:bot\s+)?)?MIND\b.*$/i, "").trim();
   const r2 = clean(rest);
   const sent = /^(.{30,200}?[.!?])(\s|$)/.exec(r2);
-  return { headline: oneLine(head, 160), detail: oneLine(sent ? sent[1] : r2, 200) };
+  let detail = sent ? sent[1] : r2;
+  // A title that is only a label and a date ("Morning Brief - Sunday, December 27") says nothing: lead with what it found.
+  const bare = head.replace(new RegExp(DATE_RE.source, "g"), " ").replace(/\b(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b,?/g, " ").replace(/[\s,:\-\u2013\u2014|]+/g, " ").trim();
+  const words = detail.split(/\s+/).filter(Boolean);
+  const prose = words.length >= 6 && words.filter((w) => /^[a-z]/.test(w)).length >= words.length / 3;
+  const table = /\|/.test(String(r.result ?? "").slice(0, 400));
+  if (head !== bare && bare.split(" ").length <= 3 && prose && !table && /^[A-Za-z0-9$\u00c0-\u024f]/.test(detail)) {
+    const after = r2.slice(r2.indexOf(detail) + detail.length).trim();
+    const s2 = /^(.{20,200}?[.!?])(\s|$)/.exec(after);
+    head = detail.replace(/[.;]$/, ""); detail = s2 ? s2[1] : "";
+    head = head.replace(/^\d+\.\s*/, "").replace(/^[\p{Extended_Pictographic}\uFE0F\s]+/u, "");
+  }
+  if (table || /^["\u201c\u201d]/.test(detail)) detail = "";
+  return { headline: oneLine(head, 160), detail: oneLine(detail, 200) };
 }
 
 /** A headline without the bot's own name and the date in front ("Card Scout - 2026-12-27 - X" reads "X" under Card Scout's name). */

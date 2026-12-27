@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error plain browser module
-import { readLook, clockText, whenText, nextText, dutyOf, dayLine, upcoming, roomPlan, roomSpan, FRESH_MS, OFF_MS } from "../../web/studio-hq.js";
+import { propOf, readLook, clockText, whenText, nextText, dutyOf, dayLine, upcoming, roomPlan, roomSpan, FRESH_MS, OFF_MS } from "../../web/studio-hq.js";
 
 // Times are built in local time so the tests read the same in any zone.
 const at = (y: number, mo: number, d: number, h: number, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
@@ -80,8 +80,19 @@ test("the building: Manager office, then the Brain, then departments by size; ro
     { slug: "empty", name: "Empty", bots: [] },
   ] });
   assert.deepEqual(plan.map((r: { kind: string; dept?: { slug: string } }) => r.kind === "dept" ? r.dept!.slug : r.kind), ["manager-office", "brain", "board", "cards", "paused"]);
-  assert.equal(roomSpan("brain", 0), 6);
+  assert.equal(roomSpan("brain", 0), 5);
+  assert.equal(roomSpan("board", 0), 4);
+  assert.equal(roomSpan("manager", 1), 3);
   assert.equal(roomSpan("dept", 1), 6);
   assert.equal(roomSpan("dept", 2), 6);
   assert.equal(roomSpan("dept", 5), 12);
+});
+
+test("a desk prop comes from the bot's own name or purpose, a mug when nothing matches", () => {
+  assert.equal(propOf({ name: "Sommelier" }), "wine");
+  assert.equal(propOf({ name: "Card Scout" }), "card");
+  assert.equal(propOf({ name: "Travel Scout" }), "plane");
+  assert.equal(propOf({ name: "Chief of Staff" }), "clipboard");
+  assert.equal(propOf({ name: "Deal Desk" }), "tag");
+  assert.equal(propOf({ name: "Quinn", purpose: "Triage new TCPA claims" }), "mug");
 });

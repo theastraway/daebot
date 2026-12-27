@@ -109,10 +109,19 @@ export function roomPlan(v) {
 }
 /** How many of the floor's 12 grid columns a room takes. */
 export function roomSpan(kind, n) {
-  if (kind === "brain") return 6;
-  if (kind === "board") return 12;
+  if (kind === "brain") return 5;
+  if (kind === "board") return 4;
+  if (kind === "manager") return n <= 1 ? 3 : 12;
   if (n <= 2) return 6;
   return 12;
+}
+
+/** A desk prop that says what the bot does, read from its own name and purpose (decoration only, never activity). */
+export function propOf(bot) {
+  const s = `${(bot && bot.name) || ""} ${(bot && bot.purpose) || ""}`.toLowerCase();
+  const rules = [["wine", /\b(wine|sommelier|vino|cellar)/], ["card", /\b(card|collect|grading|psa)/], ["plane", /\b(travel|trip|flight|hotel)/], ["calendar", /\b(weekend|planner|schedule|calendar|family|event)/], ["clipboard", /\b(chief|brief|staff|assistant|ops)/], ["tag", /\b(deal|offer|sale|price|buy)/], ["coins", /\b(ledger|invoice|finance|cfo|money|budget|fundrais)/], ["scale", /\b(legal|law|contract|ip\b|compliance)/], ["lens", /\b(research|scout|search|analy)/], ["shield", /\b(qa|reliab|sre|security|hygiene)/]];
+  for (const [k, re] of rules) if (re.test(s)) return k;
+  return "mug";
 }
 
 export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNeeds, openRoom, now = () => Date.now() }) {
@@ -121,29 +130,47 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
   const seen = new Set();
   let primed = false, lastSig = "", lastEl = null;
 
-  // A workstation: the bot's face in its chair behind the desk, a monitor whose screen shows what it is doing, a lamp in its colour.
+  // A desk prop, drawn at (x, y) = its bottom-left on the desk top.
+  function prop(kind, x, y) {
+    const g = S("g", { class: `hq-prop ${kind}`, transform: `translate(${x} ${y}) scale(1.35)` });
+    const P = (tag, a) => g.append(S(tag, a));
+    switch (kind) {
+      case "wine": P("path", { d: "M3 -22 L13 -22 L12 -15 Q8 -10 4 -15 Z", class: "pf" }); P("path", { d: "M8 -12 L8 -3 M4 -1 L12 -1", class: "ps" }); P("path", { d: "M18 -1 L18 -18 Q18 -22 21 -24 L21 -27 L24 -27 L24 -24 Q27 -22 27 -18 L27 -1 Z", class: "pd" }); break;
+      case "card": P("rect", { x: 2, y: -20, width: 13, height: 18, rx: 1.5, class: "pl", transform: "rotate(-10 8 -10)" }); P("rect", { x: 9, y: -21, width: 13, height: 18, rx: 1.5, class: "pf" }); P("rect", { x: 11, y: -19, width: 9, height: 8, rx: 1, class: "pd" }); break;
+      case "plane": P("path", { d: "M2 -10 L26 -14 Q29 -14 28 -12 L8 -6 Z M12 -11 L6 -20 L10 -20 L18 -12 M10 -7 L7 -2 L10 -2 L15 -8", class: "pf" }); break;
+      case "calendar": P("rect", { x: 3, y: -20, width: 20, height: 19, rx: 2, class: "pl" }); P("rect", { x: 3, y: -20, width: 20, height: 6, rx: 2, class: "pf" }); for (let i = 0; i < 6; i++) P("rect", { x: 6 + (i % 3) * 5.5, y: -11 + Math.floor(i / 3) * 4.5, width: 3, height: 2.6, class: "pd" }); break;
+      case "clipboard": P("rect", { x: 4, y: -22, width: 17, height: 21, rx: 2, class: "pd" }); P("rect", { x: 6, y: -19, width: 13, height: 16, class: "pl" }); P("rect", { x: 9, y: -24, width: 7, height: 4, rx: 1, class: "pf" }); P("path", { d: "M8 -14 L17 -14 M8 -10 L17 -10 M8 -6 L14 -6", class: "ps" }); break;
+      case "tag": P("path", { d: "M3 -14 L11 -22 L24 -22 L24 -6 L11 -6 Z", class: "pf" }); P("circle", { cx: 20, cy: -14, r: 2, class: "pl" }); break;
+      case "coins": for (let i = 0; i < 4; i++) P("ellipse", { cx: 13, cy: -4 - i * 4, rx: 9, ry: 3, class: i % 2 ? "pd" : "pf" }); break;
+      case "scale": P("path", { d: "M13 -24 L13 -2 M6 -1 L20 -1 M3 -20 L23 -20", class: "ps" }); P("path", { d: "M1 -13 L3 -20 L5 -13 Z M21 -13 L23 -20 L25 -13 Z", class: "pf" }); break;
+      case "lens": P("circle", { cx: 11, cy: -14, r: 7, class: "pl" }); P("circle", { cx: 11, cy: -14, r: 7, class: "ps" }); P("path", { d: "M16 -9 L23 -2", class: "ps thick" }); break;
+      case "shield": P("path", { d: "M12 -24 L22 -20 L21 -10 Q19 -4 12 -1 Q5 -4 3 -10 L2 -20 Z", class: "pf" }); P("path", { d: "M7 -12 L11 -8 L17 -16", class: "ps" }); break;
+      default: P("rect", { x: 6, y: -14, width: 11, height: 13, rx: 2, class: "pf" }); P("path", { d: "M17 -11 Q22 -11 22 -7 Q22 -4 17 -4", class: "ps" }); P("path", { d: "M9 -18 Q11 -21 9 -23 M13 -18 Q15 -21 13 -23", class: "ps steam" });
+    }
+    return g;
+  }
+
+  // A workstation: the bot's face in its chair (the chair is the bot's colour), a desk with its prop, a monitor whose screen shows what it is doing.
   function desk(bot, duty) {
     const wrap = h("div", "hq-ws");
-    const svg = S("svg", { viewBox: "0 0 160 92", class: "hq-ws-art", "aria-hidden": "true" });
+    const svg = S("svg", { viewBox: "0 0 180 100", class: "hq-ws-art", "aria-hidden": "true" });
     svg.style.setProperty("--bc", safeColor(bot.color));
-    svg.append(S("ellipse", { cx: 80, cy: 86, rx: 70, ry: 5, class: "hq-shadow" }));
-    svg.append(S("rect", { x: 30, y: 42, width: 64, height: 10, rx: 5, class: "hq-chair" }));
-    svg.append(S("rect", { x: 30, y: 42, width: 64, height: 3, rx: 1.5, class: "hq-chair-top" }));
-    svg.append(S("path", { d: "M10 60 L150 60 L144 76 L16 76 Z", class: "hq-desk-top" }));
-    svg.append(S("path", { d: "M16 76 L144 76 L144 80 L16 80 Z", class: "hq-desk-edge" }));
-    // monitor (the screen faces you)
-    svg.append(S("rect", { x: 104, y: 28, width: 48, height: 32, rx: 3, class: "hq-mon" }));
-    svg.append(S("rect", { x: 107, y: 31, width: 42, height: 25, rx: 1.5, class: `hq-scr ${duty}` }));
-    for (let i = 0; i < 3; i++) svg.append(S("rect", { x: 111, y: 36 + i * 6, width: [32, 22, 27][i], height: 2.2, rx: 1, class: "hq-scr-line" }));
-    svg.append(S("rect", { x: 125, y: 60, width: 6, height: 3, class: "hq-mon" }));
-    if (duty === "working") svg.append(S("rect", { x: 107, y: 31, width: 12, height: 25, class: "hq-sweep" }));
-    // lamp in the bot's colour, lit while it works or has just reported
-    svg.append(S("path", { d: "M8 60 L10 42 L16 38", class: "hq-lamp-arm" }));
-    svg.append(S("circle", { cx: 18, cy: 37, r: 4.5, class: `hq-lamp ${duty === "working" || duty === "fresh" ? "on" : ""}` }));
-    svg.append(S("rect", { x: 50, y: 65, width: 26, height: 4, rx: 1.5, class: "hq-kbd" }));
-    if (duty === "working") for (let i = 0; i < 3; i++) svg.append(S("circle", { cx: 57 + i * 6, cy: 62, r: 1.6, class: "hq-type", vars: { "animation-delay": `${i * 0.18}s` } }));
+    svg.append(S("ellipse", { cx: 90, cy: 93, rx: 80, ry: 6, class: "hq-shadow" }));
+    svg.append(S("rect", { x: 46, y: 6, width: 52, height: 56, rx: 16, class: "hq-chair" }));
+    svg.append(S("rect", { x: 52, y: 10, width: 40, height: 6, rx: 3, class: "hq-chair-top" }));
+    svg.append(S("path", { d: "M8 62 L172 62 L164 80 L16 80 Z", class: "hq-desk-top" }));
+    svg.append(S("path", { d: "M16 80 L164 80 L164 85 L16 85 Z", class: "hq-desk-edge" }));
+    svg.append(S("rect", { x: 112, y: 24, width: 56, height: 36, rx: 3, class: "hq-mon" }));
+    svg.append(S("rect", { x: 115, y: 27, width: 50, height: 28, rx: 1.5, class: `hq-scr ${duty}` }));
+    for (let i = 0; i < 3; i++) svg.append(S("rect", { x: 119, y: 32 + i * 6.5, width: [36, 24, 30][i], height: 2.4, rx: 1, class: "hq-scr-line" }));
+    svg.append(S("circle", { cx: 162, cy: 57.5, r: 1.3, class: `hq-led ${duty}` }));
+    svg.append(S("rect", { x: 136, y: 60, width: 8, height: 3, class: "hq-mon" }));
+    if (duty === "working") svg.append(S("rect", { x: 115, y: 27, width: 14, height: 28, class: "hq-sweep" }));
+    svg.append(S("rect", { x: 54, y: 66, width: 36, height: 5, rx: 1.5, class: "hq-kbd" }));
+    if (duty === "working") for (let i = 0; i < 3; i++) svg.append(S("circle", { cx: 64 + i * 8, cy: 63, r: 1.8, class: "hq-type", vars: { "animation-delay": `${i * 0.18}s` } }));
+    svg.append(prop(propOf(bot), 14, 64));
     wrap.append(svg);
-    const face = avatarFor(h, bot, 40); face.classList.add("hq-face");
+    const face = avatarFor(h, bot, 44); face.classList.add("hq-face");
     wrap.append(face);
     if (duty === "blocked") wrap.append(h("i", "hq-ring"));
     return wrap;
@@ -177,7 +204,6 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       note.append(h("p", "hq-when", bot.next ? `First report ${nextText(bot.next.at, t)}` : bot.id === "main" ? "Answers you any time" : "No schedule yet"));
     }
     card.append(note);
-    if (duty === "working") card.append(h("span", "hq-bubble", bot.running ? `${bot.running.name}…` : bot.task ? `${bot.task.title}…` : "Working…"));
     // A report that came in a moment ago rises toward the Brain, once.
     if (latest && latest.status === "ok" && !seen.has(latest.id)) {
       if (primed && t - latest.at <= FRESH_MS) card.append(h("i", "hq-paper"));
@@ -191,7 +217,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const onDuty = bots.filter((b) => dutyOf(b, t) !== "off");
     const resting = bots.filter((b) => dutyOf(b, t) === "off");
     const el = h("section", `hq-room pal-${d.palette || "indigo"}`);
-    el.style.gridColumn = `span ${onDuty.length ? roomSpan("dept", onDuty.length) : resting.length > 4 ? 12 : 6}`;
+    el.style.gridColumn = `span ${d.slug === "manager-office" ? roomSpan("manager", bots.length) : onDuty.length ? roomSpan("dept", onDuty.length) : resting.length > 4 ? 12 : 6}`;
     const head = h("header", "hq-room-head");
     const at = bots.filter((b) => b.status === "working").length;
     head.append(h("h3", "", d.name));
@@ -226,9 +252,8 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     wb.style.gridColumn = `span ${roomSpan("board")}`;
     const head = h("header", "hq-room-head"); head.append(h("h3", "", "Coming up"));
     const all = upcoming(v, t);
-    if (all.length) head.append(h("span", "hq-room-sub", `${all.length} timed ${all.length === 1 ? "run" : "runs"} ahead`));
     wb.append(head);
-    const next = all.slice(0, 5);
+    const next = all.slice(0, 4);
     if (!next.length) { wb.append(h("p", "hq-empty", "Nothing timed yet. When a bot gets a daily or weekly job, its next run shows here.")); return wb; }
     const ol = h("ol", "hq-times");
     for (const s of next) {
@@ -238,6 +263,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       ol.append(li);
     }
     wb.append(ol);
+    if (all.length > next.length) wb.append(h("p", "hq-more", `+${all.length - next.length} more this week`));
     return wb;
   }
 
@@ -353,7 +379,9 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     lastSig = sig;
     const root = h("div", `hq${opts.phone ? " phone" : ""}`);
     const line = h("p", "hq-day"); line.setAttribute("role", "status");
-    dayLine(v, t).forEach((p, i) => { if (i) line.append(h("span", "hq-sep", "·")); line.append(h("span", i === 0 ? "hq-day-lead" : "", p)); });
+    const dl = dayLine(v, t);
+    if (dl.length) line.append(h("span", "hq-day-lead", dl[0]));
+    if (dl.length > 1) line.append(h("span", "hq-day-rest", dl.slice(1).join(" · ")));
     root.append(line);
     const main = h("div", "hq-main");
     const floor = h("div", "hq-floor"); floor.setAttribute("aria-label", "The office");
