@@ -254,6 +254,10 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     svg.append(S("rect", { x: 54, y: 66, width: 36, height: 5, rx: 1.5, class: "hq-kbd" }));
     if (today && duty !== "working") { svg.append(S("path", { d: "M90 62 L128 60 L132 84 L94 86 Z", class: "hq-sheet" })); svg.append(S("path", { d: "M90 62 L128 60 L128.6 63.5 L90.6 65.5 Z", class: "hq-sheet-top" })); for (let i = 0; i < 4; i++) svg.append(S("path", { d: `M${96 + i * 0.4} ${69 + i * 4} L${124 + i * 0.4 - (i === 3 ? 10 : 0)} ${67.6 + i * 4}`, class: "hq-sheet-l" })); }
     if (duty === "working") for (let i = 0; i < 3; i++) svg.append(S("circle", { cx: 64 + i * 8, cy: 63, r: 1.8, class: "hq-type", vars: { "animation-delay": `${i * 0.18}s` } }));
+    if (duty !== "working" && duty !== "off") {
+      // resting forearms on the desk; they only type while a job really runs
+      for (const [d0, hx] of [["M50 58 Q51 65 57 66.5", 58], ["M94 58 Q93 65 87 66.5", 86]]) { const g = S("g", { class: "hq-arm rest" }); g.append(S("path", { d: d0, class: "hq-arm-s" }), S("circle", { cx: hx, cy: 66.5, r: 2.8, class: "hq-hand" })); svg.append(g); }
+    }
     if (duty === "working") {
       // hands on the keyboard, only while a job really runs
       const arm = (d, hx, cls) => { const g = S("g", { class: `hq-arm ${cls}` }); g.append(S("path", { d, class: "hq-arm-s" }), S("circle", { cx: hx, cy: 67.5, r: 3, class: "hq-hand" })); svg.append(g); };
@@ -516,7 +520,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       const dots = h("span", "hq-mind-dots"); dots.setAttribute("aria-hidden", "true");
       for (const b of v.bots.filter((x) => x.id !== "main")) { const lit = !!(b.latest && b.latest.status === "ok" && b.latest.at >= since); const i = h("i", lit ? "lit" : ""); i.style.setProperty("--bc", safeColor(b.color)); dots.append(i); }
       const filedToday = (v.today && v.today.filed) || 0;
-      const tx = h("span", "hq-mind-tx"); tx.append(h("b", "", "Your MIND"), h("span", "", v.brain.inMind ? nb(`${v.brain.inMind} filed in 2 weeks${filedToday ? ` · ${filedToday} today` : ""}`) : "Nothing filed by bots yet"));
+      const tx = h("span", "hq-mind-tx"); tx.append(h("b", "", "Your MIND"), h("span", "", v.brain.inMind ? nb(`${filedToday ? `${filedToday} filed to your MIND today · ` : ""}${v.brain.inMind} in 2 weeks`) : "Nothing filed by bots yet"));
       mb.append(h("span", "hq-mind-core", "M"), tx, h("span", "hq-mind-go", "Explore →"));
       r.append(mb);
     }
