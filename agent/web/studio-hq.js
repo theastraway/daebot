@@ -176,13 +176,18 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
   // A workstation: the bot's face in its chair (the chair is the bot's colour), a desk with its prop, a monitor whose screen shows what it is doing.
   function desk(bot, duty) {
     const wrap = h("div", "hq-ws");
-    const svg = S("svg", { viewBox: "2 2 172 92", class: "hq-ws-art", "aria-hidden": "true" });
+    const svg = S("svg", { viewBox: "2 2 172 98", class: "hq-ws-art", "aria-hidden": "true" });
     svg.style.setProperty("--bc", safeColor(bot.color));
-    svg.append(S("ellipse", { cx: 90, cy: 93, rx: 80, ry: 6, class: "hq-shadow" }));
+    svg.append(S("ellipse", { cx: 90, cy: 97, rx: 82, ry: 5, class: "hq-shadow" }));
+    // legs and a drawer unit under the desk top, so it reads as furniture standing on the floor
+    svg.append(S("rect", { x: 20, y: 84, width: 4, height: 13, rx: 1, class: "hq-leg" }));
+    svg.append(S("rect", { x: 118, y: 84, width: 42, height: 13, rx: 1.5, class: "hq-drawer" }));
+    svg.append(S("rect", { x: 134, y: 89, width: 10, height: 2, rx: 1, class: "hq-handle" }));
     svg.append(S("rect", { x: 46, y: 6, width: 52, height: 56, rx: 16, class: "hq-chair" }));
     svg.append(S("rect", { x: 52, y: 10, width: 40, height: 6, rx: 3, class: "hq-chair-top" }));
     svg.append(S("path", { d: "M8 62 L172 62 L164 80 L16 80 Z", class: "hq-desk-top" }));
     svg.append(S("path", { d: "M16 80 L164 80 L164 85 L16 85 Z", class: "hq-desk-edge" }));
+    svg.append(S("path", { d: "M14 64.5 L166 64.5", class: "hq-desk-hi" }));
     if (bot.latest && bot.latest.status === "ok" && new Date(bot.latest.at).toDateString() === new Date(now()).toDateString() && duty !== "working") svg.append(S("ellipse", { cx: 140, cy: 44, rx: 44, ry: 30, class: "hq-glow" }));
     svg.append(S("rect", { x: 112, y: 24, width: 56, height: 36, rx: 3, class: "hq-mon" }));
     // A screen lit in the bot's colour, and a printed page on the desk, only when it really reported today.
@@ -219,7 +224,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     card.addEventListener("click", () => { if (duty === "blocked") openNeeds(); else if (latest && latest.threadId) openReport(latest.threadId); else openBot(bot); });
     card.append(desk(bot, duty === "paused" ? "off" : duty));
     const plate = h("div", "hq-plate");
-    const nm = h("strong", `hq-name${bot.name.length > 18 ? " long" : ""}`, bot.name);
+    const nm = h("strong", "hq-name", bot.name);
     const word = duty === "working" && bot.running ? `At work: ${bot.running.name}`
       : duty === "idle" && bot.id === "main" ? "On call"
       : duty === "idle" && latest && latest.status === "ok" ? `Reported ${whenText(latest.at, t).replace(/^yesterday\b/, "yest.")}`
@@ -227,7 +232,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       : duty === "idle" && bot.next ? `First run ${nextText(bot.next.at, t)}`
       : duty === "fresh" ? `Just reported, ${whenText(latest.at, t)}` : DUTY_WORD[duty];
     const st = h("span", `hq-duty ${duty}${bot.id === "main" && duty === "idle" ? " oncall" : ""}${duty === "idle" && bot.id !== "main" && !(latest && latest.status === "ok" && new Date(latest.at).toDateString() === new Date(t).toDateString()) ? " older" : ""}`); st.append(h("i", ""), document.createTextNode(nb(word)));
-    if (duty === "off") { st.lastChild.textContent = nb("No daily job yet"); if (quiet) st.hidden = true; } // a quiet office says it once, in the headline
+    if (duty === "off") st.lastChild.textContent = nb(quiet ? "Ready" : "No daily job yet"); // a quiet office says it once, in the headline
     plate.append(nm, st);
     card.append(plate);
     const note = h("div", "hq-note");

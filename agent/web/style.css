@@ -4429,3 +4429,16 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .hq-desk.working { box-shadow: 0 0 0 3px var(--o-led), 0 0 36px color-mix(in srgb, var(--o-led) 55%, transparent); background: color-mix(in srgb, var(--o-led) 10%, transparent); }
 .hq-scr.working { fill: color-mix(in srgb, var(--o-led) 45%, var(--o-mon)); }
 .hq-room { position: relative; }
+
+/* HQ v22 (critic pass 21): furniture that stands on the floor, a running screen in the bot's own colour, floors with depth */
+.hq-ws { aspect-ratio: 172 / 98; }
+.hq-leg { fill: var(--hq-desk-e); }
+.hq-drawer { fill: color-mix(in srgb, var(--hq-desk) 85%, var(--o-ink)); stroke: var(--hq-desk-e); stroke-width: .8; }
+.hq-handle { fill: color-mix(in srgb, var(--o-ink) 35%, var(--hq-desk)); }
+.hq-desk-hi { stroke: color-mix(in srgb, var(--o-white) 45%, transparent); stroke-width: 1; }
+.hq-scr.working { fill: color-mix(in srgb, var(--bc) 60%, var(--o-mon)); }
+.hq-room:not(.hq-brain)::after { content: ""; position: absolute; inset: 71px 0 0 0; border-radius: 0 0 10px 10px; background: linear-gradient(to bottom, transparent, color-mix(in srgb, var(--o-ink) 5%, transparent)); pointer-events: none; }
+.hq-room > * { position: relative; z-index: 1; }
+.hq-desk.off > .hq-note { flex: 0 0 auto; }
+.studio:not([data-office="light"]) .hq-room:not(.hq-brain) { background-color: color-mix(in srgb, var(--rc, var(--o-led)) 5%, color-mix(in srgb, var(--o-hq-floor) 55%, var(--o-hq-wall))); }
+.studio:not([data-office="light"]) .hq .hq-room { --hq-wall-c: color-mix(in srgb, var(--rc, var(--o-led)) 12%, color-mix(in srgb, var(--o-hq-wall) 80%, var(--o-ink))); }
