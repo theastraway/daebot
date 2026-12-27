@@ -381,12 +381,14 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     el.append(head);
     // A whiteboard on the room's wall with the room's next scheduled run (real schedule, nothing when none).
     const nexts = bots.filter((b) => b.next && b.next.at).sort((a, b) => a.next.at - b.next.at);
+    let wb = null;
     if (nexts.length && d.slug !== "paused") {
-      const wb = h("div", "hq-wb"); wb.setAttribute("aria-label", `${d.name}: next run`);
+      wb = h("div", "hq-wb"); wb.setAttribute("aria-label", `${d.name}: next run`);
       wb.append(h("b", "", "Next"), h("span", "", nb(nextText(nexts[0].next.at, t))));
-      head.append(wb);
     }
-    el.append(wall(d, bots.length, t));
+    const wallEl = wall(d, bots.length, t);
+    if (wb) { if (wallEl.children.length >= 3) wallEl.lastChild.remove(); else if (wallEl.children.length === 2) wallEl.firstChild.remove(); wallEl.prepend(wb); }
+    el.append(wallEl);
     const grid = h("div", "hq-desks");
     for (const b of bots) grid.append(workstation(b, t, d.slug === "paused"));
     el.append(grid);
@@ -473,6 +475,17 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       r.append(n);
     }
     if (!phone) { const nbx = nowBox(v, t); if (nbx) r.append(nbx); }
+    if (!phone && v.brain) {
+      // Your MIND, from the first screen: what the bots have filed (real counts), each bot a dot lit when it reported today
+      const since = (v.today && v.today.since) || startOfDay(t);
+      const mb = h("button", "hq-mindbar"); mb.type = "button"; mb.addEventListener("click", () => openRoom("mymind"));
+      const dots = h("span", "hq-mind-dots"); dots.setAttribute("aria-hidden", "true");
+      for (const b of v.bots.filter((x) => x.id !== "main")) { const lit = !!(b.latest && b.latest.status === "ok" && b.latest.at >= since); const i = h("i", lit ? "lit" : ""); i.style.setProperty("--bc", safeColor(b.color)); dots.append(i); }
+      const filedToday = (v.today && v.today.filed) || 0;
+      const tx = h("span", "hq-mind-tx"); tx.append(h("b", "", "Your MIND"), h("span", "", v.brain.inMind ? nb(`${v.brain.inMind} filed in 2 weeks${filedToday ? ` · ${filedToday} today` : ""}`) : "Nothing filed by bots yet"));
+      mb.append(h("span", "hq-mind-core", "M"), tx, dots, h("span", "hq-mind-go", "Explore →"));
+      r.append(mb);
+    }
     if (upcoming(v, t).length) r.append(whiteboard(v, t));
     const found = h("section", "hq-feed");
     const fh = h("header", "hq-rail-head"); fh.append(h("h3", "", "What your bots found"));
@@ -601,8 +614,8 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const lf = leadFind(v, t);
     const rest = dl.slice(1).filter((x) => !/^\d+ at work now/.test(x));
     const runners = (v.bots || []).filter((b) => b.status === "working" && b.running);
-    if (dl.length) line.append(h("span", "hq-day-lead", dl[0]));
     if (runners.length) { const rl = h("span", "hq-day-run"); rl.append(h("i", "")); runners.slice(0, 2).forEach((b, i) => { rl.append(document.createTextNode(nb(`${i ? " · " : ""}${b.name} is running ${b.running.name} · `)), liveSince(b.running.at)); }); line.append(rl); }
+    if (dl.length) line.append(h("span", `hq-day-lead${runners.length ? " second" : ""}`, dl[0]));
     if (opts.phone && (lf || rest.length)) {
       // Phones: two short lines, who reported last and what runs next; the report card below carries the title.
       const lx = lf && (v.results || []).find((r) => r.status === "ok" && r.headline);
