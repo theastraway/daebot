@@ -58,8 +58,10 @@ export function dutyOf(bot, now = Date.now()) {
   if (bot.id !== "main" && !bot.next && !bot.task && (!bot.lastSeen || now - bot.lastSeen > OFF_MS) && (!bot.latest || now - bot.latest.at > OFF_MS)) return "off";
   return "idle";
 }
-export const DUTY_WORD = { working: "At work", blocked: "Needs you", fresh: "Just reported", idle: "At desk", off: "Ready, no job yet", paused: "Paused" };
+export const DUTY_WORD = { working: "At work", blocked: "Needs you", fresh: "Just reported", idle: "At desk", off: "Ready, no job yet", paused: "Paused, jobs switched off" };
 
+/** Keep "6:15 AM", "Thu 3:13 PM" and "· 11:14 AM" together when a line wraps. */
+export const nb = (x) => String(x).replace(/ (AM|PM)\b/g, "\u00a0$1").replace(/\b(Mon|Tue|Wed|Thu|Fri|Sat|Sun|today|tomorrow|yesterday|Next:?) /g, "$1\u00a0").replace(/ \u00b7 /g, "\u00a0\u00b7 ");
 const list = (names) => (names.length <= 2 ? names.join(" and ") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`);
 const uniq = (a) => [...new Set(a)];
 
@@ -131,8 +133,8 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
   let primed = false, lastSig = "", lastEl = null;
 
   // A desk prop, drawn at (x, y) = its bottom-left on the desk top.
-  function prop(kind, x, y) {
-    const g = S("g", { class: `hq-prop ${kind}`, transform: `translate(${x} ${y}) scale(1.35)` });
+  function prop(kind, x, y, k = 1) {
+    const g = S("g", { class: `hq-prop ${kind}`, transform: `translate(${x} ${y}) scale(${k})` });
     const P = (tag, a) => g.append(S(tag, a));
     switch (kind) {
       case "wine": P("path", { d: "M3 -22 L13 -22 L12 -15 Q8 -10 4 -15 Z", class: "pf" }); P("path", { d: "M8 -12 L8 -3 M4 -1 L12 -1", class: "ps" }); P("path", { d: "M18 -1 L18 -18 Q18 -22 21 -24 L21 -27 L24 -27 L24 -24 Q27 -22 27 -18 L27 -1 Z", class: "pd" }); break;
@@ -168,7 +170,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     if (duty === "working") svg.append(S("rect", { x: 115, y: 27, width: 14, height: 28, class: "hq-sweep" }));
     svg.append(S("rect", { x: 54, y: 66, width: 36, height: 5, rx: 1.5, class: "hq-kbd" }));
     if (duty === "working") for (let i = 0; i < 3; i++) svg.append(S("circle", { cx: 64 + i * 8, cy: 63, r: 1.8, class: "hq-type", vars: { "animation-delay": `${i * 0.18}s` } }));
-    svg.append(prop(propOf(bot), 14, 64));
+    svg.append(prop(propOf(bot), 4, 64, 1.6));
     wrap.append(svg);
     const face = avatarFor(h, bot, 44); face.classList.add("hq-face");
     wrap.append(face);
@@ -192,17 +194,21 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     card.append(plate);
     const note = h("div", "hq-note");
     if (latest) {
-      note.append(h("p", `hq-find${latest.status !== "ok" ? " bad" : ""}`, latest.status === "ok" ? latest.headline : `Last run failed: ${latest.headline}`));
+      // The takeaway (the line under the headline) when it is a whole sentence; a fragment falls back to the headline.
+      const whole = latest.detail && /^["\u201c$\d\p{Lu}]/u.test(latest.detail) && latest.detail.length >= 24;
+      const take = latest.status === "ok" ? (whole ? latest.detail : latest.headline) : `Last run failed: ${latest.headline}`;
+      const fp = h("p", `hq-find${latest.status !== "ok" ? " bad" : ""}`, take); fp.title = latest.status === "ok" ? `${latest.headline}${latest.detail ? ` \u2014 ${latest.detail}` : ""}` : take;
+      note.append(fp);
       const meta = h("p", "hq-when");
-      meta.append(h("span", "", `${latest.name} · ${whenText(latest.at, t)}`));
-      if (bot.next) meta.append(h("span", "hq-next", `Next ${nextText(bot.next.at, t)}`));
+      meta.append(h("span", "", nb(`${latest.name} · ${whenText(latest.at, t)}`)));
+      if (bot.next) meta.append(h("span", "hq-next", nb(`Next: ${nextText(bot.next.at, t)}`)));
       note.append(meta);
     } else if (bot.task) {
       note.append(h("p", "hq-find", bot.task.title));
       note.append(h("p", "hq-when", bot.id === "main" ? "Your main Daebot" : "Working on it"));
     } else {
       note.append(h("p", "hq-find dim", bot.purpose || (bot.id === "main" ? "Plans, builds and directs your bots" : "No report yet")));
-      note.append(h("p", "hq-when", bot.next ? `First report ${nextText(bot.next.at, t)}` : bot.id === "main" ? "On call any time" : duty === "paused" ? "Its jobs are switched off." : "No daily job yet. Give it one and its findings land here."));
+      note.append(h("p", `hq-when${duty === "off" ? " hq-give" : ""}`, bot.next ? nb(`First report ${nextText(bot.next.at, t)}`) : bot.id === "main" ? "On call any time" : duty === "paused" ? "Its jobs are switched off." : "Give it a daily job"));
     }
     card.append(note);
     // A report that came in a moment ago rises toward the Brain, once.
@@ -305,7 +311,6 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       n.addEventListener("click", () => openNeeds());
       r.append(n);
     }
-    if (taskBox && !phone) r.append(taskBox);
     const found = h("section", "hq-feed");
     const fh = h("header", "hq-rail-head"); fh.append(h("h3", "", "What your bots found"));
     const allBtn = h("button", "hq-link-btn", "Today"); allBtn.type = "button"; allBtn.addEventListener("click", () => openRoom("today"));
@@ -337,7 +342,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       const btn = h("button", "hq-item-btn"); btn.type = "button";
       btn.append(avatarFor(h, b, 30));
       const body = h("span", "hq-item-body");
-      const top = h("span", "hq-item-top"); top.append(h("b", "", x.botName), h("time", "", whenText(x.at, t)));
+      const top = h("span", "hq-item-top"); top.append(h("b", "", x.botName), h("time", "", nb(whenText(x.at, t))));
       body.append(top, h("span", "hq-item-head", x.status === "ok" ? x.headline : `Failed: ${x.headline}`));
       if (x.detail) body.append(h("span", "hq-item-detail", x.detail));
       const foot = h("span", "hq-item-foot", `${x.name}${x.filed ? " · filed to MIND" : ""}`);
@@ -349,7 +354,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     }
     found.append(ul);
     r.append(found);
-    if (taskBox && phone) r.append(taskBox);
+    if (taskBox) r.append(taskBox);
     return r;
   }
 
@@ -376,7 +381,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
   function render(v, opts = {}) {
     const t = now();
     const sig = JSON.stringify([v.bots.map((b) => [b.id, b.name, b.color, b.face, b.status, b.needs, b.latest && b.latest.id, b.next && b.next.at, b.running && b.running.name, b.task && b.task.title]), v.departments.map((d) => [d.slug, d.name, d.palette, d.bots]), (v.results || []).map((r) => r.id), (v.scheduled || []).map((s) => s.nextDueAt), (v.needsYou || []).length, v.today, Math.floor(t / 60_000), !!opts.phone]);
-    if (sig === lastSig && lastEl) { if (opts.taskBox && opts.taskBox.parentElement !== lastEl.querySelector(".hq-rail")) { const rl = lastEl.querySelector(".hq-rail"); const fd = rl && rl.querySelector(".hq-feed"); if (rl) rl.insertBefore(opts.taskBox, opts.phone ? (fd ? fd.nextSibling : null) : fd); } return lastEl; }
+    if (sig === lastSig && lastEl) { if (opts.taskBox && opts.taskBox.parentElement !== lastEl.querySelector(".hq-rail")) { const rl = lastEl.querySelector(".hq-rail"); const fd = rl && rl.querySelector(".hq-feed"); if (rl) rl.insertBefore(opts.taskBox, fd ? fd.nextSibling : null); } return lastEl; }
     lastSig = sig;
     const root = h("div", `hq${opts.phone ? " phone" : ""}`);
     const line = h("p", "hq-day"); line.setAttribute("role", "status");
