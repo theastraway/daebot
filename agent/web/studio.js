@@ -23,6 +23,7 @@ import { roomGoals, goalForm, sendBackForm, deliverablesShelf, sendBackText, mer
 import { liveLayer, bubbleText, islandSpendRow, botSpend, sheetBits, finishedSince, playChime, unlockAudio } from "./studio-activity.js";
 import { createMyMindRoom } from "./studio-mymind.js";
 import { createBrainExplorer, brainHubs, layoutGraph, hashStr } from "./studio-brain.js";
+import { createHQ, readLook, LOOK_KEY } from "./studio-hq.js";
 import { createSheet, handoffPicker, botSheet, personSheet, needCard, addPersonForm, phoneOffice, avatarFor, mergePeople, mentionAt, mentionMatches, parseMentions, paletteItems, timeline, partOfDay, briefFor, STATUS_WORD, reactions, joinForm, QUICK_REPLIES, dropBrief, presenceText, byPresence } from "./studio-plus.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -352,6 +353,9 @@ export function initStudio({ json, h, ago, app, els }) {
   const appTheme = () => { const t = document.documentElement.dataset.theme; return t === "light" || t === "dark" ? t : matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark"; };
   const readTheme = () => { try { const v = localStorage.getItem(OFFICE_KEY); return v === "light" || v === "dark" ? v : appTheme(); } catch { return appTheme(); } };
   els.section.dataset.office = readTheme();
+  // HQ (studio-hq.js) is the office by default; the classic isometric floor is one click away ("Classic office"), kept per viewer.
+  try { st.look = readLook(location.search, localStorage.getItem(LOOK_KEY)); } catch { st.look = "hq"; }
+  const hqOn = () => st.look === "hq" && !st.editing;
   const followApp = () => { let own = null; try { own = localStorage.getItem(OFFICE_KEY); } catch { /* none */ } if (own !== "light" && own !== "dark") { els.section.dataset.office = appTheme(); if (typeof paintThemeBtn === "function") paintThemeBtn(); } };
   if (typeof MutationObserver === "function") new MutationObserver(followApp).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   try { matchMedia("(prefers-color-scheme: light)").addEventListener("change", followApp); } catch { /* old engines */ }
@@ -422,7 +426,16 @@ export function initStudio({ json, h, ago, app, els }) {
   editBtn.title = "Rename and recolour islands, move them around the ring, move bots between islands";
   const setEditing = (on) => { st.editing = !!on; editBtn.setAttribute("aria-pressed", String(st.editing)); editBtn.textContent = st.editing ? "Done editing" : "Edit office"; if (st.editing && st.room !== "overview") { st.room = "overview"; paintRooms(); } paintStage(); fit(); };
   editBtn.addEventListener("click", () => setEditing(!st.editing));
-  tools.append(findBtn, bellBtn, editBtn, rebuildBtn, themeBtn);
+  const lookBtn = h("button", "oc-tool look"); lookBtn.type = "button";
+  const paintLookBtn = () => { lookBtn.textContent = st.look === "hq" ? "Classic office" : "New office"; lookBtn.title = st.look === "hq" ? "Switch to the classic isometric office" : "Switch to the new office: every desk shows what its bot found"; els.section.classList.toggle("hq-look", st.look === "hq"); };
+  lookBtn.addEventListener("click", () => { st.look = st.look === "hq" ? "classic" : "hq"; try { localStorage.setItem(LOOK_KEY, st.look); } catch { /* per viewer */ } paintLookBtn(); st.sig = ""; if (hq) hq.reset(); paintRooms(); paintStage(); if (!hqOn()) fit(); });
+  paintLookBtn();
+  tools.append(findBtn, bellBtn, lookBtn, editBtn, rebuildBtn, themeBtn);
+  // HQ's rooms: plain text tabs with an underline; every other room is under More (the same sheet the phone uses).
+  const HQ_TABS = [["overview", "Office"], ["projects", "Projects"], ["people", "People"], ["today", "Today"], ["live", "Live"]];
+  const hqTabs = h("nav", "hq-tabs"); hqTabs.setAttribute("aria-label", "Rooms");
+  for (const [key, label] of HQ_TABS) { const b = h("button", "hq-tab", label); b.type = "button"; b.dataset.key = key; b.addEventListener("click", () => { st.room = key; paintRooms(); paintStage(); }); hqTabs.append(b); }
+  { const b = h("button", "hq-tab", "More"); b.type = "button"; b.dataset.key = "more"; b.setAttribute("aria-haspopup", "dialog"); b.addEventListener("click", () => openMoreRooms()); hqTabs.append(b); }
   // The room strip scrolls sideways when the window is narrow: ‹ › buttons and edge fades show there is more, the pointer near an edge
   // scrolls it, a vertical wheel scrolls it sideways, arrow keys move between rooms, and a phone swipes it natively.
   const reduceMotion = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -433,7 +446,7 @@ export function initStudio({ json, h, ago, app, els }) {
   prevRooms.addEventListener("click", () => roomStep(-1));
   nextRooms.addEventListener("click", () => roomStep(1));
   roomsWrap.append(prevRooms, rooms, nextRooms);
-  bar.append(roomsWrap, tools);
+  bar.append(hqTabs, roomsWrap, tools);
   const note = h("p", "oc-note", ""); note.hidden = true; note.setAttribute("role", "status"); note.setAttribute("aria-live", "polite");
   const body = h("div", "oc-body");
 
@@ -582,6 +595,14 @@ export function initStudio({ json, h, ago, app, els }) {
     const et = h("div", "sp-card-id"); et.append(h("strong", "", st.editing ? "Done editing" : "Edit office"), h("span", "", "Rename, recolour and reorder islands; move bots between them"));
     edit.append(et); edit.addEventListener("click", () => { sheet.close(); setEditing(!st.editing); });
     list.append(edit);
+    const rb = h("button", "sp-card"); rb.type = "button";
+    const rt = h("div", "sp-card-id"); rt.append(h("strong", "", "Rebuild office"), h("span", "", "Plan the rooms again from your bots; your own edits are kept"));
+    rb.append(rt); rb.addEventListener("click", () => { sheet.close(); void rebuild(); });
+    list.append(rb);
+    const lk = h("button", "sp-card"); lk.type = "button";
+    const lt = h("div", "sp-card-id"); lt.append(h("strong", "", st.look === "hq" ? "Classic office" : "New office"), h("span", "", st.look === "hq" ? "The isometric floor with islands" : "Every desk shows what its bot found"));
+    lk.append(lt); lk.addEventListener("click", () => { sheet.close(); lookBtn.click(); });
+    list.append(lk);
     sheet.open("More rooms", [list], { kind: "more-rooms" });
   }
   els.section.replaceChildren(top, bar, note, body, tabbar);
@@ -653,6 +674,7 @@ export function initStudio({ json, h, ago, app, els }) {
   function paintRooms() {
     const allowed = st.view && st.view.layout && st.view.layout.rooms && st.view.layout.rooms.length ? st.view.layout.rooms : ROOMS.map((r) => r[0]);
     for (const t of tabbar.children) t.setAttribute("aria-current", String(t.dataset.key === st.room || (t.dataset.key === "more" && !TAB_ROOMS.includes(st.room))));
+    for (const t of hqTabs.children) t.setAttribute("aria-current", String(t.dataset.key === st.room || (t.dataset.key === "more" && !HQ_TABS.some((x) => x[0] === st.room))));
     for (const b of rooms.children) { b.hidden = (!allowed.includes(b.dataset.key) && !ALWAYS_ROOMS.includes(b.dataset.key)) || !roomHere(b.dataset.key); b.setAttribute("aria-selected", String(b.dataset.key === st.room)); }
     // A long room strip scrolls sideways: fade the edge that has more rooms past it, and keep the current room in view.
     for (const b of rooms.children) b.tabIndex = b.dataset.key === st.room ? 0 : -1; // one tab stop for the strip; arrows move inside it
@@ -666,6 +688,7 @@ export function initStudio({ json, h, ago, app, els }) {
 
   // ---- Studio 7: people, sheets, the needs strip and the command bar (web/studio-plus.js) ----
   const sheet = createSheet(h, els.section);
+  const hq = createHQ({ h, avatarFor, safeColor, openReport: (id) => app.openSession(id), openBot: (b) => openBot(b), openNeeds: () => openNeeds(), openRoom: (key) => { st.room = key; paintRooms(); paintStage(); } });
   // The Brain: the real knowledge graph of your MIND and of every bot's own mind (studio-brain.js), opened from the centre tile.
   const brainX = createBrainExplorer({ h, json, faceSvg, safeColor, host: els.section });
   const mindList = () => ((st.view && st.view.bots) || []).filter((b) => b.id !== "main" && !b.external).map((b) => ({ id: b.id, name: b.name, color: b.color, face: b.face }));
@@ -1605,6 +1628,18 @@ export function initStudio({ json, h, ago, app, els }) {
     // row on every room). They sit in the title row there instead, and go back to the bar on wider screens.
     if (phone ? tools.parentElement !== top : tools.parentElement !== bar) { if (phone) top.insertBefore(tools, timeBox); else bar.append(tools); }
     const onFloor = st.room === "overview";
+    const useHq = onFloor && hqOn();
+    els.section.classList.toggle("hq-floor-on", useHq);
+    if (!useHq && taskBox.parentElement !== aside) aside.insertBefore(taskBox, needsBox);
+    if (useHq) {
+      floor.hidden = true; hud.hidden = true; zoomBox.hidden = true; teamStrip.hidden = true; roomBox.hidden = false;
+      stage.classList.add("room"); stage.classList.remove("floor-phone");
+      const typing = document.activeElement && roomBox.contains(document.activeElement) && /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement.tagName);
+      const el = hq.render(v, { phone, taskBox });
+      if (!typing && (roomBox.childNodes.length !== 1 || roomBox.firstChild !== el)) roomBox.replaceChildren(el);
+      paintEditor(v, false);
+      return;
+    }
     floor.hidden = !onFloor; hud.hidden = !onFloor || phone; zoomBox.hidden = !onFloor; teamStrip.hidden = !onFloor || phone; roomBox.hidden = onFloor && !phone;
     stage.classList.toggle("room", !onFloor);
     stage.classList.toggle("floor-phone", onFloor && phone);

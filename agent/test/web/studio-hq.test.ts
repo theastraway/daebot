@@ -1,0 +1,85 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+// @ts-expect-error plain browser module
+import { readLook, clockText, whenText, nextText, dutyOf, dayLine, upcoming, roomPlan, roomSpan, FRESH_MS, OFF_MS } from "../../web/studio-hq.js";
+
+// Times are built in local time so the tests read the same in any zone.
+const at = (y: number, mo: number, d: number, h: number, mi = 0) => new Date(y, mo - 1, d, h, mi).getTime();
+const NOW = at(2026, 12, 27, 11, 30); // a Sunday
+
+test("HQ is the office unless the viewer picked the classic one; the URL can force either", () => {
+  assert.equal(readLook("", null), "hq");
+  assert.equal(readLook("", "classic"), "classic");
+  assert.equal(readLook("?office=classic", "hq"), "classic");
+  assert.equal(readLook("?a=1&office=hq", "classic"), "hq");
+  assert.equal(readLook("?office=nope", "junk"), "hq");
+});
+
+test("times read like a person says them", () => {
+  assert.equal(clockText(at(2026, 12, 27, 6, 15)), "6:15 AM");
+  assert.equal(clockText(at(2026, 12, 27, 0, 5)), "12:05 AM");
+  assert.equal(clockText(at(2026, 12, 27, 16, 0)), "4:00 PM");
+  assert.equal(whenText(at(2026, 12, 27, 7, 30), NOW), "7:30 AM");
+  assert.equal(whenText(at(2026, 12, 26, 6, 30), NOW), "yesterday 6:30 AM");
+  assert.equal(whenText(at(2026, 12, 23, 21, 14), NOW), "Wed 9:14 PM");
+  assert.equal(whenText(at(2026, 12, 12, 9, 0), NOW), "Dec 12");
+  assert.equal(nextText(at(2026, 12, 27, 18, 0), NOW), "today 6:00 PM");
+  assert.equal(nextText(at(2026, 12, 28, 6, 15), NOW), "tomorrow 6:15 AM");
+  assert.equal(nextText(at(2026, 12, 30, 6, 30), NOW), "Wed 6:30 AM");
+  assert.equal(nextText(at(2027, 1, 9, 6, 30), NOW), "Jan 9");
+});
+
+test("a desk's duty comes from real state only", () => {
+  assert.equal(dutyOf({ id: "b", status: "working" }, NOW), "working");
+  assert.equal(dutyOf({ id: "b", status: "blocked" }, NOW), "blocked");
+  assert.equal(dutyOf({ id: "b", status: "idle", latest: { status: "ok", at: NOW - FRESH_MS + 1000 } }, NOW), "fresh");
+  assert.equal(dutyOf({ id: "b", status: "idle", latest: { status: "ok", at: NOW - FRESH_MS - 1000 }, next: { at: NOW + 1 } }, NOW), "idle");
+  // no schedule, no task, nothing for a week: off duty (a paused bot)
+  assert.equal(dutyOf({ id: "b", status: "idle", lastSeen: NOW - OFF_MS - 1, latest: { status: "ok", at: NOW - OFF_MS - 1 } }, NOW), "off");
+  assert.equal(dutyOf({ id: "main", status: "idle" }, NOW), "idle");
+});
+
+const view = (o: Record<string, unknown> = {}) => ({
+  bots: [{ id: "main", name: "Daebot", status: "idle" }, { id: "b1", name: "Card Scout", status: "idle" }, { id: "b2", name: "Deal Desk", status: "working", running: { name: "Setup check", at: NOW } }],
+  results: [
+    { id: "a", bot: "b3", botName: "Weekend Planner", name: "Father and son weekend", at: at(2026, 12, 27, 11, 1), status: "ok" },
+    { id: "b", bot: "b4", botName: "Chief of Staff", name: "Daily brief", at: at(2026, 12, 27, 7, 30), status: "ok" },
+    { id: "c", bot: "b1", botName: "Card Scout", name: "Daily card pick", at: at(2026, 12, 27, 6, 15), status: "ok" },
+    { id: "d", bot: "b5", botName: "Wine Investor", name: "Wine pick", at: at(2026, 12, 26, 6, 30), status: "ok" },
+  ],
+  today: { completed: 3, since: at(2026, 12, 27, 0, 0) },
+  needsYou: [],
+  scheduled: [{ name: "Weekly scorecard", botName: "Chief of Staff", nextDueAt: at(2026, 12, 27, 18, 0) }, { name: "Old", botName: "X", nextDueAt: NOW - 3_600_000 }],
+  ...o,
+});
+
+test("the day line says what happened today, who is at work and what runs next", () => {
+  assert.deepEqual(dayLine(view(), NOW), [
+    "3 reports in today from Weekend Planner, Chief of Staff and Card Scout",
+    "1 at work now: Deal Desk (Setup check)",
+    "Next: Chief of Staff, Weekly scorecard, today 6:00 PM",
+  ]);
+});
+
+test("a quiet day still explains itself: the last report and the next run, never zeros", () => {
+  const quiet = view({ bots: [{ id: "b1", name: "Card Scout", status: "idle" }], results: [{ id: "d", botName: "Wine Investor", at: at(2026, 12, 26, 6, 30), status: "ok" }], today: { completed: 0, since: at(2026, 12, 27, 0, 0) } });
+  const line = dayLine(quiet, NOW);
+  assert.equal(line[0], "Quiet so far today. Last report: Wine Investor, yesterday 6:30 AM");
+  assert.ok(line.every((p: string) => !/^0 /.test(p)));
+  assert.deepEqual(dayLine(view({ results: [], scheduled: [], bots: [], today: { completed: 0 } }), NOW), ["No reports yet"]);
+  assert.deepEqual(upcoming(view(), NOW).map((s: { name: string }) => s.name), ["Weekly scorecard"]);
+});
+
+test("the building: Manager office, then the Brain, then departments by size; room widths on a 12-column floor", () => {
+  const plan = roomPlan({ departments: [
+    { slug: "paused", name: "Paused", bots: ["a", "b"] },
+    { slug: "manager-office", name: "Manager office", bots: ["main"] },
+    { slug: "cards", name: "Cards and Wine", bots: ["c", "d", "e", "f", "g"] },
+    { slug: "empty", name: "Empty", bots: [] },
+  ] });
+  assert.deepEqual(plan.map((r: { kind: string; dept?: { slug: string } }) => r.kind === "brain" ? "brain" : r.dept!.slug), ["manager-office", "brain", "cards", "paused"]);
+  assert.equal(roomSpan("brain", 0), 6);
+  assert.equal(roomSpan("dept", 1), 6);
+  assert.equal(roomSpan("dept", 2), 6);
+  assert.equal(roomSpan("dept", 5), 12);
+});

@@ -150,7 +150,7 @@ test("Studio 2: projects roll up the board, meetings list the exchanges with nam
   assert.deepEqual(v.projects.map((p) => [p.name, p.total, p.done, p.working, p.waiting, p.next]), [["Widget", 3, 2, 0, 1, 0], ["Hiring", 1, 1, 0, 0, 0]]);
   assert.deepEqual(v.meetings.map((m) => [m.id, m.aName, m.bName, m.count, m.last && m.last.text]), [["x1", "Olivia", "Leo", 4, "Done, here is the list"], ["x2", "Dae", "Olivia", 2, undefined]]);
   assert.equal(v.meetings[0].last!.fromName, "Leo");
-  assert.deepEqual(v.today, { completed: 2, moved: 3 }); // Tests (s1) and Fresh done; sessions s1, s2, s3 moved within the day
+  assert.deepEqual({ completed: v.today.completed, moved: v.today.moved, runs: v.today.runs }, { completed: 2, moved: 3, runs: 0 }); // Tests (s1) and Fresh done; sessions s1, s2, s3 moved within the day
   assert.deepEqual(v.bots[0].proof, proof);
   assert.equal(v.bots.find((b) => b.id === "b_1")!.proof, undefined);
 });

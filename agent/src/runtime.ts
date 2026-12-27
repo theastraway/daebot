@@ -35,7 +35,7 @@ import { HiringStore } from "./bots/hiring.ts";
 import { createBotSelfTool } from "./bots/self-tool.ts";
 import type { ThreadView } from "./bots/self-tool.ts";
 import { botRecall, recordBotLesson } from "./bots/lessons.ts";
-import { MAIN_BOT_ID, RoutineHub } from "./routines/store.ts";
+import { DEFAULT_TZ, MAIN_BOT_ID, RoutineHub, STALE_RUN_MS } from "./routines/store.ts";
 import { focusedContextOn, relevantFromMind, type Group, type TurnFocus } from "./focus.ts";
 import { MIND_GROUND_TRUTH, withOriginTag } from "./mind/origin.ts";
 import { loadSkills, renderSkills, skillsPrompt } from "./skills/index.ts";
@@ -73,8 +73,8 @@ import { parseGuards } from "./permissions/guards.ts";
 import { createCanvasTool } from "./tools/canvas.ts";
 import { createSkillLoadTool } from "./tools/skill-load.ts";
 import { brainQuery, shapeBrain } from "./studio/brain.ts";
-import { assembleStudio } from "./studio/index.ts";
-import type { StudioRowIn, StudioSessionIn } from "./studio/index.ts";
+import { assembleStudio, dayStartIn } from "./studio/index.ts";
+import type { StudioRowIn, StudioRunIn, StudioSessionIn } from "./studio/index.ts";
 import { goalViews, linkedProjectIds, rollupOf } from "./studio/goals.ts";
 import type { GoalRollup } from "./studio/goals.ts";
 import type { LearnedTable } from "./provider/learned.ts";
@@ -1731,8 +1731,20 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       const main = settings?.get().main ?? {};
       const layout = studioBuilder ? await studioBuilder.current() : undefined;
       const scheduled: { id: string; name: string; bot: string; nextDueAt?: number; enabled: boolean }[] = [];
+      const runs: StudioRunIn[] = [];
+      const runningRoutines: { bot: string; routine: string; name: string; at: number }[] = [];
+      const nowMs = Date.now();
+      let tz = "";
       if (botsCtx?.routines) for (const id of ["main", ...bots.map((b) => b.id)]) {
-        try { for (const r of botsCtx.routines.book(ownerKey, id === "main" ? MAIN_BOT_ID : id).list()) if (!r.builtin && r.timing) scheduled.push({ id: r.id, name: r.name, bot: id, ...(r.nextDueAt ? { nextDueAt: r.nextDueAt } : {}), enabled: r.enabled }); } catch { /* an unreadable book is skipped */ }
+        try {
+          for (const r of botsCtx.routines.book(ownerKey, id === "main" ? MAIN_BOT_ID : id).list()) {
+            if (!r.builtin && r.timing) { scheduled.push({ id: r.id, name: r.name, bot: id, ...(r.nextDueAt ? { nextDueAt: r.nextDueAt } : {}), enabled: r.enabled }); if (!tz && r.enabled) tz = r.timing.tz; }
+            if (r.builtin) continue; // a heartbeat's look is not a report
+            if (r.lastStatus === "running" && nowMs - Math.max(r.lastRunAt ?? 0, r.runBeatAt ?? 0) < STALE_RUN_MS) runningRoutines.push({ bot: id, routine: r.id, name: r.name, at: r.lastRunAt ?? nowMs });
+            const recs = r.runs?.length ? r.runs : r.lastRunAt && r.lastStatus && r.lastStatus !== "running" ? [{ at: r.lastRunAt, source: "timer", status: r.lastStatus, model: true, ms: 0, ...(r.lastThreadId ? { threadId: r.lastThreadId } : {}), ...(r.lastResult ? { result: r.lastResult } : {}) }] : [];
+            for (const x of recs.slice(-6)) if (x.at >= cutoff) runs.push({ bot: id, routine: r.id, name: r.name, at: x.at, status: x.status, model: x.model, ms: x.ms, ...(x.threadId ? { threadId: x.threadId } : {}), ...(x.result ? { result: x.result } : {}), ...(typeof x.filed === "number" ? { filed: x.filed } : {}), ...(x.title ? { title: x.title } : {}) });
+          }
+        } catch { /* an unreadable book is skipped */ }
       }
       const view = assembleStudio({
         ...(layout ? { layout } : {}), scheduled,
@@ -1741,7 +1753,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         proposals: hiring?.list({ status: "pending" }) ?? [],
         sessions: [...sess.values()], rows, pending, exchanges: extra.exchanges,
         chip: { mode: ROUTER_MODE, model: settings?.get().defaultModel ?? cfg.models.default, ...(ROUTER_MODE !== "off" ? { tier: "coder" } : {}) },
-        now: Date.now(),
+        now: nowMs, runs, runningRoutines, dayStart: dayStartIn(tz || DEFAULT_TZ, nowMs),
         ...(studioStore ? { counters: studioStore.allCounters(), pipelines: studioStore.pipelines() } : {}),
       });
       return { ...view, goals: await studioGoalViews(rows), live: helperHub.list() };
