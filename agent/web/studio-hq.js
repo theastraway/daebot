@@ -49,13 +49,18 @@ export function nextText(at, now = Date.now()) {
   return `${MO[d.getMonth()]} ${d.getDate()}`;
 }
 
+/** On call: the main Daebot, or a bot with a purpose and no timed routine (on demand by design, e.g. a deal desk). Paused bots are not on call. */
+export function onCall(bot) {
+  return !!bot && bot.department !== "paused" && (bot.id === "main" || (!!String(bot.purpose || "").trim() && !bot.next));
+}
+
 /** What a bot is doing, as the floor draws it. */
 export function dutyOf(bot, now = Date.now()) {
   if (!bot) return "idle";
   if (bot.status === "blocked") return "blocked";
   if (bot.status === "working") return "working";
   if (bot.latest && bot.latest.status === "ok" && now - bot.latest.at <= FRESH_MS) return "fresh";
-  if (bot.id !== "main" && !bot.next && !bot.task && (!bot.lastSeen || now - bot.lastSeen > OFF_MS) && (!bot.latest || now - bot.latest.at > OFF_MS)) return "off";
+  if (bot.id !== "main" && !onCall(bot) && !bot.next && !bot.task && (!bot.lastSeen || now - bot.lastSeen > OFF_MS) && (!bot.latest || now - bot.latest.at > OFF_MS)) return "off";
   return "idle";
 }
 export const DUTY_WORD = { working: "At work", blocked: "Needs you", fresh: "Just reported", idle: "At desk", off: "Ready, no job yet", paused: "Paused, jobs switched off" };
@@ -334,12 +339,12 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const plate = h("div", "hq-plate");
     const nm = h("strong", "hq-name", bot.name);
     const word = duty === "working" && bot.running ? "At work"
-      : duty === "idle" && bot.id === "main" ? "On call"
+      : duty === "idle" && onCall(bot) ? "On call"
       : duty === "idle" && latest && latest.status === "ok" ? `Reported ${whenText(latest.at, t).replace(/^yesterday\b.*/, "yesterday")}`
       : duty === "idle" && latest ? `Last run failed ${whenText(latest.at, t)}`
       : duty === "idle" && bot.next ? `First run ${nextText(bot.next.at, t)}`
       : duty === "fresh" ? `Just reported, ${whenText(latest.at, t)}` : DUTY_WORD[duty];
-    const st = h("span", `hq-duty ${duty}${bot.id === "main" && duty === "idle" ? " oncall" : ""}${duty === "idle" && bot.id !== "main" && !(latest && latest.status === "ok" && new Date(latest.at).toDateString() === new Date(t).toDateString()) ? " older" : ""}`); st.append(h("i", ""), document.createTextNode(nb(word)));
+    const st = h("span", `hq-duty ${duty}${onCall(bot) && duty === "idle" ? " oncall" : ""}${duty === "idle" && !onCall(bot) && !(latest && latest.status === "ok" && new Date(latest.at).toDateString() === new Date(t).toDateString()) ? " older" : ""}`); st.append(h("i", ""), document.createTextNode(nb(word)));
     if (duty === "off") st.lastChild.textContent = nb("No job yet"); // one label everywhere for a bot without a daily job
     plate.append(nm, st);
     card.append(plate);
@@ -377,7 +382,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       const hasJob = !!(pur || bot.id === "main");
       note.append(h("span", "hq-note-k", hasJob ? "What it does" : "No reports yet")); // a bot with no purpose gets an honest label, not "What it does: No report yet"
       note.append(h("p", "hq-find dim", cutWords(pur) || (bot.id === "main" ? "Plans, builds and directs your bots" : "Give it a daily job and its reports land here.")));
-      if (duty !== "off") note.append(h("p", "hq-when", bot.next ? nb(`First report ${nextText(bot.next.at, t)}`) : bot.id === "main" ? "On call any time" : duty === "paused" ? "Its jobs are switched off." : ""));
+      if (duty !== "off") note.append(h("p", "hq-when", bot.next ? nb(`First report ${nextText(bot.next.at, t)}`) : bot.id === "main" ? "On call any time" : onCall(bot) ? "Ask it any time" : duty === "paused" ? "Its jobs are switched off." : ""));
     }
     if (duty === "working" && bot.running && !latest) { const p = h("p", "hq-when hq-now-t"); p.append(h("span", "", nb(`Started ${clockText(bot.running.at)}`)), liveSince(bot.running.at)); note.append(p); }
     card.append(note);
@@ -540,7 +545,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       const steps = h("ol", "hq-steps");
       for (const s of ["Give a bot a daily or weekly job, like a morning brief or a price check.", "It runs on time, even while you are away.", "What it finds lands here, newest first, and is filed in your MIND."]) steps.append(h("li", "", s));
       found.append(steps);
-      const freeAll = (v.bots || []).filter((b) => b.id !== "main" && !b.next && b.department !== "paused");
+      const freeAll = (v.bots || []).filter((b) => b.id !== "main" && !b.next && b.department !== "paused" && !onCall(b)); // give-it-a-job only for bots with no purpose
       const free = freeAll.slice(0, 3);
       if (free.length) {
         found.append(h("p", "hq-cta-t", "Start with one:"));
@@ -635,11 +640,11 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
 
       btn.append(f, h("span", "hq-chip-name", b.name));
       const today = !!(b.latest && b.latest.status === "ok" && new Date(b.latest.at).toDateString() === new Date(t).toDateString());
-      if (duty === "idle" && !today && b.id !== "main") btn.classList.add("waiting");
+      if (duty === "idle" && !today && !onCall(b)) btn.classList.add("waiting");
       if (today) btn.classList.add("today");
-      if (b.id === "main" && duty === "idle") btn.classList.add("oncall");
+      if (onCall(b) && duty === "idle") btn.classList.add("oncall");
       const when = duty === "idle" && b.latest && b.latest.status === "ok" ? (today ? clockText(b.latest.at) : `reported ${whenText(b.latest.at, t).replace(/^yesterday\b.*/, "yesterday").replace(/^(\w{3}) .*/, "$1")}`) : "";
-      const word = ({ working: "at work", blocked: "needs you", paused: "paused", off: "no job yet", fresh: "just reported" }[duty]) || (b.id === "main" ? "on call" : when ? nb(when) : "");
+      const word = ({ working: "at work", blocked: "needs you", paused: "paused", off: "no job yet", fresh: "just reported" }[duty]) || (duty === "idle" && onCall(b) ? "on call" : when ? nb(when) : "");
       if (word) btn.append(h("span", "hq-chip-state", word));
       btn.title = `${b.name}: ${DUTY_WORD[duty]}`;
       btn.addEventListener("click", () => { if (duty === "blocked") openNeeds(); else if (b.latest && b.latest.threadId) openReport(b.latest.threadId); else openBot(b); });
