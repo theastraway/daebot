@@ -118,7 +118,8 @@ export function studioFixtureInput(now = Date.now(), review?: FixtureReview, ext
 }
 
 export function studioFixture(now = Date.now(), o: { review?: FixtureReview; store?: StudioStore; extra?: StudioExtras; layout?: StudioLayout } = {}): StudioView {
-  const input = { ...studioFixtureInput(now, o.review, o.extra), ...(o.layout ? { layout: o.layout } : {}) };
+  // A captured input (DEV_FAKE_STUDIO_INPUT) brings its own bots, so the fixture's office layout does not apply to it.
+  const input = { ...studioFixtureInput(now, o.review, o.extra), ...(o.layout && !process.env.DEV_FAKE_STUDIO_INPUT ? { layout: o.layout } : {}) };
   const view = withActivity(assembleStudio(input), activityFixture(now));
   if (!o.store) return view;
   return { ...view, goals: goalViews(o.store.goals(), input.rows, WORK_ROLLUPS, new Date(now).toISOString().slice(0, 10)) };

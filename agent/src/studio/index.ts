@@ -186,6 +186,9 @@ export function runHeadline(r: { title?: string; result?: string; status?: strin
     head = head.replace(/^\d+\.\s*/, "").replace(/^[\p{Extended_Pictographic}\uFE0F\s]+/u, "");
   }
   if (table || /^["\u201c\u201d]/.test(detail)) detail = "";
+  // Raw ISO dates read as file names: "Travel Deals - 2026-12-22" -> "Travel Deals · Dec 22".
+  const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  head = head.replace(/\s+[-\u2013\u2014|]\s+(?=\d{4}-\d{2}-\d{2}\b)/g, " \u00b7 ").replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (m, _y, mo, d) => (Number(mo) >= 1 && Number(mo) <= 12 ? `${MON[Number(mo) - 1]} ${Number(d)}` : m));
   return { headline: oneLine(head, 160), detail: oneLine(detail, 200) };
 }
 
@@ -193,7 +196,7 @@ export function runHeadline(r: { title?: string; result?: string; status?: strin
 export function trimHeadline(headline: string, botName: string): string {
   const name = botName.trim();
   if (!name || !headline.toLowerCase().startsWith(name.toLowerCase())) return headline;
-  const rest = headline.slice(name.length).replace(/^\s*[-:\u2013\u2014|]\s*/, "").replace(new RegExp(`^${DATE_RE.source}\\s*[-:\\u2013\\u2014|]\\s*`), "");
+  const rest = headline.slice(name.length).replace(/^\s*[-:\u2013\u2014|\u00b7]\s*/, "").replace(new RegExp(`^${DATE_RE.source}\\s*[-:\\u2013\\u2014|\\u00b7]\\s*`), "");
   if (rest === headline.slice(name.length) || rest.length < 8) return headline;
   return rest.charAt(0).toUpperCase() + rest.slice(1);
 }
