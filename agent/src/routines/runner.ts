@@ -28,6 +28,7 @@ export type RunActivity =
 export interface RunWatch {
   lastAt: number;            // last activity of any kind
   calls: number;             // tool calls so far
+  filed?: number;            // reports filed to MIND (FILING_TOOL calls that succeeded)
   sigs: string[];            // tool-call signatures since the last check
   failed: string[];          // "<tool>: <preview>" of failed tool results (last few)
   trail: string[];           // "<tool> ok|FAILED: <preview>" of the last results
@@ -45,6 +46,18 @@ export function runProgressed(w: RunWatch, since: number): { ok: boolean; why?: 
 }
 
 /** The facts of a run, from the tool results themselves (never from the model's own account). */
+/** A tool call that files a report into MIND (counted on the run record as `filed`). */
+export const FILING_TOOL = /^(mind_remember|mind_save_typed)$/;
+
+/** The first line of a reply as plain text: the report's title. Markdown marks and links are dropped; at most 160 characters. */
+export function titleOf(text: string | undefined): string {
+  for (const raw of String(text ?? "").split(/\r?\n/)) {
+    const t = raw.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/^\s*(?:#{1,6}|>)\s*/, "").replace(/\*\*|__|[*`]/g, " ").replace(/\s+/g, " ").trim();
+    if (t.length >= 3 && !/^(MIND|SURFACE)\u2713/.test(t) && !/^\(?I couldn't confirm/i.test(t)) return t.slice(0, 160);
+  }
+  return "";
+}
+
 export function evidenceOf(w: RunWatch): string {
   const parts = [`${w.calls} tool call${w.calls === 1 ? "" : "s"}`];
   if (w.models.size) parts.push(`model ${[...w.models].join(" + ")}`);
@@ -403,6 +416,7 @@ export class RoutineRunner {
       else if (e.type === "toolEnd") {
         const line = `${e.tool} ${e.ok ? "ok" : "FAILED"}: ${e.preview.replace(/\s+/g, " ").trim().slice(0, 140)}`;
         w.trail = [...w.trail, line].slice(-5);
+        if (e.ok && FILING_TOOL.test(e.tool)) w.filed = (w.filed ?? 0) + 1;
         if (!e.ok) w.failed = [...w.failed, `${e.tool}: ${e.preview.replace(/\s+/g, " ").trim().slice(0, 140)}`].slice(-5);
       } else if (e.type === "model") w.models.add(e.model);
     };
@@ -413,6 +427,7 @@ ${r.prompt}${last}${digest}${data}`, signal: ac.signal, fresh: true, onActivity 
     finally { clearInterval(check); if (timer) clearTimeout(timer); this.beats.delete(r.id); }
     this.stats.modelRuns++;
     const status: RunStatus = res.ok && !stopped ? "ok" : "error";
+    const title = res.ok && !stopped ? titleOf(res.finalText) : "";
     let out = (res.ok ? res.finalText : res.error ?? "the run failed").replace(/\s+/g, " ").trim();
     if (stopped) {
       const partial = (res.finalText ?? "").replace(/\s+/g, " ").trim().replace(/^\[aborted\]$/, "").slice(0, 200);
@@ -420,7 +435,7 @@ ${r.prompt}${last}${digest}${data}`, signal: ac.signal, fresh: true, onActivity 
     }
     // The record carries what the tools really returned, so a report can be checked against it.
     if (w.calls || w.models.size) out = `${out || (res.ok ? "(no reply)" : "failed")} ${evidenceOf(w)}`;
-    book.recordRun(r.id, { at: t0, source, status, model: true, ms: this.now() - t0, threadId: res.threadId || undefined, result: out || (res.ok ? "(no reply)" : "failed") });
+    book.recordRun(r.id, { at: t0, source, status, model: true, ms: this.now() - t0, threadId: res.threadId || undefined, result: out || (res.ok ? "(no reply)" : "failed"), ...(w.filed ? { filed: w.filed } : {}), ...(title ? { title } : {}) });
     if (r.builtin === "heartbeat") book.setHeartbeat(r.id, { fp: this.probe(book)?.fp, checkedAt: this.now(), reviewed: true, ...(surfacedAfter ? { surfaced: surfacedAfter } : {}), ...(seenAfter ? { seen: seenAfter } : {}) });
   }
 }
