@@ -4231,3 +4231,11 @@ button.wf-item-main:hover .wf-item-n { text-decoration: underline; text-underlin
 .hq-badge .hq-prop { transform: translate(1px, -1px) scale(.95); }
 .hq-chip.paused .hq-chip-face i { background: var(--o-led-2); }
 .hq-chip.off .hq-chip-face i { background: var(--o-panel); box-shadow: 0 0 0 2px var(--o-bg), inset 0 0 0 1.5px var(--o-ink-3); }
+
+/* HQ v7 (critic pass 6) */
+.hq-find { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.hq.phone .hq-find { -webkit-line-clamp: 4; }
+.hq-give { color: var(--o-ink); text-decoration: underline; text-decoration-color: var(--bc); text-decoration-thickness: 2px; text-underline-offset: 3px; font-weight: 600; }
+.hq-rail .oc-add { order: 2; padding: 12px 0 0; border-bottom: 0; border-top: 1px solid var(--o-line); }
+.hq-rail .hq-feed { order: 1; }
+.hq-rail .hq-needs { order: 0; }
