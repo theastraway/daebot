@@ -79,10 +79,11 @@ export function dayLine(v, now = Date.now()) {
     const last = results.find((r) => r.status === "ok");
     if (last) parts.push(`Quiet so far today. Last report: ${last.botName}, ${whenText(last.at, now)}`);
     else {
-      const team = (v.bots || []).filter((b) => b.id !== "main").length;
+      const team = (v.bots || []).filter((b) => b.id !== "main" && b.department !== "paused").length;
+      const held = (v.bots || []).filter((b) => b.id !== "main" && b.department === "paused").length;
       const timed = ((v.scheduled || []).length) > 0;
       if (!team) parts.push("No reports yet");
-      else if (!timed) parts.push(`${team} ${team === 1 ? "bot" : "bots"} ready. Give one a daily job to start.`);
+      else if (!timed) parts.push(`${team} ${team === 1 ? "bot" : "bots"} ready${held ? ` · ${held} paused` : ""}. Give one a daily job to start.`);
       else parts.push("No reports yet");
     }
   }
@@ -182,7 +183,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     svg.append(S("rect", { x: 136, y: 60, width: 8, height: 3, class: "hq-mon" }));
     if (duty === "working") svg.append(S("rect", { x: 115, y: 27, width: 14, height: 28, class: "hq-sweep" }));
     svg.append(S("rect", { x: 54, y: 66, width: 36, height: 5, rx: 1.5, class: "hq-kbd" }));
-    if (today && duty !== "working") { svg.append(S("path", { d: "M100 65 L118 64 L120 76 L102 77 Z", class: "hq-paper" })); for (let i = 0; i < 3; i++) svg.append(S("path", { d: `M${104 + i * 0.2} ${68 + i * 2.6} L${115 + i * 0.2 - (i === 2 ? 4 : 0)} ${67.4 + i * 2.6}`, class: "hq-paper-l" })); }
+    if (today && duty !== "working") { svg.append(S("path", { d: "M94 64 L122 62.5 L125 80 L97 81.5 Z", class: "hq-sheet" })); for (let i = 0; i < 4; i++) svg.append(S("path", { d: `M${99 + i * 0.3} ${67 + i * 3.3} L${119 + i * 0.3 - (i === 3 ? 7 : 0)} ${66 + i * 3.3}`, class: "hq-sheet-l" })); }
     if (duty === "working") for (let i = 0; i < 3; i++) svg.append(S("circle", { cx: 64 + i * 8, cy: 63, r: 1.8, class: "hq-type", vars: { "animation-delay": `${i * 0.18}s` } }));
     svg.append(prop(propOf(bot), 4, 64, 1.6));
     wrap.append(svg);
@@ -349,18 +350,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       n.addEventListener("click", () => openNeeds());
       r.append(n);
     }
-    const busy = (v.bots || []).filter((b) => b.status === "working" && b.running);
-    if (busy.length) {
-      const now = h("section", "hq-nowbox"); now.setAttribute("aria-label", "At work now");
-      now.append(h("h3", "", "At work now"));
-      for (const b of busy) {
-        const row = h("button", "hq-now-row"); row.type = "button"; row.style.setProperty("--bc", safeColor(b.color));
-        row.append(avatarFor(h, b, 26));
-        const tx = h("span", ""); tx.append(h("b", "", b.name), h("span", "", nb(`${b.running.name} · started ${clockText(b.running.at)}`)), h("span", "hq-now-t", nb(elapsedText(b.running.at, t))));
-        row.append(tx); row.addEventListener("click", () => openBot(b)); now.append(row);
-      }
-      r.append(now);
-    }
+    if (!phone) { const nbx = nowBox(v, t); if (nbx) r.append(nbx); }
     if (upcoming(v, t).length) r.append(whiteboard(v, t));
     const found = h("section", "hq-feed");
     const fh = h("header", "hq-rail-head"); fh.append(h("h3", "", "What your bots found"));
@@ -392,7 +382,15 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       }
     }
     const ul = h("ol", "hq-items");
-    for (const x of results) {
+    for (const x of results) ul.append(feedItem(v, x, t));
+    found.append(ul);
+    r.append(found);
+    if (taskBox) r.append(taskBox);
+    return r;
+  }
+
+  /** One report in the findings list: who, when, the headline, the takeaway, and one click to the report. */
+  function feedItem(v, x, t) {
       const li = h("li", `hq-item${x.status !== "ok" ? " bad" : ""}`);
       const b = (v.bots || []).find((y) => y.id === x.bot) || { id: x.bot, name: x.botName };
       const btn = h("button", "hq-item-btn"); btn.type = "button";
@@ -406,12 +404,32 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       body.append(foot);
       btn.append(body);
       if (x.threadId) btn.addEventListener("click", () => openReport(x.threadId)); else btn.disabled = true;
-      li.append(btn); ul.append(li);
+      li.append(btn);
+    return li;
+  }
+
+  /** Bots running a job right now, with when each started and how long it has run (real run state only). */
+  function nowBox(v, t) {
+    const busy = (v.bots || []).filter((b) => b.status === "working" && b.running);
+    if (!busy.length) return null;
+    const now = h("section", "hq-nowbox"); now.setAttribute("aria-label", "At work now");
+    now.append(h("h3", "", "At work now"));
+    for (const b of busy) {
+      const row = h("button", "hq-now-row"); row.type = "button"; row.style.setProperty("--bc", safeColor(b.color));
+      row.append(avatarFor(h, b, 26));
+      const tx = h("span", ""); tx.append(h("b", "", b.name), h("span", "", nb(`${b.running.name} · started ${clockText(b.running.at)}`)), h("span", "hq-now-t", nb(elapsedText(b.running.at, t))));
+      row.append(tx); row.addEventListener("click", () => openBot(b)); now.append(row);
     }
-    found.append(ul);
-    r.append(found);
-    if (taskBox) r.append(taskBox);
-    return r;
+    return now;
+  }
+
+  /** Phones: what is happening and the newest report, right under the faces. */
+  function phoneTop(v, t) {
+    const el = h("div", "hq-phone-top");
+    const nb2 = nowBox(v, t); if (nb2) el.append(nb2);
+    const x = (v.results || [])[0];
+    if (x) { const sec = h("section", "hq-newest"); sec.append(h("h3", "", "Newest report")); const ol = h("ol", "hq-items"); ol.append(feedItem(v, x, t)); sec.append(ol); el.append(sec); }
+    return el.childNodes.length ? el : null;
   }
 
   // Phones: every bot in one row, its status dot on its face; a tap opens its latest report.
@@ -426,7 +444,10 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       const f = h("span", "hq-chip-face"); f.append(avatarFor(h, b, 38), h("i", ""));
 
       btn.append(f, h("span", "hq-chip-name", b.name));
-      const word = { working: "at work", blocked: "needs you", paused: "paused", off: "no job yet", fresh: "just reported" }[duty];
+      const today = !!(b.latest && b.latest.status === "ok" && new Date(b.latest.at).toDateString() === new Date(t).toDateString());
+      if (duty === "idle" && !today && b.id !== "main") btn.classList.add("waiting");
+      const when = duty === "idle" && b.latest && b.latest.status === "ok" ? whenText(b.latest.at, t).replace(/^yesterday\b.*/, "yesterday").replace(/^(\w{3}) .*/, "$1") : "";
+      const word = { working: "at work", blocked: "needs you", paused: "paused", off: "no job yet", fresh: "just reported" }[duty] || (b.id === "main" ? "on call" : when ? nb(when) : "");
       if (word && !(duty === "off" && !(v.scheduled || []).length)) btn.append(h("span", "hq-chip-state", word));
       btn.title = `${b.name}: ${DUTY_WORD[duty]}`;
       btn.addEventListener("click", () => { if (duty === "blocked") openNeeds(); else if (b.latest && b.latest.threadId) openReport(b.latest.threadId); else openBot(b); });
@@ -452,7 +473,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const floor = h("div", "hq-floor"); floor.setAttribute("aria-label", "The office");
     for (const r of roomPlan(v)) { if (r.kind === "board") continue; floor.append(r.kind === "brain" ? brain(v, t) : r.kind === "board" ? whiteboard(v, t) : room(r.dept, v, t)); }
     // Phones read top to bottom: what the bots found comes before the building.
-    if (opts.phone) main.append(strip(v, t), floor, rail(v, t, opts.taskBox, true)); else main.append(floor, rail(v, t, opts.taskBox, false));
+    if (opts.phone) { main.append(strip(v, t)); const top = phoneTop(v, t); if (top) main.append(top); main.append(floor, rail(v, t, opts.taskBox, true)); } else main.append(floor, rail(v, t, opts.taskBox, false));
     root.append(main);
     primed = true;
     lastEl = root;
