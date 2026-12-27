@@ -4606,3 +4606,17 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .hq-floor .hq-desk.working::before { inset: -3px; border-radius: 15px; padding: 3px; filter: none; }
 .hq-desk.working .hq-duty i { width: 9px; height: 9px; background: var(--o-led); box-shadow: 0 0 0 3px color-mix(in srgb, var(--o-led) 35%, transparent); vertical-align: 0; }
 @media (prefers-reduced-motion: reduce) { .hq-floor .hq-desk.working::before { animation: none; background: none; } }
+
+/* HQ v35 (critic pass 34): a seated bot with a body, typing hands while a job runs, graphite dark rooms, 3-line findings */
+.hq-body { fill: var(--bc); }
+.hq-collar { fill: none; stroke: color-mix(in srgb, var(--o-white) 70%, transparent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.hq-desk.off .hq-body, .hq-desk.paused .hq-body { fill: color-mix(in srgb, var(--bc) 45%, var(--o-ink-3)); }
+.hq-arm { fill: none; stroke: var(--bc); stroke-width: 5; stroke-linecap: round; transform-box: fill-box; transform-origin: top center; animation: hq-tap .32s ease-in-out infinite alternate; }
+.hq-arm.b { animation-delay: .16s; }
+@keyframes hq-tap { from { transform: translateY(-1.5px) rotate(-4deg); } to { transform: translateY(1px) rotate(3deg); } }
+@media (prefers-reduced-motion: reduce) { .hq-arm { animation: none !important; } }
+.hq:not(.phone) .hq-floor .hq-desk .hq-find:not(.dim) { -webkit-line-clamp: 3; line-clamp: 3; }
+.studio:not([data-office="light"]) .hq .hq-room { --hq-floor-c: color-mix(in srgb, var(--o-panel), var(--o-ink) 5%); --hq-wall-c: color-mix(in srgb, var(--o-panel), var(--o-ink) 9%); }
+.studio:not([data-office="light"]) .hq-room-head h3 { color: color-mix(in srgb, var(--rc, var(--o-ink)) 55%, var(--o-ink)); }
+.hq-floor .hq-ws .hq-face { left: calc(72 / 180 * 100% - 17px); top: 1%; }
+.hq.phone .hq-floor .hq-ws .hq-face { --av: 30px; left: calc(72 / 180 * 100% - 15px); }

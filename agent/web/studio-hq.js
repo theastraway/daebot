@@ -89,10 +89,11 @@ export function dayLine(v, now = Date.now()) {
     if (last) parts.push(`Quiet so far today. Last report: ${last.botName}, ${whenText(last.at, now)}`);
     else {
       const team = (v.bots || []).filter((b) => b.id !== "main" && b.department !== "paused").length;
-      const held = (v.bots || []).filter((b) => b.id !== "main" && b.department === "paused").length;
+      const heldBots = (v.bots || []).filter((b) => b.id !== "main" && b.department === "paused"), held = heldBots.length;
+      const heldText = held && held <= 2 ? `${heldBots.map((b) => b.name).join(" and ")} paused` : `${held} paused`;
       const timed = ((v.scheduled || []).length) > 0;
       if (!team) parts.push("No reports yet");
-      else if (!timed) parts.push(`${team} ${team === 1 ? "bot" : "bots"} ready${held ? ` · ${held} paused` : ""}. Give one a daily job to start.`);
+      else if (!timed) parts.push(`${team} ${team === 1 ? "bot" : "bots"} ready${held ? ` · ${heldText}` : ""}. Give one a daily job to start.`);
       else parts.push("No reports yet");
     }
   }
@@ -212,6 +213,9 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     svg.append(S("rect", { x: 134, y: 89, width: 10, height: 2, rx: 1, class: "hq-handle" }));
     svg.append(S("rect", { x: 46, y: 6, width: 52, height: 56, rx: 16, class: "hq-chair" }));
     svg.append(S("rect", { x: 52, y: 10, width: 40, height: 6, rx: 3, class: "hq-chair-top" }));
+    // the bot sits in its chair: shoulders in its colour behind the desk
+    svg.append(S("path", { d: "M47 63 C47 45 57 39 72 39 C87 39 97 45 97 63 Z", class: "hq-body" }));
+    svg.append(S("path", { d: "M65 39.5 L72 47 L79 39.5", class: "hq-collar" }));
     svg.append(S("path", { d: "M8 62 L172 62 L164 80 L16 80 Z", class: "hq-desk-top" }));
     svg.append(S("path", { d: "M16 80 L164 80 L164 85 L16 85 Z", class: "hq-desk-edge" }));
     svg.append(S("path", { d: "M14 64.5 L166 64.5", class: "hq-desk-hi" }));
@@ -238,9 +242,14 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     svg.append(S("rect", { x: 54, y: 66, width: 36, height: 5, rx: 1.5, class: "hq-kbd" }));
     if (today && duty !== "working") { svg.append(S("path", { d: "M90 62 L128 60 L132 84 L94 86 Z", class: "hq-sheet" })); svg.append(S("path", { d: "M90 62 L128 60 L128.6 63.5 L90.6 65.5 Z", class: "hq-sheet-top" })); for (let i = 0; i < 4; i++) svg.append(S("path", { d: `M${96 + i * 0.4} ${69 + i * 4} L${124 + i * 0.4 - (i === 3 ? 10 : 0)} ${67.6 + i * 4}`, class: "hq-sheet-l" })); }
     if (duty === "working") for (let i = 0; i < 3; i++) svg.append(S("circle", { cx: 64 + i * 8, cy: 63, r: 1.8, class: "hq-type", vars: { "animation-delay": `${i * 0.18}s` } }));
+    if (duty === "working") {
+      // hands on the keyboard, only while a job really runs
+      svg.append(S("path", { d: "M53 50 Q54 62 61 67", class: "hq-arm a" }));
+      svg.append(S("path", { d: "M91 50 Q90 62 83 67", class: "hq-arm b" }));
+    }
     svg.append(prop(propOf(bot), 4, 64, 1.6));
     wrap.append(svg);
-    const face = avatarFor(h, bot, 44); face.classList.add("hq-face");
+    const face = avatarFor(h, bot, 34); face.classList.add("hq-face");
     wrap.append(face);
     if (duty === "blocked") wrap.append(h("i", "hq-ring"));
     return wrap;
