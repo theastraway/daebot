@@ -4088,7 +4088,7 @@ button.wf-item-main:hover .wf-item-n { text-decoration: underline; text-underlin
 .hq-face { border-radius: 50%; box-shadow: 0 0 0 2px color-mix(in srgb, var(--bc) 70%, transparent); }
 .hq-desk.working { animation: hq-glow 2.4s ease-in-out infinite; }
 @keyframes hq-glow { 0%, 100% { box-shadow: inset 3px 0 0 var(--bc), inset 0 0 0 1px var(--o-line-2), 0 0 0 0 transparent; } 50% { box-shadow: inset 3px 0 0 var(--bc), inset 0 0 0 1px color-mix(in srgb, var(--bc) 60%, transparent), 0 0 22px -6px color-mix(in srgb, var(--bc) 70%, transparent); } }
-.hq-bubble { position: absolute; left: 44px; top: -9px; z-index: 2; max-width: 190px; padding: 3px 9px; border-radius: 8px 8px 8px 2px; background: var(--o-ink); color: var(--o-bg); font: 600 11px/1.3 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 6px 14px -8px var(--o-shadow); animation: hq-bob 3s ease-in-out infinite; }
+.hq-bubble-unused { position: absolute; left: 44px; top: -9px; z-index: 2; max-width: 190px; padding: 3px 9px; border-radius: 8px 8px 8px 2px; background: var(--o-ink); color: var(--o-bg); font: 600 11px/1.3 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-shadow: 0 6px 14px -8px var(--o-shadow); animation: hq-bob 3s ease-in-out infinite; }
 @keyframes hq-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-2px); } }
 .hq-room { overflow: visible; }
 .hq-roster { margin-top: 10px; padding-top: 10px; border-top: 1px dashed var(--o-line-2); }
@@ -4125,3 +4125,49 @@ button.wf-item-main:hover .wf-item-n { text-decoration: underline; text-underlin
 .hq-rail .oc-add-btn { grid-column: 1 / -1; min-height: 36px; }
 .hq-room.pal-green:first-child, .hq-floor > .hq-room:first-child { display: flex; flex-direction: column; }
 .hq-floor > .hq-room:first-child > .hq-desks { flex: 1; align-content: center; }
+
+/* HQ v3: open desk tiles on the floor (no card borders), the bot's colour on its chair, a prop for its job,
+   the finding on a paper note; a compact top row. */
+.hq-room .hq-desks { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 6px 12px; }
+.hq-desk { display: flex; flex-direction: column; align-items: stretch; gap: 0; padding: 4px 6px 8px; border-radius: 12px; background: transparent; box-shadow: none; }
+.hq-desk:hover { background: color-mix(in srgb, var(--o-panel-2) 55%, transparent); box-shadow: none; transform: translateY(-2px); }
+.hq-desk.working { animation: none; background: radial-gradient(70% 55% at 50% 38%, color-mix(in srgb, var(--bc) 16%, transparent), transparent 75%); box-shadow: none; }
+.hq-desk.blocked { box-shadow: inset 0 0 0 1.5px var(--o-led); }
+.hq-ws { position: relative; height: auto; aspect-ratio: 180 / 100; align-self: stretch; }
+.hq-ws-art { position: absolute; inset: 0; width: 100%; height: 100%; }
+.hq-face { position: absolute; left: calc(72 / 180 * 100% - 22px); top: calc(12 / 100 * 100%); box-shadow: none; }
+.hq-chair { fill: color-mix(in srgb, var(--bc) 78%, var(--hq-floor)); }
+.hq-chair-top { fill: color-mix(in srgb, var(--bc) 55%, var(--o-white)); opacity: .45; }
+.hq-led { fill: color-mix(in srgb, var(--o-ink) 30%, transparent); }
+.hq-led.working, .hq-led.fresh { fill: var(--o-ok); } .hq-led.blocked { fill: var(--o-led); }
+.hq-prop .pf { fill: var(--bc); } .hq-prop .pd { fill: color-mix(in srgb, var(--bc) 55%, var(--o-ink)); }
+.hq-prop .pl { fill: color-mix(in srgb, var(--o-white) 82%, var(--hq-desk)); }
+.hq-prop .ps { fill: none; stroke: color-mix(in srgb, var(--o-ink) 55%, transparent); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.hq-prop .ps.thick { stroke-width: 3; } .hq-prop.wine .ps, .hq-prop.scale .ps { stroke: color-mix(in srgb, var(--o-ink) 45%, var(--bc)); }
+.hq-prop .steam { opacity: .45; }
+.hq-plate { margin-top: 4px; align-items: center; text-align: center; }
+.hq-name { font: 700 14px/1.25 var(--sans); }
+.hq-duty { justify-content: center; }
+.hq-note { margin-top: 6px; padding: 7px 9px 8px; border-radius: 6px; background: var(--o-paper, color-mix(in srgb, var(--o-panel) 92%, var(--o-white))); box-shadow: 0 1px 0 var(--o-line-2), 0 6px 14px -12px var(--o-shadow); border-top: 2px solid var(--bc); }
+.hq-find { font: 600 12.5px/1.38 var(--sans); -webkit-line-clamp: 3; }
+.hq-when { font: 500 11.5px/1.4 var(--sans); margin: 4px 0 0; display: flex; flex-direction: column; color: var(--o-ink-2); }
+.hq-next { color: var(--o-ink); font-weight: 600; }
+.hq-floor > .hq-room:first-child > .hq-desks { grid-template-columns: minmax(0, 1fr); }
+.hq-brain { background: radial-gradient(38% 46% at 50% 52%, color-mix(in srgb, var(--o-brand) 12%, var(--hq-floor)), var(--hq-floor) 80%); }
+.hq-brain-art { max-height: none; }
+.hq-board .hq-times { flex-direction: column; flex-wrap: nowrap; gap: 8px; }
+.hq-board .hq-times li { flex: none; min-width: 0; padding: 1px 0 1px 10px; }
+.hq-board .hq-times li + li { margin: 0; }
+.hq-board .hq-times b, .hq-board .hq-times span { font-size: 12.5px; line-height: 1.3; }
+.hq-board .hq-times li { display: grid; grid-template-columns: minmax(0, 1fr); }
+.hq-more { margin: 8px 0 0; font: 500 12px var(--sans); color: var(--o-ink-2); }
+.hq-day { flex-direction: column; gap: 2px; }
+.hq-day-rest { color: var(--o-ink-2); }
+.hq-item-foot { color: var(--o-ink-2); }
+.hq-node-t { font-size: 15px; }
+.hq-strip { -webkit-mask-image: linear-gradient(90deg, var(--o-ink) 85%, transparent); mask-image: linear-gradient(90deg, var(--o-ink) 85%, transparent); }
+.hq-chip { width: 78px; }
+.hq-chip-name { overflow-wrap: normal; word-break: normal; hyphens: auto; }
+.hq.phone .hq-room .hq-desks { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 8px; }
+.hq.phone .hq-desk { padding: 2px 2px 6px; }
+.hq.phone .hq-find { -webkit-line-clamp: 3; }

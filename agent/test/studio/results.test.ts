@@ -71,9 +71,11 @@ test("a failed run shows as the latest only when the bot has no good report; run
   assert.equal(v.results[0].filed, false);
 });
 
-test("headlines come from the run's own title, else from the reply's first bold or its date", () => {
-  assert.deepEqual(runHeadline(briefRun), { headline: "Morning Brief — Sunday, December 27, 2026", detail: "Look for a Caleb Williams card at $324 or less." });
-  assert.equal(runHeadline({ status: "ok", result: "# Morning Brief — Sunday, December 27, 2026 Look for a card at $300. More." }).headline, "Morning Brief — Sunday, December 27, 2026");
+test("headlines come from the run's own title, else from the reply's first bold or its date; a label-and-date title leads with the finding", () => {
+  assert.deepEqual(runHeadline(briefRun), { headline: "Look for a Caleb Williams card at $324 or less", detail: "" });
+  assert.equal(runHeadline({ status: "ok", result: "# Weekend Table: December 24 A bone-in leg of lamb, roasted and carved pink for the table. More." }).headline, "A bone-in leg of lamb, roasted and carved pink for the table");
+  assert.equal(runHeadline({ status: "ok", result: "# Pick Scorecard - 2026-12-24 | Pick | Date picked | Price then | Price now |" }).headline, "Pick Scorecard - 2026-12-24");
+  assert.equal(runHeadline({ status: "ok", result: "Now I have the verified sources. Let me compile the list. **Buy list for Dec 23** three cards today." }).headline, "Buy list for Dec 23");
   assert.equal(runHeadline({ status: "ok", result: "_(I couldn't confirm the claims below against a source in this chat.)_ MIND✓ #c62 Morning Brief - 2026-12-23 exists in MIND." }).headline, "Morning Brief - 2026-12-23");
   assert.equal(runHeadline({ status: "ok", result: "# Wine Investor: no pick this week **Why:** none is under the most to pay. [Evidence: 4 tool calls.]" }).headline, "Wine Investor: no pick this week");
   assert.equal(runHeadline({ status: "ok", result: "# Wine Investor: no pick this week **Why:** none is under the most to pay. [Evidence: 4 tool calls.]" }).detail, "Why: none is under the most to pay.");
