@@ -206,6 +206,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     if (duty === "working") {
       svg.insertBefore(S("ellipse", { cx: 90, cy: 90, rx: 78, ry: 9, class: "hq-floorglow" }), svg.firstChild);
       svg.append(S("rect", { x: 115, y: 27, width: 14, height: 28, class: "hq-sweep" }));
+      svg.append(S("rect", { x: 115, y: 27, width: 50, height: 2.5, class: "hq-scan" }));
       svg.append(S("rect", { x: 117, y: 50, width: 46, height: 3, rx: 1.5, class: "hq-bar-track" }));
       svg.append(S("rect", { x: 117, y: 50, width: 14, height: 3, rx: 1.5, class: "hq-bar" }));
     }
@@ -303,7 +304,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       note.append(fp);
       const meta = h("p", "hq-when");
       meta.append(h("span", "", latest.name));
-      if (bot.next) meta.append(h("span", "hq-next", nb(`Next: ${phone ? shortNext(bot.next.at, t) : nextText(bot.next.at, t)}`)));
+      if (bot.next) meta.append(h("span", "hq-next", nb(`Next: ${nextText(bot.next.at, t)}`)));
       note.append(meta);
       if (duty === "working" && bot.running) meta.append(h("span", "hq-now-t", nb(`Started ${clockText(bot.running.at)} · ${elapsedText(bot.running.at, t)}`)));
     } else if (bot.task) {
@@ -312,6 +313,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     } else {
       // The main desk already says "Daebot · On call"; drop the "Your main Daebot:" lead so its job reads in two lines.
       const pur = bot.id === "main" && bot.purpose ? bot.purpose.replace(/^your main daebot:\s*/i, "").replace(/^./, (c) => c.toUpperCase()) : bot.purpose;
+      note.append(h("span", "hq-note-k", "What it does"));
       note.append(h("p", "hq-find dim", cutWords(pur) || (bot.id === "main" ? "Plans, builds and directs your bots" : "No report yet")));
       if (duty !== "off") note.append(h("p", "hq-when", bot.next ? nb(`First report ${nextText(bot.next.at, t)}`) : bot.id === "main" ? "On call any time" : duty === "paused" ? "Its jobs are switched off." : ""));
     }
@@ -347,7 +349,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     const nexts = bots.filter((b) => b.next && b.next.at).sort((a, b) => a.next.at - b.next.at);
     if (nexts.length && d.slug !== "paused") {
       const wb = h("div", "hq-wb"); wb.setAttribute("aria-label", `${d.name}: next run`);
-      wb.append(h("b", "", "Next"), h("span", "", nb(phone ? shortNext(nexts[0].next.at, t) : nextText(nexts[0].next.at, t))));
+      wb.append(h("b", "", "Next"), h("span", "", nb(nextText(nexts[0].next.at, t))));
       head.append(wb);
     }
     el.append(wall(d, bots.length, t));

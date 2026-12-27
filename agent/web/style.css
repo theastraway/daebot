@@ -4563,3 +4563,12 @@ button.hq-day-find { font-family: var(--sans); font-weight: 700; }
 .hq-strip > .hq-chip { flex: 0 0 25%; }
 .hq-steps { margin: 4px 0 0; padding-left: 18px; font: 500 13px/1.45 var(--sans); color: var(--o-ink); }
 .hq-strip { column-gap: 0; } .hq-strip > .hq-chip { flex: 0 0 25%; min-width: 0; }
+
+/* HQ v30 (critic pass 29) */
+.hq-note-k { display: block; margin: 0 0 2px; font: 800 9.5px var(--sans); letter-spacing: .1em; text-transform: uppercase; color: var(--o-ink-2); }
+.hq-scan { fill: color-mix(in srgb, var(--bc) 60%, var(--o-white)); filter: drop-shadow(0 0 2px var(--bc)); animation: hq-scan 1.5s ease-in-out infinite; }
+@keyframes hq-scan { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(24px); } }
+@media (prefers-reduced-motion: reduce) { .hq-scan { animation: none !important; } }
+.hq.phone .hq-next { font-size: 11.5px; letter-spacing: -.01em; }
+.hq.phone .hq-note { padding-left: 7px; padding-right: 6px; }
+.hq-room:not(.hq-brain) .hq-duty { color: color-mix(in srgb, var(--o-ink) 78%, var(--o-bg)); }
