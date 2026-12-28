@@ -47,6 +47,7 @@ export function discLayout(v) {
   const angles = [...bots].filter(([id]) => id !== "main").map(([, p]) => p.a), off = (x) => Math.abs(((x - FRONT + Math.PI) % TAU + TAU) % TAU - Math.PI);
   let turn = 0, best = -1;
   if (known.has("main")) for (let i = -30; i <= 30; i++) { const d = i * .02, m = Math.min(...angles.map((x) => off(x + d))) - Math.abs(d) * .05; if (m > best + 1e-9) { best = m; turn = d; } }
+  if (total <= 2) turn = -.3 - bots.get(depts[0].ids[0]).a; // one or two bots stand beside the MIND, not behind it
   for (const [id, p] of bots) if (id !== "main") p.a += turn;
   for (const s of sectors) { s.a0 += turn; s.a1 += turn; s.mid += turn; }
   return { bots, sectors };
@@ -96,7 +97,7 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
   const matches = () => { const q = find.value.trim().toLowerCase(); return q ? view.bots.filter((b) => `${b.name} ${b.purpose || ""}`.toLowerCase().includes(q)).sort((a, b) => b.name.toLowerCase().includes(q) - a.name.toLowerCase().includes(q)) : []; };
   find.addEventListener("input", () => { const m = new Set(matches().map((b) => b.id)); for (const [id, p] of pods) p.el.classList.toggle("miss", !!find.value.trim() && !m.has(id)); });
   find.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); const m = matches()[0]; if (m) { find.value = ""; for (const p of pods.values()) p.el.classList.remove("miss"); select(m.id); } } else if (e.key === "Escape") { find.value = ""; for (const p of pods.values()) p.el.classList.remove("miss"); } });
-  tools.append(find, btn("orb-tool sq", "\u2212", "Zoom out", () => zoomBy(1 / 1.2)), btn("orb-tool sq", "+", "Zoom in", () => zoomBy(1.2)), btn("orb-tool", "Reset", "Back to the whole team", () => { select(""); goal.zoom = 1; goal.yaw = nearest(0); goal.pitch = tilt(); wake(); }));
+  tools.append(find, btn("orb-tool sq", "\u2212", "Zoom out", () => zoomBy(1 / 1.2)), btn("orb-tool sq", "+", "Zoom in", () => zoomBy(1.2)), btn("orb-tool", "Reset", "Back to the whole team", () => { select(""); goal.zoom = 1; goal.yaw = nearest(0); goal.pitch = tilt(); glideTo(); wake(); }));
 
   // One box to type in: it goes to the bot you picked, or to your main Daebot.
   const ask = h("form", "orb-ask"), askIn = h("input", ""), askBtn = h("button", "", "Send"), askSay = h("span", "orb-ask-say"); askBtn.type = "submit"; askSay.setAttribute("role", "status");
@@ -118,6 +119,9 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
   const pods = new Map(), deptEls = new Map();
   const cam = { yaw: -.5, pitch: 1.5, zoom: .72, dist: 3.4, cx: 0, cy: 0, scale: 1 }, goal = { yaw: 0, pitch: PITCH, zoom: 1 };
   let W = 0, H = 0, raf = 0, t0 = 0, last = 0, drag = null, touched = 0, opened = false, tiltWas = false, hoverId = "";
+  // a turn the eye can follow: it eases in and out over about a second, and names step out of the way while it runs
+  let glide = null, airy = 1;
+  const glideTo = () => { glide = { t: performance.now(), yaw: cam.yaw, pitch: cam.pitch, zoom: cam.zoom }; };
   const ctx = canvas.getContext ? canvas.getContext("2d") : null;
   const nearest = (yaw) => yaw + Math.round((cam.yaw - yaw) / TAU) * TAU;
 
@@ -133,7 +137,7 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     const nodes = [...g.nodes].sort((a, b) => (b.degree || 0) - (a.degree || 0)).slice(0, 120), idx = new Map(), n = nodes.length;
     core = nodes.map((nd, i) => {
       idx.set(nd.id, i);
-      const y = 1 - (2 * (i + .5)) / n, rr = Math.sqrt(1 - y * y), a = i * 2.399963, r = .115 + .17 * Math.pow((i + 1) / n, .55), s = hash(nd.id);
+      const y = 1 - 2 * ((.5 + i * .7548776662) % 1), rr = Math.sqrt(1 - y * y), a = ((i * .5698402909) % 1) * TAU, r = .115 + .17 * Math.pow((i + 1) / n, .55), s = hash(nd.id);
       return { x: Math.cos(a) * rr * r, y: y * r * .92 + .1, z: Math.sin(a) * rr * r, s: 1 + Math.min(2.4, Math.sqrt(nd.degree || 0) * .42), d: Math.min(7, nd.degree || 0), h: s, hot: s % 5 === 0, ph: (s % 628) / 100 };
     });
     coreEdges = (g.edges || []).map((e) => [idx.get(e.a), idx.get(e.b)]).filter(([a, b]) => a !== undefined && b !== undefined).slice(0, 260);
@@ -220,13 +224,13 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     root.classList.toggle("picked", !!id);
     const at = layout.bots.get(id);
     if (at && id !== "main") { goal.yaw = nearest(FRONT - at.a - .35); goal.zoom = Math.max(goal.zoom, 1.08); } else if (!id) goal.zoom = 1;
-    touched = performance.now();
+    touched = performance.now(); glideTo();
     if (view) { paintPanel(now()); paintAsk(); }
     wake();
   }
 
   // ---- input: drag turns and tilts, wheel and pinch zoom ----
-  const zoomBy = (k) => { goal.zoom = clamp(goal.zoom * k, .6, 2.6); wake(); };
+  const zoomBy = (k) => { glide = null; goal.zoom = clamp(goal.zoom * k, .6, 2.6); wake(); };
   const fingers = new Map(); let pinch = 0;
   stage.addEventListener("pointerdown", (e) => { if (e.button) return; fingers.set(e.pointerId, e); if (fingers.size === 1) drag = { id: e.pointerId, x: e.clientX, y: e.clientY, yaw: goal.yaw, pitch: goal.pitch, moved: false }; else pinch = 0; });
   addEventListener("pointermove", (e) => {
@@ -234,7 +238,7 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     if (fingers.size === 2) { const [a, b] = [...fingers.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (pinch) zoomBy(d / pinch); pinch = d; return; }
     if (!drag || drag.id !== e.pointerId) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (!drag.moved && Math.hypot(dx, dy) < 5) return;
-    drag.moved = true; root.classList.add("turning"); goal.yaw = drag.yaw - dx * .006; if (!phone) goal.pitch = clamp(drag.pitch + dy * .004, .28, 1.45); touched = performance.now(); wake();
+    drag.moved = true; glide = null; root.classList.add("turning"); goal.yaw = drag.yaw - dx * .006; if (!phone) goal.pitch = clamp(drag.pitch + dy * .004, .28, 1.45); touched = performance.now(); wake();
   });
   const up = (e) => { if (!fingers.delete(e.pointerId)) return; pinch = 0; root.classList.remove("turning"); const d = drag; setTimeout(() => { if (drag === d) drag = null; }, 0); };
   addEventListener("pointerup", up); addEventListener("pointercancel", up);
@@ -263,10 +267,11 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     if (!view || !root.isConnected || !size()) return;
     const quiet = still(), dark = scene === "dark";
     const ink = dark ? [246, 234, 216] : [58, 44, 34], warm = dark ? [255, 210, 90] : [190, 120, 10], red = dark ? [255, 92, 80] : [205, 38, 38];
-    const time = ts / 1000, intro = quiet ? 1 : clamp((ts - t0) / 2200, 0, 1), show = quiet ? 1 : easeOut((ts - t0 - 1100) / 1100);
+    const time = ts / 1000, intro = quiet ? 1 : clamp((ts - t0) / 2200, 0, 1), show = quiet ? 1 : easeOut((ts - t0 - 700) / 900);
+    { let i = 0; for (const p of pods.values()) p.show = quiet ? 1 : easeOut((ts - t0 - 180 - 60 * Math.min(i++, 14)) / 650); }
     const side = phone ? 0 : panel.offsetWidth + 22;
-    cam.cx = (W - side) / 2; cam.cy = phone ? H * .47 : 78 + (H - 78 - 96) * .47;
-    cam.scale = (phone ? Math.min(W * .385, H * .42) : Math.min((W - side) * .36, (H - 174) * .72)) * cam.zoom;
+    cam.cx = (W - side) / 2; cam.cy = phone ? H * .47 : 78 + (H - 78 - 96) * .445;
+    cam.scale = (phone ? Math.min(W * .385, H * .42) : Math.min((W - side) * .36, (H - 174) * .72)) * cam.zoom * (pods.size < 4 ? .86 : 1);
     if (!ctx) return place(show);
     ctx.clearRect(0, 0, W, H); ctx.lineCap = "round"; ctx.globalCompositeOperation = dark ? "lighter" : "source-over";
     const mid = project({ x: 0, y: .1, z: 0 }, cam);
@@ -296,7 +301,7 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     }
     // the core: your MIND's own nodes and links, turning slowly
     if (core.length) {
-      const spin = quiet ? 0 : time * .07, cs = Math.cos(spin), sn = Math.sin(spin), grow = easeOut(intro * 1.3);
+      const spin = quiet ? 0 : time * .07, cs = Math.cos(spin), sn = Math.sin(spin), grow = easeOut(intro * 1.3) * (pods.size < 4 ? 1.22 : 1);
       const P = core.map((n) => project({ x: (n.x * cs - n.z * sn) * grow, y: n.y * grow, z: (n.x * sn + n.z * cs) * grow }, cam));
       ctx.beginPath(); for (const [a, b] of coreEdges) { ctx.moveTo(P[a].x, P[a].y); ctx.lineTo(P[b].x, P[b].y); } ctx.strokeStyle = css(ink, dark ? .22 : .24); ctx.lineWidth = .7; ctx.stroke();
       // round each topic, one fine point per link it has: a well-connected MIND is visibly denser
@@ -312,7 +317,7 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     }
     // names sit in clear air: every line fades out behind them
     ctx.globalCompositeOperation = "destination-out";
-    for (const p of [...pods.values(), coreTag]) if (p.tw) { ctx.save(); ctx.translate(p.x, p.ty + p.th / 2); ctx.scale(p.tw / 2 + 14, p.th / 2 + 9); const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1); const f = p === coreTag ? .5 : .82; g.addColorStop(0, `rgba(0,0,0,${f})`); g.addColorStop(.6, `rgba(0,0,0,${f * .9})`); g.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); ctx.restore(); }
+    for (const p of [...pods.values(), coreTag]) if (p.tw) { ctx.save(); ctx.translate(p.x, p.ty + p.th / 2); ctx.scale(p.tw / 2 + 14, p.th / 2 + 9); const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1); const f = p === coreTag ? .5 * show : .82 * p.show * airy; g.addColorStop(0, `rgba(0,0,0,${f})`); g.addColorStop(.6, `rgba(0,0,0,${f * .9})`); g.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); ctx.restore(); }
     ctx.globalCompositeOperation = "source-over";
     place(show);
   }
@@ -329,25 +334,28 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
       p.r = r; p.y = y; p.x = q.x;
       if (!p.tag || !p.tag.isConnected) p.tag = p.el.querySelector(".orb-tag");
       p.tw = p.tag ? p.tag.offsetWidth : 0; p.th = p.tag ? p.tag.offsetHeight : 0; p.ty = y + r + (id === sel ? 20 : 8);
-      p.el.style.transform = `translate(${q.x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,${(-r).toFixed(1)}px)`; p.el.style.setProperty("--ps", `${(base * s).toFixed(1)}px`); p.el.style.setProperty("--av", `${(base * s * (phone ? .7 : .76)).toFixed(1)}px`);
-      p.el.style.opacity = String(show); p.el.style.zIndex = String(id === hoverId || id === sel ? 200 : 60 + Math.round(q.depth * 40));
+      p.el.style.transform = `translate(${q.x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,${(-r).toFixed(1)}px)`; p.el.style.setProperty("--ps", `${(base * s).toFixed(1)}px`); p.el.style.setProperty("--av", `${(base * s * (phone ? .62 : .76)).toFixed(1)}px`);
+      p.el.style.opacity = String(p.show); if (p.tag) p.tag.style.opacity = airy < 1 ? String(airy) : ""; p.el.style.zIndex = String(id === hoverId || id === sel ? 200 : 60 + Math.round(q.depth * 40));
     }
     for (const s of layout.sectors) {
-      const el = deptEls.get(s.slug), q = project(disc(s.mid, 1.17 + .04 * Math.abs(Math.cos(s.mid + cam.yaw))), cam), cs = Math.cos(s.mid + cam.yaw), wd = el.offsetWidth || 60, lim = W - (phone ? 0 : panel.offsetWidth + 24);
-      const x = clamp(q.x + (cs * 50 - 50) / 100 * wd, 10, Math.max(10, lim - wd)), y = Math.min(q.y, H - 104);
-      // a department name steps aside for a bot's name
-      const hit = spots.some(({ p }) => p.tw && x < p.x + p.tw / 2 + 6 && x + wd > p.x - p.tw / 2 - 6 && y - 8 < p.ty + p.th && y + 8 > p.y - p.r);
-      el.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px) translate(0,-50%)`; el.style.opacity = String(phone || hit ? 0 : show * .95);
+      // a department name takes the free spot nearest the middle of its arc, and keeps it while it stays free
+      const el = deptEls.get(s.slug), wd = el.offsetWidth || 60, lim = W - (phone ? 0 : panel.offsetWidth + 24), half = (s.a1 - s.a0) / 2;
+      const at = (o) => { const a = s.mid + o * half, cs = Math.cos(a + cam.yaw), q = project(disc(a, 1.17 + .04 * Math.abs(cs)), cam), x = clamp(q.x + (cs * 50 - 50) / 100 * wd, 10, Math.max(10, lim - wd)), y = q.y; return { x, y, ok: y < H - 96 && !spots.some(({ p }) => p.tw && x < p.x + p.tw / 2 + 8 && x + wd > p.x - p.tw / 2 - 8 && y - 9 < p.ty + p.th && y + 9 > p.y - p.r - 6) && !spots.some(({ p }) => Math.hypot(clamp(p.x, x, x + wd) - p.x, y - p.y) < p.r + 10) }; };
+      let spot = at(el._o || 0); if (!spot.ok) for (const o of [0, .35, -.35, .6, -.6, .85, -.85, 1, -1]) { const c = at(o); if (c.ok) { spot = c; el._o = o; break; } }
+      el.style.transform = `translate(${spot.x.toFixed(1)}px,${spot.y.toFixed(1)}px) translate(0,-50%)`; el.style.opacity = String(phone || !spot.ok ? 0 : show * airy * .95);
     }
   }
   function frame(ts) {
     raf = 0; if (!root.isConnected || !view) return;
     const quiet = still(), dt = Math.min(.05, (ts - last) / 1000 || .016); last = ts;
     if (!t0) t0 = ts;
-    if (quiet) { cam.yaw = goal.yaw; cam.pitch = goal.pitch; cam.zoom = goal.zoom; draw(ts); return; }
+    if (quiet) { glide = null; airy = 1; cam.yaw = goal.yaw; cam.pitch = goal.pitch; cam.zoom = goal.zoom; draw(ts); return; }
     // a slow sway while nobody is steering; it holds still while a bot is picked, hovered or dragged
     const idle = !sel && !hoverId && !drag && ts - touched > 4000 && ts - t0 > 2600, sway = idle ? Math.sin((ts - t0) / 9000) * .07 : 0;
-    const k = 1 - Math.exp(-dt * (ts - t0 < 2400 ? 2.6 : 6)); cam.yaw = lerp(cam.yaw, goal.yaw + sway, k); cam.pitch = lerp(cam.pitch, goal.pitch, k); cam.zoom = lerp(cam.zoom, goal.zoom, k);
+    const k = 1 - Math.exp(-dt * (ts - t0 < 2400 ? 2.6 : 6)); 
+    const g = glide ? clamp((ts - glide.t) / 1050, 0, 1) : 1, e = g * g * g * (g * (g * 6 - 15) + 10);
+    if (glide && g < 1) { cam.yaw = lerp(glide.yaw, goal.yaw, e); cam.pitch = lerp(glide.pitch, goal.pitch, e); cam.zoom = lerp(glide.zoom, goal.zoom, e); airy = Math.abs(goal.yaw - glide.yaw) < .15 ? 1 : 1 - clamp(Math.min(g, 1 - g) * 7, 0, 1); }
+    else { glide = null; airy = 1; cam.yaw = lerp(cam.yaw, goal.yaw + sway, k); cam.pitch = lerp(cam.pitch, goal.pitch, k); cam.zoom = lerp(cam.zoom, goal.zoom, k); }
     draw(ts); wake();
   }
   function wake() { if (!raf && root.isConnected && !document.hidden && typeof requestAnimationFrame === "function") raf = requestAnimationFrame(frame); }
