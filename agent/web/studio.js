@@ -403,8 +403,8 @@ export function initStudio({ json, h, ago, app, els }) {
   const themeBtn = h("button", "oc-tool icon"); themeBtn.type = "button";
   const paintThemeBtn = () => { const dark = els.section.dataset.office !== "light"; themeBtn.textContent = dark ? "☾" : "☀"; themeBtn.title = dark ? "Switch to light" : "Switch to dark"; themeBtn.setAttribute("aria-label", themeBtn.title); };
   // The Overview keeps its own light (dark unless you change it), and the bars above it match, so the room is one surface.
-  const lightFor = (onOrbit) => { const want = onOrbit ? orbit.scene : readTheme(); if (els.section.dataset.office !== want) { els.section.dataset.office = want; paintThemeBtn(); } };
-  themeBtn.addEventListener("click", () => { const next = els.section.dataset.office === "light" ? "dark" : "light"; els.section.dataset.office = next; if (els.section.classList.contains("orb-on")) { orbit.setScene(next); paintThemeBtn(); return; } try { localStorage.setItem(OFFICE_KEY, next); } catch { /* per-viewer only */ } paintThemeBtn(); });
+  const lightFor = (onOrbit) => { app.setStageLight?.(onOrbit && st.open ? orbit.scene : null, (next) => { orbit.setScene(next); lightFor(true); }); const want = onOrbit ? orbit.scene : readTheme(); if (els.section.dataset.office !== want) { els.section.dataset.office = want; paintThemeBtn(); } };
+  themeBtn.addEventListener("click", () => { const next = els.section.dataset.office === "light" ? "dark" : "light"; els.section.dataset.office = next; if (els.section.classList.contains("orb-on")) { orbit.setScene(next); paintThemeBtn(); lightFor(true); return; } try { localStorage.setItem(OFFICE_KEY, next); } catch { /* per-viewer only */ } paintThemeBtn(); });
   paintThemeBtn();
   const findBtn = h("button", "oc-tool find"); findBtn.type = "button"; findBtn.title = "Search bots, people, tasks and rooms (Ctrl K)";
   const lens = document.createElementNS(NS, "svg"); lens.setAttribute("viewBox", "0 0 20 20"); lens.setAttribute("width", "16"); lens.setAttribute("height", "16"); lens.setAttribute("aria-hidden", "true");
@@ -2158,7 +2158,7 @@ export function initStudio({ json, h, ago, app, els }) {
   function show(on) {
     st.open = !!on;
     els.section.hidden = !st.open;
-    document.body.classList.toggle("studio-on", st.open);
+    document.body.classList.toggle("studio-on", st.open); lightFor(els.section.classList.contains("orb-on"));
     if (st.open) requestAnimationFrame(() => { keepRoomInView(false); edgeRooms(); }); // laid out now: bring the current room's tab into view
     clearInterval(st.timer); st.timer = 0; clearInterval(st.clockTimer); st.clockTimer = 0; clearInterval(st.liveTimer); st.liveTimer = 0;
     if (!st.open && projects) projects.show(false);
