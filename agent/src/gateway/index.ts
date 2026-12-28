@@ -79,6 +79,7 @@ import { AdminLedger } from "./mistakes.ts";
 import { AngerLedger } from "./anger.ts";
 import { MindFeed } from "./mind-feed.ts";
 import { ApprovalsCache } from "./approvals.ts";
+import { FeedbackError, FeedbackStore } from "./feedback.ts";
 import { createWorkApi } from "./work.ts";
 import { createMindWorkApi } from "./mind-work.ts";
 import { createWorkflowsApi, createWorkflowHooks, HOOK_RE as WF_HOOK_RE } from "./workflows.ts";
@@ -632,6 +633,9 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   // The ledger feeds Daebot's own MIND (the server's owner key = Anthony's MIND, never a client tenant) in the same request as each write.
   const feedClient = opts.adminLog?.mindClient !== undefined ? opts.adminLog.mindClient : opts.cfg?.mindApiKey ? createMindClient(opts.cfg) : null;
   const approvals = new ApprovalsCache();
+  let feedbackStore: FeedbackStore | undefined;
+  const feedback = (): FeedbackStore => (feedbackStore ??= new FeedbackStore(opts.adminLog?.dir ?? dataDir(), feedClient));
+  if (hosted && !opts.adminLog?.mindClient && feedClient) { try { void feedback().file(); } catch (e) { process.stderr.write(`feedback: ${String((e as Error)?.message ?? e).slice(0, 160)}\n`); } }
   const mindFeed = feedClient ? new MindFeed(feedClient, ledger) : undefined;
   if (mindFeed && hosted && !opts.adminLog?.mindClient) mindFeed.start();
   const turnLimiter = new TurnRateLimiter({ max: opts.agentApiPerMinute ?? (Number(process.env.DAEBOT_AGENT_API_RPM) || 30) });
@@ -1853,11 +1857,35 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     } finally { photoBodies--; }
   }
 
+  // GET /api/feedback -> { ask }: is it time to ask this person how Daebot is doing. POST { message, kind?, where? } sends it; POST { later: true } means not now.
+  // The hosted server keeps it. A desktop app passes the request on to daebot.live with the person's own key, so there is one list and one clock.
+  async function feedbackApi(req: IncomingMessage, res: ServerResponse, method: string, me: Principal): Promise<void> {
+    if (method !== "GET" && method !== "POST") return sendJson(res, 405, { error: "method not allowed" });
+    const b = method === "POST" ? await readJson(req) : {};
+    if (!hosted) {
+      const key = opts.sync?.enabled ? syncKey : "";
+      if (!key) return method === "GET" ? sendJson(res, 200, { ask: false }) : sendJson(res, 409, { error: "Sign in with MIND to send feedback." });
+      try {
+        const r = await (opts.sync?.fetchImpl ?? fetch)(`${(opts.sync?.url ?? cloudUrl()).replace(/\/+$/, "")}/api/sync/feedback`, {
+          method, headers: { "x-mind-key": key, ...(method === "POST" ? { "content-type": "application/json" } : {}) }, ...(method === "POST" ? { body: JSON.stringify(b) } : {}), signal: AbortSignal.timeout(15_000),
+        });
+        const j = await r.json() as Record<string, unknown>;
+        return sendJson(res, r.ok ? 200 : r.status, j);
+      } catch { return method === "GET" ? sendJson(res, 200, { ask: false }) : sendJson(res, 502, { error: "Could not reach Daebot's server. Your text is still here; try again in a moment." }); }
+    }
+    const user = me.username ?? me.id;
+    if (method === "GET") return sendJson(res, 200, { ask: feedback().ask(user) });
+    if (b.later === true) { feedback().later(user); return sendJson(res, 200, { ok: true }); }
+    try { feedback().add(user, b); return sendJson(res, 200, { ok: true }); }
+    catch (e) { if (e instanceof FeedbackError) return sendJson(res, e.status, { error: e.message }); throw e; }
+  }
+
   // /api/sync/*: device session sync. GET sessions?since&limit (rows), GET sessions/:id (one record), POST sessions {records} (merge in).
   async function syncApi(req: IncomingMessage, res: ServerResponse, path: string, query: URLSearchParams): Promise<void> {
     res.setHeader(WIRE_HEADER, ENVELOPE_ENC); // this server decodes the wire envelope (src/sync/envelope.ts): a device may send bodies in it from now on
     const me = await keyPrincipal(req, res);
     if (!me) return;
+    if (path === "/api/sync/feedback") return feedbackApi(req, res, req.method ?? "GET", me);
     if (!syncSvc) return sendJson(res, 404, { error: "sync is not available on this deployment" });
     const method = req.method ?? "GET";
     if (path === "/api/sync/sessions") {
@@ -2425,7 +2453,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
 
     // ---- API surface: everything below needs the token (except opted-out webhooks)
-    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/canvas/ticket" || path === "/home/brief" || path === "/api/approvals" || path === "/usage" || path === "/usage/additional" || path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever" || path === "/imessage-line" || path.startsWith("/imessage-line/") || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/settings/life" || path === "/settings/life/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/brain" || path === "/studio/mymind" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/audit" || path === "/studio/layout" || path === "/studio/agents" || path.startsWith("/studio/agents/") || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path === "/simulator" || path.startsWith("/simulator/") || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/desktop/idle" || path === "/envs/rename" || path.startsWith("/work/") || path.startsWith("/ws/mind/") || path === "/ws/workflows" || path.startsWith("/ws/workflows/");
+    const isApi = path === "/envs" || path === "/shared-threads" || path === "/shared-threads/search" || path === "/sessions" || path.startsWith("/sessions/") || path === "/bots" || path.startsWith("/bots/") || path === "/models" || path.startsWith("/models/") || path === "/settings/daebot" || path === "/settings/daebot/instructions" || path === "/settings/daebot/guards" || path === "/settings/daebot/coder" || path.startsWith("/hooks/") || path.startsWith("/voice/") || path.startsWith("/apps/") || path.startsWith("/mcp/") || path === "/permissions" || path.startsWith("/permissions/") || path === "/account" || path === "/canvas/ticket" || path === "/home/brief" || path === "/api/approvals" || path === "/api/feedback" || path === "/usage" || path === "/usage/additional" || path === "/billing/plans" || path === "/billing/checkout" || path.startsWith("/billing/checkout/") || path === "/billing/mode" || path === "/billing/mode/db-only" || path === "/billing/mode/free-forever" || path === "/imessage-line" || path.startsWith("/imessage-line/") || path === "/spend-caps" || path === "/byo-llm" || path === "/byo-llm/test" || path === "/bridges" || path.startsWith("/bridges/") || path === "/settings/local-llm" || path === "/settings/local-llm/detect" || path === "/settings/engineer" || path === "/settings/engineer/stop" || path === "/settings/life" || path === "/settings/life/stop" || path === "/board" || path.startsWith("/board/") || path === "/routing" || path === "/studio" || path === "/studio/live" || path === "/studio/brain" || path === "/studio/mymind" || path === "/studio/rebuild" || path === "/studio/team" || path === "/studio/skills" || path === "/studio/audit" || path === "/studio/layout" || path === "/studio/agents" || path.startsWith("/studio/agents/") || path === "/studio/people" || path.startsWith("/studio/people/") || path === "/studio/goals" || path.startsWith("/studio/goals/") || path === "/studio/events" || path === "/studio/presence" || path === "/presence/beat" || path === "/exchanges" || path.startsWith("/exchanges/") || path === "/ws" || path.startsWith("/routines/") || path === "/autopilot" || path.startsWith("/autopilot/") || path.startsWith("/screen/") || path === "/devices" || path === "/devices/pty" || path === "/simulator" || path.startsWith("/simulator/") || path.startsWith("/browser/") || path === "/sync/status" || path === "/sync/now" || path === "/desktop/idle" || path === "/envs/rename" || path.startsWith("/work/") || path.startsWith("/ws/mind/") || path === "/ws/workflows" || path.startsWith("/ws/workflows/");
     if (isApi) {
       if (!openHook && !authorized(req, query, false)) {
         res.setHeader("www-authenticate", "Bearer");
@@ -3509,6 +3537,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       const b = rt.openingBrief ? await rt.openingBrief({ ...(bot && /^[a-z0-9-]{1,32}$/.test(bot) ? { bot } : {}), ...(today ? { today } : {}), fresh: _query.get("fresh") === "1" }).catch(() => undefined) : undefined;
       return sendJson(res, 200, b ?? { name: "", line: "", starters: [], source: "empty", at: Date.now() });
     }
+    if (path === "/api/feedback") return feedbackApi(req, res, method, me);
     if (path === "/api/approvals") {
       // Evie shorts waiting for this user's yes. Read only: Daebot never approves (approvals.ts).
       if (method !== "GET") return sendJson(res, 405, { error: "method not allowed" });

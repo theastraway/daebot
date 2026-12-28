@@ -1522,7 +1522,12 @@ button.env-head:hover { background: var(--surface-2); color: var(--ink-2); }
 /* ---- an Evie short waits for approval (approvals.js): under the top bar; the panes that start there move down by its height ---- */
 .evie-bar { flex: none; display: flex; align-items: center; gap: 12px; height: 44px; padding: 0 calc(10px + env(safe-area-inset-right)) 0 calc(16px + env(safe-area-inset-left)); background: var(--surface-2); border-bottom: 1px solid var(--line); font-size: 13.5px; color: var(--ink); }
 .evie-bar[hidden] { display: none; }
-body:has(#evie-bar:not([hidden])) { --evie-h: 44px; }
+body:has(.evie-bar:not([hidden])) { --evie-h: 44px; }
+.ask-open { border: 0; padding: 0; background: none; font-family: inherit; font-size: inherit; cursor: pointer; }
+.fb-form { display: grid; gap: 8px; }
+.fb-form textarea { resize: vertical; min-height: 110px; }
+.fb-err { margin: 0; font-size: 13.5px; color: var(--accent); }
+.fb-err:empty { display: none; }
 .evie-title { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .evie-more { flex: none; color: var(--ink-3); font-size: 12.5px; }
 .evie-open { flex: none; color: var(--ink); font-weight: 600; text-decoration: underline; text-underline-offset: 3px; line-height: 44px; }
