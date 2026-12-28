@@ -18,14 +18,24 @@ interface Person { firstSeen: number; quietSince?: number }
 interface Shape { v: 1; items: FeedbackItem[]; people: Record<string, Person> }
 export class FeedbackError extends Error { status: number; constructor(message: string, status: number) { super(message); this.status = status; } }
 
+/** Shows one item in the owner's MIND notifications (MIND's own feedback route, which knows "Daebot" as an app). */
+export async function alertOwner(origin: string, i: FeedbackItem, fetchImpl: typeof fetch = fetch): Promise<void> {
+  const r = await fetchImpl(`${origin}/api/feedback`, {
+    method: "POST", headers: { "content-type": "application/json" }, signal: AbortSignal.timeout(15_000),
+    body: JSON.stringify({ app: "Daebot", category: i.kind === "problem" ? "bug" : i.kind === "idea" ? "feature" : "general", message: `${i.user} (${i.kind}${i.where ? `, ${i.where}` : ""}): ${i.message}` }),
+  });
+  if (!r.ok) throw new Error(`MIND answered ${r.status}`);
+}
+
 export class FeedbackStore {
   private path: string;
   private d: Shape = { v: 1, items: [], people: {} };
   private now: () => number;
   private client?: Pick<MindClient, "remember"> | null;
+  private alert?: (i: FeedbackItem) => Promise<unknown>;
   private filing: Promise<void> = Promise.resolve();
-  constructor(dir: string, client?: Pick<MindClient, "remember"> | null, now: () => number = Date.now) {
-    this.path = join(dir, "admin", "feedback.json"); this.client = client; this.now = now;
+  constructor(dir: string, client?: Pick<MindClient, "remember"> | null, now: () => number = Date.now, alert?: (i: FeedbackItem) => Promise<unknown>) {
+    this.path = join(dir, "admin", "feedback.json"); this.client = client; this.now = now; this.alert = alert;
     if (!existsSync(this.path)) return;
     const p = JSON.parse(readFileSync(this.path, "utf8")); // unreadable = throw: never overwrite what people wrote with an empty file
     if (p?.v !== 1 || !Array.isArray(p.items)) throw new Error("admin/feedback.json is not a feedback file");
@@ -77,6 +87,8 @@ export class FeedbackStore {
           });
           if (!/saved entry (?!undefined)/.test(res)) throw new Error("no id returned");
           i.filed = true; this.save();
+          // The entry is the record; the notification is a courtesy, so a failed one is not tried again.
+          await this.alert?.(i).catch((e) => process.stderr.write(`feedback: no notification for ${i.id}: ${String((e as Error)?.message ?? e).slice(0, 120)}\n`));
         } catch (e) { process.stderr.write(`feedback: MIND did not take ${i.id}: ${String((e as Error)?.message ?? e).slice(0, 120)}\n`); return; }
       }
     }));

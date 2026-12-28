@@ -10,7 +10,7 @@ import { createAuthContext } from "../../src/auth/index.ts";
 import { createRuntime } from "../../src/runtime.ts";
 import { createFileStore } from "../../src/persist.ts";
 import { BootCache } from "../../src/mind/boot-cache.ts";
-import { ASK_EVERY_MS, FIRST_ASK_MS, FeedbackStore, MAX_PER_DAY } from "../../src/gateway/feedback.ts";
+import { alertOwner, ASK_EVERY_MS, FIRST_ASK_MS, FeedbackStore, MAX_PER_DAY } from "../../src/gateway/feedback.ts";
 import { baseCfg, FakeProvider } from "../core/helpers.ts";
 import { startFakeMind } from "./fake-mind.ts";
 import { fakeRuntime, http, tmpStatic } from "./helpers.ts";
@@ -67,6 +67,20 @@ test("feedback is on disk before MIND is asked, and an entry MIND refused is fil
   up = true; await new FeedbackStore(dir, mind as never).file();
   assert.equal(got.length, 1); assert.equal(got[0].type, "entry"); assert.match(got[0].content, /Kind: problem\nWhere: Studio/); assert.match(got[0].content, /first$/);
   await new FeedbackStore(dir, mind as never).file(); assert.equal(got.length, 1, "never filed twice");
+});
+
+test("each item reaches the owner's notifications once, after it is filed, and a failed notification loses nothing", async () => {
+  const dir = tmp(), got: string[] = []; let ok = true;
+  const mind = { remember: async () => "saved entry e1" };
+  const s = new FeedbackStore(dir, mind as never, Date.now, async (i) => { got.push(i.message); if (!ok) throw new Error("down"); });
+  s.add("ann", { message: "first" }); await s.file();
+  ok = false; s.add("ann", { message: "second" }); await s.file(); await s.file();
+  assert.deepEqual(got, ["first", "second"]);
+  assert.ok(JSON.parse(readFileSync(join(dir, "admin", "feedback.json"), "utf8")).items.every((i: any) => i.filed));
+  const sent: any[] = [];
+  await alertOwner("https://mind.test", { id: "f_1", at: 0, user: "ann", kind: "problem", message: "It froze", where: "Studio", filed: true }, (async (u: string, o: any) => { sent.push([u, JSON.parse(o.body)]); return new Response("{}"); }) as never);
+  assert.deepEqual(sent, [["https://mind.test/api/feedback", { app: "Daebot", category: "bug", message: "ann (problem, Studio): It froze" }]]);
+  await assert.rejects(alertOwner("https://mind.test", { id: "f_1", at: 0, user: "a", kind: "idea", message: "x", where: "", filed: true }, (async () => new Response("", { status: 429 })) as never), /429/);
 });
 
 test("limits: too short, too long, too many in a day; an unreadable file is never overwritten", () => {
