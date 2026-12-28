@@ -119,6 +119,7 @@
           <button class="am-item" id="am-conn" type="button" role="menuitem" aria-haspopup="dialog"><svg class="ic"><use href="#i-apps"/></svg><span>LLM &amp; database</span></button>
           <button class="am-item" id="am-keys" type="button" role="menuitem" aria-haspopup="dialog" aria-expanded="false"><svg class="ic"><use href="#i-keys"/></svg><span>Keyboard shortcuts</span></button>
           <button class="am-item" id="am-setup" type="button" role="menuitem" aria-haspopup="dialog" hidden><svg class="ic"><use href="#i-desktop"/></svg><span>Setup and terminal</span></button>
+          <button class="am-item" id="am-feedback" type="button" role="menuitem" aria-haspopup="dialog"><svg class="ic"><use href="#i-smile-plus"/></svg><span>Feedback</span></button>
         </div>
         <button class="am-item am-screen" id="am-screen" type="button" role="menuitemcheckbox" aria-checked="false" hidden><svg class="ic"><use href="#i-eye"/></svg><span class="am-screen-text"><b>Let Daebot watch my screen</b><small>Off. Daebot cannot see your screen.</small></span><i class="u-switch" aria-hidden="true"><i></i></i></button>
         <button class="am-item" id="am-apps" type="button" role="menuitem" aria-haspopup="dialog"><svg class="ic"><use href="#i-apps"/></svg><span>Apps &amp; connectors</span></button>
@@ -187,6 +188,7 @@
     </header>
     <div class="evie-bar" id="evie-bar" role="status" aria-live="polite" hidden><span class="evie-title" id="evie-title"></span><span class="evie-more" id="evie-more" hidden></span><a class="evie-open" id="evie-open" target="_blank" rel="noopener noreferrer">Open in Evie</a><button class="icon-btn" id="evie-x" type="button" aria-label="Dismiss" title="Dismiss"><svg class="ic"><use href="#i-x"/></svg></button></div>
 
+    <div class="evie-bar" id="ask-bar" role="status" aria-live="polite" hidden><span class="evie-title">How is Daebot working for you?</span><button class="evie-open ask-open" id="ask-open" type="button">Give feedback</button><button class="icon-btn" id="ask-x" type="button" aria-label="Not now"><svg class="ic"><use href="#i-x"/></svg></button></div>
     <div class="scroll" id="scroll">
       <div class="thread" id="thread" aria-live="polite"></div>
     </div>
@@ -479,6 +481,22 @@
   </div>
 </div>
 
+<div class="gate-token modal" id="fb-modal" hidden>
+  <div class="token-card bot-card caps-card" role="dialog" aria-modal="true" aria-labelledby="fb-title">
+    <div class="apps-head">
+      <div><h2 id="fb-title">Feedback</h2><p>Tell us what to fix, add or keep. It goes to the team that builds Daebot, with your account name.</p></div>
+      <button class="icon-btn" id="fb-close" type="button" aria-label="Close"><svg class="ic"><use href="#i-x"/></svg></button>
+    </div>
+    <form class="fb-form" id="fb-form">
+      <label class="fld-label" for="fb-kind">What is it</label>
+      <select class="fld" id="fb-kind"><option value="idea">An idea</option><option value="problem">Something is wrong</option><option value="praise">Something I like</option><option value="other">Something else</option></select>
+      <label class="fld-label" for="fb-text">Your feedback</label>
+      <textarea class="fld" id="fb-text" rows="5" maxlength="4000"></textarea>
+      <p class="fb-err" id="fb-err" role="alert"></p>
+      <button class="btn-primary" id="fb-send" type="submit">Send feedback</button>
+    </form>
+  </div>
+</div>
 <div class="gate-token modal" id="caps-modal" hidden>
   <div class="token-card bot-card caps-card" role="dialog" aria-modal="true" aria-labelledby="caps-title">
     <div class="apps-head">
