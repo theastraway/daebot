@@ -4,6 +4,7 @@ import { EventEmitter } from "node:events";
 import { CHECK_INTERVAL_MS, FEED_URL, FIRST_CHECK_DELAY_MS, IDLE_INSTALL_MINUTES, IDLE_POLL_MS, canInstallUnattended, createUpdater, feedChannel, flushSyncBeforeRelaunch, idleInstallEnabled, makeWhenIdle, updaterDisabledReason } from "../src/lib/updater.mjs";
 import { buildAppMenuTemplate, buildTrayTemplate, flatten } from "../src/lib/menu.mjs";
 
+const WIN = { name: "the window" };
 function rig(over = {}) {
   const au = new EventEmitter();
   au.calls = [];
@@ -11,12 +12,12 @@ function rig(over = {}) {
   au.checkForUpdates = async () => { au.calls.push(["check"]); if (au.onCheck) await au.onCheck(); return { downloadPromise: Promise.resolve() }; };
   au.quitAndInstall = (...a) => { au.calls.push(["quitAndInstall", ...a]); if (au.installThrows) throw new Error("boom"); };
   const dialogs = [];
-  const dialog = { async showMessageBox(o) { dialogs.push(o); return { response: dialog.answer ?? 1 }; } };
+  const dialog = { async showMessageBox(...a) { dialogs.push(a.at(-1)); dialog.windows.push(a.length > 1 ? a[0] : null); return { response: dialog.answer ?? 1 }; }, windows: [] };
   const timers = { fires: [], intervals: [], cleared: [], setTimeout: (f, ms) => { timers.fires.push([f, ms]); return { unref() {} }; }, setInterval: (f, ms) => { timers.intervals.push([f, ms]); return { unref() {} }; }, clearTimeout: (t) => timers.cleared.push(t), clearInterval: (t) => timers.cleared.push(t) };
   const events = { prepared: 0, aborted: [], changes: [] };
   const u = createUpdater({
     loadAutoUpdater: async () => au, dialog, platform: "darwin", arch: "arm64", version: "0.2.0", env: {}, isPackaged: true, smoke: false,
-    prepareForInstall: async () => { events.prepared++; }, onInstallAborted: (m) => events.aborted.push(m), onChange: (s) => events.changes.push(s.status), timers,
+    prepareForInstall: async () => { events.prepared++; }, onInstallAborted: (m) => events.aborted.push(m), onChange: (s) => events.changes.push(s.status), timers, promptWindow: () => WIN,
     ...over,
   });
   return { au, u, dialog, dialogs, timers, events };
@@ -154,6 +155,39 @@ test("Later: nothing installs now; the menu item and installOnQuit still apply i
   assert.equal(u.installOnQuit(), true);
   assert.deepEqual(au.calls.at(-1), ["quitAndInstall", true, false]);
   assert.equal(u.installOnQuit(), false); // already installing
+});
+
+test("macOS: a message always hangs on the window, because one without a window stops the whole app until it is answered", async () => {
+  let shown = null;
+  const { au, u, dialog, dialogs } = rig({ promptWindow: () => shown, revealWindow: () => { shown = WIN; } });
+  await u.start();
+  downloaded(au); await tick();
+  assert.equal(dialogs.length, 0, "nothing is asked while the window is hidden");
+  assert.match(u.menuItem().label, /Restart to Update/);
+  shown = WIN;
+  await u.windowShown(); await u.windowShown();
+  assert.equal(dialogs.length, 1, "asked once when the window is back");
+  shown = null;
+  await u.check("menu", { manual: true });
+  assert.equal(dialogs.length, 2, "a check from the menu brings the window up and answers");
+  assert.deepEqual(dialog.windows, [WIN, WIN]);
+});
+
+test("macOS: with no window at all nothing is shown, rather than a message that stops the app", async () => {
+  const { au, u, dialogs } = rig({ promptWindow: () => null });
+  await u.start();
+  downloaded(au); await tick();
+  await u.check("menu", { manual: true });
+  assert.equal(dialogs.length, 0);
+  assert.equal(u.getState().status, "downloaded");
+});
+
+test("Windows: the message needs no window, as before", async () => {
+  const { au, u, dialog, dialogs } = rig({ platform: "win32", promptWindow: () => null });
+  await u.start();
+  downloaded(au); await tick();
+  assert.equal(dialogs.length, 1);
+  assert.deepEqual(dialog.windows, [null]);
 });
 
 test("the menu item installs a downloaded update, and a manual check re-asks after Later", async () => {
