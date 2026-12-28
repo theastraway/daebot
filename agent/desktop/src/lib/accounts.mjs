@@ -11,7 +11,7 @@ import { dirname, join } from "node:path";
 import { desktopHome } from "./config.mjs";
 import { looksLikeMindKey } from "./credentials.mjs";
 
-export const MAX_ACCOUNTS = 8;
+export const MAX_ACCOUNTS = 200; // a person can own many MINDs; hitting this is an error the person sees, never a silent mix
 export const accountsPath = (env = process.env) => join(desktopHome(env), "accounts.json");
 
 const idForKey = (key) => "a_" + createHash("sha256").update("daebot-desktop-account:" + key.trim()).digest("hex").slice(0, 16);

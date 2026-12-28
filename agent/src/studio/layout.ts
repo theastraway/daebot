@@ -91,9 +91,11 @@ const ROLE_TEAMS: readonly { name: string; re: RegExp }[] = [
   { name: "Engineering", re: /\b(engineer(ing)?|developer|dev|ci|qa|tester|testing|smoke|release|build|deploy|devops|uptime|monitor|infra(structure)?|platform|schema|migration|code|web app|mobile|desktop)\b/i },
   { name: "Marketing & Growth", re: /\b(marketing|brand|creative|social|content|seo|community|growth|ads?|campaign|copywriter|video|newsletter|funnel)\b/i },
   { name: "Sales & Partnerships", re: /\b(sales|bd|business development|partners?(hips)?|outreach|crm|prospect(ing)?|lead gen(eration)?|leads|account exec(utive)?)\b/i },
+  { name: "Research", re: /\b(analysts?|sommelier|collections?|collector|invest(or|ing|ments?)|markets?|deals?|trad(er|ing)|wine|cards?)\b/i },
+  { name: "Personal", re: /\b(assistant|travel|trips?|weekend|family|calendar|concierge)\b/i },
   { name: "Product", re: /\b(product|roadmap|ux|design(er)?|research(er)?)\b/i },
   { name: "Support", re: /\b(support|help ?desk|customer success|success|service|inbox|escalations?)\b/i },
-  { name: "Finance", re: /\b(finance|financial|billing|pricing|accounting|bookkeep(ing|er)|payroll|invoices?|budget|treasury)\b/i },
+  { name: "Finance", re: /\b(finance|financial|fundrais(ing|er)|investor relations|billing|pricing|accounting|bookkeep(ing|er)|payroll|invoices?|budget|treasury)\b/i },
   { name: "Operations", re: /\b(operations?|ops|orchestrat(ion|or)|jobs?|workers?|cron|sync|reports?|cleanup|prune|imports?|exports?|backup|digest|scheduler|logistics|admin)\b/i },
 ];
 
@@ -131,7 +133,8 @@ export function islandFor(l: StudioLayout, b: LayoutBot): string {
   if (l.pinned.includes(b.id) && has(l.desks[b.id])) return l.desks[b.id];
   const dept = departmentIsland(b);
   if (dept.slug !== GENERAL) return dept.slug;
-  if (has(l.desks[b.id])) return l.desks[b.id];
+  // A saved desk on General is not a choice (only a pinned one is): the bot still goes to the team its name points at.
+  if (l.desks[b.id] !== GENERAL && has(l.desks[b.id])) return l.desks[b.id];
   return inferredTeam(b)?.slug ?? GENERAL;
 }
 

@@ -19,6 +19,7 @@ import { saveSetup } from "./lib/config.mjs";
 import { APP_SCHEME, SETUP_URL, appProtocolHandler } from "./lib/app-protocol.mjs";
 import { installTerminalCommand, recordCliPath, terminalStatus } from "./lib/terminal-cmd.mjs";
 import { noteFor, runMindCompanion } from "./lib/mind-companion.mjs";
+import { TENANT_PREFIX, menuAccounts, mintOwnedKey, ownedMinds } from "./lib/tenants.mjs";
 import { setupModels } from "./lib/model-probe.mjs";
 import { loadConfig, saveKernelMode, saveKeepWorking, saveShortcut, saveWatchScreen, isValidAccelerator, configPath, statePath, loadState, writeJson, resolveBounds, desktopHome } from "./lib/config.mjs";
 import { isKernelMode } from "./lib/kernel.mjs";
@@ -109,7 +110,7 @@ const gateway = new ChildGateway({
   plan: () => buildSpawnPlan({
     agentRoot, entry,
     binaryPath: bundledBinary,
-    mindKey: mindKey ?? undefined,
+    mindKey: (activeAcct ? activeAcct.key : mindKey) ?? undefined, // the key and the data folder always belong to the same account
     dataDir: dataDirFor(activeAcct),
     model: config.setup?.model,
     defaultHome: config.setup?.home,
@@ -408,7 +409,12 @@ ipcMain.on("desktop:signout", (e, opts) => {
 });
 
 // Remembered accounts. The UI sees { id, name, active } only; keys never leave this process.
-ipcMain.handle("desktop:accounts-list", (e) => (fromOurUi(e) ? accounts.publicList() : []));
+ipcMain.handle("desktop:accounts-list", async (e) => {
+  if (!fromOurUi(e)) return [];
+  const mine = accounts.publicList(), a = accounts.active();
+  if (!a) return mine;
+  try { return menuAccounts(mine, await ownedMinds({ key: a.key, base: mindBaseUrl() })); } catch { return mine; } // MIND unreachable: the remembered accounts still show
+});
 ipcMain.handle("desktop:account-switch", async (e, id) => (fromOurUi(e) && typeof id === "string" ? switchAccount(id) : { ok: false }));
 ipcMain.handle("desktop:account-add", async (e) => (fromOurUi(e) ? addAccount() : { ok: false }));
 // The Portfolio (lib/portfolio.mjs): every saved account's counts, each asked with its own key, and "Open" in a window of its own.
@@ -576,7 +582,8 @@ async function signedInWith(key) {
   const c = await checkKey(key);
   if (!c.ok) return c;
   try { saveKey(key); } catch { return { ok: false, error: "Could not save your sign-in on this computer." }; }
-  await registerAccount(key.trim());
+  const reg = await registerAccount(key.trim());
+  if (!reg.ok) { const a = accounts.active(); if (a) { try { saveKey(a.key); } catch { /* mirror only */ } } return reg; }
   mindKey = key.trim();
   return { ok: true, name: c.username || "" };
 }
@@ -686,8 +693,9 @@ function openSetup(mode = "first") {
 async function registerAccount(key, { legacy = false } = {}) {
   let name = "";
   try { const c = await checkKey(key); if (c.ok) name = c.username ?? ""; } catch { /* the name is cosmetic */ }
-  try { accounts.add({ key, name, legacy }); } catch (e) { log("could not remember the account:", String(e?.message ?? e)); return; }
+  try { accounts.add({ key, name, legacy }); } catch (e) { const error = String(e?.message ?? e); log("could not remember the account:", error); return { ok: false, error }; }
   activeAcct = accounts.active() ?? null;
+  return { ok: true };
 }
 
 /** Restarts the gateway child as the (new) active account and reloads the window. Nothing of the previous account stays loaded. */
@@ -701,6 +709,17 @@ async function restartAsActive() {
 }
 
 async function switchAccount(id) {
+  if (id.startsWith(TENANT_PREFIX)) { // a MIND this person owns, opened here for the first time: MIND issues a key for it, then it is a remembered account like any other
+    const username = id.slice(TENANT_PREFIX.length), from = accounts.active();
+    if (!from) return { ok: false, error: "Sign in first." };
+    let k;
+    try { k = await mintOwnedKey({ key: from.key, base: mindBaseUrl(), username }); } catch (e) { return { ok: false, error: String(e?.message ?? e) }; }
+    const c = await checkKey(k);
+    if (!c.ok || c.username !== username) return { ok: false, error: "MIND issued a key for a different account." };
+    const reg = await registerAccount(k);
+    if (!reg.ok) return reg;
+    id = accounts.active().id;
+  }
   const a = accounts.switchTo(id);
   if (!a) return { ok: false, error: "That account is not remembered on this computer." };
   try { saveKey(a.key); } catch (e) { log("could not mirror the sign-in:", String(e?.message ?? e)); }
@@ -721,7 +740,9 @@ async function addAccount() {
       if (prevKey && readKey() !== prevKey) { try { saveKey(prevKey); } catch { /* mirror only */ } }
       return { ok: false, cancelled: true };
     }
-    await registerAccount(k);
+    // Not remembered = no data folder of its own. Running anyway would put this sign-in on the previous account's bots and chats, so it stops here.
+    const reg = await registerAccount(k);
+    if (!reg.ok) { if (prevKey) { try { saveKey(prevKey); } catch { /* mirror only */ } } return reg; }
     mindKey = k;
     await restartAsActive();
     return { ok: true };
