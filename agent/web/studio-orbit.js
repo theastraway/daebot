@@ -69,6 +69,17 @@ export function project(p, cam) {
 /** What a new team can be asked first. Each one is something a bot can do with your MIND and the web, with nothing else connected. */
 export const FIRST_JOBS = ["Every weekday at 8 AM, tell me what needs my attention today", "Research my three closest competitors and what they changed this month", "Every Friday at 4 PM, sum up what got done this week"];
 
+/** Phone: the turn that puts a picked bot at one side of the MIND with no other bot at the very front, where the task box would hide its name. */
+export function sideYaw(layout, id) {
+  const at = layout.bots.get(id), others = [...layout.bots].filter(([k]) => k !== id && k !== "main").map(([, p]) => p.a);
+  let best = -.3 - at.a, most = -1;
+  for (let i = 0; i <= 26; i++) for (const spot of [-1 + i * .05, Math.PI + 1 - i * .05]) {
+    const yaw = spot - at.a, clear = others.length ? Math.min(...others.map((a) => Math.acos(clamp(Math.cos(a + yaw - FRONT), -1, 1)))) : 1;
+    const score = Math.min(clear, .6) - Math.abs(Math.sin(spot) + .3) * .05; if (score > most + 1e-9) { most = score; best = yaw; }
+  }
+  return best;
+}
+
 /** The pulses to play: one per report filed to MIND today (oldest first), then every job running now. Never anything else. */
 export function pulsePlan(v, now = Date.now()) {
   const d0 = new Date(now); d0.setHours(0, 0, 0, 0);
@@ -103,14 +114,18 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
   tools.append(find, btn("orb-tool sq", "\u2212", "Zoom out", () => zoomBy(1 / 1.2)), btn("orb-tool sq", "+", "Zoom in", () => zoomBy(1.2)), btn("orb-tool", "Reset", "Back to the whole team", () => { select(""); goal.zoom = 1; goal.yaw = nearest(0); goal.pitch = tilt(); glideTo(); wake(); }));
 
   // One box to type in: it goes to the bot you picked, or to your main Daebot.
-  const ask = h("form", "orb-ask"), askIn = h("input", ""), askBtn = h("button", "", "Send"), askSay = h("span", "orb-ask-say"); askBtn.type = "submit"; askSay.setAttribute("role", "status");
-  askIn.type = "text"; askIn.maxLength = 4000; askIn.autocomplete = "off"; ask.append(askIn, askBtn, askSay);
+  const ask = h("form", "orb-ask"), askIn = h("textarea", ""), askBtn = h("button", "", "Send"), askSay = h("span", "orb-ask-say"); askBtn.type = "submit"; askSay.setAttribute("role", "status");
+  // the box grows with what is in it, up to four lines; Enter sends, Shift+Enter starts a new line
+  const fitAsk = () => { askIn.style.height = "38px"; if (askIn.value) askIn.style.height = `${Math.min(104, Math.max(38, askIn.scrollHeight))}px`; };
+  askIn.rows = 1; askIn.addEventListener("input", fitAsk);
+  askIn.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask.requestSubmit(); } });
+  askIn.maxLength = 4000; askIn.autocomplete = "off"; ask.append(askIn, askBtn, askSay);
   const askTarget = () => (view && view.bots.find((b) => b.id === (sel || "main"))) || { id: "main", name: "Daebot" };
   const paintAsk = () => { const t = askTarget(); askIn.placeholder = t.id === "main" ? "Give your team a task" : `Give ${t.name} a task`; askIn.setAttribute("aria-label", askIn.placeholder); };
   ask.addEventListener("submit", async (e) => {
     e.preventDefault(); const text = askIn.value.trim(), t = askTarget(); if (!text || askBtn.disabled) return;
     askBtn.disabled = true; askSay.textContent = "Sending";
-    try { await sendTask(t.id, text); askIn.value = ""; askSay.textContent = `${t.name} has it.`; }
+    try { await sendTask(t.id, text); askIn.value = ""; fitAsk(); askSay.textContent = `${t.name} has it.`; }
     catch (err) { askSay.textContent = `Not sent. ${(err && err.message) || "Try again."}`; }
     askBtn.disabled = false; setTimeout(() => { askSay.textContent = ""; }, 6000);
   });
@@ -218,7 +233,7 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
       if (!out.length) { const who = view.bots.find((x) => x.id !== "main" && dutyFor(x, t) === "off") || view.bots.find((x) => x.id !== "main") || view.bots[0] || { id: "main", name: "Daebot" };
         out.push(h("h3", "orb-h", `Give ${who.name} a job`), h("p", "orb-purpose", "What it finds shows up here and is filed in your MIND. Start with one of these, or type your own."));
         // an example only fills the box: nothing is sent until you press Send
-        for (const job of FIRST_JOBS) out.push(row("", job, "", () => { if (who.id !== "main") select(who.id); askIn.value = job; askIn.focus(); }));
+        for (const job of FIRST_JOBS) out.push(row("", job, "", () => { if (who.id !== "main") select(who.id); askIn.value = job; fitAsk(); askIn.focus({ preventScroll: true }); }));
       }
       if (found.length) out.push(btn("orb-more", "All reports", "", () => openRoom("today")));
     }
@@ -230,7 +245,8 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     for (const [k, p] of pods) { p.el.classList.toggle("on", k === id); p.el.setAttribute("aria-pressed", String(k === id)); }
     root.classList.toggle("picked", !!id);
     const at = layout.bots.get(id);
-    if (at && id !== "main") { goal.yaw = nearest(FRONT - at.a - .35); goal.zoom = Math.max(goal.zoom, 1.08); } else if (!id) goal.zoom = 1;
+    // on a phone the picked bot stops beside the MIND: at the front its name would sit behind the task box
+    if (at && id !== "main") { goal.yaw = nearest(phone ? sideYaw(layout, id) : FRONT - .35 - at.a); goal.zoom = phone ? 1 : Math.max(goal.zoom, 1.08); } else if (!id) goal.zoom = 1;
     touched = performance.now(); glideTo();
     if (view) { paintPanel(now()); paintAsk(); }
     wake();
