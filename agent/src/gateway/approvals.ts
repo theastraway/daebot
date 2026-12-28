@@ -23,7 +23,7 @@ export function approvalsFromMind(j: any): Approval[] {
 
 async function fetchApprovals(base: string, key: string, fetchImpl: typeof fetch): Promise<Approval[]> {
   try {
-    const res = await fetchImpl(`${base.replace(/\/+$/, "")}/notifications?unread_only=true&limit=50`, { headers: { "X-API-Key": key, Accept: "application/json" }, signal: AbortSignal.timeout(10_000) });
+    const res = await fetchImpl(`${base.replace(/\/+$/, "")}/notifications?unread_only=true&limit=50&type=evie_approval`, { headers: { "X-API-Key": key, Accept: "application/json" }, signal: AbortSignal.timeout(10_000) });
     return res.ok ? approvalsFromMind(await res.json()) : [];
   } catch { return []; } // MIND down, or a key without notifications:read: nothing to show, never an error
 }
