@@ -4599,18 +4599,23 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   const ccRelease = await startCcReleaseClock().catch((e) => { process.stderr.write(`[cc-release] clock not started: ${String((e as Error)?.message ?? e).split("\n")[0]!.slice(0, 200)}\n`); return undefined; });
   // Company autopilot: a deploy or crash cuts off in-flight cycles. Resume them on their own once the runner has scanned the routine books
   // (its first tick), then look again every few minutes (a resume refused because the routine was busy is retried).
+  const resumeCutOff = (): void => {
+    for (const r of routines?.autopilot.resumeInterrupted() ?? []) if (r.started || r.why === "turned off") process.stderr.write(`[daebot] autopilot ${r.mode} ${r.key} for ${r.owner}: ${r.started ? "resumed after a restart" : `not resumed (${r.why})`}\n`);
+  };
   const autopilotResume = (): void => {
     noteActivity("job autopilot.resume");
     try {
       for (const r of routines?.autopilot.ensureScorecards() ?? []) process.stderr.write(`[daebot] autopilot weekly KPI scorecard routine for ${r.owner}: ${r.added ? "added (Monday 07:00)" : "could not be added"}\n`);
-      for (const r of routines?.autopilot.resumeInterrupted() ?? []) process.stderr.write(`[daebot] autopilot ${r.mode} ${r.key} for ${r.owner}: ${r.started ? "resumed after a restart" : `not resumed (${r.why})`}\n`);
+      resumeCutOff();
     } catch (e) { process.stderr.write(`[daebot] autopilot resume failed: ${String((e as Error)?.message ?? e).split("\n")[0]!.slice(0, 200)}\n`); }
     // v8: the owner batch (one daily approval to-do in the owner's own MIND; answered decisions recorded on the company boards).
     void routines?.autopilot.ownerBatch().catch((e) => process.stderr.write(`[daebot] autopilot owner batch failed: ${String((e as Error)?.message ?? e).split("\n")[0]!.slice(0, 200)}\n`));
   };
   const resumeFirst = routines ? setTimeout(autopilotResume, 45_000) : undefined;
   const resumeEvery = routines ? setInterval(autopilotResume, 5 * 60_000) : undefined;
-  resumeFirst?.unref(); resumeEvery?.unref();
+  // Only a couple of cut-off runs resume at once, so look every minute for a place that came free (from the first pass on).
+  const resumeSlots = routines ? setInterval(() => { if (process.uptime() > 60) try { resumeCutOff(); } catch { /* the 5 minute pass logs it */ } }, 60_000) : undefined;
+  resumeFirst?.unref(); resumeEvery?.unref(); resumeSlots?.unref();
   engineer?.start();
   life?.start();
   syncAgent?.start();
@@ -4648,6 +4653,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       presence.stop();
       if (resumeFirst) clearTimeout(resumeFirst);
       if (resumeEvery) clearInterval(resumeEvery);
+      if (resumeSlots) clearInterval(resumeSlots);
       routines?.runner.stop();
       workflowClock?.stop();
       ccRelease?.stop();
