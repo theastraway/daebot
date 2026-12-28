@@ -371,8 +371,8 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
       // the next run names its own job when it is not the one that just reported
       if (bot.next) {
         const other = bot.next.name && bot.next.name !== latest.name;
-        const nx = h("span", "hq-next", other ? `Next: ${bot.next.name}` : nb(`Next: ${nextText(bot.next.at, t)}`));
-        if (other) nx.append(h("span", "hq-next-at", nb(nextText(bot.next.at, t))));
+        const nx = h("span", "hq-next", other ? `Next: ${bot.next.name}` : nb(`Next: ${shortNext(bot.next.at, t)}`));
+        if (other) nx.append(h("span", "hq-next-at", nb(shortNext(bot.next.at, t))));
         meta.append(nx);
       }
       note.append(meta);
@@ -426,7 +426,7 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     let wb = null;
     if (nexts.length && d.slug !== "paused") {
       wb = h("div", "hq-wb"); wb.setAttribute("aria-label", `${d.name}: next run`);
-      wb.append(h("b", "", "Next"), h("span", "", nb(nextText(nexts[0].next.at, t))));
+      wb.append(h("b", "", "Next"), h("span", "", nb(shortNext(nexts[0].next.at, t))));
     }
     const wallEl = wall(d, bots.length, t);
     // an empty board when nothing is scheduled: the decor stays put and the wall does not shout a negative
