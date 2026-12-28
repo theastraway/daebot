@@ -88,7 +88,7 @@ test("terminal pane is built with textContent, and the page wires the chip, the 
   assert.match(app, /noteEl: \$\("term-note"\)/);
   const css = read("style.css");
   assert.match(css, /\.term-pane \{/);
-  assert.match(css, /\.term-pane \{[^}]*top: calc\(56px \+ env\(safe-area-inset-top\)\)/);
+  assert.match(css, /\.term-pane \{[^}]*top: calc\(56px \+ env\(safe-area-inset-top\) \+ var\(--evie-h, 0px\)\)/);
   assert.match(css, /\.term-out \{[^}]*var\(--mono\)/);
   assert.match(css, /html\.term-open \.scroll, html\.term-open \.composer-wrap \{ margin-right: min\(440px, 42vw\); \}/);
   assert.match(css, /html\.pty-shot \.term-pane \{ width: min\(720px, 50vw\); \}/);

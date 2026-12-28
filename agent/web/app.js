@@ -34,6 +34,7 @@ import { initImessage } from "/imessage.js";
 import { initMindFree, isFreeUsageUp } from "/mindfree.js";
 import { tableAt, buildTable } from "/mdtable.js";
 import { initSpendCaps } from "/spendcaps.js";
+import { initApprovals } from "/approvals.js";
 import { initConnections } from "/connections.js";
 import { initBoard } from "/board.js";
 import { initExchanges } from "/exchanges.js";
@@ -2120,6 +2121,7 @@ const usage = initUsage({ json, notify, onUpgrade: () => upgrade.open(), canUpgr
 const caps = initSpendCaps({ json, h, notify });
 const connections = initConnections({ json, h, notify, isHosted: () => state.hosted, onPick: (id) => models.pick(id), currentModel: () => (models ? models.current() : "") }); // models is assigned below; Use is only pressed later
 const imessage = initImessage({ json, h, notify, item: $("am-imessage"), closeMenu: () => account && account.close && account.close() });
+initApprovals({ json });
 void caps.refresh();
 setInterval(() => { if (!document.hidden) void caps.refresh(); }, 120_000);
 account = initAccount({
