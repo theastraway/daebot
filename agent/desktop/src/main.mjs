@@ -641,8 +641,18 @@ ipcMain.handle("desktop:setup-open", async (e) => {
   return true;
 });
 
+// macOS: a message box or file picker without a parent window runs an app-modal loop that stops the main process until somebody answers,
+// while the page keeps drawing frames nobody takes (the 540 GB graphics helper, Dec 28 2026). Every dialog hangs on a visible window.
+function dialogParent() {
+  for (const w of [setupWin, win]) if (w && !w.isDestroyed() && w.isVisible()) return w;
+  return null;
+}
+
 async function confirmRestartForSetup() {
-  const r = await dialog.showMessageBox(win && !win.isDestroyed() ? win : undefined, {
+  if (!dialogParent()) showWindow(); // the person just closed Setup, so bringing Daebot up to ask is expected
+  const parent = dialogParent();
+  if (!parent) { log("restart question not shown, no window on screen: the new settings apply next time Daebot opens"); return; }
+  const r = await dialog.showMessageBox(parent, {
     type: "question", buttons: ["Restart now", "Later"], defaultId: 1, cancelId: 1, noLink: true,
     message: "Use the new settings now?",
     detail: "Daebot restarts its engine to switch model or where chats live. Anything it is working on right now stops. Choose Later to switch the next time Daebot opens. The terminal command uses the new settings right away.",
@@ -892,7 +902,10 @@ ipcMain.handle("desktop:screen-open-settings", async (e) => {
 ipcMain.handle("desktop:choose-folder", async (e) => {
   if (!fromOurUi(e)) return null;
   try {
-    const r = await dialog.showOpenDialog({ title: "Choose the folder Daebot should watch", properties: ["openDirectory"] });
+    if (!dialogParent()) showWindow(); // asked from our own UI, so the window is normally up already
+    const parent = dialogParent();
+    if (!parent) return null;
+    const r = await dialog.showOpenDialog(parent, { title: "Choose the folder Daebot should watch", properties: ["openDirectory"] });
     return r.canceled || !r.filePaths[0] ? null : { path: r.filePaths[0] };
   } catch { return null; }
 });
