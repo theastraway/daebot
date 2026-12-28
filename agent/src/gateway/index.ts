@@ -147,6 +147,7 @@ import type { EngineerAccount, ThreadOps } from "../engineer/portal-engineer.ts"
 import { claudeJobs as sharedClaudeJobs } from "../engineer/claude-code.ts";
 import { LifeEngineer, defaultLifeDir } from "../engineer/life-engineer.ts";
 import type { ClaudeJobs } from "../engineer/claude-code.ts";
+import { ACCOUNT_HEADER, FolderAccount } from "../sync/account.ts";
 import { ENVELOPE_ENC, EnvelopeError, WIRE_HEADER, decodeEnvelope, isEnvelope } from "../sync/envelope.ts";
 import { OutsideDesks, OutsideError, outsideView } from "../studio/outside.ts";
 import { LayoutEditError, PALETTE } from "../studio/layout.ts";
@@ -722,11 +723,13 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   };
   const botSync = hosted && auth?.store.enabled ? new BotSyncService({ bots: (owner) => manager.runtimeOf(owner).bots, settings: (owner) => manager.runtimeOf(owner).settings }) : undefined;
   const syncKey = opts.sync?.key ?? opts.cfg?.mindApiKey ?? "";
+  const syncAccount = !hosted && opts.sync?.enabled === true ? new FolderAccount(opts.sync.stateFile ? `${opts.sync.stateFile}.account` : join(dataDir(), "sync-account.json")) : undefined;
   const syncAgent = !hosted && storeOk && opts.sync?.enabled === true && syncKey
     ? new SyncAgent({
         baseUrl: opts.sync?.url ?? cloudUrl(),
         fallbackUrls: opts.sync?.url ? [] : cloudFallbacks(),
         key: syncKey,
+        account: syncAccount,
         store: fullStore!,
         bots: () => manager.runtimeOf(OWNER.id).bots,
         env: opts.runtime.ownEnv?.(),
@@ -921,7 +924,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   }
   const remoteAgent = syncAgent
     ? new RemoteAgent({
-        http: new SyncHttp({ baseUrl: opts.sync?.url ?? cloudUrl(), fallbackUrls: opts.sync?.url ? [] : cloudFallbacks(), key: syncKey, fetchImpl: opts.sync?.fetchImpl }),
+        http: new SyncHttp({ baseUrl: opts.sync?.url ?? cloudUrl(), fallbackUrls: opts.sync?.url ? [] : cloudFallbacks(), key: syncKey, account: syncAccount, fetchImpl: opts.sync?.fetchImpl }),
         deviceId: opts.sync?.deviceId ?? loadDeviceId(join(daebotHome(), "device-id")),
         deviceName: opts.sync?.deviceName ?? (opts.runtime.ownEnv?.().name || hostname() || "Desktop"),
         deviceKind: ((k) => (k === "server" ? "server" : "machine"))(opts.runtime.ownEnv?.().kind),
@@ -1564,6 +1567,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       }
       keyIdentities.set(key, name);
     }
+    res.setHeader(ACCOUNT_HEADER, encodeURIComponent(name)); // the device checks its data folder against this (src/sync/account.ts)
     if (!mayUse(name)) { sendJson(res, 403, { error: accessGate ? ACCESS_DENIED_MESSAGE : "That MIND account is not enabled for Daebot." }); return undefined; }
     const uid = userIdFor(name);
     // A device answer (desktop_* relay) is bounded by the relay itself (a known pending id, at most 8 per session), so it never spends the sync budget.
