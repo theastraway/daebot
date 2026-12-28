@@ -4826,7 +4826,7 @@ button.hq-day-run { padding-left: 4px; }
 .studio:not(.phone) .orb-os { display: none; } /* the header above already says it */
 .orb-day { margin: 5px 0 0; max-width: 66ch; text-wrap: balance; font: 500 13.5px/1.45 var(--sans); color: var(--r-ink-2); }
 .orb-bot { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--r-ink); cursor: pointer; will-change: transform; }
-.orb-tag { transition: translate .3s cubic-bezier(.2, .7, .2, 1); } .orb-bot.on .orb-tag { translate: 0 12px; }
+.orb-bot.on .orb-tag { translate: 0 12px; }
 .orb-pod { position: relative; display: grid; place-items: center; flex: none; width: var(--ps, 60px); height: var(--ps, 60px); border-radius: 50%;
   background: radial-gradient(58% 58% at 50% 56%, color-mix(in srgb, var(--bc) 52%, var(--r-back)), transparent 78%), radial-gradient(90% 80% at 50% 112%, color-mix(in srgb, var(--bc) 80%, transparent), transparent 64%), radial-gradient(circle at 34% 22%, var(--r-pod), var(--r-pod-2) 78%);
   box-shadow: 0 14px 26px -8px var(--r-shade), 0 0 22px -6px color-mix(in srgb, var(--bc) 65%, transparent), inset 0 -2px 7px color-mix(in srgb, var(--bc) 70%, transparent); transition: scale .35s cubic-bezier(.2, .7, .2, 1); }
