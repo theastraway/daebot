@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { StudioStore, migrateAllLayouts } from "../../src/studio/store.ts";
 import { StudioBuilder } from "../../src/studio/builder.ts";
-import { SLOTS, LAYOUT_SCHEMA, RENDERER_VERSION, applyEdit, applyModelPlan, migrateLayout, rulesLayout, validLayout, findIsland, INNER_SLOTS, islandFor as islandForTest } from "../../src/studio/layout.ts";
+import { SLOTS, LAYOUT_SCHEMA, RENDERER_VERSION, applyEdit, applyModelPlan, migrateLayout, rulesLayout, validLayout, emptyLayout, reconcileLayout, findIsland, INNER_SLOTS, islandFor as islandForTest } from "../../src/studio/layout.ts";
 import type { LayoutBot } from "../../src/studio/layout.ts";
 import { assembleStudio } from "../../src/studio/index.ts";
 
@@ -143,4 +143,14 @@ test("a bot's own department and a hand move still win over the inferred team", 
   assert.equal(islandForTest(l, bots[1]), "engineering");
   l = applyEdit(l, { op: "move_bot", bot: "d2", island: "Board" }, bots, 2000);
   assert.equal(islandForTest(l, bots[1]), "board");
+});
+
+test("a desk saved on General moves to the team the bot's name points at; only a pinned one stays", () => {
+  const bots = [["a", "Deal Desk"], ["b", "Sommelier"], ["c", "Wine MIND Sommelier"], ["d", "Card MIND Analyst"], ["e", "Fundraising & IR"], ["f", "Executive Assistant"], ["g", "Weekend Planner"], ["h", "Partnerships"], ["i", "Pinned Scout"]].map(([id, name]) => ({ id, name, purpose: "" }));
+  const l = emptyLayout(1);
+  l.islands.push({ slug: "general", name: "General", color: "teal", slot: 1, stats: [], source: "general" } as never);
+  for (const b of bots) l.desks[b.id] = "general";
+  l.pinned = ["i"];
+  const out = reconcileLayout(l, bots as never, 2).layout;
+  assert.deepEqual(bots.map((b) => islandForTest(out, b as never)), ["research", "research", "research", "research", "finance", "personal", "personal", "sales-partnerships", "general"]);
 });

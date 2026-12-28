@@ -12,7 +12,7 @@ import { daebotHome } from "../home.ts";
 type Env = Record<string, string | undefined>;
 export const KEY_RE = /^mind_[A-Za-z0-9_-]{8,200}$/;
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._:\/-]{0,127}$/;
-export const MAX_ACCOUNTS = 8;
+export const MAX_ACCOUNTS = 200; // same as desktop/src/lib/accounts.mjs
 
 export const idForKey = (key: string): string => "a_" + createHash("sha256").update("daebot-desktop-account:" + key.trim()).digest("hex").slice(0, 16);
 const cleanName = (n: unknown): string => (typeof n === "string" ? n.replace(/[\u0000-\u001f]/g, "").trim().slice(0, 80) : "");

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, statSync, readFileSync, readdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { menuAccounts, mintOwnedKey, ownedMinds } from "../src/lib/tenants.mjs";
 import { AccountStore, MAX_ACCOUNTS, dataDirFor } from "../src/lib/accounts.mjs";
 import { buildSpawnPlan } from "../src/lib/launcher.mjs";
 
@@ -99,4 +100,29 @@ test("spawn plan: DATA_DIR is set for a non-legacy account and left alone otherw
   assert.equal(p.env.MIND_API_KEY, K2);
   assert.ok(!JSON.stringify(p.args).includes(K2));
   assert.equal(buildSpawnPlan({ ...base, mindKey: K1 }).env.DATA_DIR, undefined);
+});
+
+test("the account menu lists every owned MIND once, by its own name, after the remembered accounts", () => {
+  const rows = menuAccounts([{ id: "a_1", name: "ann", active: true }, { id: "a_2", name: "bob_mind", active: false }], [{ username: "bob_mind", label: "Bob" }, { username: "cat_mind", label: "Cat MIND" }]);
+  assert.deepEqual(rows.map((r) => [r.id, r.title, !!r.tenant]), [["a_1", undefined, false], ["a_2", "Bob", false], ["mind:cat_mind", "Cat MIND", true]]);
+});
+
+test("only owned MINDs are listed, and a key is minted for exactly the one asked", async () => {
+  const reply = (body, status = 200) => ({ ok: status < 400, status, json: async () => body });
+  const owned = await ownedMinds({ key: "k", base: "https://m/developer/v1", fetchImpl: async () => reply({ accounts: [{ username: "me", role: "owner", is_self: true }, { username: "x", label: "X", role: "owner" }, { username: "v", role: "viewer" }] }) });
+  assert.deepEqual(owned, [{ username: "x", label: "X" }]);
+  const seen = [];
+  const f = async (u) => { seen.push(u); return u.endsWith("/switch") ? reply({ access_token: "t", account: { username: "x" } }) : reply({ key: "mind_new" }); };
+  assert.equal(await mintOwnedKey({ key: "k", base: "https://m/developer/v1", username: "x", fetchImpl: f }), "mind_new");
+  assert.deepEqual(seen, ["https://m/developer/v1/accounts/switch", "https://m/developer/keys"]);
+  await assert.rejects(mintOwnedKey({ key: "k", base: "https://m/developer/v1", username: "other", fetchImpl: f }), /could not switch/);
+  await assert.rejects(mintOwnedKey({ key: "k", base: "https://m/developer/v1", username: "x", fetchImpl: async () => reply({}, 403) }), /do not own/);
+});
+
+test("a sign-in that could not be remembered never runs on another account's folder", () => {
+  const main = readFileSync(new URL("../src/main.mjs", import.meta.url), "utf8");
+  assert.match(main, /mindKey: \(activeAcct \? activeAcct\.key : mindKey\)/);
+  for (const m of main.matchAll(/const reg = await registerAccount\([^)]*\)?\);\s*\n\s*if \(!reg\.ok\)/g)) assert.ok(m);
+  assert.equal([...main.matchAll(/const reg = await registerAccount/g)].length, 3);
+  assert.equal([...main.matchAll(/if \(!reg\.ok\)/g)].length, 3);
 });
