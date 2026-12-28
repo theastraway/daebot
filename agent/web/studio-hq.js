@@ -217,21 +217,30 @@ export function createHQ({ h, avatarFor, safeColor, openReport, openBot, openNee
     return g;
   }
 
+  /** Graphite for the agents and their chairs (the same ids in every desk, so any one of them serves all). */
+  function metal() {
+    const defs = S("defs");
+    for (const [id, stops] of [["hq-metal", ["#5b545c", "#2f2a30", "#141115"]], ["hq-seat", ["#b9b0b6", "#8f868d", "#675f66"]]]) { const g = S("linearGradient", { id, x1: .2, y1: 0, x2: .6, y2: 1 }); stops.forEach((c, i) => g.append(S("stop", { offset: i / 2, "stop-color": c }))); defs.append(g); }
+    return defs;
+  }
+
   // A workstation: the bot's face in its chair (the chair is the bot's colour), a desk with its prop, a monitor whose screen shows what it is doing.
   function desk(bot, duty) {
     const wrap = h("div", "hq-ws");
     const svg = S("svg", { viewBox: "2 2 172 98", class: "hq-ws-art", "aria-hidden": "true" });
     svg.style.setProperty("--bc", safeColor(bot.color));
+    svg.append(metal());
     svg.append(S("ellipse", { cx: 90, cy: 97, rx: 82, ry: 5, class: "hq-shadow" }));
     // legs and a drawer unit under the desk top, so it reads as furniture standing on the floor
     svg.append(S("rect", { x: 20, y: 84, width: 4, height: 13, rx: 1, class: "hq-leg" }));
     svg.append(S("rect", { x: 118, y: 84, width: 42, height: 13, rx: 1.5, class: "hq-drawer" }));
     svg.append(S("rect", { x: 134, y: 89, width: 10, height: 2, rx: 1, class: "hq-handle" }));
-    svg.append(S("rect", { x: 46, y: 6, width: 52, height: 56, rx: 16, class: "hq-chair" }));
-    svg.append(S("rect", { x: 52, y: 10, width: 40, height: 6, rx: 3, class: "hq-chair-top" }));
+    svg.append(S("rect", { x: 49, y: 8, width: 46, height: 54, rx: 14, class: "hq-chair" }));
+    svg.append(S("rect", { x: 55, y: 11, width: 34, height: 4, rx: 3, class: "hq-chair-top" }));
     // the bot sits in its chair: shoulders in its colour behind the desk
     const sit = S("g", { class: "hq-sit" });
-    sit.append(S("path", { d: "M47 63 C47 45 57 39 72 39 C87 39 97 45 97 63 Z", class: "hq-body" }), S("path", { d: "M65 39.5 L72 47 L79 39.5", class: "hq-collar" }));
+    sit.append(S("path", { d: "M47 63 C47 45 57 39 72 39 C87 39 97 45 97 63 Z", class: "hq-body" }), S("path", { d: "M65 39.5 L72 47 L79 39.5", class: "hq-collar" }),
+      S("path", { d: "M54 63 C54.5 55 57 50 61 47.5 M90 63 C89.5 55 87 50 83 47.5", class: "hq-seam" }), S("circle", { cx: 72, cy: 55, r: 5, class: "hq-heart glow" }), S("circle", { cx: 72, cy: 55, r: 2, class: "hq-heart" }));
     svg.append(sit);
     svg.append(S("path", { d: "M8 62 L172 62 L164 80 L16 80 Z", class: "hq-desk-top" }));
     svg.append(S("path", { d: "M16 80 L164 80 L164 85 L16 85 Z", class: "hq-desk-edge" }));
