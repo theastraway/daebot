@@ -189,6 +189,8 @@ export function runHeadline(r: { title?: string; result?: string; status?: strin
   // Raw ISO dates read as file names: "Travel Deals - 2026-12-22" -> "Travel Deals · Dec 22".
   const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   head = head.replace(/\s+[-\u2013\u2014|]\s+(?=\d{4}-\d{2}-\d{2}\b)/g, " \u00b7 ").replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (m, _y, mo, d) => (Number(mo) >= 1 && Number(mo) <= 12 ? `${MON[Number(mo) - 1]} ${Number(d)}` : m));
+  // "No pick No pick today." - a label the reply repeats straight away is said once.
+  head = head.replace(/^(\S.{3,39}?)[\s:.\-\u2013\u2014]+(?=\1\b)/i, "");
   return { headline: oneLine(head, 160), detail: oneLine(detail, 200) };
 }
 

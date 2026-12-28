@@ -106,3 +106,8 @@ test("a headline drops the bot's own name and date in front", () => {
   assert.equal(trimHeadline("Morning Brief — Sunday, December 27, 2026", "Chief of Staff"), "Morning Brief — Sunday, December 27, 2026");
   assert.equal(trimHeadline("Card Scout - ok", "Card Scout"), "Card Scout - ok");
 });
+
+test("a label the reply repeats straight away is said once", () => {
+  assert.equal(runHeadline({ title: "", result: "No pick No pick today. The only card with enough recent sales did not pass the price check.", status: "ok" }).headline.startsWith("No pick today"), true);
+  assert.equal(runHeadline({ title: "No pick today", result: "No pick today. Prices were too high.", status: "ok" }).headline, "No pick today");
+});
