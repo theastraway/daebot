@@ -66,6 +66,9 @@ export function project(p, cam) {
   return { x: cam.cx + x * k * cam.scale, y: cam.cy + y2 * k * cam.scale, k, depth };
 }
 
+/** What a new team can be asked first. Each one is something a bot can do with your MIND and the web, with nothing else connected. */
+export const FIRST_JOBS = ["Every weekday at 8 AM, tell me what needs my attention today", "Research my three closest competitors and what they changed this month", "Every Friday at 4 PM, sum up what got done this week"];
+
 /** The pulses to play: one per report filed to MIND today (oldest first), then every job running now. Never anything else. */
 export function pulsePlan(v, now = Date.now()) {
   const d0 = new Date(now); d0.setHours(0, 0, 0, 0);
@@ -179,7 +182,7 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
       if (p.sig === psig) continue; p.sig = psig;
       p.el.className = `orb-bot ${duty}${p.lit ? " lit" : ""}${b.id === "main" ? " main" : ""}${sel === b.id ? " on" : ""}`;
       p.el.style.setProperty("--bc", safeColor(b.color));
-      const pod = h("span", "orb-pod"), av = avatarFor(h, b, 40); p.face = av.querySelector("m-bot");
+      const pod = h("span", "orb-pod"), av = avatarFor(h, b, 40); p.face = av.querySelector("m-bot"); p.av = av;
       if (p.face && duty === "working") p.face.setAttribute("mood", "think"); else if (p.face && duty === "blocked") p.face.setAttribute("mood", "alert"); else if (p.face && duty === "paused") p.face.setAttribute("mood", "sleep");
       pod.append(h("i", "orb-rim"), h("i", "orb-gloss"), av);
       const tag = h("span", "orb-tag"); tag.append(h("b", "", b.name), h("span", "", podWord(b, duty, t)));
@@ -212,7 +215,11 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
       if (needs.length) { out.push(h("h3", "orb-h", "Needs you")); out.push(row("", needs[0].title, needs.length > 1 ? `and ${needs.length - 1} more` : "", () => openNeeds())); }
       if (found.length) { out.push(h("h3", "orb-h", "What your bots found")); for (const r of found) out.push(row(nb(`${r.botName} \u00b7 ${whenText(r.at, t)}`), r.headline, "", r.threadId ? () => openReport(r.threadId) : null)); }
       if (next.length) { out.push(h("h3", "orb-h", "Coming up")); for (const s of next) out.push(row("", s.botName, nb(`${s.name} \u00b7 ${nextText(s.nextDueAt, t)}`))); }
-      if (!out.length) { out.push(h("h3", "orb-h", "Your team is ready")); out.push(h("p", "orb-purpose", "Pick a bot and give it a job. What it finds shows up here and is filed in your MIND.")); }
+      if (!out.length) { const who = view.bots.find((x) => x.id !== "main" && dutyFor(x, t) === "off") || view.bots.find((x) => x.id !== "main") || view.bots[0] || { id: "main", name: "Daebot" };
+        out.push(h("h3", "orb-h", `Give ${who.name} a job`), h("p", "orb-purpose", "What it finds shows up here and is filed in your MIND. Start with one of these, or type your own."));
+        // an example only fills the box: nothing is sent until you press Send
+        for (const job of FIRST_JOBS) out.push(row("", job, "", () => { if (who.id !== "main") select(who.id); askIn.value = job; askIn.focus(); }));
+      }
       if (found.length) out.push(btn("orb-more", "All reports", "", () => openRoom("today")));
     }
     panel.replaceChildren(...out); if (b && !still()) { panel.classList.remove("in"); void panel.offsetWidth; panel.classList.add("in"); }
@@ -284,7 +291,7 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
       const a1 = lerp(s.a0, s.a1, easeIO(intro)), n = Math.max(6, Math.ceil((a1 - s.a0) * 16));
       ctx.beginPath(); for (let i = 0; i <= n; i++) { const q = project(disc(lerp(s.a0, a1, i / n), 1.06), cam); if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); } for (let i = n; i >= 0; i--) { const q = project(disc(lerp(s.a0, a1, i / n), .56), cam); ctx.lineTo(q.x, q.y); } ctx.closePath();
       const g = ctx.createRadialGradient(cam.cx, cam.cy, cam.scale * .3, cam.cx, cam.cy, cam.scale * 1.2); g.addColorStop(0, css(c, 0)); g.addColorStop(1, css(c, dark ? .16 : .13)); ctx.fillStyle = g; ctx.fill();
-      ring(1.06, css(c, dark ? .85 : .8), 2, s.a0, a1);
+      ring(1.06, css(c, (dark ? .85 : .8) * (layout.sectors.length < 2 ? .45 : 1)), layout.sectors.length < 2 ? 1.4 : 2, s.a0, a1);
     }
     // bots that talked to each other in the last days: a dotted arc between their departments (real counts)
     ctx.setLineDash([1.5, 6]);
@@ -301,7 +308,7 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     }
     // the core: your MIND's own nodes and links, turning slowly
     if (core.length) {
-      const spin = quiet ? 0 : time * .07, cs = Math.cos(spin), sn = Math.sin(spin), grow = easeOut(intro * 1.3) * (pods.size < 4 ? 1.22 : 1);
+      const spin = quiet ? 0 : time * .07, cs = Math.cos(spin), sn = Math.sin(spin), grow = easeOut(intro * 1.3) * (pods.size < 4 ? 1.08 : 1);
       const P = core.map((n) => project({ x: (n.x * cs - n.z * sn) * grow, y: n.y * grow, z: (n.x * sn + n.z * cs) * grow }, cam));
       ctx.beginPath(); for (const [a, b] of coreEdges) { ctx.moveTo(P[a].x, P[a].y); ctx.lineTo(P[b].x, P[b].y); } ctx.strokeStyle = css(ink, dark ? .22 : .24); ctx.lineWidth = .7; ctx.stroke();
       // round each topic, one fine point per link it has: a well-connected MIND is visibly denser
@@ -334,14 +341,15 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
       p.r = r; p.y = y; p.x = q.x;
       if (!p.tag || !p.tag.isConnected) p.tag = p.el.querySelector(".orb-tag");
       p.tw = p.tag ? p.tag.offsetWidth : 0; p.th = p.tag ? p.tag.offsetHeight : 0; p.ty = y + r + (id === sel ? 20 : 8);
-      p.el.style.transform = `translate(${q.x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,${(-r).toFixed(1)}px)`; p.el.style.setProperty("--ps", `${(base * s).toFixed(1)}px`); p.el.style.setProperty("--av", `${(base * s * (phone ? .62 : .76)).toFixed(1)}px`);
+      p.el.style.transform = `translate(${q.x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,${(-r).toFixed(1)}px)`; p.el.style.setProperty("--ps", `${(base * s).toFixed(1)}px`); if (p.av) p.av.style.setProperty("--av", `${(base * s * (phone ? .6 : .66)).toFixed(1)}px`);
       p.el.style.opacity = String(p.show); if (p.tag) p.tag.style.opacity = airy < 1 ? String(airy) : ""; p.el.style.zIndex = String(id === hoverId || id === sel ? 200 : 60 + Math.round(q.depth * 40));
     }
+    const rim = phone ? [] : Array.from({ length: 96 }, (_, i) => project(disc((i / 96) * TAU, 1.09), cam));
     for (const s of layout.sectors) {
       // a department name takes the free spot nearest the middle of its arc, and keeps it while it stays free
       const el = deptEls.get(s.slug), wd = el.offsetWidth || 60, lim = W - (phone ? 0 : panel.offsetWidth + 24), half = (s.a1 - s.a0) / 2;
-      const at = (o) => { const a = s.mid + o * half, cs = Math.cos(a + cam.yaw), q = project(disc(a, 1.17 + .04 * Math.abs(cs)), cam), x = clamp(q.x + (cs * 50 - 50) / 100 * wd, 10, Math.max(10, lim - wd)), y = q.y; return { x, y, ok: y < H - 96 && !spots.some(({ p }) => p.tw && x < p.x + p.tw / 2 + 8 && x + wd > p.x - p.tw / 2 - 8 && y - 9 < p.ty + p.th && y + 9 > p.y - p.r - 6) && !spots.some(({ p }) => Math.hypot(clamp(p.x, x, x + wd) - p.x, y - p.y) < p.r + 10) }; };
-      let spot = at(el._o || 0); if (!spot.ok) for (const o of [0, .35, -.35, .6, -.6, .85, -.85, 1, -1]) { const c = at(o); if (c.ok) { spot = c; el._o = o; break; } }
+      const at = (o) => { const a = s.mid + o * half, cs = Math.cos(a + cam.yaw), q = project(disc(a, 1.17 + .04 * Math.abs(cs)), cam), x = clamp(q.x + (cs * 50 - 50) / 100 * wd, 10, Math.max(10, lim - wd)), y = q.y; return { x, y, rim: rim.some((r) => r.x > x - 8 && r.x < x + wd + 8 && Math.abs(r.y - y) < 14), ok: y < H - 96 && !spots.some(({ p }) => p.tw && x < p.x + p.tw / 2 + 8 && x + wd > p.x - p.tw / 2 - 8 && y - 9 < p.ty + p.th && y + 9 > p.y - p.r - 6) && !spots.some(({ p }) => Math.hypot(clamp(p.x, x, x + wd) - p.x, y - p.y) < p.r + 10) }; };
+      let spot = at(el._o || 0); if (!spot.ok || spot.rim) { const tries = [0, .35, -.35, .6, -.6, .85, -.85, 1, -1].map((o) => [o, at(o)]), best = tries.find(([, c]) => c.ok && !c.rim) || (spot.ok ? null : tries.find(([, c]) => c.ok)); if (best) { el._o = best[0]; spot = best[1]; } }
       el.style.transform = `translate(${spot.x.toFixed(1)}px,${spot.y.toFixed(1)}px) translate(0,-50%)`; el.style.opacity = String(phone || !spot.ok ? 0 : show * airy * .95);
     }
   }
