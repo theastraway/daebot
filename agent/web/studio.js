@@ -400,7 +400,7 @@ export function initStudio({ json, h, ago, app, els }) {
   const tools = h("div", "oc-tools");
   const rebuildBtn = h("button", "oc-tool rebuild", "Rebuild office"); rebuildBtn.type = "button"; rebuildBtn.title = "The Studio Builder plans your office again from your bots. Your own edits are kept.";
   rebuildBtn.addEventListener("click", rebuild);
-  const themeBtn = h("button", "oc-tool icon"); themeBtn.type = "button";
+  const themeBtn = h("button", "oc-tool icon oc-light"); themeBtn.type = "button";
   const paintThemeBtn = () => { const dark = els.section.dataset.office !== "light"; themeBtn.textContent = dark ? "☾" : "☀"; themeBtn.title = dark ? "Switch to light" : "Switch to dark"; themeBtn.setAttribute("aria-label", themeBtn.title); };
   // The Overview keeps its own light (dark unless you change it), and the bars above it match, so the room is one surface.
   const lightFor = (onOrbit) => { app.setStageLight?.(onOrbit && st.open ? orbit.scene : null, (next) => { orbit.setScene(next); lightFor(true); }); const want = onOrbit ? orbit.scene : readTheme(); if (els.section.dataset.office !== want) { els.section.dataset.office = want; paintThemeBtn(); } };

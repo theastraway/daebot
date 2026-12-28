@@ -4814,6 +4814,7 @@ button.hq-day-run { padding-left: 4px; }
 .orb { position: relative; height: 100%; min-height: 520px; overflow: hidden; isolation: isolate; color: var(--r-ink); font-family: var(--sans);
   background: radial-gradient(70% 80% at 40% 52%, var(--r-bg-2), var(--r-bg) 78%); }
 .studio.orb-on .oc-col { display: none; }
+.studio.orb-on:not(.phone) .oc-light { display: none; } /* the window follows this scene, so the top bar's switch is the only one; a phone keeps this one */
 .studio.orb-on .oc-body { grid-template-columns: minmax(0, 1fr); }
 .studio.orb-on .oc-roombox { padding: 0; height: 100%; box-sizing: border-box; }
 .orb-stage { position: absolute; inset: 0; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
