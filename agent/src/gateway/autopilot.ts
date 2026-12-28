@@ -83,6 +83,10 @@ export function feedSecretOf(d: Pick<AutopilotDeps, "username" | "kpiFeedSecrets
   return feedSecretFor(d.kpiFeedSecrets ?? process.env.AUTOPILOT_KPI_FEED_SECRETS, d.username(owner), url);
 }
 
+/** How many autopilot runs may be going before an interrupted one is resumed, and the reason given to the ones that wait. */
+export const RESUME_MAX_RUNNING = 2;
+export const RESUME_WAITING = "waiting for a free place";
+
 export function createAutopilot(d: AutopilotDeps) {
   const now = d.now ?? Date.now;
   const tz = d.tz ?? "America/New_York";
@@ -507,11 +511,15 @@ export function createAutopilot(d: AutopilotDeps) {
    * at the next scheduled hour. Walks the loaded routine books (the runner scans them on its first tick), and for each owner with an
    * autopilot routine starts the interrupted mode again through the runner, like Run now. Idempotent: a record resumes once (it is
    * closed before the run starts), a mode already running is left for the next pass, and a turned-off autopilot is not restarted.
+   * At most `maxRunning` autopilot runs at once: on 2026-12-28 every restart resumed nine companies together, which filled the memory,
+   * crashed the server and started the same nine again. The rest stay interrupted and take a free place on a later pass.
    */
-  function resumeInterrupted(): { owner: string; mode: AutopilotMode; key: string; started: boolean; why?: string }[] {
+  function resumeInterrupted(maxRunning = RESUME_MAX_RUNNING): { owner: string; mode: AutopilotMode; key: string; started: boolean; why?: string }[] {
     const out: { owner: string; mode: AutopilotMode; key: string; started: boolean; why?: string }[] = [];
     const t = now();
     const seen = new Set<string>();
+    let running = 0;
+    for (const book of d.hub.all()) for (const r of book.peek()) if (r.autopilot && d.runner().isRunning(r.id)) running++;
     for (const book of d.hub.all()) {
       const owner = book.owner;
       const routines = book.list().filter((r) => r.autopilot === "cycle" || r.autopilot === "report" || r.autopilot === "scorecard");
@@ -525,6 +533,7 @@ export function createAutopilot(d: AutopilotDeps) {
         const r = routines.find((x) => x.autopilot === mode);
         if (!r || !r.enabled) { st.markResumed(rec.key, t, "interrupted by a restart; not resumed (the autopilot is turned off)"); out.push({ owner, mode, key: rec.key, started: false, why: "turned off" }); continue; }
         if (d.runner().isRunning(r.id)) { out.push({ owner, mode, key: rec.key, started: false, why: "already running" }); continue; }
+        if (running >= maxRunning) { out.push({ owner, mode, key: rec.key, started: false, why: RESUME_WAITING }); continue; }
         st.markResumed(rec.key, t);
         const f = d.runner().runNow(owner, book.botId, r.id);
         if (!f.ok) {
@@ -535,6 +544,7 @@ export function createAutopilot(d: AutopilotDeps) {
           continue;
         }
         done.add(mode);
+        running++;
         out.push({ owner, mode, key: rec.key, started: true });
       }
     }
