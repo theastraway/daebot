@@ -41,7 +41,17 @@ export interface StudioInput {
   scheduled?: readonly { id: string; name: string; bot: string; nextDueAt?: number; enabled: boolean }[];
   /** Pending hiring proposals (bots/hiring.ts): a needs-you item each, and a dashed node on the Org chart. */
   proposals?: readonly HireProposal[];
+  /** Routine runs of the main Daebot and the bots (routines/store.ts run records). Scheduled reports live here, not on the board. */
+  runs?: readonly StudioRunIn[];
+  /** Routines with a run in flight right now. */
+  runningRoutines?: readonly { bot: string; routine: string; name: string; at: number }[];
+  /** Start of the owner's local day (ms). Absent: the last 24 hours. */
+  dayStart?: number;
 }
+/** One routine run as the runtime recorded it. */
+export interface StudioRunIn { bot: string; routine: string; name: string; at: number; status: string; model: boolean; ms?: number; threadId?: string; result?: string; filed?: number; title?: string }
+/** A finished routine run as the Studio shows it: what the bot found, in one line, and where the full report is. */
+export interface StudioResult { id: string; bot: string; botName: string; department: string; routine: string; name: string; at: number; status: "ok" | "error" | "interrupted"; headline: string; detail: string; threadId?: string; /** true: the run filed a report to MIND; false: it ran without filing; absent: not recorded (older runs). */ filed?: boolean }
 /** A hiring proposal as the Studio shows it: the whole spec, so the owner approves exactly what will be made. */
 export interface StudioHire { id: string; slug: string; name: string; purpose: string; reason: string; face?: string; color: string; department: string; reportsTo: string; by: string; byName: string; at: number; model?: string; instructions?: string; routines: string[] }
 export interface StudioScheduled { id: string; name: string; bot: string; botName: string; department: string; nextDueAt: number }
@@ -49,7 +59,7 @@ export interface StudioPipelineView { department: string; stage: number; of: num
 
 export interface StudioTask { id: string; sessionId: string; sessionTitle: string; title: string; status: BoardStatus; question?: string; updatedAt: number; bot: string; botName: string; department: string; project?: string; peer?: boolean; inMind: boolean; /** The owner approved it on the Deliverables shelf. */ accepted?: boolean; /** The owner marked it done in the Today room (no review). */ closed?: boolean; /** Share of its session's plan that is done (ready to test), 0-100. */ progress: number }
 export interface StudioNeed { kind: NeedKind; sessionId: string; title: string; question?: string; bot: string; botName: string; department: string; at: number; taskId?: string; pendingId?: string; /** kind "hire": the proposal. */ hire?: StudioHire }
-export interface StudioBot { id: string; slug: string; name: string; color: string; face?: string; department: string; purpose: string; status: BotStatus; needs: number; task?: { id: string; sessionId: string; title: string; status: BoardStatus }; lastSeen: number; sessions: number; /** The last human turn of this bot's newest session (what ran, verified or not, the model). */ proof?: TurnProof; counters?: Counter[]; /** Org chart: the id of the bot this one reports to (the main Daebot when unset; absent on the main Daebot). */ reportsTo?: string; /** What it is doing right now (activity.ts), added by the gateway from the live run events. */ activity?: import("./activity.ts").BotActivity }
+export interface StudioBot { id: string; slug: string; name: string; color: string; face?: string; department: string; purpose: string; status: BotStatus; needs: number; task?: { id: string; sessionId: string; title: string; status: BoardStatus }; lastSeen: number; sessions: number; /** The last human turn of this bot's newest session (what ran, verified or not, the model). */ proof?: TurnProof; counters?: Counter[]; /** Its newest finished routine run (a report, or a failure), its next timed run, and a run in flight. */ latest?: StudioResult; next?: { name: string; at: number }; running?: { name: string; at: number }; /** Org chart: the id of the bot this one reports to (the main Daebot when unset; absent on the main Daebot). */ reportsTo?: string; /** What it is doing right now (activity.ts), added by the gateway from the live run events. */ activity?: import("./activity.ts").BotActivity }
 /** A Life project seen on the board, with how its tasks stand (the left panel's progress bars). */
 export interface StudioProject { id: string; name: string; total: number; done: number; working: number; waiting: number; next: number }
 /** A bot_talk exchange for the Meeting room: who, how many messages, the last line. */
@@ -76,9 +86,11 @@ export interface StudioView {
   /** Pending hiring proposals, newest first. */
   proposals: StudioHire[];
   layout: { v: number; renderer: string; builtBy: string; builtAt: number; updatedAt: number; rooms: string[] };
-  /** The last day: tasks that became ready to test, and sessions that moved. */
-  today: { completed: number; moved: number };
+  /** The owner's day so far: work finished (tasks ready to test plus routine runs that finished ok), sessions that moved, routine runs and reports filed. */
+  today: { completed: number; moved: number; runs: number; filed: number; failed: number; since: number };
   brain: { bots: number; sessions: number; tasks: number; inMind: number; decisions: number; working: number; waiting: number };
+  /** Finished routine runs, newest first: what the bots found. */
+  results: StudioResult[];
 }
 
 /** The rules panel of the token team room: how Daebot spends tokens and when it stops to ask. Plain text, the same on every deployment. */
@@ -115,6 +127,87 @@ export const MAX_NEEDS = 40;
 export const MAX_MEETINGS = 20;
 export const MAX_DELIVERABLES = 30;
 export const MAX_LOG_SHOWN = 30;
+export const MAX_RESULTS = 30;
+const RESULT_STATUSES = new Set(["ok", "error", "interrupted"]);
+const DATE_RE = /\b(?:(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.? \d{1,2}(?:, \d{4})?|\d{4}-\d{2}-\d{2})\b/;
+
+/** Start of the local day of `now` in an IANA time zone (falls back to the last 24 hours when the zone is unknown). */
+export function dayStartIn(tz: string, now: number): number {
+  try {
+    const parts = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: tz, hourCycle: "h23", hour: "2-digit", minute: "2-digit", second: "2-digit" }).formatToParts(new Date(now)).map((p) => [p.type, p.value]));
+    const into = (Number(parts.hour) % 24) * 3600_000 + Number(parts.minute) * 60_000 + Number(parts.second) * 1000 + (now % 1000);
+    return now - into;
+  } catch { return now - DAY_MS; }
+}
+
+/** What a run found, as a title and one line under it, from its record. New runs carry `title`; older ones are read from the reply. */
+export function runHeadline(r: { title?: string; result?: string; status?: string }): { headline: string; detail: string } {
+  let t = String(r.result ?? "");
+  const ev = t.indexOf("[Evidence:");
+  if (ev >= 0) t = t.slice(0, ev);
+  t = t.replace(/_?\(I couldn't confirm[^)]*\)_?/gi, " ")
+    .replace(/\*{0,2}(?:MIND|SURFACE)\u2713\*{0,2}\s*(?:\*{0,2}#c\d+\*{0,2})?/g, " ")
+    .replace(/(^|\s)#c\d+\b/g, " ")
+    .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
+    .replace(/[`>|]+/g, " ").replace(/\s+/g, " ").trim()
+    .replace(/^#+\s*/, "");
+  // Drop the agent's own chatter before the report ("Now I have the sources. Let me compile...").
+  for (let i = 0; i < 3; i++) t = t.replace(/^(?:now |let me |i'll |i will |i have |okay|ok[,.]|perfect|great|done[.!]|good morning)[^.!?]*[.!?]\s*/i, "");
+  if (r.status && r.status !== "ok") return { headline: oneLine(t.replace(/\*\*/g, ""), 160) || "The run did not finish", detail: "" };
+  let head = r.title ? oneLine(r.title, 160) : "", rest = t;
+  if (head) {
+    const plainT = t.replace(/\*\*/g, "").replace(/(^|\s)#{1,6}\s+/g, " ").replace(/\s+/g, " ").trim();
+    rest = plainT.toLowerCase().startsWith(head.toLowerCase()) ? plainT.slice(head.length) : plainT;
+  } else {
+    const bold = t.indexOf("**");
+    const d = DATE_RE.exec(t.slice(0, 110));
+    if (bold >= 12 && bold <= 140) { head = t.slice(0, bold); rest = t.slice(bold); }
+    else if (d && d.index + d[0].length >= 10) { head = t.slice(0, d.index + d[0].length); rest = t.slice(d.index + d[0].length); }
+    else { const m = /^(.{20,150}?[.!?])\s/.exec(t); head = m ? m[1] : t.slice(0, 150); rest = t.slice(head.length); }
+  }
+  const clean = (x: string) => x.replace(/\*\*/g, "").replace(/(^|\s)#{1,6}\s+/g, " ").replace(/\s+/g, " ").replace(/^[\s:;,.\-\u2013\u2014]+/, "").trim();
+  head = clean(head).replace(/[\s:\-\u2013\u2014]+$/, "");
+  // "Confirmed: the document "Travel Deals - 2026-12-22" is filed" reads better as the document's own name.
+  const doc = /^(?:confirmed:?\s*)?(?:the\s+)?(?:document|report|entry)\s+["\u201c]([^"\u201d]{6,120})["\u201d]?/i.exec(head);
+  if (doc) head = doc[1].trim();
+  head = head.replace(/\s+(?:is\s+|was\s+)?(?:filed|saved|exists)\s+(?:in|to)\s+(?:your\s+|his\s+|her\s+|my\s+(?:bot\s+)?)?MIND\b.*$/i, "").trim();
+  const r2 = clean(rest);
+  const sent = /^(.{30,200}?[.!?])(\s|$)/.exec(r2);
+  let detail = sent ? sent[1] : r2;
+  // A title that is only a label and a date ("Morning Brief - Sunday, December 27") says nothing: lead with what it found.
+  const bare = head.replace(new RegExp(DATE_RE.source, "g"), " ").replace(/\b(?:Mon|Tues|Wednes|Thurs|Fri|Satur|Sun)day\b,?/g, " ").replace(/[\s,:\-\u2013\u2014|]+/g, " ").trim();
+  const words = detail.split(/\s+/).filter(Boolean);
+  const prose = words.length >= 6 && words.filter((w) => /^[a-z]/.test(w)).length >= words.length / 3;
+  const table = /\|/.test(String(r.result ?? "").slice(0, 400));
+  if (head !== bare && bare.split(" ").length <= 3 && prose && !table && /^[A-Za-z0-9$\u00c0-\u024f]/.test(detail)) {
+    const after = r2.slice(r2.indexOf(detail) + detail.length).trim();
+    const s2 = /^(.{20,200}?[.!?])(\s|$)/.exec(after);
+    head = detail.replace(/[.;]$/, ""); detail = s2 ? s2[1] : "";
+    head = head.replace(/^\d+\.\s*/, "").replace(/^[\p{Extended_Pictographic}\uFE0F\s]+/u, "");
+  }
+  if (table || /^["\u201c\u201d]/.test(detail)) detail = "";
+  // Raw ISO dates read as file names: "Travel Deals - 2026-12-22" -> "Travel Deals · Dec 22".
+  const MON = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+  head = head.replace(/\s+[-\u2013\u2014|]\s+(?=\d{4}-\d{2}-\d{2}\b)/g, " \u00b7 ").replace(/\b(\d{4})-(\d{2})-(\d{2})\b/g, (m, _y, mo, d) => (Number(mo) >= 1 && Number(mo) <= 12 ? `${MON[Number(mo) - 1]} ${Number(d)}` : m));
+  return { headline: oneLine(head, 160), detail: oneLine(detail, 200) };
+}
+
+/** A headline without the bot's own name and the date in front ("Card Scout - 2026-12-27 - X" reads "X" under Card Scout's name). */
+export function trimHeadline(headline: string, botName: string): string {
+  const name = botName.trim();
+  if (!name || !headline.toLowerCase().startsWith(name.toLowerCase())) return headline;
+  const rest = headline.slice(name.length).replace(/^\s*[-:\u2013\u2014|\u00b7]\s*/, "").replace(new RegExp(`^${DATE_RE.source}\\s*[-:\\u2013\\u2014|\\u00b7]\\s*`), "");
+  if (rest === headline.slice(name.length) || rest.length < 8) return headline;
+  return rest.charAt(0).toUpperCase() + rest.slice(1);
+}
+
+/** Did a run file its report to MIND? true/false when recorded or plainly said; undefined when the record does not tell. */
+export function runFiled(r: { filed?: number; result?: string }): boolean | undefined {
+  if (typeof r.filed === "number") return r.filed > 0;
+  const t = String(r.result ?? "");
+  if (/\bmind_(remember|save_typed) (ok|create)/i.test(t) || /\bfiled (in|to|into) (your |his |her )?MIND\b/i.test(t) || /\b(document|report)\b[^.]{0,80}\b(filed|exists in MIND|saved in MIND)\b/i.test(t)) return true;
+  return undefined;
+}
 export const DAY_MS = 24 * 60 * 60 * 1000;
 /** A bot with an in-progress row touched this recently counts as working even when no turn is in flight right now. */
 export const WORKING_WINDOW_MS = 10 * 60 * 1000;
@@ -255,19 +348,42 @@ export function assembleStudio(raw: StudioInput): StudioView {
     const t = tasks.find((x) => x.bot === bot && x.status !== "cancelled");
     return t ? { id: t.id, sessionId: t.sessionId, title: t.title, status: t.status } : undefined;
   };
+  // Routine runs: the reports the bots filed on their own schedule (they never reach the board, so they are counted here).
+  const runBot = (id: string): string => (id === MAIN_ID || !id ? MAIN_ID : byBot.has(id) ? id : "");
+  const results: StudioResult[] = [];
+  for (const r of input.runs ?? []) {
+    if (!r || !r.model || !RESULT_STATUSES.has(r.status) || typeof r.at !== "number") continue;
+    const b = runBot(r.bot);
+    if (!b) continue;
+    const w = who(b === MAIN_ID ? undefined : b);
+    const hl = runHeadline(r);
+    const filed = r.status === "ok" ? runFiled(r) : false;
+    results.push({ id: `${oneLine(r.routine, 40)}:${r.at}`, bot: w.bot, botName: w.botName, department: w.department, routine: oneLine(r.routine, 40), name: oneLine(r.name, 120), at: r.at, status: r.status as StudioResult["status"], headline: trimHeadline(hl.headline, w.botName) || oneLine(r.name, 120), detail: hl.detail, ...(r.threadId ? { threadId: oneLine(r.threadId, 80) } : {}), ...(filed !== undefined ? { filed } : {}) });
+  }
+  results.sort((a, b) => b.at - a.at);
+  const since = typeof input.dayStart === "number" && input.dayStart <= now ? input.dayStart : now - DAY_MS;
+  const runningBy = new Map<string, { name: string; at: number }>();
+  for (const r of input.runningRoutines ?? []) { const b = r && runBot(r.bot); if (b && !runningBy.has(b)) runningBy.set(b, { name: oneLine(r.name, 120), at: r.at || now }); }
+  const latestOf = (bot: string): StudioResult | undefined => results.find((x) => x.bot === bot && x.status === "ok") ?? results.find((x) => x.bot === bot);
+  const nextOf = (bot: string): { name: string; at: number } | undefined => {
+    let best: { name: string; at: number } | undefined;
+    for (const r of input.scheduled ?? []) if (r && r.enabled && typeof r.nextDueAt === "number" && r.nextDueAt >= now - 60_000 && runBot(r.bot) === bot && (!best || r.nextDueAt < best.at)) best = { name: oneLine(r.name, 120), at: r.nextDueAt };
+    return best;
+  };
+  const extrasOf = (bot: string) => { const l = latestOf(bot), n = nextOf(bot), r = runningBy.get(bot); return { ...(l ? { latest: l } : {}), ...(n ? { next: n } : {}), ...(r ? { running: r } : {}) }; };
   const statusOf = (bot: string): BotStatus => {
     if (needsBy.get(bot)) return "blocked";
     const s = sessionsOf.get(bot);
-    if (s?.running) return "working";
+    if (s?.running || runningBy.has(bot)) return "working";
     if (tasks.some((t) => t.bot === bot && t.status === "in_progress" && now - t.updatedAt <= WORKING_WINDOW_MS)) return "working";
     return "idle";
   };
   const bots: StudioBot[] = [];
   const mainSessions = sessionsOf.get(MAIN_ID);
-  bots.push({ id: MAIN_ID, slug: MAIN_ID, name: oneLine(input.main.name, 80) || "Daebot", color: safeColor(input.main.color), ...(input.main.face ? { face: input.main.face } : {}), department: MANAGER_DEPT.slug, purpose: "Your main Daebot: plans, builds, verifies and directs your bots.", status: statusOf(MAIN_ID), needs: needsBy.get(MAIN_ID) ?? 0, ...(taskFor(MAIN_ID) ? { task: taskFor(MAIN_ID) } : {}), lastSeen: mainSessions?.last ?? 0, sessions: mainSessions?.n ?? 0, ...(proofFor(MAIN_ID) ? { proof: proofFor(MAIN_ID) } : {}), ...(countersOf(MAIN_ID).length ? { counters: countersOf(MAIN_ID) } : {}) });
+  bots.push({ id: MAIN_ID, slug: MAIN_ID, name: oneLine(input.main.name, 80) || "Daebot", color: safeColor(input.main.color), ...(input.main.face ? { face: input.main.face } : {}), department: MANAGER_DEPT.slug, purpose: "Your main Daebot: plans, builds, verifies and directs your bots.", status: statusOf(MAIN_ID), needs: needsBy.get(MAIN_ID) ?? 0, ...(taskFor(MAIN_ID) ? { task: taskFor(MAIN_ID) } : {}), lastSeen: mainSessions?.last ?? 0, sessions: mainSessions?.n ?? 0, ...(proofFor(MAIN_ID) ? { proof: proofFor(MAIN_ID) } : {}), ...(countersOf(MAIN_ID).length ? { counters: countersOf(MAIN_ID) } : {}), ...extrasOf(MAIN_ID) });
   for (const b of [...input.bots].sort((x, y) => oneLine(x.name, 80).localeCompare(oneLine(y.name, 80)))) {
     const s = sessionsOf.get(b.id);
-    bots.push({ id: b.id, slug: b.slug, name: oneLine(b.name, 80), color: safeColor(b.color), ...(b.face ? { face: b.face } : {}), department: deptOf(b).slug, purpose: oneLine(b.purpose, 140), status: statusOf(b.id), needs: needsBy.get(b.id) ?? 0, ...(taskFor(b.id) ? { task: taskFor(b.id) } : {}), lastSeen: s?.last ?? 0, sessions: s?.n ?? 0, ...(proofFor(b.id) ? { proof: proofFor(b.id) } : {}), ...(countersOf(b.id).length ? { counters: countersOf(b.id) } : {}), reportsTo: managerOf(b) });
+    bots.push({ id: b.id, slug: b.slug, name: oneLine(b.name, 80), color: safeColor(b.color), ...(b.face ? { face: b.face } : {}), department: deptOf(b).slug, purpose: oneLine(b.purpose, 140), status: statusOf(b.id), needs: needsBy.get(b.id) ?? 0, ...(taskFor(b.id) ? { task: taskFor(b.id) } : {}), lastSeen: s?.last ?? 0, sessions: s?.n ?? 0, ...(proofFor(b.id) ? { proof: proofFor(b.id) } : {}), ...(countersOf(b.id).length ? { counters: countersOf(b.id) } : {}), ...extrasOf(b.id), reportsTo: managerOf(b) });
   }
   // Departments: the Manager office first, then the user's, alphabetically; General last when it exists.
   const depts = new Map<string, StudioDepartment>();
@@ -356,9 +472,14 @@ export function assembleStudio(raw: StudioInput): StudioView {
     projBy.set(id, p);
   }
   const projects = [...projBy.values()].sort((a, b) => b.total - a.total || a.name.localeCompare(b.name)).slice(0, 20);
+  const runsToday = results.filter((x) => x.at >= since);
   const today = {
-    completed: tasks.filter((t) => (t.status === "ready_to_test" || t.closed) && now - t.updatedAt <= DAY_MS).length,
-    moved: [...sess.values()].filter((s) => now - (s.updatedAt || 0) <= DAY_MS).length,
+    completed: tasks.filter((t) => (t.status === "ready_to_test" || t.closed) && t.updatedAt >= since).length + runsToday.filter((x) => x.status === "ok").length,
+    moved: [...sess.values()].filter((s) => (s.updatedAt || 0) >= since).length,
+    runs: runsToday.length,
+    filed: runsToday.filter((x) => x.filed).length,
+    failed: runsToday.filter((x) => x.status !== "ok").length,
+    since,
   };
   return {
     at: now,
@@ -369,10 +490,11 @@ export function assembleStudio(raw: StudioInput): StudioView {
     needsYou: needs.slice(0, MAX_NEEDS),
     deliverables: tasks.filter((t) => t.status === "ready_to_test" && !t.accepted && !t.closed && !t.peer).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, MAX_DELIVERABLES),
     links, projects, meetings, pipelines, today, scheduled, proposals,
+    results: results.slice(0, MAX_RESULTS),
     layout: { v: layout.v, renderer: layout.renderer, builtBy: layout.builtBy, builtAt: layout.builtAt, updatedAt: layout.updatedAt, rooms: [...layout.rooms] },
     brain: {
       bots: input.bots.length, sessions: sessionBot.size, tasks: tasks.filter((t) => t.status !== "cancelled").length,
-      inMind: tasks.filter((t) => t.inMind).length, decisions: tasks.filter((t) => t.peer).length,
+      inMind: tasks.filter((t) => t.inMind).length + results.filter((x) => x.filed).length, decisions: tasks.filter((t) => t.peer).length,
       working: bots.filter((b) => b.status === "working").length, waiting: needs.length,
     },
   };

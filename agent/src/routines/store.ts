@@ -29,6 +29,10 @@ export interface RunRecord {
   ms: number;
   threadId?: string;
   result?: string;
+  /** How many reports the run filed to MIND (mind_remember / mind_save_typed calls that succeeded). Absent on older runs. */
+  filed?: number;
+  /** The first line of the run's final reply, plain text: the report's own title (Studio shows it as the bot's latest finding). */
+  title?: string;
 }
 
 export interface Routine {
