@@ -702,8 +702,11 @@ export function initStudio({ json, h, ago, app, els }) {
   async function loadBrainHubs(force) {
     if (!force && st.brainAt && Date.now() - st.brainAt < 300_000) return;
     st.brainAt = Date.now();
-    try { const g = await brainX.read("main"); st.brainGraph = g; const hubs = brainHubs(g, 16); const sig = hubs.nodes.map((n) => n.id).join("|"); if (sig !== st.brainSig) { st.brainSig = sig; st.brainHub = { ...hubs, total: g.total || g.nodes.length }; st.sig = ""; if (st.open) paintStage(); } }
-    catch { /* the slab keeps its placeholder network */ }
+    try { const g = await brainX.read("main"); st.brainGraph = g; st.brainTries = 0; const hubs = brainHubs(g, 16); const sig = hubs.nodes.map((n) => n.id).join("|"); if (sig !== st.brainSig) { st.brainSig = sig; st.brainHub = { ...hubs, total: g.total || g.nodes.length }; st.sig = ""; if (st.open) paintStage(); } }
+    catch { // the slab keeps its placeholder network; the first read after a release can time out, so it tries again soon, a few times
+      st.brainAt = 0; st.brainTries = (st.brainTries || 0) + 1;
+      if (st.brainTries <= 4) setTimeout(() => { if (st.open) void loadBrainHubs(false); }, 4000 * st.brainTries); else st.brainAt = Date.now();
+    }
   }
   const share = (sessionId, username) => json(`/sessions/${encodeURIComponent(sessionId)}/members`, { method: "POST", body: JSON.stringify({ username, role: "editor" }) });
   const touch = (username) => { void json(`/studio/people/${encodeURIComponent(username)}/touch`, { method: "POST", body: "{}" }).then((r) => { st.teammates = r.people || st.teammates; mergeNow(); }).catch(() => {}); };
