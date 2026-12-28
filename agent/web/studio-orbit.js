@@ -1,0 +1,345 @@
+// Daebot Studio Overview (Dec 2026): the whole team around its MIND. Your knowledge graph is the lit core in the middle, departments are
+// sectors of the disc round it, and every bot is joined to the core by a line of light. The disc opens flat, tilts into 3D and settles;
+// drag turns it, the wheel or a pinch zooms, a tap on a bot turns the disc to it and opens its panel.
+// Every light means something: core lights are MIND nodes, the sparks round a bot are its reports, a bright line means it reported today,
+// and a pulse is one report filed today or a job running now. Nothing moves to look busy. DOM only: no innerHTML.
+// Pure helpers (discLayout, project, pulsePlan, greeting) are exported for tests.
+
+import { dutyOf, onCall, dayLine, upcoming, clockText, whenText, nextText, tickText, nb, DUTY_WORD } from "./studio-hq.js";
+
+const TAU = Math.PI * 2, FRONT = Math.PI / 2;
+export const SCENE_KEY = "daebot.studio.scene";
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const lerp = (a, b, k) => a + (b - a) * k;
+const easeOut = (k) => 1 - Math.pow(1 - clamp(k, 0, 1), 4);
+const easeIO = (k) => { k = clamp(k, 0, 1); return k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; };
+
+export function greeting(at) { const x = new Date(at).getHours(); return x < 5 ? "Good evening" : x < 12 ? "Good morning" : x < 18 ? "Good afternoon" : "Good evening"; }
+
+/**
+ * Where everything sits on the unit disc: departments are sectors (wider for more bots), the main Daebot sits on the inner ring in front.
+ * Returns { bots: Map id -> { a, r, dept }, sectors: [{ slug, name, palette, a0, a1, mid, n }] }.
+ */
+export function discLayout(v) {
+  const bots = new Map(), sectors = [];
+  const all = ((v && v.bots) || []), known = new Set(all.map((b) => b.id));
+  if (known.has("main")) bots.set("main", { a: FRONT, r: .5, dept: "manager-office" });
+  const depts = ((v && v.departments) || []).map((d) => ({ d, ids: (d.bots || []).filter((id) => id !== "main" && known.has(id)) })).filter((x) => x.ids.length);
+  const placed = new Set(depts.flatMap((x) => x.ids));
+  const loose = all.filter((b) => b.id !== "main" && !placed.has(b.id)).map((b) => b.id);
+  if (loose.length) depts.push({ d: { slug: "team", name: "Team", palette: "indigo" }, ids: loose });
+  const total = depts.reduce((s, x) => s + x.ids.length, 0);
+  if (!total) return { bots, sectors };
+  const gap = depts.length > 1 ? Math.min(.16, .9 / depts.length) : 0;
+  const room = TAU - gap * depts.length, rings = total > 34 ? 3 : total > 15 ? 2 : 1;
+  // every sector gets a base share, then more by size, so one bot still has room for its name
+  const weight = (n) => n + .55, sum = depts.reduce((s, x) => s + weight(x.ids.length), 0);
+  let a = -FRONT - (room * weight(depts[0].ids.length)) / sum / 2;
+  for (const { d, ids } of depts) {
+    const w = (room * weight(ids.length)) / sum;
+    sectors.push({ slug: d.slug, name: d.name, palette: d.palette || "indigo", a0: a, a1: a + w, mid: a + w / 2, n: ids.length });
+    ids.forEach((id, i) => { const r = rings === 1 ? .88 : .95 - (i % rings) * (rings === 2 ? .2 : .16); bots.set(id, { a: a + (w * (i + .5)) / ids.length, r, dept: d.slug }); });
+    a += w + gap;
+  }
+  // turn the whole ring so the main Daebot, in front, has the widest opening behind it
+  const angles = [...bots].filter(([id]) => id !== "main").map(([, p]) => p.a), off = (x) => Math.abs(((x - FRONT + Math.PI) % TAU + TAU) % TAU - Math.PI);
+  let turn = 0, best = -1;
+  if (known.has("main")) for (let i = -30; i <= 30; i++) { const d = i * .02, m = Math.min(...angles.map((x) => off(x + d))) - Math.abs(d) * .05; if (m > best + 1e-9) { best = m; turn = d; } }
+  for (const [id, p] of bots) if (id !== "main") p.a += turn;
+  for (const s of sectors) { s.a0 += turn; s.a1 += turn; s.mid += turn; }
+  return { bots, sectors };
+}
+
+/** A point on the disc to the screen: yaw round the axis, tilt (pitch 90 deg = straight down), then perspective. depth grows toward the viewer. */
+export function project(p, cam) {
+  const c = Math.cos(cam.yaw), s = Math.sin(cam.yaw);
+  const x = p.x * c - p.z * s, z = p.x * s + p.z * c;
+  const sp = Math.sin(cam.pitch), cp = Math.cos(cam.pitch);
+  const y2 = z * sp - p.y * cp, depth = z * cp + p.y * sp;
+  const k = cam.dist / (cam.dist - depth);
+  return { x: cam.cx + x * k * cam.scale, y: cam.cy + y2 * k * cam.scale, k, depth };
+}
+
+/** The pulses to play: one per report filed to MIND today (oldest first), then every job running now. Never anything else. */
+export function pulsePlan(v, now = Date.now()) {
+  const d0 = new Date(now); d0.setHours(0, 0, 0, 0);
+  const since = (v && v.today && v.today.since) || d0.getTime();
+  const filed = ((v && v.results) || []).filter((r) => r.status === "ok" && r.filed && r.at >= since).sort((a, b) => a.at - b.at).slice(-12).map((r) => r.bot);
+  return { filed, running: ((v && v.bots) || []).filter((b) => b.status === "working").map((b) => b.id) };
+}
+
+function hash(s) { let x = 2166136261; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return x >>> 0; }
+const rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
+const mixc = (a, b, k) => a.map((x, i) => Math.round(lerp(x, b[i], k)));
+const css = (c, a = 1) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
+
+export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, openNeeds, openRoom, openBrain, sendTask, now = () => Date.now() }) {
+  const still = () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const root = h("section", "orb"); root.setAttribute("aria-label", "Overview: your team around your MIND");
+  const canvas = h("canvas", "orb-gl"); canvas.setAttribute("aria-hidden", "true");
+  const layer = h("div", "orb-layer");
+  const stage = h("div", "orb-stage"); stage.append(canvas, layer);
+  const head = h("header", "orb-head");
+  const hello = h("h2", "", ""), day = h("p", "orb-day"); day.setAttribute("role", "status"); head.append(hello, day);
+  const panel = h("aside", "orb-panel"); panel.setAttribute("aria-label", "Details");
+  const tools = h("div", "orb-tools");
+  const btn = (cls, text, label, fn) => { const b = h("button", cls, text); b.type = "button"; if (label) { b.setAttribute("aria-label", label); b.title = label; } b.addEventListener("click", fn); return b; };
+
+  let scene = "dark"; try { if (localStorage.getItem(SCENE_KEY) === "light") scene = "light"; } catch { /* per viewer */ }
+  const sceneBtn = btn("orb-tool", "", "", () => { scene = scene === "dark" ? "light" : "dark"; try { localStorage.setItem(SCENE_KEY, scene); } catch { /* per viewer */ } paintScene(); });
+  const paintScene = () => { root.dataset.scene = scene; sceneBtn.textContent = scene === "dark" ? "Light" : "Dark"; sceneBtn.title = `Switch to the ${scene === "dark" ? "light" : "dark"} scene`; draw(); };
+  const find = h("input", "orb-find"); find.type = "search"; find.placeholder = "Find a bot"; find.setAttribute("aria-label", "Find a bot"); find.autocomplete = "off";
+  const matches = () => { const q = find.value.trim().toLowerCase(); return q ? view.bots.filter((b) => `${b.name} ${b.purpose || ""}`.toLowerCase().includes(q)).sort((a, b) => b.name.toLowerCase().includes(q) - a.name.toLowerCase().includes(q)) : []; };
+  find.addEventListener("input", () => { const m = new Set(matches().map((b) => b.id)); for (const [id, p] of pods) p.el.classList.toggle("miss", !!find.value.trim() && !m.has(id)); });
+  find.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); const m = matches()[0]; if (m) { find.value = ""; for (const p of pods.values()) p.el.classList.remove("miss"); select(m.id); } } else if (e.key === "Escape") { find.value = ""; for (const p of pods.values()) p.el.classList.remove("miss"); } });
+  tools.append(find, btn("orb-tool sq", "\u2212", "Zoom out", () => zoomBy(1 / 1.2)), btn("orb-tool sq", "+", "Zoom in", () => zoomBy(1.2)), btn("orb-tool", "Reset", "Back to the whole team", () => { select(""); goal.zoom = 1; goal.yaw = nearest(0); goal.pitch = tilt(); wake(); }), sceneBtn);
+
+  // One box to type in: it goes to the bot you picked, or to your main Daebot.
+  const ask = h("form", "orb-ask"), askIn = h("input", ""), askBtn = h("button", "", "Send"), askSay = h("span", "orb-ask-say"); askBtn.type = "submit"; askSay.setAttribute("role", "status");
+  askIn.type = "text"; askIn.maxLength = 4000; askIn.autocomplete = "off"; ask.append(askIn, askBtn, askSay);
+  const askTarget = () => (view && view.bots.find((b) => b.id === (sel || "main"))) || { id: "main", name: "Daebot" };
+  const paintAsk = () => { const t = askTarget(); askIn.placeholder = t.id === "main" ? "Give your team a task" : `Give ${t.name} a task`; askIn.setAttribute("aria-label", askIn.placeholder); };
+  ask.addEventListener("submit", async (e) => {
+    e.preventDefault(); const text = askIn.value.trim(), t = askTarget(); if (!text || askBtn.disabled) return;
+    askBtn.disabled = true; askSay.textContent = "Sending";
+    try { await sendTask(t.id, text); askIn.value = ""; askSay.textContent = `${t.name} has it.`; }
+    catch (err) { askSay.textContent = `Not sent. ${(err && err.message) || "Try again."}`; }
+    askBtn.disabled = false; setTimeout(() => { askSay.textContent = ""; }, 6000);
+  });
+  root.append(stage, head, tools, panel, ask);
+
+  // ---- state ----
+  const PITCH = .66, tilt = () => (phone ? 1.08 : PITCH);
+  let view = null, sel = "", layout = { bots: new Map(), sectors: [] }, graph = null, core = [], coreEdges = [], plan = { filed: [], running: [] }, panelSig = "", podSig = "", phone = false;
+  const pods = new Map(), deptEls = new Map();
+  const cam = { yaw: -.5, pitch: 1.5, zoom: .72, dist: 3.4, cx: 0, cy: 0, scale: 1 }, goal = { yaw: 0, pitch: PITCH, zoom: 1 };
+  let W = 0, H = 0, raf = 0, t0 = 0, last = 0, drag = null, touched = 0, opened = false, tiltWas = false, hoverId = "";
+  const ctx = canvas.getContext ? canvas.getContext("2d") : null;
+  const nearest = (yaw) => yaw + Math.round((cam.yaw - yaw) / TAU) * TAU;
+
+  const coreBtn = h("button", "orb-core"); coreBtn.type = "button";
+  { const im = h("img", ""); im.src = "/brand/mind-flame.png"; im.alt = ""; im.width = 34; im.height = 34; const tx = h("span", "orb-core-t"); tx.append(h("b", "", "Your MIND"), h("span", "", "")); coreBtn.append(im, tx); coreBtn.addEventListener("click", () => (openBrain ? openBrain() : openRoom("mymind"))); }
+  layer.append(coreBtn);
+
+  /** The real knowledge graph as the core: the best-connected nodes sit nearest the centre. */
+  function setGraph(g) {
+    if (!g || !Array.isArray(g.nodes)) return;
+    graph = g;
+    const nodes = [...g.nodes].sort((a, b) => (b.degree || 0) - (a.degree || 0)).slice(0, 120), idx = new Map(), n = nodes.length;
+    core = nodes.map((nd, i) => {
+      idx.set(nd.id, i);
+      const y = 1 - (2 * (i + .5)) / n, rr = Math.sqrt(1 - y * y), a = i * 2.399963, r = .115 + .17 * Math.pow((i + 1) / n, .55), s = hash(nd.id);
+      return { x: Math.cos(a) * rr * r, y: y * r * .92 + .1, z: Math.sin(a) * rr * r, s: 1 + Math.min(2.4, Math.sqrt(nd.degree || 0) * .42), hot: s % 5 === 0, ph: (s % 628) / 100 };
+    });
+    coreEdges = (g.edges || []).map((e) => [idx.get(e.a), idx.get(e.b)]).filter(([a, b]) => a !== undefined && b !== undefined).slice(0, 260);
+    if (view) paintCore();
+    wake();
+  }
+  function paintCore() {
+    const f = view.brain && view.brain.inMind, today = (view.today && view.today.filed) || 0;
+    coreBtn.querySelector(".orb-core-t span").textContent = f ? nb(`${f} filed in 2 weeks${today ? `, ${today} today` : ""}`) : "Open it";
+    coreBtn.setAttribute("aria-label", `Your MIND${graph ? `, showing its ${core.length} best-connected topics` : ""}. Open it`);
+  }
+
+  const dutyFor = (b, t) => { const d = dutyOf(b, t); return b.department === "paused" && d !== "working" && d !== "blocked" ? "paused" : d; };
+  const todayStart = () => { const d = new Date(now()); d.setHours(0, 0, 0, 0); return d.getTime(); };
+  const litToday = (b) => !!(b.latest && b.latest.status === "ok" && b.latest.at >= todayStart());
+  function podWord(b, duty, t) {
+    if (duty === "working") return "At work";
+    if (duty === "blocked") return "Needs you";
+    if (duty === "paused") return "Paused";
+    if (duty === "off") return "No job yet";
+    if (b.latest && b.latest.status === "ok") return nb(`Reported ${whenText(b.latest.at, t).replace(/^yesterday\b.*/, "yesterday").replace(/^(\w{3}) \d.*M$/, "$1")}`);
+    if (b.latest) return "Last run failed";
+    if (onCall(b)) return "On call";
+    return b.next ? nb(`First run ${nextText(b.next.at, t)}`) : DUTY_WORD[duty];
+  }
+
+  function paintPods(t) {
+    const sig = JSON.stringify([view.bots.map((b) => [b.id, b.name, b.color, b.face, dutyFor(b, t), b.latest && b.latest.id, b.next && b.next.at]), view.departments.map((d) => [d.slug, d.name, d.palette, d.bots]), new Date(t).toDateString()]);
+    if (sig === podSig) return; podSig = sig;
+    layout = discLayout(view);
+    const n = view.bots.length; root.dataset.size = n > 26 ? "s" : n > 13 ? "m" : "l";
+    for (const [id, p] of pods) if (!layout.bots.has(id)) { p.el.remove(); pods.delete(id); }
+    for (const b of view.bots) {
+      const at = layout.bots.get(b.id); if (!at) continue;
+      const duty = dutyFor(b, t), psig = JSON.stringify([b.name, b.color, b.face, duty, podWord(b, duty, t)]);
+      let p = pods.get(b.id);
+      if (!p) { const el = h("button", "orb-bot"); el.type = "button"; el.addEventListener("click", () => { if (drag && drag.moved) return; select(sel === b.id ? "" : b.id); }); el.addEventListener("pointerenter", () => { hoverId = b.id; if (p.face) p.face.hot = true; wake(); }); el.addEventListener("pointerleave", () => { hoverId = ""; if (p.face) p.face.hot = false; wake(); }); layer.append(el); p = { el, sig: "" }; pods.set(b.id, p); }
+      p.at = at; p.color = rgb(safeColor(b.color)); p.duty = duty; p.lit = litToday(b); p.reports = Math.min(10, (view.results || []).filter((r) => r.bot === b.id && r.status === "ok").length);
+      if (p.sig === psig) continue; p.sig = psig;
+      p.el.className = `orb-bot ${duty}${p.lit ? " lit" : ""}${b.id === "main" ? " main" : ""}${sel === b.id ? " on" : ""}`;
+      p.el.style.setProperty("--bc", safeColor(b.color));
+      const pod = h("span", "orb-pod"), av = avatarFor(h, b, 40); p.face = av.querySelector("m-bot");
+      if (p.face && duty === "working") p.face.setAttribute("mood", "think"); else if (p.face && duty === "blocked") p.face.setAttribute("mood", "alert"); else if (p.face && duty === "paused") p.face.setAttribute("mood", "sleep");
+      pod.append(h("i", "orb-rim"), h("i", "orb-gloss"), av);
+      const tag = h("span", "orb-tag"); tag.append(h("b", "", b.name), h("span", "", podWord(b, duty, t)));
+      p.el.replaceChildren(pod, tag); p.el.setAttribute("aria-label", `${b.name}, ${podWord(b, duty, t)}`); p.el.setAttribute("aria-pressed", String(sel === b.id));
+    }
+    for (const [slug, el] of deptEls) if (!layout.sectors.some((s) => s.slug === slug)) { el.remove(); deptEls.delete(slug); }
+    for (const s of layout.sectors) { let el = deptEls.get(s.slug); if (!el) { el = h("span", "orb-dept"); layer.append(el); deptEls.set(s.slug, el); } el.className = `orb-dept pal-${s.palette}`; el.textContent = s.name; }
+  }
+
+  // ---- the glass panel: the day, or the bot you picked ----
+  const row = (kicker, title, sub, fn) => { const b = h(fn ? "button" : "div", "orb-row"); if (fn) { b.type = "button"; b.addEventListener("click", fn); } if (kicker) b.append(h("span", "orb-k", kicker)); b.append(h("b", "", title)); if (sub) b.append(h("span", "orb-s", sub)); return b; };
+  function paintPanel(t) {
+    const b = sel && view.bots.find((x) => x.id === sel);
+    const sig = JSON.stringify([sel, b ? [b.name, b.purpose, b.status, b.latest, b.next, b.running, dutyFor(b, t)] : [(view.results || []).slice(0, 4).map((r) => r.id), (view.needsYou || []).map((x) => x.title), upcoming(view, t).slice(0, 3)], Math.floor(t / 60000)]);
+    if (sig === panelSig) return; panelSig = sig;
+    const out = [];
+    if (b) {
+      const duty = dutyFor(b, t), hd = h("header", "orb-ph"); hd.style.setProperty("--bc", safeColor(b.color));
+      const pod = h("span", "orb-pod"); pod.append(h("i", "orb-rim"), h("i", "orb-gloss"), avatarFor(h, b, 46));
+      const id = h("div", ""); id.append(h("h3", "", b.name), h("span", `orb-st ${duty}`, podWord(b, duty, t)));
+      hd.append(pod, id, btn("orb-x", "\u00d7", "Close", () => select(""))); out.push(hd);
+      if (b.purpose) out.push(h("p", "orb-purpose", b.purpose));
+      if (b.status === "blocked") out.push(row("Needs you", ((view.needsYou || []).find((x) => x.bot === b.id) || {}).title || "Waiting for your answer", "Open it", () => openNeeds()));
+      if (b.running) out.push(row("Running now", b.running.name, nb(`Started ${clockText(b.running.at)}, ${tickText(t - new Date(b.running.at).getTime())} so far`)));
+      if (b.latest) out.push(row(b.latest.status === "ok" ? "Latest report" : "Last run failed", b.latest.headline, [b.latest.detail, nb(whenText(b.latest.at, t))].filter(Boolean).join(" \u00b7 "), b.latest.threadId ? () => openReport(b.latest.threadId) : null));
+      if (b.next) out.push(row("Next run", nb(nextText(b.next.at, t)).replace(/^./, (c) => c.toUpperCase()), b.next.name));
+      out.push(btn("orb-more", "Everything about this bot", "", () => openBot(b)));
+    } else {
+      const needs = view.needsYou || [], found = (view.results || []).filter((r) => r.status === "ok" && r.headline).slice(0, 3), next = upcoming(view, t).slice(0, 3);
+      if (needs.length) { out.push(h("h3", "orb-h", "Needs you")); out.push(row("", needs[0].title, needs.length > 1 ? `and ${needs.length - 1} more` : "", () => openNeeds())); }
+      if (found.length) { out.push(h("h3", "orb-h", "What your bots found")); for (const r of found) out.push(row(nb(`${r.botName} \u00b7 ${whenText(r.at, t)}`), r.headline, "", r.threadId ? () => openReport(r.threadId) : null)); }
+      if (next.length) { out.push(h("h3", "orb-h", "Coming up")); for (const s of next) out.push(row("", s.botName, nb(`${s.name} \u00b7 ${nextText(s.nextDueAt, t)}`))); }
+      if (!out.length) { out.push(h("h3", "orb-h", "Your team is ready")); out.push(h("p", "orb-purpose", "Pick a bot and give it a job. What it finds shows up here and is filed in your MIND.")); }
+      if (found.length) out.push(btn("orb-more", "All reports", "", () => openRoom("today")));
+    }
+    panel.replaceChildren(...out); if (b && !still()) { panel.classList.remove("in"); void panel.offsetWidth; panel.classList.add("in"); }
+  }
+
+  function select(id) {
+    sel = id; panelSig = "";
+    for (const [k, p] of pods) { p.el.classList.toggle("on", k === id); p.el.setAttribute("aria-pressed", String(k === id)); }
+    root.classList.toggle("picked", !!id);
+    const at = layout.bots.get(id);
+    if (at && id !== "main") { goal.yaw = nearest(FRONT - at.a - .35); goal.zoom = Math.max(goal.zoom, 1.08); } else if (!id) goal.zoom = 1;
+    touched = performance.now();
+    if (view) { paintPanel(now()); paintAsk(); }
+    wake();
+  }
+
+  // ---- input: drag turns and tilts, wheel and pinch zoom ----
+  const zoomBy = (k) => { goal.zoom = clamp(goal.zoom * k, .6, 2.6); wake(); };
+  const fingers = new Map(); let pinch = 0;
+  stage.addEventListener("pointerdown", (e) => { if (e.button) return; fingers.set(e.pointerId, e); if (fingers.size === 1) drag = { id: e.pointerId, x: e.clientX, y: e.clientY, yaw: goal.yaw, pitch: goal.pitch, moved: false }; else pinch = 0; });
+  addEventListener("pointermove", (e) => {
+    if (!fingers.has(e.pointerId)) return; fingers.set(e.pointerId, e);
+    if (fingers.size === 2) { const [a, b] = [...fingers.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (pinch) zoomBy(d / pinch); pinch = d; return; }
+    if (!drag || drag.id !== e.pointerId) return;
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (!drag.moved && Math.hypot(dx, dy) < 5) return;
+    drag.moved = true; root.classList.add("turning"); goal.yaw = drag.yaw - dx * .006; if (!phone) goal.pitch = clamp(drag.pitch + dy * .004, .28, 1.45); touched = performance.now(); wake();
+  });
+  const up = (e) => { if (!fingers.delete(e.pointerId)) return; pinch = 0; root.classList.remove("turning"); const d = drag; setTimeout(() => { if (drag === d) drag = null; }, 0); };
+  addEventListener("pointerup", up); addEventListener("pointercancel", up);
+  stage.addEventListener("wheel", (e) => { if (phone) return; e.preventDefault(); zoomBy(Math.exp(-clamp(e.deltaY, -60, 60) * .004)); }, { passive: false });
+  root.addEventListener("keydown", (e) => { if (e.key === "Escape" && sel && e.target !== find) { e.stopPropagation(); select(""); } });
+
+  // ---- the frame ----
+  function size() {
+    const r = stage.getBoundingClientRect(); if (!r.width || !r.height) return false;
+    const dpr = Math.min(2, globalThis.devicePixelRatio || 1);
+    if (W !== r.width || H !== r.height || canvas.width !== Math.round(r.width * dpr)) { W = r.width; H = r.height; canvas.width = Math.round(W * dpr); canvas.height = Math.round(H * dpr); }
+    if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return true;
+  }
+  const disc = (a, r, y = 0) => ({ x: Math.cos(a) * r, y, z: Math.sin(a) * r });
+  function ring(r, style, w = 1, a0 = 0, a1 = TAU) {
+    const n = Math.max(8, Math.ceil(((a1 - a0) / TAU) * 96)); ctx.beginPath();
+    for (let i = 0; i <= n; i++) { const q = project(disc(a0 + ((a1 - a0) * i) / n, r), cam); if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); }
+    ctx.strokeStyle = style; ctx.lineWidth = w; ctx.stroke();
+  }
+  /** The line of light from a bot to the core, lifted into a low arc. */
+  const arcPt = (at, k) => { const r = lerp(at.r, .2, k); return disc(at.a, r, .1 * k + Math.sin(k * Math.PI) * .1); };
+  function glow(q, r, c, a) { const g = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, r); g.addColorStop(0, css(c, a)); g.addColorStop(1, css(c, 0)); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, TAU); ctx.fill(); }
+
+  function draw(ts = performance.now()) {
+    if (!view || !root.isConnected || !size()) return;
+    const quiet = still(), dark = scene === "dark";
+    const ink = dark ? [246, 234, 216] : [58, 44, 34], warm = dark ? [255, 210, 90] : [190, 120, 10], red = dark ? [255, 92, 80] : [205, 38, 38];
+    const time = ts / 1000, intro = quiet ? 1 : clamp((ts - t0) / 2200, 0, 1), show = quiet ? 1 : easeOut((ts - t0 - 1100) / 1100);
+    const side = phone ? 0 : panel.offsetWidth + 22;
+    cam.cx = (W - side) / 2; cam.cy = phone ? H * .46 : 78 + (H - 78 - 96) * .47;
+    cam.scale = (phone ? Math.min(W * .37, H * .42) : Math.min((W - side) * .36, (H - 174) * .72)) * cam.zoom;
+    if (!ctx) return place(show);
+    ctx.clearRect(0, 0, W, H); ctx.lineCap = "round"; ctx.globalCompositeOperation = dark ? "lighter" : "source-over";
+    const mid = project({ x: 0, y: .1, z: 0 }, cam);
+    glow(mid, cam.scale * .95, red, dark ? .13 : .07); glow(mid, cam.scale * .42, warm, dark ? .2 : .13);
+    // the disc: fine rings, a dial of ticks, and one sector per department in its colour
+    for (const r of [.32, .47, .68, 1.06]) ring(r, css(ink, (r === 1.06 ? .26 : .1) * intro));
+    ctx.beginPath(); for (let i = 0; i < 180; i++) { const a = (i / 180) * TAU, p = project(disc(a, 1.075), cam), q = project(disc(a, i % 15 ? 1.09 : 1.115), cam); ctx.moveTo(p.x, p.y); ctx.lineTo(q.x, q.y); } ctx.strokeStyle = css(ink, .22 * intro); ctx.lineWidth = 1; ctx.stroke();
+    for (const s of layout.sectors) {
+      const el = deptEls.get(s.slug), c = el && el._rgb ? el._rgb : (() => { const m = /(\d+)\D+(\d+)\D+(\d+)/.exec(getComputedStyle(el).borderTopColor); const x = m ? [+m[1], +m[2], +m[3]] : ink; el._rgb = x; return x; })();
+      const a1 = lerp(s.a0, s.a1, easeIO(intro)), n = Math.max(6, Math.ceil((a1 - s.a0) * 16));
+      ctx.beginPath(); for (let i = 0; i <= n; i++) { const q = project(disc(lerp(s.a0, a1, i / n), 1.06), cam); if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); } for (let i = n; i >= 0; i--) { const q = project(disc(lerp(s.a0, a1, i / n), .56), cam); ctx.lineTo(q.x, q.y); } ctx.closePath();
+      const g = ctx.createRadialGradient(cam.cx, cam.cy, cam.scale * .3, cam.cx, cam.cy, cam.scale * 1.2); g.addColorStop(0, css(c, 0)); g.addColorStop(1, css(c, dark ? .16 : .13)); ctx.fillStyle = g; ctx.fill();
+      ring(1.06, css(c, dark ? .85 : .8), 2, s.a0, a1);
+    }
+    // bots that talked to each other in the last days: a dotted arc between their departments (real counts)
+    ctx.setLineDash([1.5, 6]);
+    for (const l of view.links || []) { const a = layout.sectors.find((s) => s.slug === l.a), b = layout.sectors.find((s) => s.slug === l.b); if (!a || !b) continue; const p = project(disc(a.mid, .62), cam), q = project(disc(b.mid, .62), cam), m = project({ x: 0, y: .34, z: 0 }, cam); ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.quadraticCurveTo(m.x, m.y, q.x, q.y); ctx.strokeStyle = css(ink, .2 * show); ctx.lineWidth = 1.2; ctx.stroke(); }
+    ctx.setLineDash([]);
+    // lines of light
+    for (const [id, p] of pods) {
+      const hot = id === sel || id === hoverId, a = (hot ? .95 : p.duty === "working" ? .85 : p.lit ? .62 : .17) * show, c = dark ? mixc(p.color, [255, 255, 255], .3) : mixc(p.color, [20, 16, 12], .15);
+      const p0 = project(arcPt(p.at, 0), cam), p1 = project(arcPt(p.at, 1), cam), g = ctx.createLinearGradient(p0.x, p0.y, p1.x, p1.y); g.addColorStop(0, css(c, a)); g.addColorStop(1, css(warm, a * .7));
+      ctx.beginPath(); for (let i = 0; i <= 18; i++) { const q = project(arcPt(p.at, i / 18), cam); if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); }
+      ctx.strokeStyle = g; if (hot || p.lit || p.duty === "working") { ctx.globalAlpha = .22; ctx.lineWidth = 6; ctx.stroke(); ctx.globalAlpha = 1; } ctx.lineWidth = hot ? 2.2 : 1.4; ctx.stroke();
+      // one spark per report it has made
+      const o = project(disc(p.at.a, p.at.r), cam); for (let i = 0; i < p.reports; i++) { const an = (i / p.reports) * TAU + (quiet ? 0 : time * .12), rr = (p.r || 30) * 1.24; ctx.fillStyle = css(c, .85 * show); ctx.beginPath(); ctx.arc(o.x + Math.cos(an) * rr, (p.y || o.y) + Math.sin(an) * rr, 1.5, 0, TAU); ctx.fill(); }
+    }
+    // the core: your MIND's own nodes and links, turning slowly
+    if (core.length) {
+      const spin = quiet ? 0 : time * .07, cs = Math.cos(spin), sn = Math.sin(spin), grow = easeOut(intro * 1.3);
+      const P = core.map((n) => project({ x: (n.x * cs - n.z * sn) * grow, y: n.y * grow, z: (n.x * sn + n.z * cs) * grow }, cam));
+      ctx.beginPath(); for (const [a, b] of coreEdges) { ctx.moveTo(P[a].x, P[a].y); ctx.lineTo(P[b].x, P[b].y); } ctx.strokeStyle = css(ink, dark ? .2 : .22); ctx.lineWidth = .8; ctx.stroke();
+      core.forEach((n, i) => { const q = P[i], c = n.hot ? red : i % 3 ? ink : warm, a = clamp(.5 + q.depth * 1.6, .3, 1); ctx.fillStyle = css(c, a); ctx.beginPath(); ctx.arc(q.x, q.y, n.s * q.k * clamp(cam.scale / 380, .6, 1.5), 0, TAU); ctx.fill(); if (n.s > 2.2) glow(q, n.s * 5, c, .3 * a); });
+    }
+    // pulses: today's filed reports, one after another, and a steady stream from a bot that is working
+    if (!quiet && show > .9) {
+      const shot = (id, k) => { const p = pods.get(id); if (!p || k <= 0 || k >= 1) return; const e = easeIO(k), c = mixc(p.color, dark ? [255, 255, 255] : [20, 16, 12], .35); for (let i = 7; i >= 0; i--) { const q = project(arcPt(p.at, clamp(e - i * .018, 0, 1)), cam); glow(q, (i ? 5 : 13) * q.k, c, i ? .32 * (1 - i / 8) : .95); } };
+      const step = 1.5, loop = Math.max(8, plan.filed.length * step + 4), at = ((ts - t0) / 1000 - 2.2) % loop; plan.filed.forEach((id, i) => shot(id, (at - i * step) / 1.7));
+      for (const id of plan.running) for (let j = 0; j < 3; j++) shot(id, (time / 2.4 + j / 3) % 1);
+    }
+    ctx.globalCompositeOperation = "source-over";
+    place(show);
+  }
+  function place(show) {
+    const base = phone ? (pods.size > 10 ? 38 : 46) : root.dataset.size === "s" ? 40 : root.dataset.size === "m" ? 52 : 68;
+    const q0 = project({ x: 0, y: .1, z: 0 }, cam); coreBtn.style.transform = `translate(${q0.x.toFixed(1)}px,${q0.y.toFixed(1)}px) translate(-50%,-17px)`; coreBtn.style.opacity = String(show); coreBtn.style.zIndex = "50";
+    for (const [id, p] of pods) {
+      const q = project(disc(p.at.a, p.at.r, .02), cam), s = clamp(q.k * (.72 + .28 * cam.zoom), .72, 1.3), r = (base * s) / 2; p.r = r; p.y = q.y;
+      p.el.style.transform = `translate(${q.x.toFixed(1)}px,${q.y.toFixed(1)}px) translate(-50%,${(-r).toFixed(1)}px)`; p.el.style.setProperty("--ps", `${(base * s).toFixed(1)}px`); p.el.style.setProperty("--av", `${(base * s * .88).toFixed(1)}px`);
+      p.el.style.opacity = String(show); p.el.style.zIndex = String(id === hoverId || id === sel ? 200 : 60 + Math.round(q.depth * 40));
+    }
+    for (const s of layout.sectors) { const el = deptEls.get(s.slug), q = project(disc(s.mid, 1.17 + .04 * Math.abs(Math.cos(s.mid + cam.yaw))), cam); const cs = Math.cos(s.mid + cam.yaw), wd = el.offsetWidth || 60, lim = W - (phone ? 0 : panel.offsetWidth + 24), x = clamp(q.x + (cs * 50 - 50) / 100 * wd, 10, Math.max(10, lim - wd)); el.style.transform = `translate(${x.toFixed(1)}px,${q.y.toFixed(1)}px) translate(0,-50%)`; el.style.opacity = String(phone ? 0 : show * .95); }
+  }
+  function frame(ts) {
+    raf = 0; if (!root.isConnected || !view) return;
+    const quiet = still(), dt = Math.min(.05, (ts - last) / 1000 || .016); last = ts;
+    if (!t0) t0 = ts;
+    if (quiet) { cam.yaw = goal.yaw; cam.pitch = goal.pitch; cam.zoom = goal.zoom; draw(ts); return; }
+    // a slow sway while nobody is steering; it holds still while a bot is picked, hovered or dragged
+    const idle = !sel && !hoverId && !drag && ts - touched > 4000 && ts - t0 > 2600, sway = idle ? Math.sin((ts - t0) / 9000) * .07 : 0;
+    const k = 1 - Math.exp(-dt * (ts - t0 < 2400 ? 2.6 : 6)); cam.yaw = lerp(cam.yaw, goal.yaw + sway, k); cam.pitch = lerp(cam.pitch, goal.pitch, k); cam.zoom = lerp(cam.zoom, goal.zoom, k);
+    draw(ts); wake();
+  }
+  function wake() { if (!raf && root.isConnected && !document.hidden && typeof requestAnimationFrame === "function") raf = requestAnimationFrame(frame); }
+  document.addEventListener("visibilitychange", () => { last = 0; wake(); });
+  if (typeof ResizeObserver === "function") new ResizeObserver(() => { if (root.isConnected) { draw(); wake(); } }).observe(stage);
+  paintScene();
+
+  /** Paints a Studio view. The same element is reused, so typing, the camera and the picked bot survive every refresh. */
+  function render(v, opts = {}) {
+    const t = now(); view = v; phone = !!opts.phone; root.classList.toggle("phone", phone);
+    if (opts.graph && opts.graph !== graph) setGraph(opts.graph);
+    if (sel && !v.bots.some((b) => b.id === sel)) sel = "";
+    plan = pulsePlan(v, t); hello.textContent = greeting(t); day.textContent = dayLine(v, t).slice(0, 2).map(nb).join(". ");
+    paintPods(t); paintCore(); paintPanel(t); paintAsk();
+    if (!opened || tiltWas !== phone) { opened = true; tiltWas = phone; goal.pitch = tilt(); }
+    setTimeout(wake, 0);
+    return root;
+  }
+  return { el: root, render, select, replay: () => { t0 = 0; cam.yaw = goal.yaw - .5; cam.pitch = 1.5; cam.zoom = .72; wake(); } };
+}

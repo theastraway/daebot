@@ -56,8 +56,8 @@ test("small helpers: steps, progress, due, assignee, workspace order, tags and o
   assert.deepEqual(parseOptions("Yes\nNo, Later"), ["Yes", "No", "Later"]);
 });
 
-test("the Studio has a Projects room every office shows, second after the Overview", () => {
-  assert.deepEqual(ROOMS[1], ["projects", "Projects"]);
+test("the Studio has a Projects room every office shows, right after the Overview and the Office", () => {
+  assert.deepEqual(ROOMS[2], ["projects", "Projects"]);
   assert.ok(ALWAYS_ROOMS.includes("projects"));
 });
 
