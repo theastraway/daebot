@@ -139,7 +139,7 @@ export function createUpdater({
   const needsWindow = platform === "darwin";
   const say = async (opts) => {
     try {
-      if (!needsWindow) return await dialog.showMessageBox(opts);
+      if (!needsWindow) return await dialog.showMessageBox(opts); // dialog-parent: ok, Windows/Linux only (no app-modal loop there)
       if (!promptWindow()) await revealWindow();
       const w = promptWindow();
       if (w) return await dialog.showMessageBox(w, opts);
