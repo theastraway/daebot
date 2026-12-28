@@ -55,6 +55,9 @@ export interface FakeMind {
   referralStatus?: number;
   /** GET/PUT /developer/v1/usage, per username: plan, percent used, switch state. A user missing here answers a free plan at 2% used. */
   spendCaps?: Map<string, { account: unknown; bots: Record<string, unknown> }>;
+  /** GET /developer/v1/notifications, per username: rows as MIND returns them. notificationsStatus forces an HTTP status. */
+  notifications?: Map<string, unknown[]>;
+  notificationsStatus?: number;
   /** The caller's Connect iMessage line, per username. */
   lines: Map<string, any>;
   usage: Map<string, { plan: string; percentUsed: number; unlimited?: boolean; resetAt?: string; available: boolean; enabled: boolean; automatic?: boolean; rateNote?: string; putStatus?: number }>;
@@ -311,6 +314,11 @@ export async function startFakeMind(initial: Record<string, string> = {}): Promi
         if (rest === "/bridges/db/verify-routing" && req.method === "POST") return json(res, 200, { ...payload(), routing_check: { ok: true } });
         if (rest === "/bridges/db" && req.method === "DELETE") { m.bridges.db.delete(username); return json(res, 200, payload()); }
         return json(res, 405, { detail: "method" });
+      }
+      if (rest === "/notifications" && req.method === "GET") {
+        if (m.notificationsStatus) return json(res, m.notificationsStatus, { detail: "Missing required scope: notifications:read" });
+        const rows = m.notifications?.get(username) ?? [];
+        return json(res, 200, { notifications: rows, total: rows.length, unread: rows.length });
       }
       if (rest === "/llm/spend-caps") {
         const c = (m.spendCaps ??= new Map()).get(username) ?? { account: null, bots: {} as Record<string, unknown> };
