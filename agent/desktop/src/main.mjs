@@ -30,6 +30,7 @@ import { isOverlayPlatform, windowChromeOptions, titleBarOverlayFor, shortcutAct
 import { buildLoadUrl, classifyUrl, originOf, redactUrl } from "./lib/allowlist.mjs";
 import { buildConfirmNotification, createRateLimiter, shouldNotify, validateNotifyPayload } from "./lib/notify.mjs";
 import { ConfirmWatcher } from "./lib/watcher.mjs";
+import { keepWindowAlive } from "./lib/window-recovery.mjs";
 import { canInstallUnattended, createUpdater, flushSyncBeforeRelaunch, idleInstallEnabled, makeWhenIdle } from "./lib/updater.mjs";
 import { ScreenCapture } from "./lib/screen-capture.mjs";
 import { createMacScreenGrab } from "./lib/screen-grab-mac.mjs";
@@ -89,6 +90,8 @@ const accounts = new AccountStore(SMOKE ? join(app.getPath("userData"), "account
 let activeAcct = null; // the account the gateway child is running as; picks its own data directory
 
 let win = null;
+let winRecovery = null; // keeps the main window from ever staying blank (lib/window-recovery.mjs)
+let uiLoads = 0; // loadUi() calls in progress
 let tray = null;
 let quitting = false;
 let gatewayInfo = null; // { url, token, origin }
@@ -188,12 +191,14 @@ function createWindow() {
   wc.on("will-navigate", guard);
   wc.on("will-redirect", guard);
   wc.on("will-attach-webview", (e) => e.preventDefault());
+  winRecovery = keepWindowAlive({ wc, reload: loadUi, log, canCheck: () => uiLoads === 0 });
 
   win.on("close", (e) => {
     saveBounds();
     if (!quitting && !SMOKE) { e.preventDefault(); win.hide(); refreshTray(); }
   });
-  win.on("show", () => { clearTimeout(trimTimer); refreshTray(); });
+  win.on("show", () => { clearTimeout(trimTimer); refreshTray(); void winRecovery?.check(); });
+  win.on("focus", () => void winRecovery?.check());
   win.on("hide", () => { scheduleTrim(); refreshTray(); });
   win.on("closed", () => { clearTimeout(trimTimer); win = null; });
   win.on("resized", saveBounds);
@@ -332,6 +337,7 @@ function startBrowserChannelIfNeeded() {
 
 async function loadUi() {
   if (!win || win.isDestroyed()) return;
+  uiLoads += 1;
   try {
     // The M mascot's boot screen while the gateway starts (first launch of the day, an account switch); replaced by Daebot when it answers.
     if (!gatewayInfo && !SMOKE) void win.loadURL(`${SETUP_URL}?mode=boot`).catch(() => {});
@@ -342,8 +348,10 @@ async function loadUi() {
     if (SMOKE) log("smoke: loaded");
   } catch (e) {
     log("startup failed:", String(e?.message ?? e));
-    await win.loadURL(errorPage(String(e?.message ?? e))).catch(() => {});
+    if (win && !win.isDestroyed()) await win.loadURL(errorPage(String(e?.message ?? e))).catch(() => {});
     if (SMOKE) smokeFail(String(e?.message ?? e));
+  } finally {
+    uiLoads -= 1;
   }
 }
 
@@ -418,6 +426,7 @@ ipcMain.handle("desktop:account-open", (e, id) => {
   w.on("page-title-updated", (ev) => { ev.preventDefault(); w.setTitle(`Daebot: ${a.name}`); });
   w.on("closed", () => portfolioWins.delete(id));
   portfolioWins.set(id, w);
+  keepWindowAlive({ wc: w.webContents, reload: () => w.loadURL(PORTFOLIO_URL), log });
   void w.loadURL(PORTFOLIO_URL);
   return { ok: true };
 });

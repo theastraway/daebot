@@ -301,7 +301,10 @@ export function initModels({ json, store, notify, icon, getSessionId, onPicked, 
     let resp = null;
     if (sid) {
       try { resp = await json(`/sessions/${encodeURIComponent(sid)}`, { method: "PATCH", body: JSON.stringify({ model: r.id, ...(opts.announce ? { announce: opts.announce } : {}) }) }); }
-      catch (e) { setOpen(false); notify(`Could not switch model: ${e.message}`); return false; }
+      catch (e) {
+        // An empty chat the server already dropped: keep the pick, the first message opens a new chat on it.
+        if (e.message !== "no such session") { setOpen(false); notify(`Could not switch model: ${e.message}`); return false; }
+      }
       st.chosen.set(sid, r.id);
     }
     store.set("localStorage", MODEL_KEY, r.id);
