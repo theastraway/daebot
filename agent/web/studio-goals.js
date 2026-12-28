@@ -82,7 +82,7 @@ export function roomGoals(ctx) {
     e.append(b); wrap.append(e);
     return wrap;
   }
-  const list = h("ul", "gl-list"); list.setAttribute("aria-label", "Company goals");
+  const list = h("ul", "gl-list"); list.setAttribute("aria-label", "Goals");
   for (const g of goals) {
     const li = h("li", `gl-card${g.late ? " late" : ""}`);
     const top = h("div", "gl-top");
