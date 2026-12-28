@@ -4821,6 +4821,8 @@ button.hq-day-run { padding-left: 4px; }
 .orb-layer { position: absolute; inset: 0; overflow: hidden; }
 .orb-head { position: absolute; left: 24px; top: 20px; right: 640px; z-index: 3; pointer-events: none; }
 .orb-head h2 { margin: 0; font: 600 27px/1.15 var(--sans); letter-spacing: -.02em; color: var(--r-ink); }
+.orb-os { margin: 0 0 4px; font: 500 13.5px/1.4 var(--sans); color: var(--r-ink-2); }
+.studio:not(.phone) .orb-os { display: none; } /* the header above already says it */
 .orb-day { margin: 5px 0 0; max-width: 46ch; font: 500 13.5px/1.45 var(--sans); color: var(--r-ink-2); }
 .orb-bot { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: var(--r-ink); cursor: pointer; will-change: transform; }
 .orb-pod { position: relative; display: grid; place-items: center; flex: none; width: var(--ps, 60px); height: var(--ps, 60px); border-radius: 50%;
