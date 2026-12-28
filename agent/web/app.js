@@ -1882,7 +1882,11 @@ function toggleDrawer(open) {
 }
 
 // ---------- theme ----------
+// The Studio Overview is a dark room: while it is open the whole window follows its light, and the person's own choice comes back after.
+let stageLight = null, stageFlip = null;
+function setStageLight(light, flip) { if (light === stageLight) return; stageLight = light; stageFlip = flip || null; applyTheme(store.get("localStorage", "mc_theme")); }
 function applyTheme(t) {
+  if (stageLight) t = stageLight;
   if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
   const dark = effectiveDark();
   els.themeIc.firstElementChild.setAttribute("href", dark ? "#i-sun" : "#i-moon");
@@ -1894,7 +1898,7 @@ const effectiveDark = () => {
 };
 const toggleTheme = () => {
   const next = effectiveDark() ? "light" : "dark";
-  store.set("localStorage", "mc_theme", next); applyTheme(next);
+  store.set("localStorage", "mc_theme", next); if (stageLight) stageFlip?.(next); applyTheme(next);
 };
 els.btnTheme.addEventListener("click", toggleTheme);
 $("btn-theme-side").addEventListener("click", toggleTheme); // phones: the top bar has no room for it
@@ -2296,7 +2300,7 @@ initVoiceMenu({ $, h });
 studio = initStudio({
   json, h, ago,
   els: { section: $("studio") },
-  app: {
+  app: { setStageLight, 
     // Opening a thread from the floor leaves the Studio: the sidebar goes back to Bots (or Sessions for the main Daebot) and the thread shows.
     openSession: async (id) => {
       const s = state.sessions.find((x) => x.id === id);

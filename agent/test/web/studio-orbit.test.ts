@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error plain browser module
-import { discLayout, project, pulsePlan, greeting, osKind } from "../../web/studio-orbit.js";
+import { discLayout, project, pulsePlan, greeting, osKind, angleOf, sideYaw } from "../../web/studio-orbit.js";
 
 const bot = (id: string, x: object = {}) => ({ id, name: id, status: "idle", ...x });
 const team = (n: number, depts = 3) => { const bots = [bot("main"), ...Array.from({ length: n }, (_, i) => bot(`b${i}`))]; return { bots, departments: [{ slug: "manager-office", name: "Manager office", bots: ["main"] }, ...Array.from({ length: depts }, (_, d) => ({ slug: `d${d}`, name: `D${d}`, palette: "teal", bots: bots.slice(1).filter((_, i) => i % depts === d).map((b) => b.id) }))] }; };
@@ -43,4 +43,26 @@ test("one person has a personal OS; a teammate makes it a company OS", () => {
   assert.equal(osKind([]), "Your personal OS"); assert.equal(osKind(undefined), "Your personal OS");
   assert.equal(osKind([{ username: "x", teammate: false }]), "Your personal OS");
   assert.equal(osKind([{ username: "x", teammate: true }]), "Your company OS");
+});
+
+test("the main Daebot stays front centre however far the ring turns; every other bot turns with it", () => {
+  const cam = { dist: 3.4, cx: 0, cy: 0, scale: 100, pitch: .66 };
+  for (const yaw of [-2, 0, .7, 3]) {
+    const a = angleOf({ a: 1 }, "main", yaw), q = project({ x: Math.cos(a) * .5, y: 0, z: Math.sin(a) * .5 }, { ...cam, yaw });
+    assert.ok(Math.abs(q.x) < 1e-6 && q.y > 0);
+    assert.equal(angleOf({ a: 1 }, "b1", yaw), 1);
+  }
+});
+
+test("on a phone a picked bot stops beside the MIND, and nobody is left at the very front", () => {
+  const front = (a: number) => Math.acos(Math.max(-1, Math.min(1, Math.cos(a - Math.PI / 2))));
+  for (const n of [1, 2, 3, 6, 9]) {
+    const l = discLayout(team(n));
+    for (const [id, p] of l.bots as Map<string, any>) {
+      if (id === "main") continue;
+      const yaw = sideYaw(l, id);
+      assert.ok(front(p.a + yaw) > 1.2, `${n} ${id} beside`);
+      if (n <= 6) for (const [k, q] of l.bots as Map<string, any>) if (k !== "main" && k !== id) assert.ok(front(q.a + yaw) > .35, `${n} ${id} leaves ${k} at the front`);
+    }
+  }
 });

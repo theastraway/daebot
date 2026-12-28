@@ -47,10 +47,14 @@ export function discLayout(v) {
   const angles = [...bots].filter(([id]) => id !== "main").map(([, p]) => p.a), off = (x) => Math.abs(((x - FRONT + Math.PI) % TAU + TAU) % TAU - Math.PI);
   let turn = 0, best = -1;
   if (known.has("main")) for (let i = -30; i <= 30; i++) { const d = i * .02, m = Math.min(...angles.map((x) => off(x + d))) - Math.abs(d) * .05; if (m > best + 1e-9) { best = m; turn = d; } }
+  if (total <= 2) turn = -.3 - bots.get(depts[0].ids[0]).a; // one or two bots stand beside the MIND, not behind it
   for (const [id, p] of bots) if (id !== "main") p.a += turn;
   for (const s of sectors) { s.a0 += turn; s.a1 += turn; s.mid += turn; }
   return { bots, sectors };
 }
+
+/** A bot's angle on the disc right now. The main Daebot does not turn with the ring: it stays front centre, so nothing covers the MIND. */
+export const angleOf = (at, id, yaw) => (id === "main" ? FRONT - yaw : at.a);
 
 /** A point on the disc to the screen: yaw round the axis, tilt (pitch 90 deg = straight down), then perspective. depth grows toward the viewer. */
 export function project(p, cam) {
@@ -60,6 +64,20 @@ export function project(p, cam) {
   const y2 = z * sp - p.y * cp, depth = z * cp + p.y * sp;
   const k = cam.dist / (cam.dist - depth);
   return { x: cam.cx + x * k * cam.scale, y: cam.cy + y2 * k * cam.scale, k, depth };
+}
+
+/** What a new team can be asked first. Each one is something a bot can do with your MIND and the web, with nothing else connected. */
+export const FIRST_JOBS = ["Every weekday at 8 AM, tell me what needs my attention today", "Research my three closest competitors and what they changed this month", "Every Friday at 4 PM, sum up what got done this week"];
+
+/** Phone: the turn that puts a picked bot at one side of the MIND with no other bot at the very front, where the task box would hide its name. */
+export function sideYaw(layout, id) {
+  const at = layout.bots.get(id), others = [...layout.bots].filter(([k]) => k !== id && k !== "main").map(([, p]) => p.a);
+  let best = -.3 - at.a, most = -1;
+  for (let i = 0; i <= 26; i++) for (const spot of [-1 + i * .05, Math.PI + 1 - i * .05]) {
+    const yaw = spot - at.a, clear = others.length ? Math.min(...others.map((a) => Math.acos(clamp(Math.cos(a + yaw - FRONT), -1, 1)))) : 1;
+    const score = Math.min(clear, .6) - Math.abs(Math.sin(spot) + .3) * .05; if (score > most + 1e-9) { most = score; best = yaw; }
+  }
+  return best;
 }
 
 /** The pulses to play: one per report filed to MIND today (oldest first), then every job running now. Never anything else. */
@@ -88,40 +106,47 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
   const btn = (cls, text, label, fn) => { const b = h("button", cls, text); b.type = "button"; if (label) { b.setAttribute("aria-label", label); b.title = label; } b.addEventListener("click", fn); return b; };
 
   let scene = "dark"; try { if (localStorage.getItem(SCENE_KEY) === "light") scene = "light"; } catch { /* per viewer */ }
-  const sceneBtn = btn("orb-tool", "", "", () => { scene = scene === "dark" ? "light" : "dark"; try { localStorage.setItem(SCENE_KEY, scene); } catch { /* per viewer */ } paintScene(); });
-  const paintScene = () => { root.dataset.scene = scene; sceneBtn.textContent = scene === "dark" ? "Light" : "Dark"; sceneBtn.title = `Switch to the ${scene === "dark" ? "light" : "dark"} scene`; draw(); };
+  const paintScene = () => { root.dataset.scene = scene; draw(); };
   const find = h("input", "orb-find"); find.type = "search"; find.placeholder = "Find a bot"; find.setAttribute("aria-label", "Find a bot"); find.autocomplete = "off";
   const matches = () => { const q = find.value.trim().toLowerCase(); return q ? view.bots.filter((b) => `${b.name} ${b.purpose || ""}`.toLowerCase().includes(q)).sort((a, b) => b.name.toLowerCase().includes(q) - a.name.toLowerCase().includes(q)) : []; };
   find.addEventListener("input", () => { const m = new Set(matches().map((b) => b.id)); for (const [id, p] of pods) p.el.classList.toggle("miss", !!find.value.trim() && !m.has(id)); });
   find.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); const m = matches()[0]; if (m) { find.value = ""; for (const p of pods.values()) p.el.classList.remove("miss"); select(m.id); } } else if (e.key === "Escape") { find.value = ""; for (const p of pods.values()) p.el.classList.remove("miss"); } });
-  tools.append(find, btn("orb-tool sq", "\u2212", "Zoom out", () => zoomBy(1 / 1.2)), btn("orb-tool sq", "+", "Zoom in", () => zoomBy(1.2)), btn("orb-tool", "Reset", "Back to the whole team", () => { select(""); goal.zoom = 1; goal.yaw = nearest(0); goal.pitch = tilt(); wake(); }), sceneBtn);
+  tools.append(find, btn("orb-tool sq", "\u2212", "Zoom out", () => zoomBy(1 / 1.2)), btn("orb-tool sq", "+", "Zoom in", () => zoomBy(1.2)), btn("orb-tool", "Reset", "Back to the whole team", () => { select(""); goal.zoom = 1; goal.yaw = nearest(0); goal.pitch = tilt(); glideTo(); wake(); }));
 
   // One box to type in: it goes to the bot you picked, or to your main Daebot.
-  const ask = h("form", "orb-ask"), askIn = h("input", ""), askBtn = h("button", "", "Send"), askSay = h("span", "orb-ask-say"); askBtn.type = "submit"; askSay.setAttribute("role", "status");
-  askIn.type = "text"; askIn.maxLength = 4000; askIn.autocomplete = "off"; ask.append(askIn, askBtn, askSay);
+  const ask = h("form", "orb-ask"), askIn = h("textarea", ""), askBtn = h("button", "", "Send"), askSay = h("span", "orb-ask-say"); askBtn.type = "submit"; askSay.setAttribute("role", "status");
+  // the box grows with what is in it, up to four lines; Enter sends, Shift+Enter starts a new line
+  const fitAsk = () => { askIn.style.height = "38px"; if (askIn.value) askIn.style.height = `${Math.min(104, Math.max(38, askIn.scrollHeight))}px`; };
+  askIn.rows = 1; askIn.addEventListener("input", fitAsk);
+  askIn.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); ask.requestSubmit(); } });
+  askIn.maxLength = 4000; askIn.autocomplete = "off"; ask.append(askIn, askBtn, askSay);
   const askTarget = () => (view && view.bots.find((b) => b.id === (sel || "main"))) || { id: "main", name: "Daebot" };
   const paintAsk = () => { const t = askTarget(); askIn.placeholder = t.id === "main" ? "Give your team a task" : `Give ${t.name} a task`; askIn.setAttribute("aria-label", askIn.placeholder); };
   ask.addEventListener("submit", async (e) => {
     e.preventDefault(); const text = askIn.value.trim(), t = askTarget(); if (!text || askBtn.disabled) return;
     askBtn.disabled = true; askSay.textContent = "Sending";
-    try { await sendTask(t.id, text); askIn.value = ""; askSay.textContent = `${t.name} has it.`; }
+    try { await sendTask(t.id, text); askIn.value = ""; fitAsk(); askSay.textContent = `${t.name} has it.`; }
     catch (err) { askSay.textContent = `Not sent. ${(err && err.message) || "Try again."}`; }
     askBtn.disabled = false; setTimeout(() => { askSay.textContent = ""; }, 6000);
   });
   root.append(stage, head, tools, panel, ask);
 
   // ---- state ----
-  const PITCH = .66, tilt = () => (phone ? 1.08 : PITCH);
+  const PITCH = .66, tilt = () => (phone ? 1.3 : PITCH);
   let view = null, sel = "", layout = { bots: new Map(), sectors: [] }, graph = null, core = [], coreEdges = [], plan = { filed: [], running: [] }, panelSig = "", podSig = "", phone = false;
   const pods = new Map(), deptEls = new Map();
   const cam = { yaw: -.5, pitch: 1.5, zoom: .72, dist: 3.4, cx: 0, cy: 0, scale: 1 }, goal = { yaw: 0, pitch: PITCH, zoom: 1 };
   let W = 0, H = 0, raf = 0, t0 = 0, last = 0, drag = null, touched = 0, opened = false, tiltWas = false, hoverId = "";
+  // a turn the eye can follow: it eases in and out over about a second, and names step out of the way while it runs
+  let glide = null, airy = 1;
+  const glideTo = () => { glide = { t: performance.now(), yaw: cam.yaw, pitch: cam.pitch, zoom: cam.zoom }; };
   const ctx = canvas.getContext ? canvas.getContext("2d") : null;
   const nearest = (yaw) => yaw + Math.round((cam.yaw - yaw) / TAU) * TAU;
 
   const coreBtn = h("button", "orb-core"); coreBtn.type = "button";
   { const im = h("img", ""); im.src = "/brand/mind-flame.png"; im.alt = ""; im.width = 34; im.height = 34; const tx = h("span", "orb-core-t"); tx.append(h("b", "", "Your MIND"), h("span", "", "")); coreBtn.append(im, tx); coreBtn.addEventListener("click", () => (openBrain ? openBrain() : openRoom("mymind"))); }
   layer.append(coreBtn);
+  const coreTx = coreBtn.querySelector(".orb-core-t"), coreTag = { x: 0, ty: 0, tw: 0, th: 0 };
 
   /** The real knowledge graph as the core: the best-connected nodes sit nearest the centre. */
   function setGraph(g) {
@@ -130,8 +155,8 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     const nodes = [...g.nodes].sort((a, b) => (b.degree || 0) - (a.degree || 0)).slice(0, 120), idx = new Map(), n = nodes.length;
     core = nodes.map((nd, i) => {
       idx.set(nd.id, i);
-      const y = 1 - (2 * (i + .5)) / n, rr = Math.sqrt(1 - y * y), a = i * 2.399963, r = .115 + .17 * Math.pow((i + 1) / n, .55), s = hash(nd.id);
-      return { x: Math.cos(a) * rr * r, y: y * r * .92 + .1, z: Math.sin(a) * rr * r, s: 1 + Math.min(2.4, Math.sqrt(nd.degree || 0) * .42), hot: s % 5 === 0, ph: (s % 628) / 100 };
+      const y = 1 - 2 * ((.5 + i * .7548776662) % 1), rr = Math.sqrt(1 - y * y), a = ((i * .5698402909) % 1) * TAU, r = .115 + .17 * Math.pow((i + 1) / n, .55), s = hash(nd.id);
+      return { x: Math.cos(a) * rr * r, y: y * r * .92 + .1, z: Math.sin(a) * rr * r, s: 1 + Math.min(2.4, Math.sqrt(nd.degree || 0) * .42), d: Math.min(7, nd.degree || 0), h: s, hot: s % 5 === 0, ph: (s % 628) / 100 };
     });
     coreEdges = (g.edges || []).map((e) => [idx.get(e.a), idx.get(e.b)]).filter(([a, b]) => a !== undefined && b !== undefined).slice(0, 260);
     if (view) paintCore();
@@ -167,12 +192,12 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
       const at = layout.bots.get(b.id); if (!at) continue;
       const duty = dutyFor(b, t), psig = JSON.stringify([b.name, b.color, b.face, duty, podWord(b, duty, t)]);
       let p = pods.get(b.id);
-      if (!p) { const el = h("button", "orb-bot"); el.type = "button"; el.addEventListener("click", () => { if (drag && drag.moved) return; select(sel === b.id ? "" : b.id); }); el.addEventListener("pointerenter", () => { hoverId = b.id; if (p.face) p.face.hot = true; wake(); }); el.addEventListener("pointerleave", () => { hoverId = ""; if (p.face) p.face.hot = false; wake(); }); layer.append(el); p = { el, sig: "" }; pods.set(b.id, p); }
+      if (!p) { const el = h("button", "orb-bot"); el.type = "button"; el.addEventListener("click", () => { if (drag && drag.moved) return; select(sel === b.id ? "" : b.id); }); el.addEventListener("pointerenter", () => { hoverId = b.id; if (p.face) p.face.hot = true; wake(); }); el.addEventListener("pointerleave", () => { hoverId = ""; if (p.face) p.face.hot = false; wake(); }); layer.append(el); p = { el, sig: "", id: b.id }; pods.set(b.id, p); }
       p.at = at; p.color = rgb(safeColor(b.color)); p.duty = duty; p.lit = litToday(b); p.reports = Math.min(10, (view.results || []).filter((r) => r.bot === b.id && r.status === "ok").length);
       if (p.sig === psig) continue; p.sig = psig;
       p.el.className = `orb-bot ${duty}${p.lit ? " lit" : ""}${b.id === "main" ? " main" : ""}${sel === b.id ? " on" : ""}`;
       p.el.style.setProperty("--bc", safeColor(b.color));
-      const pod = h("span", "orb-pod"), av = avatarFor(h, b, 40); p.face = av.querySelector("m-bot");
+      const pod = h("span", "orb-pod"), av = avatarFor(h, b, 40); p.face = av.querySelector("m-bot"); p.av = av;
       if (p.face && duty === "working") p.face.setAttribute("mood", "think"); else if (p.face && duty === "blocked") p.face.setAttribute("mood", "alert"); else if (p.face && duty === "paused") p.face.setAttribute("mood", "sleep");
       pod.append(h("i", "orb-rim"), h("i", "orb-gloss"), av);
       const tag = h("span", "orb-tag"); tag.append(h("b", "", b.name), h("span", "", podWord(b, duty, t)));
@@ -192,7 +217,7 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     if (b) {
       const duty = dutyFor(b, t), hd = h("header", "orb-ph"); hd.style.setProperty("--bc", safeColor(b.color));
       const pod = h("span", "orb-pod"); pod.append(h("i", "orb-rim"), h("i", "orb-gloss"), avatarFor(h, b, 46));
-      const id = h("div", ""); id.append(h("h3", "", b.name), h("span", `orb-st ${duty}`, podWord(b, duty, t)));
+      const id = h("div", ""); id.append(h("h3", "", b.name), h("span", `orb-st ${duty === "working" || duty === "blocked" ? duty : litToday(b) ? "fresh" : ""}`, podWord(b, duty, t)));
       hd.append(pod, id, btn("orb-x", "\u00d7", "Close", () => select(""))); out.push(hd);
       if (b.purpose) out.push(h("p", "orb-purpose", b.purpose));
       if (b.status === "blocked") out.push(row("Needs you", ((view.needsYou || []).find((x) => x.bot === b.id) || {}).title || "Waiting for your answer", "Open it", () => openNeeds()));
@@ -205,7 +230,11 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
       if (needs.length) { out.push(h("h3", "orb-h", "Needs you")); out.push(row("", needs[0].title, needs.length > 1 ? `and ${needs.length - 1} more` : "", () => openNeeds())); }
       if (found.length) { out.push(h("h3", "orb-h", "What your bots found")); for (const r of found) out.push(row(nb(`${r.botName} \u00b7 ${whenText(r.at, t)}`), r.headline, "", r.threadId ? () => openReport(r.threadId) : null)); }
       if (next.length) { out.push(h("h3", "orb-h", "Coming up")); for (const s of next) out.push(row("", s.botName, nb(`${s.name} \u00b7 ${nextText(s.nextDueAt, t)}`))); }
-      if (!out.length) { out.push(h("h3", "orb-h", "Your team is ready")); out.push(h("p", "orb-purpose", "Pick a bot and give it a job. What it finds shows up here and is filed in your MIND.")); }
+      if (!out.length) { const who = view.bots.find((x) => x.id !== "main" && dutyFor(x, t) === "off") || view.bots.find((x) => x.id !== "main") || view.bots[0] || { id: "main", name: "Daebot" };
+        out.push(h("h3", "orb-h", `Give ${who.name} a job`), h("p", "orb-purpose", "What it finds shows up here and is filed in your MIND. Start with one of these, or type your own."));
+        // an example only fills the box: nothing is sent until you press Send
+        for (const job of FIRST_JOBS) out.push(row("", job, "", () => { if (who.id !== "main") select(who.id); askIn.value = job; fitAsk(); askIn.focus({ preventScroll: true }); }));
+      }
       if (found.length) out.push(btn("orb-more", "All reports", "", () => openRoom("today")));
     }
     panel.replaceChildren(...out); if (b && !still()) { panel.classList.remove("in"); void panel.offsetWidth; panel.classList.add("in"); }
@@ -216,14 +245,15 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     for (const [k, p] of pods) { p.el.classList.toggle("on", k === id); p.el.setAttribute("aria-pressed", String(k === id)); }
     root.classList.toggle("picked", !!id);
     const at = layout.bots.get(id);
-    if (at && id !== "main") { goal.yaw = nearest(FRONT - at.a - .35); goal.zoom = Math.max(goal.zoom, 1.08); } else if (!id) goal.zoom = 1;
-    touched = performance.now();
+    // on a phone the picked bot stops beside the MIND: at the front its name would sit behind the task box
+    if (at && id !== "main") { goal.yaw = nearest(phone ? sideYaw(layout, id) : FRONT - .35 - at.a); goal.zoom = phone ? 1 : Math.max(goal.zoom, 1.08); } else if (!id) goal.zoom = 1;
+    touched = performance.now(); glideTo();
     if (view) { paintPanel(now()); paintAsk(); }
     wake();
   }
 
   // ---- input: drag turns and tilts, wheel and pinch zoom ----
-  const zoomBy = (k) => { goal.zoom = clamp(goal.zoom * k, .6, 2.6); wake(); };
+  const zoomBy = (k) => { glide = null; goal.zoom = clamp(goal.zoom * k, .6, 2.6); wake(); };
   const fingers = new Map(); let pinch = 0;
   stage.addEventListener("pointerdown", (e) => { if (e.button) return; fingers.set(e.pointerId, e); if (fingers.size === 1) drag = { id: e.pointerId, x: e.clientX, y: e.clientY, yaw: goal.yaw, pitch: goal.pitch, moved: false }; else pinch = 0; });
   addEventListener("pointermove", (e) => {
@@ -231,7 +261,7 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     if (fingers.size === 2) { const [a, b] = [...fingers.values()], d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY); if (pinch) zoomBy(d / pinch); pinch = d; return; }
     if (!drag || drag.id !== e.pointerId) return;
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (!drag.moved && Math.hypot(dx, dy) < 5) return;
-    drag.moved = true; root.classList.add("turning"); goal.yaw = drag.yaw - dx * .006; if (!phone) goal.pitch = clamp(drag.pitch + dy * .004, .28, 1.45); touched = performance.now(); wake();
+    drag.moved = true; glide = null; root.classList.add("turning"); goal.yaw = drag.yaw - dx * .006; if (!phone) goal.pitch = clamp(drag.pitch + dy * .004, .28, 1.45); touched = performance.now(); wake();
   });
   const up = (e) => { if (!fingers.delete(e.pointerId)) return; pinch = 0; root.classList.remove("turning"); const d = drag; setTimeout(() => { if (drag === d) drag = null; }, 0); };
   addEventListener("pointerup", up); addEventListener("pointercancel", up);
@@ -253,17 +283,18 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     ctx.strokeStyle = style; ctx.lineWidth = w; ctx.stroke();
   }
   /** The line of light from a bot to the core, lifted into a low arc. */
-  const arcPt = (at, k) => { const r = lerp(at.r, .2, k); return disc(at.a, r, .1 * k + Math.sin(k * Math.PI) * .1); };
+  const arcPt = (p, k) => { const r = lerp(p.at.r, .2, k); return disc(angleOf(p.at, p.id, cam.yaw), r, .1 * k + Math.sin(k * Math.PI) * .1); };
   function glow(q, r, c, a) { const g = ctx.createRadialGradient(q.x, q.y, 0, q.x, q.y, r); g.addColorStop(0, css(c, a)); g.addColorStop(1, css(c, 0)); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(q.x, q.y, r, 0, TAU); ctx.fill(); }
 
   function draw(ts = performance.now()) {
     if (!view || !root.isConnected || !size()) return;
     const quiet = still(), dark = scene === "dark";
     const ink = dark ? [246, 234, 216] : [58, 44, 34], warm = dark ? [255, 210, 90] : [190, 120, 10], red = dark ? [255, 92, 80] : [205, 38, 38];
-    const time = ts / 1000, intro = quiet ? 1 : clamp((ts - t0) / 2200, 0, 1), show = quiet ? 1 : easeOut((ts - t0 - 1100) / 1100);
+    const time = ts / 1000, intro = quiet ? 1 : clamp((ts - t0) / 2200, 0, 1), show = quiet ? 1 : easeOut((ts - t0 - 700) / 900);
+    { let i = 0; for (const p of pods.values()) p.show = quiet ? 1 : easeOut((ts - t0 - 180 - 60 * Math.min(i++, 14)) / 650); }
     const side = phone ? 0 : panel.offsetWidth + 22;
-    cam.cx = (W - side) / 2; cam.cy = phone ? H * .46 : 78 + (H - 78 - 96) * .47;
-    cam.scale = (phone ? Math.min(W * .37, H * .42) : Math.min((W - side) * .36, (H - 174) * .72)) * cam.zoom;
+    cam.cx = (W - side) / 2; cam.cy = phone ? H * .47 : 78 + (H - 78 - 96) * .445;
+    cam.scale = (phone ? Math.min(W * .385, H * .42) : Math.min((W - side) * .36, (H - 174) * .72)) * cam.zoom * (pods.size < 4 ? .86 : 1);
     if (!ctx) return place(show);
     ctx.clearRect(0, 0, W, H); ctx.lineCap = "round"; ctx.globalCompositeOperation = dark ? "lighter" : "source-over";
     const mid = project({ x: 0, y: .1, z: 0 }, cam);
@@ -276,7 +307,7 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
       const a1 = lerp(s.a0, s.a1, easeIO(intro)), n = Math.max(6, Math.ceil((a1 - s.a0) * 16));
       ctx.beginPath(); for (let i = 0; i <= n; i++) { const q = project(disc(lerp(s.a0, a1, i / n), 1.06), cam); if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); } for (let i = n; i >= 0; i--) { const q = project(disc(lerp(s.a0, a1, i / n), .56), cam); ctx.lineTo(q.x, q.y); } ctx.closePath();
       const g = ctx.createRadialGradient(cam.cx, cam.cy, cam.scale * .3, cam.cx, cam.cy, cam.scale * 1.2); g.addColorStop(0, css(c, 0)); g.addColorStop(1, css(c, dark ? .16 : .13)); ctx.fillStyle = g; ctx.fill();
-      ring(1.06, css(c, dark ? .85 : .8), 2, s.a0, a1);
+      ring(1.06, css(c, (dark ? .85 : .8) * (layout.sectors.length < 2 ? .45 : 1)), layout.sectors.length < 2 ? 1.4 : 2, s.a0, a1);
     }
     // bots that talked to each other in the last days: a dotted arc between their departments (real counts)
     ctx.setLineDash([1.5, 6]);
@@ -285,52 +316,70 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     // lines of light
     for (const [id, p] of pods) {
       const hot = id === sel || id === hoverId, a = (hot ? .95 : p.duty === "working" ? .85 : p.lit ? .62 : .17) * show, c = dark ? mixc(p.color, [255, 255, 255], .3) : mixc(p.color, [20, 16, 12], .15);
-      const p0 = project(arcPt(p.at, 0), cam), p1 = project(arcPt(p.at, 1), cam), g = ctx.createLinearGradient(p0.x, p0.y, p1.x, p1.y); g.addColorStop(0, css(c, a)); g.addColorStop(1, css(warm, a * .7));
-      ctx.beginPath(); for (let i = 0; i <= 18; i++) { const q = project(arcPt(p.at, i / 18), cam); if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); }
+      const p0 = project(arcPt(p, 0), cam), p1 = project(arcPt(p, 1), cam), g = ctx.createLinearGradient(p0.x, p0.y, p1.x, p1.y); g.addColorStop(0, css(c, a)); g.addColorStop(1, css(warm, a * .7));
+      ctx.beginPath(); for (let i = 0; i <= 18; i++) { const q = project(arcPt(p, i / 18), cam); if (i) ctx.lineTo(q.x, q.y); else ctx.moveTo(q.x, q.y); }
       ctx.strokeStyle = g; if (hot || p.lit || p.duty === "working") { ctx.globalAlpha = .22; ctx.lineWidth = 6; ctx.stroke(); ctx.globalAlpha = 1; } ctx.lineWidth = hot ? 2.2 : 1.4; ctx.stroke();
       // one spark per report it has made
-      const o = project(disc(p.at.a, p.at.r), cam); for (let i = 0; i < p.reports; i++) { const an = (i / p.reports) * TAU + (quiet ? 0 : time * .12), rr = (p.r || 30) * 1.24; ctx.fillStyle = css(c, .85 * show); ctx.beginPath(); ctx.arc(o.x + Math.cos(an) * rr, (p.y || o.y) + Math.sin(an) * rr, 1.5, 0, TAU); ctx.fill(); }
+      const o = project(disc(angleOf(p.at, id, cam.yaw), p.at.r), cam); for (let i = 0; i < p.reports; i++) { const an = (i / p.reports) * TAU + (quiet ? 0 : time * .12), rr = (p.r || 30) * 1.24; ctx.fillStyle = css(c, .85 * show); ctx.beginPath(); ctx.arc(o.x + Math.cos(an) * rr, (p.y || o.y) + Math.sin(an) * rr, 1.5, 0, TAU); ctx.fill(); }
     }
     // the core: your MIND's own nodes and links, turning slowly
     if (core.length) {
-      const spin = quiet ? 0 : time * .07, cs = Math.cos(spin), sn = Math.sin(spin), grow = easeOut(intro * 1.3);
+      const spin = quiet ? 0 : time * .07, cs = Math.cos(spin), sn = Math.sin(spin), grow = easeOut(intro * 1.3) * (pods.size < 4 ? 1.08 : 1);
       const P = core.map((n) => project({ x: (n.x * cs - n.z * sn) * grow, y: n.y * grow, z: (n.x * sn + n.z * cs) * grow }, cam));
-      ctx.beginPath(); for (const [a, b] of coreEdges) { ctx.moveTo(P[a].x, P[a].y); ctx.lineTo(P[b].x, P[b].y); } ctx.strokeStyle = css(ink, dark ? .2 : .22); ctx.lineWidth = .8; ctx.stroke();
+      ctx.beginPath(); for (const [a, b] of coreEdges) { ctx.moveTo(P[a].x, P[a].y); ctx.lineTo(P[b].x, P[b].y); } ctx.strokeStyle = css(ink, dark ? .22 : .24); ctx.lineWidth = .7; ctx.stroke();
+      // round each topic, one fine point per link it has: a well-connected MIND is visibly denser
+      const u = cam.scale * .052;
+      core.forEach((n, i) => { const q = P[i]; ctx.fillStyle = css(i % 4 ? ink : warm, clamp(.5 + q.depth * 1.4, .25, .9)); for (let j = 0; j < n.d; j++) { const an = (j / n.d) * TAU + n.ph + (quiet ? 0 : time * (.1 + (n.h % 7) * .02)), rr = u * (.45 + ((n.h >> (j * 3)) % 8) * .1); ctx.fillRect(q.x + Math.cos(an) * rr, q.y + Math.sin(an) * rr * .7, 1.3, 1.3); } });
       core.forEach((n, i) => { const q = P[i], c = n.hot ? red : i % 3 ? ink : warm, a = clamp(.5 + q.depth * 1.6, .3, 1); ctx.fillStyle = css(c, a); ctx.beginPath(); ctx.arc(q.x, q.y, n.s * q.k * clamp(cam.scale / 380, .6, 1.5), 0, TAU); ctx.fill(); if (n.s > 2.2) glow(q, n.s * 5, c, .3 * a); });
     }
     // pulses: today's filed reports, one after another, and a steady stream from a bot that is working
     if (!quiet && show > .9) {
-      const shot = (id, k) => { const p = pods.get(id); if (!p || k <= 0 || k >= 1) return; const e = easeIO(k), c = mixc(p.color, dark ? [255, 255, 255] : [20, 16, 12], .35); for (let i = 7; i >= 0; i--) { const q = project(arcPt(p.at, clamp(e - i * .018, 0, 1)), cam); glow(q, (i ? 5 : 13) * q.k, c, i ? .32 * (1 - i / 8) : .95); } };
+      const shot = (id, k) => { const p = pods.get(id); if (!p || k <= 0 || k >= 1) return; const e = easeIO(k), c = mixc(p.color, dark ? [255, 255, 255] : [20, 16, 12], .35); for (let i = 7; i >= 0; i--) { const q = project(arcPt(p, clamp(e - i * .018, 0, 1)), cam); glow(q, (i ? 5 : 13) * q.k, c, i ? .32 * (1 - i / 8) : .95); } };
       const step = 1.5, loop = Math.max(8, plan.filed.length * step + 4), at = ((ts - t0) / 1000 - 2.2) % loop; plan.filed.forEach((id, i) => shot(id, (at - i * step) / 1.7));
       for (const id of plan.running) for (let j = 0; j < 3; j++) shot(id, (time / 2.4 + j / 3) % 1);
     }
+    // names sit in clear air: every line fades out behind them
+    ctx.globalCompositeOperation = "destination-out";
+    for (const p of [...pods.values(), coreTag]) if (p.tw) { ctx.save(); ctx.translate(p.x, p.ty + p.th / 2); ctx.scale(p.tw / 2 + 14, p.th / 2 + 9); const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1); const f = p === coreTag ? .5 * show : .82 * p.show * airy; g.addColorStop(0, `rgba(0,0,0,${f})`); g.addColorStop(.6, `rgba(0,0,0,${f * .9})`); g.addColorStop(1, "rgba(0,0,0,0)"); ctx.fillStyle = g; ctx.beginPath(); ctx.arc(0, 0, 1, 0, TAU); ctx.fill(); ctx.restore(); }
     ctx.globalCompositeOperation = "source-over";
     place(show);
   }
   function place(show) {
-    const base = phone ? (pods.size > 10 ? 38 : 46) : root.dataset.size === "s" ? 40 : root.dataset.size === "m" ? 52 : 68;
-    const q0 = project({ x: 0, y: .1, z: 0 }, cam); coreBtn.style.transform = `translate(${q0.x.toFixed(1)}px,${q0.y.toFixed(1)}px) translate(-50%,-17px)`; coreBtn.style.opacity = String(show); coreBtn.style.zIndex = "50";
+    const base = phone ? (pods.size > 10 ? 38 : 50) : root.dataset.size === "s" ? 40 : root.dataset.size === "m" ? 52 : 68;
+    const q0 = project({ x: 0, y: .1, z: 0 }, cam); coreBtn.style.transform = `translate(${q0.x.toFixed(1)}px,${q0.y.toFixed(1)}px) translate(-50%,-17px)`; coreBtn.style.opacity = String(show); coreBtn.style.zIndex = "50"; coreTag.x = q0.x; coreTag.ty = q0.y + 21; coreTag.tw = coreTx.offsetWidth; coreTag.th = coreTx.offsetHeight;
     const spots = [];
-    for (const [id, p] of pods) { const q = project(disc(p.at.a, p.at.r, .02), cam), s = clamp(q.k * (.72 + .28 * cam.zoom), .72, 1.3); spots.push({ id, p, q, s, y: q.y, r: (base * s) / 2 }); }
+    for (const [id, p] of pods) { const q = project(disc(angleOf(p.at, id, cam.yaw), p.at.r, .02), cam), s = clamp(q.k * (.72 + .28 * cam.zoom), .72, 1.3); spots.push({ id, p, q, s, y: q.y, r: (base * s) / 2 }); }
     // A bot in front never hides the name of the one behind it: it slides down just enough to clear it.
     spots.sort((a, b) => a.y - b.y);
     const tall = phone ? 24 : 40, near = phone ? 62 : 104;
     for (let i = 1; i < spots.length; i++) for (let k = 0; k < i; k++) { const b = spots[k], f = spots[i], over = b.y + b.r + tall - (f.y - f.r); if (over > 0) f.y += Math.min(over, phone ? 26 : 46) * clamp((near - Math.abs(f.q.x - b.q.x)) / 24, 0, 1); }
     for (const { id, p, q, s, y, r } of spots) {
-      p.r = r; p.y = y;
-      p.el.style.transform = `translate(${q.x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,${(-r).toFixed(1)}px)`; p.el.style.setProperty("--ps", `${(base * s).toFixed(1)}px`); p.el.style.setProperty("--av", `${(base * s * .88).toFixed(1)}px`);
-      p.el.style.opacity = String(show); p.el.style.zIndex = String(id === hoverId || id === sel ? 200 : 60 + Math.round(q.depth * 40));
+      p.r = r; p.y = y; p.x = q.x;
+      if (!p.tag || !p.tag.isConnected) p.tag = p.el.querySelector(".orb-tag");
+      p.tw = p.tag ? p.tag.offsetWidth : 0; p.th = p.tag ? p.tag.offsetHeight : 0; p.ty = y + r + (id === sel ? 20 : 8);
+      p.el.style.transform = `translate(${q.x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,${(-r).toFixed(1)}px)`; p.el.style.setProperty("--ps", `${(base * s).toFixed(1)}px`); if (p.av) p.av.style.setProperty("--av", `${(base * s * (phone ? .6 : .66)).toFixed(1)}px`);
+      p.el.style.opacity = String(p.show); if (p.tag) p.tag.style.opacity = airy < 1 ? String(airy) : ""; p.el.style.zIndex = String(id === hoverId || id === sel ? 200 : 60 + Math.round(q.depth * 40));
     }
-    for (const s of layout.sectors) { const el = deptEls.get(s.slug), q = project(disc(s.mid, 1.17 + .04 * Math.abs(Math.cos(s.mid + cam.yaw))), cam); const cs = Math.cos(s.mid + cam.yaw), wd = el.offsetWidth || 60, lim = W - (phone ? 0 : panel.offsetWidth + 24), x = clamp(q.x + (cs * 50 - 50) / 100 * wd, 10, Math.max(10, lim - wd)); el.style.transform = `translate(${x.toFixed(1)}px,${q.y.toFixed(1)}px) translate(0,-50%)`; el.style.opacity = String(phone ? 0 : show * .95); }
+    const rim = phone ? [] : Array.from({ length: 96 }, (_, i) => project(disc((i / 96) * TAU, 1.09), cam));
+    for (const s of layout.sectors) {
+      // a department name takes the free spot nearest the middle of its arc, and keeps it while it stays free
+      const el = deptEls.get(s.slug), wd = el.offsetWidth || 60, lim = W - (phone ? 0 : panel.offsetWidth + 24), half = (s.a1 - s.a0) / 2;
+      const at = (o) => { const a = s.mid + o * half, cs = Math.cos(a + cam.yaw), q = project(disc(a, 1.17 + .04 * Math.abs(cs)), cam), x = clamp(q.x + (cs * 50 - 50) / 100 * wd, 10, Math.max(10, lim - wd)), y = q.y; return { x, y, rim: rim.some((r) => r.x > x - 8 && r.x < x + wd + 8 && Math.abs(r.y - y) < 14), ok: y < H - 96 && !spots.some(({ p }) => p.tw && x < p.x + p.tw / 2 + 8 && x + wd > p.x - p.tw / 2 - 8 && y - 9 < p.ty + p.th && y + 9 > p.y - p.r - 6) && !spots.some(({ p }) => Math.hypot(clamp(p.x, x, x + wd) - p.x, y - p.y) < p.r + 10) }; };
+      let spot = at(el._o || 0); if (!spot.ok || spot.rim) { const tries = [0, .35, -.35, .6, -.6, .85, -.85, 1, -1].map((o) => [o, at(o)]), best = tries.find(([, c]) => c.ok && !c.rim) || (spot.ok ? null : tries.find(([, c]) => c.ok)); if (best) { el._o = best[0]; spot = best[1]; } }
+      el.style.transform = `translate(${spot.x.toFixed(1)}px,${spot.y.toFixed(1)}px) translate(0,-50%)`; el.style.opacity = String(phone || !spot.ok ? 0 : show * airy * .95);
+    }
   }
   function frame(ts) {
     raf = 0; if (!root.isConnected || !view) return;
     const quiet = still(), dt = Math.min(.05, (ts - last) / 1000 || .016); last = ts;
     if (!t0) t0 = ts;
-    if (quiet) { cam.yaw = goal.yaw; cam.pitch = goal.pitch; cam.zoom = goal.zoom; draw(ts); return; }
+    if (quiet) { glide = null; airy = 1; cam.yaw = goal.yaw; cam.pitch = goal.pitch; cam.zoom = goal.zoom; draw(ts); return; }
     // a slow sway while nobody is steering; it holds still while a bot is picked, hovered or dragged
     const idle = !sel && !hoverId && !drag && ts - touched > 4000 && ts - t0 > 2600, sway = idle ? Math.sin((ts - t0) / 9000) * .07 : 0;
-    const k = 1 - Math.exp(-dt * (ts - t0 < 2400 ? 2.6 : 6)); cam.yaw = lerp(cam.yaw, goal.yaw + sway, k); cam.pitch = lerp(cam.pitch, goal.pitch, k); cam.zoom = lerp(cam.zoom, goal.zoom, k);
+    const k = 1 - Math.exp(-dt * (ts - t0 < 2400 ? 2.6 : 6)); 
+    const g = glide ? clamp((ts - glide.t) / 1050, 0, 1) : 1, e = g * g * g * (g * (g * 6 - 15) + 10);
+    if (glide && g < 1) { cam.yaw = lerp(glide.yaw, goal.yaw, e); cam.pitch = lerp(glide.pitch, goal.pitch, e); cam.zoom = lerp(glide.zoom, goal.zoom, e); airy = Math.abs(goal.yaw - glide.yaw) < .15 ? 1 : 1 - clamp(Math.min(g, 1 - g) * 7, 0, 1); }
+    else { glide = null; airy = 1; cam.yaw = lerp(cam.yaw, goal.yaw + sway, k); cam.pitch = lerp(cam.pitch, goal.pitch, k); cam.zoom = lerp(cam.zoom, goal.zoom, k); }
     draw(ts); wake();
   }
   function wake() { if (!raf && root.isConnected && !document.hidden && typeof requestAnimationFrame === "function") raf = requestAnimationFrame(frame); }
@@ -349,5 +398,8 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     setTimeout(wake, 0);
     return root;
   }
-  return { el: root, render, select, replay: () => { t0 = 0; cam.yaw = goal.yaw - .5; cam.pitch = 1.5; cam.zoom = .72; wake(); } };
+  return { el: root, render, select,
+    /** The Studio's one light switch drives this scene while the Overview is open. */
+    get scene() { return scene; }, setScene(next) { scene = next === "light" ? "light" : "dark"; try { localStorage.setItem(SCENE_KEY, scene); } catch { /* per viewer */ } paintScene(); },
+    replay: () => { t0 = 0; cam.yaw = goal.yaw - .5; cam.pitch = 1.5; cam.zoom = .72; wake(); } };
 }
