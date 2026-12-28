@@ -80,6 +80,7 @@ export interface RunnerDeps {
   poll?(owner: string, botId: string, trigger: NonNullable<Routine["trigger"]>, now: number, signal: AbortSignal): Promise<PollItem[]>;
   /** Company autopilot: runs an autopilot routine (a whole CEO cycle or the end-of-day report). Absent = such routines record an error. */
   autopilot?(a: { owner: string; botId: string; mode: "cycle" | "report" | "scorecard"; source: string; signal: AbortSignal }): Promise<{ ok: boolean; summary: string }>;
+  autopilotMax?: number;         // default 3: scheduled autopilot runs going at once, over all accounts; the others stay due and start as one ends
   autopilotTimeoutMs?: number;   // default 90 min: a cycle is several bot turns, and each deliverable is graded (and may be revised once)
   /** The gateway runs on the user's own computer (the desktop app): app_opened and wake exist, and `local` is kept in step. */
   desktop?: boolean;
@@ -102,6 +103,7 @@ export type FireResult =
 
 const HOUR = 3_600_000;
 const MAX_PAYLOAD_CHARS = 8000;
+const AUTOPILOT_MAX = 3;
 const QUEUE_CAP = 5;
 
 /** Data from outside must not be able to forge a kernel notice or close the fence around it. */
@@ -174,6 +176,10 @@ export class RoutineRunner {
       }
       const jitter = this.d.jitterMs ?? 5000;
       let walked = 0;
+      // Every company's cycle is due at the same hour. Nine at once filled the hosted server's memory (2026-12-28), so they start a few at a time.
+      const apMax = this.d.autopilotMax ?? AUTOPILOT_MAX;
+      let ap = 0;
+      for (const book of this.d.hub.all()) for (const r of book.peek()) if (r.autopilot && this.running.has(r.id)) ap++;
       for (const book of this.d.hub.all()) {
         // Thousands of books: let requests in between batches instead of holding the event loop for the whole walk.
         if (++walked % TICK_BATCH === 0) await new Promise<void>((r) => setImmediate(r));
@@ -185,12 +191,13 @@ export class RoutineRunner {
             if (r.trigger?.every && this.d.poll && due !== undefined && now >= due && !this.polling.has(r.id)) { const own = book.get(r.id); if (own) jobs.push(this.pollOne(book, own, now)); }
             continue;
           }
+          if (r.autopilot && ap >= apMax && !this.running.has(r.id)) continue; // not claimed, so it stays due
           const slot = book.claimSlot(r.id, now, jitterOf(r.id, jitter));
           if (slot === undefined) continue;
           if (!this.d.state(book.owner, book.botId)) { this.d.hub.drop(book.owner, book.botId); break; } // the bot is gone
           const own = book.get(r.id); if (!own) continue; // its own copy: a run holds it for minutes
           const f = this.start1(book, own, "timer", undefined, now);
-          if (f.ok) jobs.push(f.done);
+          if (f.ok) { if (r.autopilot) ap++; jobs.push(f.done); }
         }
       }
       if (this.d.desktop) {
