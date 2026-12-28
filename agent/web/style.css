@@ -3136,7 +3136,8 @@ button.oc-brain-pill:focus-visible { outline: 2px solid var(--focus); outline-of
 /* The Brain opens inside the app's main pane, under the top bar, so the sidebar and top bar (the app's own navigation) stay on
    screen and clickable. It used to cover the whole window: on the Mac app its close button sat under the title bar's drag
    region and did nothing, which left no way out. */
-.bx { position: absolute; top: calc(56px + env(safe-area-inset-top) + var(--evie-h, 0px)); left: 0; right: 0; bottom: 0; z-index: 9; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); background: var(--o-bg); color: var(--o-ink); -webkit-app-region: no-drag; }
+.bx { position: absolute; top: calc(56px + env(safe-area-inset-top) + var(--evie-h, 0px)); left: 0; right: 0; bottom: 0; z-index: 9; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr); background: var(--o-bg); color: var(--o-ink); }
+.win-overlay .bx, .mac-inset .bx { -webkit-app-region: no-drag; }
 .bx[hidden] { display: none; }
 .bx.has-detail { grid-template-columns: minmax(0, 1fr) minmax(280px, 360px); }
 .bx-head, .bx-minds, .bx-tools { grid-column: 1 / -1; }

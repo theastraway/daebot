@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -32,9 +32,10 @@ test("electron-builder keeps node-pty out of a merged asar and signs the helpers
   assert.deepEqual(PTY_WIN_SIGN_EXTS, [".exe", ".dll", ".node"]);
   assert.equal(typeof builderConfig.afterPack, "function");
   assert.ok(builderConfig.mac.hardenedRuntime);
-  const winArches = builderConfig.win.target.map((t) => t.arch);
-  assert.ok(winArches.some((a) => a.includes("x64") && a.includes("arm64")) || winArches.flat().includes("x64"));
-  assert.ok(JSON.stringify(builderConfig.win.target).includes("arm64"));
+  // No arch in the Windows target: it comes from the command, one per run (an arch list made each run overwrite the other installer, 2026-11-15).
+  assert.deepEqual(builderConfig.win.target, [{ target: "nsis" }]);
+  const distWin = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts["dist:win"];
+  for (const arch of ["x64", "arm64"]) assert.ok(distWin.includes(arch), `dist:win builds ${arch}`);
   assert.ok(JSON.stringify(builderConfig.linux.target).includes("x64"));
   assert.ok(JSON.stringify(builderConfig.mac.target).includes("universal"));
 });

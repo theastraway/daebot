@@ -68,12 +68,14 @@ test("watcher design holds against the real gateway: a WS resume of a live sessi
   });
   try {
     const { sessionId } = await (await fetch(`${url}/sessions`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ surface: "web" }) })).json();
+    const send = async (text) => { await (await fetch(`${url}/sessions/${sessionId}/send`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ text }) })).text(); }; // drains the SSE stream to its end
+    await send("hello"); // a chat is listed (so the watcher finds it) from its first message on
     watcher.start();
     await watcher.tick();
+    assert.ok(watcher.subscribed.has(sessionId), "the watcher found the live chat");
     await new Promise((r) => setTimeout(r, 200)); // let the resume frame land
-    const res = await fetch(`${url}/sessions/${sessionId}/send`, { method: "POST", headers: { ...auth, "content-type": "application/json" }, body: JSON.stringify({ text: "please email Jane" }) });
-    await res.text(); // drains the SSE stream to its end
-    await new Promise((r) => setTimeout(r, 200));
+    await send("please email Jane");
+    for (let i = 0; i < 50 && !seen.length; i++) await new Promise((r) => setTimeout(r, 100));
     assert.equal(seen.length, 1);
     assert.equal(seen[0].sid, sessionId);
     assert.equal(seen[0].e.type, "confirm");
