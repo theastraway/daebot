@@ -158,7 +158,8 @@ export function initAccount({ json, h, icon, notify, desktop, isHosted, closeSid
   function acctRow(a) {
     const b = h("button", "am-acct"); b.type = "button"; b.setAttribute("role", "menuitemradio"); b.setAttribute("aria-checked", String(!!a.active));
     const av = h("span", "avatar", initialOf(a.name)); av.setAttribute("aria-hidden", "true");
-    const nm = h("span", "nm", a.name); if (a.title) nm.title = a.title;
+    const own = a.title && a.title !== a.name; // an owned MIND reads by its own name; the username stays on hover and in search
+    const nm = h("span", "nm", own ? a.title : a.name); if (own) nm.title = a.name;
     b.append(av, nm);
     if (a.active) b.append(icon("i-check"));
     b.addEventListener("click", () => { if (a.active) { toggleMenu(false); return; } void switchTo(a); });
@@ -221,7 +222,7 @@ export function initAccount({ json, h, icon, notify, desktop, isHosted, closeSid
     const d = desktop();
     for (const x of sub.querySelectorAll(".am-acct")) x.disabled = true; // minting the first key for a MIND takes a moment; no double clicks
     try {
-      if (d && d.accounts) { toggleMenu(false); await d.accounts.switch(a.id); return; } // the shell restarts the gateway and reloads this window
+      if (d && d.accounts) { toggleMenu(false); const r = await d.accounts.switch(a.id); if (r && r.ok === false) { for (const x of sub.querySelectorAll(".am-acct")) x.disabled = false; notify(r.error || "Could not switch account."); } return; } // the shell restarts the gateway and reloads this window
       await json("/auth/switch", { method: "POST", body: JSON.stringify({ account: a.id }) });
       try { sessionStorage.removeItem("daebot:current"); sessionStorage.removeItem("daebot:bot"); localStorage.removeItem("daebot:inflight"); } catch { /* none */ }
       location.replace("/");
