@@ -198,7 +198,8 @@ function createWindow() {
     saveBounds();
     if (!quitting && !SMOKE) { e.preventDefault(); win.hide(); refreshTray(); }
   });
-  win.on("show", () => { clearTimeout(trimTimer); refreshTray(); void winRecovery?.check(); });
+  win.on("show", () => { clearTimeout(trimTimer); refreshTray(); void winRecovery?.check(); void updater.windowShown(); });
+  win.on("restore", () => void updater.windowShown());
   win.on("focus", () => void winRecovery?.check());
   win.on("hide", () => { scheduleTrim(); refreshTray(); });
   win.on("closed", () => { clearTimeout(trimTimer); win = null; });
@@ -912,6 +913,8 @@ const updater = createUpdater({
   dialog, platform: process.platform, arch: process.arch, version: app.getVersion(), env: process.env,
   isPackaged: app.isPackaged, smoke: SMOKE,
   log,
+  promptWindow: () => (win && !win.isDestroyed() && win.isVisible() && !win.isMinimized() ? win : null),
+  revealWindow: () => showWindow(),
   // quitAndInstall must not be blocked by the hide-on-close window or the before-quit handler: flag the quit, stop the gateway
   // ourselves, and the window "close" / "before-quit" guards then step aside.
   prepareForInstall: async () => {

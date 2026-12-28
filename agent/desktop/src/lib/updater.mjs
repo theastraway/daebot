@@ -100,7 +100,12 @@ export async function flushSyncBeforeRelaunch({ gateway, fetchImpl = globalThis.
 
 export function createUpdater({
   loadAutoUpdater, // async () => electron-updater's autoUpdater (loaded only when enabled)
-  dialog, // { showMessageBox(opts) -> Promise<{ response }> }
+  dialog, // { showMessageBox([window], opts) -> Promise<{ response }> }
+  // macOS: a message box without a window runs a modal loop that stops the whole main process until somebody answers. The page keeps drawing
+  // meanwhile, nobody takes the frames, and memory grows by gigabytes a minute (540 GB in 2.3 h, Dec 28 2026). So there it hangs on the window.
+  // promptWindow(): the window to hang it on, or null when none is on screen; then the question waits for windowShown().
+  promptWindow = () => null,
+  revealWindow = () => {}, // a check from the menu answers now, so it brings the window up first
   platform, arch, version, env = {}, isPackaged, smoke = false,
   prepareForInstall = async () => {}, // quiesce the app (stop the gateway, let windows close) before quitAndInstall
   onInstallAborted = () => {}, // quitAndInstall failed after prepareForInstall: bring the app back
@@ -131,10 +136,21 @@ export function createUpdater({
   const state = { status: enabled ? "idle" : "disabled", currentVersion: version, nextVersion: null, percent: 0, error: null, lastCheckedAt: null };
 
   const set = (patch) => { Object.assign(state, patch); try { onChange({ ...state }); } catch { /* menus must never break updates */ } };
-  const say = (opts) => Promise.resolve(dialog.showMessageBox(opts)).catch(() => ({ response: 1 }));
+  const needsWindow = platform === "darwin";
+  const say = async (opts) => {
+    try {
+      if (!needsWindow) return await dialog.showMessageBox(opts);
+      if (!promptWindow()) await revealWindow();
+      const w = promptWindow();
+      if (w) return await dialog.showMessageBox(w, opts);
+      log(`not shown, no window on screen: ${opts.message}`);
+    } catch { /* same as Later */ }
+    return { response: 1 };
+  };
 
-  async function promptRestart() {
+  async function promptRestart({ manual = false } = {}) {
     if (installing || state.status !== "downloaded" || promptedVersion === state.nextVersion) return;
+    if (needsWindow && !manual && !promptWindow()) return; // asked when the window is next on screen (windowShown); the menus offer it already
     promptedVersion = state.nextVersion;
     const { response } = await say({
       type: "info", buttons: ["Restart now", "Later"], defaultId: 0, cancelId: 1,
@@ -184,7 +200,7 @@ export function createUpdater({
   /** Check now. `manual` (menu click) reports the outcome in a dialog; the scheduled checks stay silent. */
   async function check(reason = "timer", { manual = false } = {}) {
     if (!enabled || !au) return { ...state };
-    if (state.status === "downloaded" && manual) { promptedVersion = null; await promptRestart(); return { ...state }; }
+    if (state.status === "downloaded" && manual) { promptedVersion = null; await promptRestart({ manual: true }); return { ...state }; }
     if (state.status === "checking" || state.status === "downloading" || installing) return { ...state };
     log(`check (${reason}) from ${state.currentVersion}`);
     try {
@@ -284,5 +300,5 @@ export function createUpdater({
     }
   }
 
-  return { enabled, disabledReason, start, stop, check, install, installOnQuit, idleTick, menuItem, getState: () => ({ ...state }) };
+  return { enabled, disabledReason, windowShown: () => promptRestart(), start, stop, check, install, installOnQuit, idleTick, menuItem, getState: () => ({ ...state }) };
 }
