@@ -85,6 +85,25 @@ test("a restart with many cut-off cycles resumes two at a time; the rest wait an
   assert.deepEqual(r.runs.map((x) => x.owner).sort(), [...owners].sort(), "every company ran, each once");
 });
 
+test("scheduled cycles due at the same hour start three at a time; every company still runs once", async () => {
+  const r = rig();
+  const owners = ["u_co", "u_c2", "u_c3", "u_c4", "u_c5"];
+  for (const o of owners.slice(1)) r.hub.book(o, "b_000000000001").add({ name: "Company autopilot", kind: "timed", expression: "0 8,12,16 * * *", tz: "America/New_York", autopilot: "cycle", prompt: "cycle", enabled: true });
+  const at = Date.parse("2026-11-29T21:00:30Z"); // 16:00:30 New York: all five are due
+  r.setClock(at);
+  void r.runner.tick(at);
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(r.runs.length, 3);
+  void r.runner.tick(at + 15_000);
+  await new Promise((res) => setTimeout(res, 20));
+  assert.equal(r.runs.length, 3, "the others wait while three are going");
+  r.release();
+  await new Promise((res) => setTimeout(res, 20));
+  await r.runner.tick(at + 30_000);
+  await r.runner.tick(at + 45_000);
+  assert.deepEqual(r.runs.map((x) => x.owner).sort(), [...owners].sort(), "every company ran, each once");
+});
+
 test("a turned-off autopilot is not resumed; nothing interrupted means nothing runs", () => {
   const none = rig();
   assert.deepEqual(none.ap.resumeInterrupted(), []);
