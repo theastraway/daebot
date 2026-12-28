@@ -14,6 +14,8 @@ const lerp = (a, b, k) => a + (b - a) * k;
 const easeOut = (k) => 1 - Math.pow(1 - clamp(k, 0, 1), 4);
 const easeIO = (k) => { k = clamp(k, 0, 1); return k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; };
 
+/** Daebot is a company OS once people share the office, and a personal OS for one person. */
+export const osKind = (people = []) => (people.some((p) => p && p.teammate) ? "Your company OS" : "Your personal OS");
 export function greeting(at) { const x = new Date(at).getHours(); return x < 5 ? "Good evening" : x < 12 ? "Good morning" : x < 18 ? "Good afternoon" : "Good evening"; }
 
 /**
@@ -80,7 +82,7 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
   const layer = h("div", "orb-layer");
   const stage = h("div", "orb-stage"); stage.append(canvas, layer);
   const head = h("header", "orb-head");
-  const hello = h("h2", "", ""), day = h("p", "orb-day"); day.setAttribute("role", "status"); head.append(hello, day);
+  const hello = h("h2", "", ""), day = h("p", "orb-day"); day.setAttribute("role", "status"); const os = h("p", "orb-os"); head.append(os, hello, day);
   const panel = h("aside", "orb-panel"); panel.setAttribute("aria-label", "Details");
   const tools = h("div", "orb-tools");
   const btn = (cls, text, label, fn) => { const b = h("button", cls, text); b.type = "button"; if (label) { b.setAttribute("aria-label", label); b.title = label; } b.addEventListener("click", fn); return b; };
@@ -341,7 +343,7 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     const t = now(); view = v; phone = !!opts.phone; root.classList.toggle("phone", phone);
     if (opts.graph && opts.graph !== graph) setGraph(opts.graph);
     if (sel && !v.bots.some((b) => b.id === sel)) sel = "";
-    plan = pulsePlan(v, t); hello.textContent = greeting(t); day.textContent = dayLine(v, t).slice(0, 2).map(nb).join(". ");
+    plan = pulsePlan(v, t); hello.textContent = greeting(t); os.textContent = osKind(opts.people); day.textContent = dayLine(v, t).slice(0, 2).map(nb).join(". ");
     paintPods(t); paintCore(); paintPanel(t); paintAsk();
     if (!opened || tiltWas !== phone) { opened = true; tiltWas = phone; goal.pitch = tilt(); }
     setTimeout(wake, 0);

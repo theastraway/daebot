@@ -24,7 +24,7 @@ import { liveLayer, bubbleText, islandSpendRow, botSpend, sheetBits, finishedSin
 import { createMyMindRoom } from "./studio-mymind.js";
 import { createBrainExplorer, brainHubs, layoutGraph, hashStr } from "./studio-brain.js";
 import { createHQ, readLook, LOOK_KEY } from "./studio-hq.js";
-import { createOrbit } from "./studio-orbit.js";
+import { createOrbit, osKind } from "./studio-orbit.js";
 import { createSheet, handoffPicker, botSheet, personSheet, needCard, addPersonForm, phoneOffice, avatarFor, mergePeople, mentionAt, mentionMatches, parseMentions, paletteItems, timeline, partOfDay, briefFor, STATUS_WORD, reactions, joinForm, QUICK_REPLIES, dropBrief, presenceText, byPresence } from "./studio-plus.js";
 
 const NS = "http://www.w3.org/2000/svg";
@@ -46,7 +46,7 @@ export const TAB_ROOMS = ["orbit", "overview", "projects", "people", "today"];
 /** Studio 7: changes arrive over the live feed (GET /studio/events); this slow poll only covers a dropped feed or a change made elsewhere (a MIND board edit). */
 export const FALLBACK_MS = 30000;
 /** One line under each room in the phone's More sheet. */
-export const MORE_ROOM_HINT = { goals: "Company goals, the projects serving them and how far each has come", org: "Who reports to whom, and what each bot is doing", audit: "Every outward action a bot took or tried, and who allowed it", office: "Dae's desk, its last turn and its tasks", meeting: "What the bots said to each other; join in", lounge: "Bots with nothing to do right now", workspaces: "Every department and its bots", team: "Which models did the work and what it cost", pipelines: "Staged pipelines and the skills they use", portfolio: "Every account on this computer, side by side", mymind: "Your MIND and every MIND you own, as one live graph" };
+export const MORE_ROOM_HINT = { goals: "Your goals, the projects serving them and how far each has come", org: "Who reports to whom, and what each bot is doing", audit: "Every outward action a bot took or tried, and who allowed it", office: "Dae's desk, its last turn and its tasks", meeting: "What the bots said to each other; join in", lounge: "Bots with nothing to do right now", workspaces: "Every department and its bots", team: "Which models did the work and what it cost", pipelines: "Staged pipelines and the skills they use", portfolio: "Every account on this computer, side by side", mymind: "Your MIND and every MIND you own, as one live graph" };
 /** Presence (online, away, last seen) is re-read this often even when no presence frame arrives. */
 export const PRESENCE_MS = 60000;
 /** Under this width the Studio is the phone office (cards, not the isometric floor). */
@@ -1639,7 +1639,7 @@ export function initStudio({ json, h, ago, app, els }) {
     if (onOrbit) {
       els.section.classList.remove("hq-floor-on"); if (taskBox.parentElement !== aside) aside.insertBefore(taskBox, needsBox);
       floor.hidden = true; hud.hidden = true; zoomBox.hidden = true; teamStrip.hidden = true; roomBox.hidden = false; stage.classList.add("room"); stage.classList.remove("floor-phone");
-      const el = orbit.render(v, { phone, graph: st.brainGraph });
+      const el = orbit.render(v, { phone, graph: st.brainGraph, people: st.people });
       if (roomBox.childNodes.length !== 1 || roomBox.firstChild !== el) roomBox.replaceChildren(el);
       paintEditor(v, false);
       return;
@@ -2065,7 +2065,7 @@ export function initStudio({ json, h, ago, app, els }) {
   function paintTop() {
     const v = st.view;
     if (!v) return;
-    who.textContent = `${v.name}'s office`;
+    who.textContent = osKind(st.people);
     title.title = "Daebot Studio: your bots and your team at work";
     ver.textContent = `v${(v.layout && v.layout.v) || 1}`;
     ver.title = v.layout ? `Layout schema ${v.layout.v} · renderer ${v.layout.renderer} · built by ${v.layout.builtBy}` : "";

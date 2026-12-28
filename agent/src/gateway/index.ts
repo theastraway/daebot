@@ -79,7 +79,7 @@ import { AdminLedger } from "./mistakes.ts";
 import { AngerLedger } from "./anger.ts";
 import { MindFeed } from "./mind-feed.ts";
 import { ApprovalsCache } from "./approvals.ts";
-import { FeedbackError, FeedbackStore } from "./feedback.ts";
+import { alertOwner, FeedbackError, FeedbackStore } from "./feedback.ts";
 import { createWorkApi } from "./work.ts";
 import { createMindWorkApi } from "./mind-work.ts";
 import { createWorkflowsApi, createWorkflowHooks, HOOK_RE as WF_HOOK_RE } from "./workflows.ts";
@@ -88,7 +88,7 @@ import { startCcReleaseClock } from "../jobs/cc-release.ts";
 import { fetchUsage, setAdditional, UsageError, fetchPlans, startCheckout, checkoutStatus, fetchMode, setMode, changeImessageLine, fetchImessageLine, imessageCheckoutStatus, startImessageCheckout } from "./usage.ts";
 import { loadSkills } from "../skills/index.ts";
 import { fetchSpendCaps, putSpendCaps, SpendCapsError, toMindBody, validBotId } from "./spendcaps.ts";
-import { createMindClient } from "../mind/client.ts";
+import { backendOrigin, createMindClient } from "../mind/client.ts";
 import { SharedThreads, ShareError, attribute, DAEBOT_SOURCE } from "./shared-threads.ts";
 import type { SharedGrant, ShareRole } from "./shared-threads.ts";
 import { touchConnectedApps } from "../mind/connected.ts";
@@ -634,7 +634,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   const feedClient = opts.adminLog?.mindClient !== undefined ? opts.adminLog.mindClient : opts.cfg?.mindApiKey ? createMindClient(opts.cfg) : null;
   const approvals = new ApprovalsCache();
   let feedbackStore: FeedbackStore | undefined;
-  const feedback = (): FeedbackStore => (feedbackStore ??= new FeedbackStore(opts.adminLog?.dir ?? dataDir(), feedClient));
+  const feedback = (): FeedbackStore => (feedbackStore ??= new FeedbackStore(opts.adminLog?.dir ?? dataDir(), feedClient, Date.now, hosted && opts.cfg && !opts.adminLog?.mindClient ? (i) => alertOwner(backendOrigin(opts.cfg!), i) : undefined));
   if (hosted && !opts.adminLog?.mindClient && feedClient) { try { void feedback().file(); } catch (e) { process.stderr.write(`feedback: ${String((e as Error)?.message ?? e).slice(0, 160)}\n`); } }
   const mindFeed = feedClient ? new MindFeed(feedClient, ledger) : undefined;
   if (mindFeed && hosted && !opts.adminLog?.mindClient) mindFeed.start();
