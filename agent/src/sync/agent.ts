@@ -3,6 +3,7 @@
 // other way round. Transport: the user's own MIND key in X-MIND-Key (the same identity the desktop already signs in with).
 // Rules: append-only transcripts merged by message id, last-writer-wins for the rest (see merge.ts). A session that is mid-turn
 // is never overwritten; it is picked up on the next round.
+import type { FolderAccount } from "./account.ts";
 import type { SessionStore, StoredSession } from "../persist.ts";
 import type { BotsApi } from "../bots/types.ts";
 import { homeSig, mergeRecords, recordSig } from "./merge.ts";
@@ -30,6 +31,8 @@ export interface SyncAgentDeps {
   /** Origins tried when baseUrl cannot be reached at all (see src/cloud.ts). */
   fallbackUrls?: string[];
   key: string;
+  /** The account this device's data folder belongs to: sync stops when the key is another account's. */
+  account?: FolderAccount;
   store: SessionStore;
   bots(): BotsApi | undefined;
   /** This device's home environment: a session this device made and daebot.live has not seen yet is stamped with it on its way up. */
@@ -104,7 +107,7 @@ export class SyncAgent {
 
   constructor(deps: SyncAgentDeps) {
     this.deps = deps;
-    this.http = new SyncHttp({ baseUrl: deps.baseUrl, fallbackUrls: deps.fallbackUrls, key: deps.key, fetchImpl: deps.fetchImpl });
+    this.http = new SyncHttp({ baseUrl: deps.baseUrl, fallbackUrls: deps.fallbackUrls, key: deps.key, account: deps.account, fetchImpl: deps.fetchImpl });
     this.tombs = deps.tombstones ?? new TombstoneBook();
     if (deps.routines) this.routineAgent = new RoutineSyncAgent({ http: this.http, hub: deps.routines, owner: SYNC_OWNER, bots: () => deps.bots(), tombstones: deps.routineTombstones ?? new TombstoneBook(), log: deps.log });
     this.botAgent = new BotSyncAgent({ http: this.http, bots: () => deps.bots(), settings: () => deps.settings?.(), log: deps.log });
