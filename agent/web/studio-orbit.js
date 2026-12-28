@@ -308,9 +308,15 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
   function place(show) {
     const base = phone ? (pods.size > 10 ? 38 : 46) : root.dataset.size === "s" ? 40 : root.dataset.size === "m" ? 52 : 68;
     const q0 = project({ x: 0, y: .1, z: 0 }, cam); coreBtn.style.transform = `translate(${q0.x.toFixed(1)}px,${q0.y.toFixed(1)}px) translate(-50%,-17px)`; coreBtn.style.opacity = String(show); coreBtn.style.zIndex = "50";
-    for (const [id, p] of pods) {
-      const q = project(disc(p.at.a, p.at.r, .02), cam), s = clamp(q.k * (.72 + .28 * cam.zoom), .72, 1.3), r = (base * s) / 2; p.r = r; p.y = q.y;
-      p.el.style.transform = `translate(${q.x.toFixed(1)}px,${q.y.toFixed(1)}px) translate(-50%,${(-r).toFixed(1)}px)`; p.el.style.setProperty("--ps", `${(base * s).toFixed(1)}px`); p.el.style.setProperty("--av", `${(base * s * .88).toFixed(1)}px`);
+    const spots = [];
+    for (const [id, p] of pods) { const q = project(disc(p.at.a, p.at.r, .02), cam), s = clamp(q.k * (.72 + .28 * cam.zoom), .72, 1.3); spots.push({ id, p, q, s, y: q.y, r: (base * s) / 2 }); }
+    // A bot in front never hides the name of the one behind it: it slides down just enough to clear it.
+    spots.sort((a, b) => a.y - b.y);
+    const tall = phone ? 24 : 40, near = phone ? 62 : 104;
+    for (let i = 1; i < spots.length; i++) for (let k = 0; k < i; k++) { const b = spots[k], f = spots[i], over = b.y + b.r + tall - (f.y - f.r); if (over > 0) f.y += Math.min(over, phone ? 26 : 46) * clamp((near - Math.abs(f.q.x - b.q.x)) / 24, 0, 1); }
+    for (const { id, p, q, s, y, r } of spots) {
+      p.r = r; p.y = y;
+      p.el.style.transform = `translate(${q.x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,${(-r).toFixed(1)}px)`; p.el.style.setProperty("--ps", `${(base * s).toFixed(1)}px`); p.el.style.setProperty("--av", `${(base * s * .88).toFixed(1)}px`);
       p.el.style.opacity = String(show); p.el.style.zIndex = String(id === hoverId || id === sel ? 200 : 60 + Math.round(q.depth * 40));
     }
     for (const s of layout.sectors) { const el = deptEls.get(s.slug), q = project(disc(s.mid, 1.17 + .04 * Math.abs(Math.cos(s.mid + cam.yaw))), cam); const cs = Math.cos(s.mid + cam.yaw), wd = el.offsetWidth || 60, lim = W - (phone ? 0 : panel.offsetWidth + 24), x = clamp(q.x + (cs * 50 - 50) / 100 * wd, 10, Math.max(10, lim - wd)); el.style.transform = `translate(${x.toFixed(1)}px,${q.y.toFixed(1)}px) translate(0,-50%)`; el.style.opacity = String(phone ? 0 : show * .95); }
