@@ -1289,7 +1289,8 @@ body.xv-open .top-title, body.xv-open .model-wrap, body.xv-open .top-meta, body.
 .orb { --r-bg: #0b0a0c; --r-bg-2: #1b1316; --r-ink: #f6ead8; --r-ink-2: #cfc3b1; --r-ink-3: #9d9281; --r-glass: rgba(20, 16, 18, .66); --r-line: rgba(246, 234, 216, .13); --r-hi: rgba(255, 255, 255, .2);
   --r-pod: #5a525c; --r-pod-2: #151216; --r-shade: rgba(0, 0, 0, .6); --r-ok: #6fdc9a; --r-warn: #ffd25a; --r-btn: #d92d2d; --r-btn-ink: #ffffff; --r-white: #ffffff; --r-back: #8d8490; --r-gloss: rgba(255, 255, 255, .3); --r-head: rgba(255, 255, 255, .55); --r-drop: rgba(0, 0, 0, .5); }
 .orb[data-scene="light"] { --r-bg: #eadfce; --r-bg-2: #fffaf2; --r-ink: #1c1613; --r-ink-2: #4c423a; --r-ink-3: #6f6459; --r-glass: rgba(255, 252, 246, .74); --r-line: rgba(30, 20, 12, .14); --r-hi: rgba(255, 255, 255, .85);
-  --r-pod: #6a616c; --r-pod-2: #221d23; --r-shade: rgba(80, 56, 30, .34); --r-ok: #22794a; --r-warn: #8a5a00; }
+  --r-pod: #ffffff; --r-pod-2: #e4d8c6; --r-back: #f7efe3; --r-gloss: rgba(255, 255, 255, .95); --r-shade: rgba(80, 56, 30, .34); --r-ok: #22794a; --r-warn: #8a5a00; }
+.studio.orb-on { --o-bg: #0b0a0c; --o-bg-2: #0b0a0c; --o-dots: transparent; --o-glow: transparent; } .studio.orb-on[data-office="light"] { --o-bg: #eadfce; --o-bg-2: #f1e8da; } /* the bars and the scene are one surface */
 .hq { --hq-metal: url(#hq-metal); --hq-seat: url(#hq-seat); --hq-arm: #2b272b; --hq-hand: #48424a; --hq-seam: rgba(255, 255, 255, .16); }
 
 /* ---- message menu (click or long-press a Daebot reply) ---- */
@@ -4810,11 +4811,11 @@ button.hq-day-run { padding-left: 4px; }
 
 /* ---------- Daebot Studio Overview (web/studio-orbit.js, Dec 2026): the team round its MIND. A dark scene by default, with a light
    one behind a switch. Scene tokens first; the rules below use only these. No pills: tools are plain text, corners are small. */
-.orb { position: relative; height: 100%; min-height: 520px; overflow: hidden; border-radius: 14px; isolation: isolate; color: var(--r-ink); font-family: var(--sans);
+.orb { position: relative; height: 100%; min-height: 520px; overflow: hidden; isolation: isolate; color: var(--r-ink); font-family: var(--sans);
   background: radial-gradient(70% 80% at 40% 52%, var(--r-bg-2), var(--r-bg) 78%); }
 .studio.orb-on .oc-col { display: none; }
 .studio.orb-on .oc-body { grid-template-columns: minmax(0, 1fr); }
-.studio.orb-on .oc-roombox { padding: 2px 14px 14px; height: 100%; box-sizing: border-box; }
+.studio.orb-on .oc-roombox { padding: 0; height: 100%; box-sizing: border-box; }
 .orb-stage { position: absolute; inset: 0; cursor: grab; touch-action: none; user-select: none; -webkit-user-select: none; }
 .orb.turning .orb-stage, .orb.turning .orb-bot { cursor: grabbing; }
 .orb-gl { position: absolute; inset: 0; width: 100%; height: 100%; }
@@ -4823,22 +4824,25 @@ button.hq-day-run { padding-left: 4px; }
 .orb-head h2 { margin: 0; font: 600 27px/1.15 var(--sans); letter-spacing: -.02em; color: var(--r-ink); }
 .orb-os { margin: 0 0 4px; font: 500 13.5px/1.4 var(--sans); color: var(--r-ink-2); }
 .studio:not(.phone) .orb-os { display: none; } /* the header above already says it */
-.orb-day { margin: 5px 0 0; max-width: 46ch; font: 500 13.5px/1.45 var(--sans); color: var(--r-ink-2); }
-.orb-bot { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 5px; padding: 0; border: 0; background: none; color: var(--r-ink); cursor: pointer; will-change: transform; }
+.orb-day { margin: 5px 0 0; max-width: 66ch; text-wrap: balance; font: 500 13.5px/1.45 var(--sans); color: var(--r-ink-2); }
+.orb-bot { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 0; border: 0; background: none; color: var(--r-ink); cursor: pointer; will-change: transform; }
+.orb-tag { transition: translate .3s cubic-bezier(.2, .7, .2, 1); } .orb-bot.on .orb-tag { translate: 0 12px; }
 .orb-pod { position: relative; display: grid; place-items: center; flex: none; width: var(--ps, 60px); height: var(--ps, 60px); border-radius: 50%;
   background: radial-gradient(58% 58% at 50% 56%, color-mix(in srgb, var(--bc) 52%, var(--r-back)), transparent 78%), radial-gradient(90% 80% at 50% 112%, color-mix(in srgb, var(--bc) 80%, transparent), transparent 64%), radial-gradient(circle at 34% 22%, var(--r-pod), var(--r-pod-2) 78%);
   box-shadow: 0 14px 26px -8px var(--r-shade), 0 0 22px -6px color-mix(in srgb, var(--bc) 65%, transparent), inset 0 -2px 7px color-mix(in srgb, var(--bc) 70%, transparent); transition: scale .35s cubic-bezier(.2, .7, .2, 1); }
 .orb-rim { position: absolute; inset: 0; border-radius: 50%; padding: 1.6px; background: linear-gradient(200deg, var(--r-hi), transparent 38%, color-mix(in srgb, var(--bc) 75%, var(--r-white)) 82%);
   -webkit-mask: linear-gradient(black 0 0) content-box, linear-gradient(black 0 0); -webkit-mask-composite: xor; mask: linear-gradient(black 0 0) content-box exclude, linear-gradient(black 0 0); }
-.orb-gloss { position: absolute; left: 17%; right: 17%; top: 5%; height: 32%; border-radius: 50%; background: linear-gradient(var(--r-gloss), transparent); pointer-events: none; }
+.orb-gloss { position: absolute; inset: 2px; border-radius: 50%; background: radial-gradient(120% 120% at 50% 80%, transparent 50%, var(--r-gloss) 68%); pointer-events: none; }
 .orb-pod .sp-av { background: none; box-shadow: none; border: 0; overflow: visible; }
 .orb-pod m-bot { filter: drop-shadow(0 0 1px var(--r-head)) drop-shadow(0 3px 5px var(--r-drop)); }
 .orb-bot:hover .orb-pod, .orb-bot.on .orb-pod { scale: 1.1; }
 .orb-bot:focus-visible { outline: none; } .orb-bot:focus-visible .orb-pod, .orb-bot.on .orb-pod { outline: 2px solid var(--r-ink); outline-offset: 5px; }
 .orb-tag { display: flex; flex-direction: column; align-items: center; gap: 1px; max-width: 150px; text-align: center; text-shadow: 0 0 8px var(--r-bg), 0 0 3px var(--r-bg), 0 1px 2px var(--r-bg); }
 .orb-tag b { font: 650 13px/1.2 var(--sans); } .orb-tag span { font: 500 11.5px/1.25 var(--sans); color: var(--r-ink-2); white-space: nowrap; }
-.orb-bot.working .orb-tag span, .orb-bot.blocked .orb-tag span, .orb-st.working, .orb-st.blocked { color: var(--r-warn); }
+/* one colour per state, everywhere: amber = needs you, plain ink = at work, green = reported today */
 .orb-bot.lit .orb-tag span, .orb-st.fresh { color: var(--r-ok); }
+.orb-bot.working .orb-tag span, .orb-st.working { color: var(--r-ink); }
+.orb-bot.blocked .orb-tag span, .orb-st.blocked { color: var(--r-warn); font-weight: 700; }
 .orb-bot.off .orb-pod, .orb-bot.paused .orb-pod { filter: saturate(.25) brightness(.8); } .orb-bot.miss .orb-pod, .orb-bot.miss .orb-tag { opacity: .18; }
 .orb-bot.working .orb-rim { inset: -5px; padding: 2.4px; background: conic-gradient(from 0deg, transparent 12%, var(--bc) 70%, var(--r-white)); animation: orb-spin 1.8s linear infinite; }
 .orb-bot.blocked .orb-pod::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid var(--r-warn); animation: orb-ping 2s cubic-bezier(.2, .7, .2, 1) infinite; }
@@ -4876,8 +4880,11 @@ button.orb-row { cursor: pointer; } button.orb-row:hover b { text-decoration: un
 .studio.orb-on.phone .oc-roombox { padding: 0; height: auto; }
 .orb.phone { height: auto; min-height: 0; overflow: visible; border-radius: 0; display: flex; flex-direction: column; padding-bottom: 16px; }
 .orb.phone .orb-head { position: static; padding: 16px 16px 0; } .orb.phone .orb-head h2 { font-size: 23px; } .orb.phone .orb-tools { display: none; }
-.orb.phone .orb-stage { position: relative; inset: auto; order: 1; height: 440px; touch-action: pan-y; } .orb.phone .orb-ask { order: 2; position: relative; left: auto; bottom: auto; translate: none; width: auto; margin: 0 14px; }
-.orb.phone .orb-panel { order: 3; position: static; width: auto; max-height: none; margin: 12px 14px 0; } .orb.phone .orb-tag b { font-size: 10.5px; } .orb.phone .orb-tag { max-width: 74px; } .orb.phone .orb-core-t span { display: none; } .orb.phone .orb-bot.main .orb-tag { display: none; } .orb.phone .orb-tag span { display: none; } .orb.phone .orb-core-t span { font-size: 10.5px; } .orb.phone .orb-core img { width: 26px; height: 26px; }
+.orb.phone .orb-stage { position: relative; inset: auto; order: 1; height: 384px; touch-action: pan-y; } .orb.phone .orb-ask { order: 2; position: relative; left: auto; bottom: auto; translate: none; width: auto; margin: 0 14px; }
+.orb.phone .orb-panel { order: 3; position: static; width: auto; max-height: none; margin: 12px 14px 0; } .orb.phone .orb-tag b { font-size: 11.5px; }
+/* no room for a second line on a phone: a dot before the name says the state */
+.orb.phone .orb-tag b::before { content: ""; display: inline-block; width: 6px; height: 6px; margin-right: 4px; border-radius: 50%; vertical-align: 1px; background: var(--r-ink-3); } .orb.phone .orb-bot.lit .orb-tag b::before { background: var(--r-ok); } .orb.phone .orb-bot.working .orb-tag b::before { background: var(--r-ink); } .orb.phone .orb-bot.blocked .orb-tag b::before { background: var(--r-warn); }
+ .orb.phone .orb-tag { max-width: 74px; } .orb.phone .orb-core-t span { display: none; } .orb.phone .orb-tag span { display: none; } .orb.phone .orb-core-t span { font-size: 10.5px; } .orb.phone .orb-core img { width: 26px; height: 26px; }
 @media (prefers-reduced-motion: reduce) { .orb *, .orb *::after { animation: none !important; transition: none !important; } }
 
 /* Office agents, redesigned (Dec 2026): the flat colour bodies are gone. Graphite shoulders and arms, a lit rim and chest light in the bot's own colour. */
@@ -4890,3 +4897,7 @@ button.orb-row { cursor: pointer; } button.orb-row:hover b { text-decoration: un
 .hq-heart { fill: var(--bc); } .hq-heart.glow { opacity: .35; } .hq-desk.off .hq-heart, .hq-desk.paused .hq-heart { opacity: .25; }
 .hq-desk.working .hq-heart.glow { animation: hq-heart 1.6s ease-in-out infinite; } @keyframes hq-heart { 50% { opacity: .9; } }
 @media (prefers-reduced-motion: reduce) { .hq-heart.glow { animation: none !important; } }
+
+/* The wall never spills out of its room: what does not fit is left off. */
+.hq .hq-wall { flex-wrap: wrap; align-content: flex-start; overflow: hidden; box-sizing: content-box; padding: 3px 3px 0; margin-top: -3px; }
+.hq-when, .hq-next { min-width: 0; max-width: 100%; overflow-wrap: anywhere; }

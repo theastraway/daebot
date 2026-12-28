@@ -357,7 +357,7 @@ export function initStudio({ json, h, ago, app, els }) {
   // HQ (studio-hq.js) is the office by default; the classic isometric floor is one click away ("Classic office"), kept per viewer.
   try { st.look = readLook(location.search, localStorage.getItem(LOOK_KEY)); } catch { st.look = "hq"; }
   const hqOn = () => st.look === "hq" && !st.editing;
-  const followApp = () => { let own = null; try { own = localStorage.getItem(OFFICE_KEY); } catch { /* none */ } if (own !== "light" && own !== "dark") { els.section.dataset.office = appTheme(); if (typeof paintThemeBtn === "function") paintThemeBtn(); } };
+  const followApp = () => { let own = null; try { own = localStorage.getItem(OFFICE_KEY); } catch { /* none */ } if (own !== "light" && own !== "dark" && !els.section.classList.contains("orb-on")) { els.section.dataset.office = appTheme(); if (typeof paintThemeBtn === "function") paintThemeBtn(); } };
   if (typeof MutationObserver === "function") new MutationObserver(followApp).observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   try { matchMedia("(prefers-color-scheme: light)").addEventListener("change", followApp); } catch { /* old engines */ }
   const narrow = () => matchMedia(`(max-width: ${PHONE_MAX}px)`).matches;
@@ -401,8 +401,10 @@ export function initStudio({ json, h, ago, app, els }) {
   const rebuildBtn = h("button", "oc-tool rebuild", "Rebuild office"); rebuildBtn.type = "button"; rebuildBtn.title = "The Studio Builder plans your office again from your bots. Your own edits are kept.";
   rebuildBtn.addEventListener("click", rebuild);
   const themeBtn = h("button", "oc-tool icon"); themeBtn.type = "button";
-  const paintThemeBtn = () => { const dark = els.section.dataset.office !== "light"; themeBtn.textContent = dark ? "☾" : "☀"; themeBtn.title = dark ? "Office lights on (light floor)" : "Office lights off (dark floor)"; themeBtn.setAttribute("aria-label", themeBtn.title); };
-  themeBtn.addEventListener("click", () => { const next = els.section.dataset.office === "light" ? "dark" : "light"; els.section.dataset.office = next; try { localStorage.setItem(OFFICE_KEY, next); } catch { /* per-viewer only */ } paintThemeBtn(); });
+  const paintThemeBtn = () => { const dark = els.section.dataset.office !== "light"; themeBtn.textContent = dark ? "☾" : "☀"; themeBtn.title = dark ? "Switch to light" : "Switch to dark"; themeBtn.setAttribute("aria-label", themeBtn.title); };
+  // The Overview keeps its own light (dark unless you change it), and the bars above it match, so the room is one surface.
+  const lightFor = (onOrbit) => { const want = onOrbit ? orbit.scene : readTheme(); if (els.section.dataset.office !== want) { els.section.dataset.office = want; paintThemeBtn(); } };
+  themeBtn.addEventListener("click", () => { const next = els.section.dataset.office === "light" ? "dark" : "light"; els.section.dataset.office = next; if (els.section.classList.contains("orb-on")) { orbit.setScene(next); paintThemeBtn(); return; } try { localStorage.setItem(OFFICE_KEY, next); } catch { /* per-viewer only */ } paintThemeBtn(); });
   paintThemeBtn();
   const findBtn = h("button", "oc-tool find"); findBtn.type = "button"; findBtn.title = "Search bots, people, tasks and rooms (Ctrl K)";
   const lens = document.createElementNS(NS, "svg"); lens.setAttribute("viewBox", "0 0 20 20"); lens.setAttribute("width", "16"); lens.setAttribute("height", "16"); lens.setAttribute("aria-hidden", "true");
@@ -1609,7 +1611,7 @@ export function initStudio({ json, h, ago, app, els }) {
 
   function paintStage() {
     const v = st.view;
-    els.section.classList.toggle("pj-room", st.room === "projects"); if (st.room !== "orbit") els.section.classList.remove("orb-on");
+    els.section.classList.toggle("pj-room", st.room === "projects"); if (st.room !== "orbit") { els.section.classList.remove("orb-on"); lightFor(false); }
     if (projects) projects.show(st.room === "projects" && st.open);
     els.section.classList.toggle("mmr-room", st.room === "mymind");
     if (st.room !== "mymind" && mymind) mymind.show(false);
@@ -1635,7 +1637,7 @@ export function initStudio({ json, h, ago, app, els }) {
     // row on every room). They sit in the title row there instead, and go back to the bar on wider screens.
     if (phone ? tools.parentElement !== top : tools.parentElement !== bar) { if (phone) top.insertBefore(tools, timeBox); else bar.append(tools); }
     const onOrbit = st.room === "orbit";
-    els.section.classList.toggle("orb-on", onOrbit);
+    els.section.classList.toggle("orb-on", onOrbit); lightFor(onOrbit);
     if (onOrbit) {
       els.section.classList.remove("hq-floor-on"); if (taskBox.parentElement !== aside) aside.insertBefore(taskBox, needsBox);
       floor.hidden = true; hud.hidden = true; zoomBox.hidden = true; teamStrip.hidden = true; roomBox.hidden = false; stage.classList.add("room"); stage.classList.remove("floor-phone");
