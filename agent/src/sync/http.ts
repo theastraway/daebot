@@ -3,6 +3,8 @@
 // the shell commands and paths an agent chat legitimately contains.
 import { ENVELOPE_ENC, WIRE_HEADER, encodeEnvelope, envelopeRoute } from "./envelope.ts";
 
+import { ACCOUNT_HEADER, type FolderAccount } from "./account.ts";
+
 export class SyncHttpError extends Error {
   status: number;
   /** The answer was not JSON from our server (an HTML page from the edge firewall or a proxy): the request never reached daebot.live's code. */
@@ -23,7 +25,7 @@ export function describeFailure(status: number, text: string, host: string, verb
   return { message: `HTTP ${status}: ${t.replace(/\s+/g, " ").slice(0, 120)}`, edge: true };
 }
 
-export interface SyncHttpOptions { baseUrl: string; /** tried in order when baseUrl cannot be reached at all (DNS, TLS, refused); the first that answers sticks */ fallbackUrls?: string[]; key: string; fetchImpl?: typeof fetch; timeoutMs?: number; /** how long to wait out a daebot.live deploy (default 90 s) */ retryBudgetMs?: number; sleep?: (ms: number) => Promise<void> }
+export interface SyncHttpOptions { /** the account this device's data folder belongs to: a key of any other account is refused */ account?: FolderAccount; baseUrl: string; /** tried in order when baseUrl cannot be reached at all (DNS, TLS, refused); the first that answers sticks */ fallbackUrls?: string[]; key: string; fetchImpl?: typeof fetch; timeoutMs?: number; /** how long to wait out a daebot.live deploy (default 90 s) */ retryBudgetMs?: number; sleep?: (ms: number) => Promise<void> }
 
 /** daebot.live keeps its data on a Render disk, so a deploy stops the old server before the new one is up: for 30-60 s Render's edge
  *  answers 502/503/504 with its own HTML page. Such a request never reached Daebot, so it is safe to send again, even a POST. */
@@ -37,6 +39,7 @@ export class SyncHttp {
   /** Every origin this client may use, primary first (baseUrl, then fallbackUrls). */
   private origins: string[];
   private key: string;
+  private account?: FolderAccount;
   private f: typeof fetch;
   private timeoutMs: number;
   private retryBudgetMs: number;
@@ -45,6 +48,7 @@ export class SyncHttp {
     this.base = o.baseUrl.replace(/\/+$/, "");
     this.origins = [this.base, ...(o.fallbackUrls ?? []).map((u) => u.replace(/\/+$/, "")).filter((u) => u && u !== this.base)];
     this.key = o.key;
+    this.account = o.account;
     this.f = o.fetchImpl ?? fetch;
     this.timeoutMs = o.timeoutMs ?? 20_000;
     this.retryBudgetMs = o.retryBudgetMs ?? 90_000;
@@ -76,7 +80,16 @@ export class SyncHttp {
   /** The server said it decodes the envelope (the WIRE_HEADER on any answer). Until then bodies go plain: an older gateway would read an envelope as
    *  a body with no fields. daebot.live sends the header on every /api/sync answer, and a round always starts with a GET. */
   private envelopeOk = false;
-  private note(res: Response): void { if (!this.envelopeOk && res.headers?.get?.(WIRE_HEADER) === ENVELOPE_ENC) this.envelopeOk = true; }
+  private note(res: Response): void {
+    if (this.account) { this.account.see(res.headers?.get?.(ACCOUNT_HEADER)); if (res.ok) this.account.asked = true; }
+    if (!this.envelopeOk && res.headers?.get?.(WIRE_HEADER) === ENVELOPE_ENC) this.envelopeOk = true;
+  }
+  /** Before anything leaves this device: the key must be known to belong to this folder's account, so the first request is always one that carries no data. */
+  private async mayTalk(method: string): Promise<void> {
+    if (!this.account) return;
+    this.account.assertOk();
+    if (!this.account.asked && method !== "GET") await this.json("GET", `/api/sync/sessions?since=${Date.now()}&limit=1`);
+  }
 
   /** The body to send: enveloped on the routes the server decodes (unless the envelope would be much larger, e.g. already-compressed photo data). */
   private wire(path: string, body: unknown): { text: string; enveloped: boolean } {
@@ -94,6 +107,7 @@ export class SyncHttp {
   }
 
   async json<T>(method: "GET" | "POST" | "DELETE", path: string, body?: unknown, timeoutMs?: number, signal?: AbortSignal): Promise<T> {
+    await this.mayTalk(method);
     const w = body !== undefined && method === "POST" ? this.wire(path, body) : body !== undefined ? { text: JSON.stringify(body), enveloped: false } : undefined;
     const textBody = w?.text;
     const res = await this.send(() => this.f(this.base + path, {
@@ -110,6 +124,7 @@ export class SyncHttp {
 
   /** POST that answers with a server-sent-event stream (one JSON object per `data:` line). Resolves when the stream ends; no overall timeout (a turn can run long), only `signal`. */
   async sse(path: string, body: unknown, onData: (obj: unknown) => void, signal?: AbortSignal): Promise<void> {
+    await this.mayTalk("POST");
     const w = this.wire(path, body);
     const res = await this.send(() => this.f(this.base + path, { method: "POST", headers: { "x-mind-key": this.key, accept: "text/event-stream", "content-type": "application/json" }, body: w.text, ...(signal ? { signal } : {}) }), signal);
     this.note(res);
