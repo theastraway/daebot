@@ -4,7 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { AutopilotStore, RESUME_WINDOW_MS } from "../../src/autopilot/store.ts";
-import { createAutopilot } from "../../src/gateway/autopilot.ts";
+import { createAutopilot, RESUME_ALREADY } from "../../src/gateway/autopilot.ts";
 import { RoutineHub } from "../../src/routines/store.ts";
 import { RoutineRunner } from "../../src/routines/runner.ts";
 
@@ -137,4 +137,40 @@ test("v7 gateway: the lane's routine access finds, lists and changes a company's
   assert.throws(() => R.update!(routine.id, { enabled: false }), /not changed by the lane/);
   assert.throws(() => R.update!(other.id, { enabled: false }), /not this company's routine/);
   assert.equal(hub.book("u_other", "b_000000000009").get(other.id)!.enabled, true);
+});
+
+/** On disk before this process starts: `owner`'s cycle was cut, resumed by a middle process at `resumedAt`, and that resumed run (a new key)
+ * was cut again at `cutAt`. */
+function cutTwice(dir: string, owner: string, resumedAt: number, cutAt: number): void {
+  new AutopilotStore(dir, owner, "boot-a").begin("cycle:2026-11-29T08", resumedAt - 5 * 60_000);
+  const mid = new AutopilotStore(dir, owner, "boot-b");
+  mid.markResumed("cycle:2026-11-29T08", resumedAt);
+  mid.begin("cycle:2026-11-29T09", cutAt);
+}
+
+test("a resumed cycle cut off again is not started over a second time inside the window (Dec 28: 12-17 runs per company)", async () => {
+  const r = rig();
+  r.hub.book("u_c2", "b_000000000001").add({ name: "Company autopilot", kind: "timed", expression: "0 8,12,16 * * *", tz: "America/New_York", autopilot: "cycle", prompt: "cycle", enabled: true });
+  cutTwice(r.dir, "u_co", T - 40 * 60_000, T - 20 * 60_000);
+  new AutopilotStore(r.dir, "u_c2", "boot-b").begin("cycle:2026-11-29T12", T - 3 * 60_000);
+  const out = r.ap.resumeInterrupted();
+  const co = out.find((x) => x.owner === "u_co")!;
+  assert.equal(co.started, false);
+  assert.equal(co.why, RESUME_ALREADY);
+  assert.equal(out.find((x) => x.owner === "u_c2")!.started, true, "another company's first cut-off still resumes");
+  await new Promise((res) => setImmediate(res));
+  assert.deepEqual(r.runs.map((x) => x.owner), ["u_c2"]);
+  const rec = r.ap.storeOf("u_co").data.cycles.find((c) => c.key === "cycle:2026-11-29T09")!;
+  assert.equal(rec.status, "error");
+  assert.match(rec.summary ?? "", /not resumed/);
+  assert.deepEqual(r.ap.resumeInterrupted().filter((x) => x.owner === "u_co"), [], "closed, not retried on later passes");
+  r.release();
+});
+
+test("an earlier resume outside the 3-hour window does not block a new one", async () => {
+  const r = rig();
+  cutTwice(r.dir, "u_co", T - 4 * 60 * 60_000, T - 10 * 60_000);
+  const out = r.ap.resumeInterrupted();
+  assert.deepEqual(out.map((x) => [x.owner, x.key, x.started]), [["u_co", "cycle:2026-11-29T09", true]]);
+  r.release();
 });

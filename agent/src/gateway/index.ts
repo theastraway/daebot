@@ -35,6 +35,7 @@ import { FREE_TIER, usageLeftPct, usesOwnKey, freeModelsOnly } from "../provider
 import { createBotBus } from "../bots/bus.ts";
 import { ExchangeHub, MAIN as EX_MAIN } from "../bots/exchanges.ts";
 import { createRoutineGateway, isRoutineThreadId } from "./routines.ts";
+import { RESUME_ALREADY } from "./autopilot.ts";
 import { RoutineHub } from "../routines/store.ts";
 import { BotError, safeUpgradeUrl } from "../bots/types.ts";
 import type { BotRecord, BotsContext } from "../bots/types.ts";
@@ -4604,7 +4605,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   // Company autopilot: a deploy or crash cuts off in-flight cycles. Resume them on their own once the runner has scanned the routine books
   // (its first tick), then look again every few minutes (a resume refused because the routine was busy is retried).
   const resumeCutOff = (): void => {
-    for (const r of routines?.autopilot.resumeInterrupted() ?? []) if (r.started || r.why === "turned off") process.stderr.write(`[daebot] autopilot ${r.mode} ${r.key} for ${r.owner}: ${r.started ? "resumed after a restart" : `not resumed (${r.why})`}\n`);
+    for (const r of routines?.autopilot.resumeInterrupted() ?? []) if (r.started || r.why === "turned off" || r.why === RESUME_ALREADY) process.stderr.write(`[daebot] autopilot ${r.mode} ${r.key} for ${r.owner}: ${r.started ? "resumed after a restart" : `not resumed (${r.why})`}\n`);
   };
   const autopilotResume = (): void => {
     noteActivity("job autopilot.resume");
