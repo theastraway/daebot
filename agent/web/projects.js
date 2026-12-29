@@ -86,12 +86,25 @@ export function assigneeText(a, bots) {
 export function sortWorkspaces(ws) {
   return (Array.isArray(ws) ? ws.slice() : []).sort((a, b) => (a.client === b.client ? String(a.name).localeCompare(String(b.name)) : a.client ? -1 : 1));
 }
+/** The workspace picker's groups. A MIND you hold that has no projects yet is folded away until asked for; the open one always shows. */
+export function workspaceGroups(ws, open, showEmpty) {
+  const all = Array.isArray(ws) ? ws : [];
+  const held = all.filter((w) => w.mind && !w.client);
+  const empty = (w) => w.projects === 0;
+  const name = (w) => { const own = w.name === `${w.mind}'s MIND`; return own || !w.mind || w.client ? w.name : `${w.mind}: ${w.name}`; };
+  const row = (w) => ({ id: w.id, name: name(w) });
+  const by = (a, b) => a.name.localeCompare(b.name);
+  const shown = held.filter((w) => showEmpty || !empty(w) || w.id === open);
+  const groups = [["Client portal (Astra AI)", all.filter((w) => w.client).map(row)], ["Your workspaces", all.filter((w) => !w.client && !w.mind).map(row)], ["Your other MINDs", shown.map(row).sort(by)]];
+  return { groups: groups.filter(([, rows]) => rows.length), folded: held.length - shown.length };
+}
 /** Tags typed as "a, b, c". */
 export const parseTags = (s) => String(s || "").split(",").map((x) => x.trim()).filter(Boolean).slice(0, 20);
 /** Decision options typed one per line or comma separated. */
 export const parseOptions = (s) => String(s || "").split(/\n|,/).map((x) => x.trim()).filter(Boolean).slice(0, 8);
 
 const WS_KEY = "daebot.studio.work.ws";
+const SHOW_EMPTY = "*empty*";
 const enc = encodeURIComponent;
 
 /** The goal chip on a project card: "Goal · Reach $10k MRR". */
@@ -162,7 +175,7 @@ export function initProjects({ json, h, ago, app, goals }) {
   el.append(head, note, body);
 
   // ---- events ----
-  wsSel.addEventListener("change", () => { st.ws = wsSel.value; st.project = ""; st.projects = []; st.todos = []; st.todosFor = ""; closeDetail(); try { localStorage.setItem(WS_KEY, st.ws); } catch { /* ok */ } paint(); void load(true); });
+  wsSel.addEventListener("change", () => { if (wsSel.value === SHOW_EMPTY) { st.showEmpty = true; paintWorkspaces(); return; } st.ws = wsSel.value; st.project = ""; st.projects = []; st.todos = []; st.todosFor = ""; closeDetail(); try { localStorage.setItem(WS_KEY, st.ws); } catch { /* ok */ } paint(); void load(true); });
   refreshBtn.addEventListener("click", () => void load(true));
   newProjBtn.addEventListener("click", () => { projForm.hidden = !projForm.hidden; if (!projForm.hidden) projTitle.focus(); });
   projForm.addEventListener("submit", async (e) => {
@@ -242,13 +255,13 @@ export function initProjects({ json, h, ago, app, goals }) {
   // ---- painting ----
   function paintWorkspaces() {
     wsSel.replaceChildren();
-    const groups = [["Client portal (Astra AI)", st.workspaces.filter((w) => w.client)], ["Your workspaces", st.workspaces.filter((w) => !w.client)]];
+    const { groups, folded } = workspaceGroups(st.workspaces, st.ws, st.showEmpty);
     for (const [label, ws] of groups) {
-      if (!ws.length) continue;
       const g = h("optgroup"); g.label = label;
       for (const w of ws) { const o = h("option", "", w.name); o.value = w.id; g.append(o); }
       wsSel.append(g);
     }
+    if (folded) { const o = h("option", "", `Show ${folded} more with no projects`); o.value = SHOW_EMPTY; wsSel.append(o); }
     wsSel.value = st.ws;
     if (!st.workspaces.length) { const o = h("option", "", "No workspaces"); o.value = ""; wsSel.append(o); }
   }

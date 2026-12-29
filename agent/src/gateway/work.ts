@@ -123,12 +123,14 @@ export function normProgress(d: unknown): ProjectView["progress"] {
   const n = (k: string) => (typeof p[k] === "number" ? (p[k] as number) : 0);
   return { total: n("total"), open: n("open"), in_progress: n("in_progress"), blocked: n("blocked"), done: n("done"), waiting_on_reply: n("waiting_on_reply"), percent: n("percent") };
 }
-export interface WorkspaceView { id: string; name: string; kind: string; role: string; color: string; icon: string; client: boolean; personal: boolean }
+export interface WorkspaceView { id: string; name: string; kind: string; role: string; color: string; icon: string; client: boolean; personal: boolean; mind: string; projects: number | null }
 export function normWorkspace(r: Json): WorkspaceView {
   const ext = (r.external_ref && typeof r.external_ref === "object" ? r.external_ref : {}) as Json;
   // MIND stores some names HTML-escaped ("Clients &amp; GTM"): show the plain text.
   const name = str(r.name).replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
-  return { id: str(r.workspace_id ?? r.id), name: name || "Workspace", kind: str(r.kind), role: str(r.role), color: str(r.color), icon: str(r.icon), client: ext.system === "astra_portal", personal: !!r.is_personal };
+  return { id: str(r.workspace_id ?? r.id), name: name || "Workspace", kind: str(r.kind), role: str(r.role), color: str(r.color), icon: str(r.icon), client: ext.system === "astra_portal", personal: !!r.is_personal,
+    // Set when the workspace belongs to another MIND the user holds: whose it is, and how many projects it has.
+    mind: r.mind ? str(r.mind_label) || str(r.mind) : "", projects: typeof r.project_count === "number" ? r.project_count : null };
 }
 
 /** The fields a to-do PATCH may carry, checked; undefined = nothing valid. */

@@ -73,6 +73,11 @@ test("normalizers: to-do (steps, worker, bot assignee, portal link), project sta
   const w = normWorkspace({ workspace_id: "ws_1", name: "Clients &amp; GTM", external_ref: { system: "astra_portal" } });
   assert.equal(w.name, "Clients & GTM");
   assert.equal(w.client, true);
+  assert.equal(w.mind, "");
+  assert.equal(w.projects, null);
+  const held = normWorkspace({ workspace_id: "ws_2", name: "x's MIND", mind: "x", mind_label: "X Co", project_count: 0 });
+  assert.equal(held.mind, "X Co");
+  assert.equal(held.projects, 0);
 });
 
 test("todoPatch checks every field and refuses an empty change", () => {
