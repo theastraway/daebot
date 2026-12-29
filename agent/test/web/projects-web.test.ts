@@ -59,12 +59,12 @@ test("small helpers: steps, progress, due, assignee, workspace order, tags and o
 test("the workspace picker groups by MIND and folds away the MINDs with no projects, never the open one", () => {
   const ws = [
     { id: "c", name: "Acme portal", client: true, mind: "" }, { id: "o", name: "Mine", mind: "", projects: null },
-    { id: "k", name: "Kobe", mind: "acme", projects: 2 }, { id: "p", name: "acme's MIND", mind: "acme", projects: 1 },
+    { id: "k", name: "Field notes", mind: "acme", projects: 2 }, { id: "p", name: "acme's MIND", mind: "acme", projects: 1 },
     { id: "e", name: "empty1's MIND", mind: "empty1", projects: 0 }, { id: "f", name: "empty2's MIND", mind: "empty2", projects: 0 },
   ];
   const ids = (r: any) => r.groups.map(([l, rows]: any) => [l, rows.map((x: any) => x.name)]);
   const r = workspaceGroups(ws, "f", false);
-  assert.deepEqual(ids(r), [["Client portal (Astra AI)", ["Acme portal"]], ["Your workspaces", ["Mine"]], ["Your other MINDs", ["acme: Kobe", "acme's MIND", "empty2's MIND"]]]);
+  assert.deepEqual(ids(r), [["Client portal (Astra AI)", ["Acme portal"]], ["Your workspaces", ["Mine"]], ["Your other MINDs", ["acme: Field notes", "acme's MIND", "empty2's MIND"]]]);
   assert.equal(r.folded, 1);
   const all = workspaceGroups(ws, "o", true);
   assert.equal(all.folded, 0);

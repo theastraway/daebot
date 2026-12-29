@@ -106,6 +106,23 @@ test("Windows signing runs only when DAEBOT_WIN_SIGN=azure and only for files th
     assert.ok(PTY_WIN_SIGN_REL.includes(rel));
     assert.ok(PTY_WIN_SIGN_REL.some((p) => p.includes("prebuilds/win32-arm64/conpty/conpty.dll")));
     assert.ok(PTY_WIN_SIGN_REL.some((p) => p.endsWith("winpty-agent.exe")));
+    // jsign (sign on the Mac) runs the same walk, plus elevate.exe and the bundled daebot CLI that electron-builder skips.
+    writeFileSync(join(dir, "resources", "elevate.exe"), "x");
+    mkdirSync(join(dir, "resources", "bin"), { recursive: true });
+    writeFileSync(join(dir, "resources", "bin", "daebot-windows-x64.exe"), "x");
+    writeFileSync(join(dir, "resources", "bin", "notes.txt"), "x");
+    signed.length = 0;
+    process.env.DAEBOT_WIN_SIGN = "jsign";
+    await signPtyWindows(context);
+    assert.deepEqual(signed.map((f) => f.slice(dir.length + 1)).sort(), [
+      join("resources", "app", "node_modules", "node-pty", rel),
+      join("resources", "bin", "daebot-windows-x64.exe"),
+      join("resources", "elevate.exe"),
+    ].sort());
+    signed.length = 0;
+    process.env.DAEBOT_WIN_SIGN = "yes";
+    await signPtyWindows(context);
+    assert.deepEqual(signed, []);
   } finally {
     if (prev === undefined) delete process.env.DAEBOT_WIN_SIGN;
     else process.env.DAEBOT_WIN_SIGN = prev;

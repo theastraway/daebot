@@ -26,8 +26,8 @@
           "kind": "exe",
           "file": "Daebot-Setup-0.3.109-x64.exe",
           "url": "https://download.m-i-n-d.ai/download/daebot/Daebot-Setup-0.3.109-x64.exe",
-          "size": 163484515,
-          "sha256": "31268fae33dc8a8fe609063f87f3d8c0f4237486d39f1269e127752f5b0158ea",
+          "size": 163664360,
+          "sha256": "1b445b11c7a785101402c7b79dc68865118c86ac8d342b5f0549200cd903b51f",
           "version": "0.3.109"
         },
         {
@@ -35,8 +35,8 @@
           "kind": "exe",
           "file": "Daebot-Setup-0.3.109-arm64.exe",
           "url": "https://download.m-i-n-d.ai/download/daebot/Daebot-Setup-0.3.109-arm64.exe",
-          "size": 152488858,
-          "sha256": "d3bada794f2094fdc2a5a437dada58db3bcd605a948e68be836a13c0d3f41014",
+          "size": 152669336,
+          "sha256": "9edc2345ddd31dc889718b2f540fe5117d55db8bf3a2a4ac8cfd2ef9fcb72560",
           "version": "0.3.109"
         }
       ]
