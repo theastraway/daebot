@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 // @ts-expect-error plain browser module
-import { COLUMNS, WORK_FILTERS, assigneeText, columnsOf, dueInfo, filterCounts, filterTodos, needsYou, parseOptions, parseTags, progressPct, rollup, runningNow, sortWorkspaces, stepsText } from "../../web/projects.js";
+import { COLUMNS, WORK_FILTERS, assigneeText, columnsOf, dueInfo, filterCounts, filterTodos, needsYou, parseOptions, parseTags, progressPct, rollup, runningNow, sortWorkspaces, stepsText, workspaceGroups } from "../../web/projects.js";
 // @ts-expect-error plain browser module
 import { ALWAYS_ROOMS, ROOMS } from "../../web/studio.js";
 
@@ -54,6 +54,21 @@ test("small helpers: steps, progress, due, assignee, workspace order, tags and o
   assert.deepEqual(sortWorkspaces([{ name: "B" }, { name: "Z", client: true }, { name: "A" }]).map((w: any) => w.name), ["Z", "A", "B"]);
   assert.deepEqual(parseTags(" acme, , vip "), ["acme", "vip"]);
   assert.deepEqual(parseOptions("Yes\nNo, Later"), ["Yes", "No", "Later"]);
+});
+
+test("the workspace picker groups by MIND and folds away the MINDs with no projects, never the open one", () => {
+  const ws = [
+    { id: "c", name: "Acme portal", client: true, mind: "" }, { id: "o", name: "Mine", mind: "", projects: null },
+    { id: "k", name: "Kobe", mind: "acme", projects: 2 }, { id: "p", name: "acme's MIND", mind: "acme", projects: 1 },
+    { id: "e", name: "empty1's MIND", mind: "empty1", projects: 0 }, { id: "f", name: "empty2's MIND", mind: "empty2", projects: 0 },
+  ];
+  const ids = (r: any) => r.groups.map(([l, rows]: any) => [l, rows.map((x: any) => x.name)]);
+  const r = workspaceGroups(ws, "f", false);
+  assert.deepEqual(ids(r), [["Client portal (Astra AI)", ["Acme portal"]], ["Your workspaces", ["Mine"]], ["Your other MINDs", ["acme: Kobe", "acme's MIND", "empty2's MIND"]]]);
+  assert.equal(r.folded, 1);
+  const all = workspaceGroups(ws, "o", true);
+  assert.equal(all.folded, 0);
+  assert.equal(all.groups.flatMap(([, rows]: any) => rows).length, ws.length, "no workspace is ever lost");
 });
 
 test("the Studio has a Projects room every office shows, right after the Overview and the Office", () => {
