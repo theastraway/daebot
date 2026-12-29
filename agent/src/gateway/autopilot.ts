@@ -86,6 +86,11 @@ export function feedSecretOf(d: Pick<AutopilotDeps, "username" | "kpiFeedSecrets
 /** How many autopilot runs may be going before an interrupted one is resumed, and the reason given to the ones that wait. */
 export const RESUME_MAX_RUNNING = 2;
 export const RESUME_WAITING = "waiting for a free place";
+/** How many times one company's mode may be resumed inside the resume window. On 2026-12-28 each deploy cut the resumed runs again and
+ * every restart started them over, so each company ran its 08:00 cycle 12 to 17 times (about $14 of extra model calls). A run cut off
+ * after it was already resumed once is closed, and the next scheduled cycle does the work. */
+export const RESUME_MAX_PER_WINDOW = 1;
+export const RESUME_ALREADY = "already resumed once in the last 3 hours; the next scheduled run picks it up";
 
 export function createAutopilot(d: AutopilotDeps) {
   const now = d.now ?? Date.now;
@@ -533,6 +538,7 @@ export function createAutopilot(d: AutopilotDeps) {
         const r = routines.find((x) => x.autopilot === mode);
         if (!r || !r.enabled) { st.markResumed(rec.key, t, "interrupted by a restart; not resumed (the autopilot is turned off)"); out.push({ owner, mode, key: rec.key, started: false, why: "turned off" }); continue; }
         if (d.runner().isRunning(r.id)) { out.push({ owner, mode, key: rec.key, started: false, why: "already running" }); continue; }
+        if (st.resumedSince(mode, t) >= RESUME_MAX_PER_WINDOW) { st.markResumed(rec.key, t, `interrupted by a restart; not resumed (${RESUME_ALREADY})`); out.push({ owner, mode, key: rec.key, started: false, why: RESUME_ALREADY }); continue; }
         if (running >= maxRunning) { out.push({ owner, mode, key: rec.key, started: false, why: RESUME_WAITING }); continue; }
         st.markResumed(rec.key, t);
         const f = d.runner().runNow(owner, book.botId, r.id);
