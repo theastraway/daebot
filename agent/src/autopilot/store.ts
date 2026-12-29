@@ -45,6 +45,8 @@ export const CREDIT_BLOCK_WINDOW_MS = 6 * 60 * 60_000;
 export const CREDIT_MARK = "out of credits";
 /** An interrupted cycle resumes on its own when it was started at most this long ago. */
 export const RESUME_WINDOW_MS = 3 * 60 * 60_000;
+/** The summary `markResumed` leaves on a record it resumed; `resumedSince` counts these. */
+export const RESUMED_NOTE = "interrupted by a restart; resumed automatically";
 /** This process. A "running" cycle stamped by another process died with it (a deploy or restart): its key may run again at once. */
 export const BOOT = randomUUID();
 
@@ -125,11 +127,17 @@ export class AutopilotStore {
   }
 
   /** Closes an interrupted record (the resumed run claims its own key, which may be the same hour again). */
-  markResumed(key: string, now: number, note = "interrupted by a restart; resumed automatically"): void {
+  markResumed(key: string, now: number, note = RESUMED_NOTE): void {
     const c = this.data.cycles.find((x) => x.key === key);
     if (!c || c.status !== "running" || c.boot === this.boot) return;
     c.status = "error"; c.finishedAt = now; c.summary = note;
     this.save();
+  }
+
+  /** How many runs of `mode` were resumed after a restart within `windowMs` (default RESUME_WINDOW_MS): a resumed run that is cut off again
+   * claims a new key, so this counts the whole chain, not one record. */
+  resumedSince(mode: "cycle" | "report" | "scorecard", now: number, windowMs: number = RESUME_WINDOW_MS): number {
+    return this.data.cycles.filter((c) => c.key.startsWith(`${mode}:`) && c.summary === RESUMED_NOTE && now - (c.finishedAt ?? c.startedAt) <= windowMs).length;
   }
 
   lastDone(mode: "cycle" | "report" | "scorecard"): CycleRecord | undefined {
