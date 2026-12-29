@@ -15,7 +15,7 @@ The values live in the MIND document titled **"Daebot release signing kit"** (qu
 | Mac code signing | `DAEBOT_SIGN=1`, `CSC_LINK` (path or base64 of the Developer ID `.p12`), `CSC_KEY_PASSWORD`, `CSC_IDENTITY_AUTO_DISCOVERY=false` (use only the `.p12`, never a keychain cert) | Skip `CSC_LINK` only on a Mac whose keychain already holds "Developer ID Application: ANTHONY JOSEPH CONTI (VJ44THJ238)". |
 | Mac kit keychain (the M5 operator guard) | `DAEBOT_SIGN_KEYCHAIN=<unlocked kit keychain path>` + `DAEBOT_SIGN_HASH=<sha1>`, and no `CSC_LINK` | codesign then always gets `--keychain` (app via `scripts/mac-sign.cjs`, DMG via `scripts/notarize-dmg.mjs`, which signs it before notarizing because electron-builder has no keychain file to pass). Never the login keychain, never a temp keychain, so no dialog can appear. |
 | Mac notarization (first that is complete wins) | `APPLE_API_KEY` (path to `AuthKey_XXXX.p8`) or `APPLE_API_KEY_BASE64`, plus `APPLE_API_KEY_ID`, `APPLE_API_ISSUER` | then `APPLE_ID` + `APPLE_APP_SPECIFIC_PASSWORD` + `APPLE_TEAM_ID`, then the `MINDNotarize` keychain profile. Add `DAEBOT_NOTARIZE_STRICT=1` for a release so a failed notarization fails the build. |
-| Windows | none | Unsigned by default, builds everywhere (also cross-built from a Mac). `DAEBOT_WIN_SIGN=azure` + 7 Azure vars is opt-in only (`agent/DEPLOY.md`). |
+| Windows | `DAEBOT_WIN_SIGN=jsign`, `DAEBOT_WIN_SIGN_CMD=$HOME/.claude/scripts/azure-win-sign.sh` (on the M5) | Signed on the Mac with Azure Artifact Signing, profile `astra-ai-public` (`agent/DEPLOY.md`). Without them the build is unsigned; do not publish an unsigned Windows build over a signed one. `DAEBOT_WIN_SIGN=azure` + 7 Azure vars is the Windows-host variant. |
 | Linux | none | AppImage + deb, unsigned. |
 | Private skills | `DAEBOT_PRIVATE_SKILLS_DIR` | The `skills/` folder of a checkout of the private `theastraway/daebot-skills-private` repo (client-specific skills). `scripts/build-bin.mjs` embeds them; preflight fails without it. |
 | Public guard | `DAEBOT_PUBLIC_DENYLIST` (optional) | `agent/desktop/scripts/check-public.mjs` runs in preflight and at the top of `publish-release.sh`; it fails on live secrets, gitleaks hits outside tests, and any line matching the private denylist (default `~/code/daebot-skills-private/public-denylist.txt`). |
@@ -47,7 +47,7 @@ It prints which inputs this machine has (never the secret values) and exits 1 wi
 ```
 cd agent/desktop
 DAEBOT_SIGN=1 DAEBOT_NOTARIZE_STRICT=1 npm run dist:mac     # signed + notarized + stapled universal dmg and zip
-npm run dist:win                                            # NSIS x64 then arm64 (one arch per run), then writes latest.yml + latest-arm64.yml from the final exes; unsigned
+DAEBOT_WIN_SIGN=jsign DAEBOT_WIN_SIGN_CMD=$HOME/.claude/scripts/azure-win-sign.sh npm run dist:win   # NSIS x64 then arm64 (one arch per run), signed, then writes latest.yml + latest-arm64.yml from the final exes
 npm run dist:linux                                          # AppImage + deb
 ```
 Output is `agent/desktop/dist/`. Bump `version` in `agent/package.json` and `agent/desktop/package.json` first.

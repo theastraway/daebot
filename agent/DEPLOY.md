@@ -164,7 +164,35 @@ One run by hand (same settings): `node src/cli.ts cc-release` (`--dry-run` force
   ships about 468 commits at once, not only this job. Deploy at night, smoke-test the gateway (the `/health` route, a chat, the
   texting line), and keep `DAEBOT_CC_RELEASE_MODE=off` on that first deploy. Turn on `dry_run` only after the gateway checks out.
 
-## Desktop Windows signing (opt-in, `DAEBOT_WIN_SIGN=azure`)
+## Desktop Windows signing on a Mac (`DAEBOT_WIN_SIGN=jsign`, the way releases are signed since 0.3.109)
+
+Windows installers are signed on the M5 Mac with Azure Artifact Signing (account `astraaisigning`, certificate profile
+`astra-ai-public`, publisher `CN=Astra AI, O=Astra AI, L=billings, S=Montana, C=US`) through jsign. No Windows host, no GitHub Actions, no keychain.
+From `agent/desktop`:
+
+```
+DAEBOT_WIN_SIGN=jsign DAEBOT_WIN_SIGN_CMD=$HOME/.claude/scripts/azure-win-sign.sh npm run dist:win
+```
+
+`scripts/win-sign-cmd.cjs` is electron-builder's custom signer in this mode. It hands each file to `DAEBOT_WIN_SIGN_CMD <file>`
+(a signer that signs in place with an RFC3161 timestamp and exits non-zero on failure). Order is electron-builder's: the app exe and
+every `.exe`/`.dll`/`.node` next to it, then `scripts/sign-pty-win.mjs` (node-pty binaries, `resources/elevate.exe`, the bundled
+`resources/bin/daebot-windows-<arch>.exe`), then NSIS packs the signed app, then the uninstaller and the installer are signed.
+Files that are not Windows PE (the Mach-O `build/Release/pty.node` of a Mac cross-build) or already signed (Microsoft's
+`d3dcompiler_47.dll`, `dxil.dll`, `conpty.dll`, `OpenConsole.exe`) are skipped, so vendor signatures stay. Without
+`DAEBOT_WIN_SIGN_CMD` the config throws. No `publisherName` is set, so electron-updater does not require a signer on updates and an
+unsigned build can still update an installed signed one. The signer, its service principal and the verify steps are the MIND runbook
+"Windows code signing runbook for Astra AI LLC".
+
+Check before publishing (macOS `cert.pem` lacks Microsoft's "Identity Verification Root CA 2020", so pass it; the wrapper keeps a copy
+at `~/.claude/scripts/ms-identity-verification-root-2020.pem`):
+
+```
+cat /etc/ssl/cert.pem ~/.claude/scripts/ms-identity-verification-root-2020.pem > /tmp/ca.pem
+osslsigncode verify -CAfile /tmp/ca.pem -TSA-CAfile /tmp/ca.pem -in dist/Daebot-Setup-<v>-x64.exe   # Signature verification: ok, Subject CN=Astra AI
+```
+
+## Desktop Windows signing on a Windows host (opt-in, `DAEBOT_WIN_SIGN=azure`)
 
 This section is the Electron desktop installer. It is not the hosted Render service above, and it does not use the Render environment.
 

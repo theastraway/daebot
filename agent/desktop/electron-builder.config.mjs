@@ -23,6 +23,13 @@ const sign = process.env.DAEBOT_SIGN === "1";
 const winSignEnv = ["AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "DAEBOT_AZURE_ENDPOINT", "DAEBOT_AZURE_ACCOUNT", "DAEBOT_AZURE_PROFILE", "DAEBOT_WIN_PUBLISHER"];
 const buildingWin = process.argv.includes("--win") || process.argv.includes("-w");
 const winSign = process.env.DAEBOT_WIN_SIGN === "azure";
+// DAEBOT_WIN_SIGN=jsign signs on a Mac (no Windows host, no CI): scripts/win-sign-cmd.cjs hands every unsigned PE file, the
+// uninstaller and the installer to DAEBOT_WIN_SIGN_CMD <file> (on the M5 ~/.claude/scripts/azure-win-sign.sh: jsign + Azure
+// Artifact Signing, profile astra-ai-public). No publisherName is set, so electron-updater does not demand a signer on updates.
+const winSignJsign = process.env.DAEBOT_WIN_SIGN === "jsign";
+if (winSignJsign && buildingWin && !process.env.DAEBOT_WIN_SIGN_CMD) {
+  throw new Error("DAEBOT_WIN_SIGN=jsign Windows build is missing: DAEBOT_WIN_SIGN_CMD (unset DAEBOT_WIN_SIGN for an unsigned Windows build)");
+}
 if (winSign && buildingWin) {
   const missing = winSignEnv.filter((name) => !process.env[name]);
   if (missing.length) throw new Error(`DAEBOT_WIN_SIGN=azure Windows build is missing: ${missing.join(", ")} (unset DAEBOT_WIN_SIGN for an unsigned Windows build)`);
@@ -124,7 +131,8 @@ export default {
     extraResources: [{ from: "build/bin", to: "bin", filter: ["daebot-windows-${arch}.exe"] }],
     // Unsigned unless DAEBOT_WIN_SIGN=azure (see azureSignOptions above). .dll and .node cover ConPTY and the pty addon when signing.
     azureSignOptions,
-    ...(winSign ? { signExts: PTY_WIN_SIGN_EXTS } : {}),
+    ...(winSign || winSignJsign ? { signExts: PTY_WIN_SIGN_EXTS } : {}),
+    ...(winSignJsign && buildingWin ? { signtoolOptions: { sign: "scripts/win-sign-cmd.cjs", signingHashAlgorithms: ["sha256"] } } : {}),
   },
   nsis: {
     oneClick: false,
