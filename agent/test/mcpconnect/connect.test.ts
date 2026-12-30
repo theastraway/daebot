@@ -316,7 +316,7 @@ test("a server connected mid-chat appears on the next round without reopening th
   } finally { await m.close(); }
 });
 
-test("a bot thread gets the user's connected-app tools too (and the prompt says where they come from); mcp_connect stays main-only", async () => {
+test("a bot thread gets the user's connected-app tools too (and the prompt says where they come from) and can put a connect card in the user's chat; its routines cannot", async () => {
   const m = await mockMcp();
   process.env.DAEBOT_BOTS_ENABLED = "1";
   const key = "mind_" + "k".repeat(24);
@@ -326,14 +326,18 @@ test("a bot thread gets the user's connected-app tools too (and the prompt says 
     const p = await svc.propose("u1", { url: URL_OFFICIAL });
     await svc.approve("u1", p.id, { redirectUri: REDIRECT });
     const dir = mkdtempSync(join(tmpdir(), "mcpc-bot-"));
-    const provider = new FakeProvider([{ text: "hi" }]);
+    const provider = new FakeProvider([{ text: "hi" }, { text: "hi" }]);
     const rt = createRuntime(baseCfg({ mindBaseUrl: fake.base, mindApiKey: key }), { provider, store: createFileStore(dir), owner: "u1", mcpConnect: svc, bots: { dir, bus: {} }, hosted: { dailyUsdCap: 50, username: "pat", exempt: true } });
     const bot = await rt.bots!.create({ slug: "sales", name: "Sales Bot", purpose: "owns the pipeline" });
     const s = await rt.openSession({ surface: "web", botId: bot.id, identity: "admin" });
     await collect(s.send("hello"));
     const req = provider.requests[0];
     assert.ok(req.tools.some((t) => t.name === "notion__lookup"), "the bot thread has the connected app's tools");
-    assert.ok(!req.tools.some((t) => t.name === "mcp_connect"), "a bot never proposes connections");
+    assert.ok(req.tools.some((t) => t.name === "mcp_connect"), "the user's own chat with a bot can offer the connect card");
+    assert.match(req.messages[0].content, /## Connecting MCP servers/);
+    const r = await rt.openSession({ surface: "routine", botId: bot.id, identity: "admin" });
+    await collect(r.send("hello"));
+    assert.ok(!provider.requests[1].tools.some((t) => t.name === "mcp_connect"), "a bot's scheduled run never proposes connections");
     assert.match(req.messages[0].content, /Where connected-app tools come from/);
   } finally { await fake.close(); await m.close(); }
 });

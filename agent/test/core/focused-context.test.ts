@@ -172,6 +172,17 @@ test("computeFocus: connect/use-n8n exposes connector tools, mid-use tools are k
   assert.ok(!gone.toolNames.has("bot_manage"));
 });
 
+test("computeFocus: a bot's own instructions keep the tools and servers they name in play; asking what is connected brings mind_apps", () => {
+  const mk = (name: string, server?: string): any => ({ spec: { name, description: `${name} tool` }, class: "read", ...(server ? { mcp: { server, host: "h", tool: name } } : {}), run: async () => ({ ok: true, output: "" }) });
+  const all = [mk("mind_query"), mk("mind_apps"), mk("mcp_connect"), mk("bot_manage"), mk("gusto__list_payrolls", "gusto"), mk("github__search", "github")];
+  const job = "Use only the gusto tools. If Gusto is missing, call mcp_connect.";
+  const f = computeFocus(all, "when is the next payday?", [], [], "", job);
+  assert.ok(f.toolNames.has("gusto__list_payrolls") && f.toolNames.has("mcp_connect"));
+  assert.ok(!f.toolNames.has("github__search") && !f.toolNames.has("bot_manage"));
+  assert.ok(!computeFocus(all, "when is the next payday?", []).toolNames.has("gusto__list_payrolls"), "no job: unchanged");
+  assert.ok(computeFocus(all, "which connectors do you have", []).toolNames.has("mind_apps"));
+});
+
 test("capBoot gives each section a share and says what it cut", () => {
   const c = capBoot("## SOUL\n" + "s".repeat(1000) + "\n\n## RULES\n" + "r\n".repeat(20_000));
   assert.ok(c.truncated && c.text.length <= 6_200, `len ${c.text.length}`);
