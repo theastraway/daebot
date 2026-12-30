@@ -177,9 +177,12 @@ function mcpServerOf(t: Tool): string | undefined {
  * Decide the tool list and the skill groups for one round.
  *  - core tools always; grouped tools when the message matches the group or the model used a tool of the group in the last RECENT_ROUNDS rounds;
  *  - a tool the model is mid-use of is never removed;
+ *  - in a bot thread, `job` (the bot's own instructions) keeps the tools and the connected servers it names in play on every turn: a payroll
+ *    bot whose instructions say "gusto" has gusto__ tools for "when is payday?" too;
+ *  - mind_apps ("what is connected") comes with the connect group as well as with mail;
  *  - MCP connector tools (<server>__<tool>) only for a server the message names or the model just used, or tools whose name/description match the message; capped at MAX_MCP_TOOLS, ranked by match.
  */
-export function computeFocus(all: readonly Tool[], message: string, recentRounds: readonly (readonly string[])[], skills: readonly SkillRef[] = [], context = ""): TurnFocus {
+export function computeFocus(all: readonly Tool[], message: string, recentRounds: readonly (readonly string[])[], skills: readonly SkillRef[] = [], context = "", job = ""): TurnFocus {
   const recent = new Set(recentRounds.slice(-RECENT_ROUNDS).flat());
   const groups = groupsForMessage(message);
   // A short follow-up ("send it", "yes do that", "go ahead") acts on the previous reply: its groups count too. Dec 13 2026: "okay I like
@@ -187,6 +190,7 @@ export function computeFocus(all: readonly Tool[], message: string, recentRounds
   if (context && followUp(message)) for (const g of groupsForMessage(context)) groups.add(g);
   for (const n of recent) { const g = groupOfTool(n); if (g) groups.add(g); }
   const lower = String(message ?? "").toLowerCase();
+  const jobLower = String(job ?? "").toLowerCase();
   const q = tokenSet(message);
   const names = new Set<string>();
   const mcp: { t: Tool; score: number }[] = [];
@@ -194,16 +198,18 @@ export function computeFocus(all: readonly Tool[], message: string, recentRounds
     const n = t.spec.name;
     const server = mcpServerOf(t);
     if (server) {
-      const named = new RegExp(`(?<![a-z0-9])${server.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`).test(lower) || lower.includes(n.toLowerCase());
+      const word = new RegExp(`(?<![a-z0-9])${server.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![a-z0-9])`);
+      const named = word.test(lower) || lower.includes(n.toLowerCase());
+      const inJob = !!jobLower && word.test(jobLower);
       const used = recent.has(n);
       const d = tokenSet(`${n.replace(/__/g, " ")} ${t.spec.description ?? ""}`);
       let overlap = 0;
       for (const x of q) if (d.has(x)) overlap++;
-      if (used || named || overlap >= 3) mcp.push({ t, score: (used ? 1000 : 0) + (named ? 100 : 0) + overlap });
+      if (used || named || inJob || overlap >= 3) mcp.push({ t, score: (used ? 1000 : 0) + (named ? 100 : 0) + (inJob ? 50 : 0) + overlap });
       continue;
     }
     const g = groupOfTool(n);
-    if (!g || CORE_TOOLS.has(n) || groups.has(g) || recent.has(n) || lower.includes(n)) names.add(n);
+    if (!g || CORE_TOOLS.has(n) || groups.has(g) || recent.has(n) || lower.includes(n) || (!!jobLower && jobLower.includes(n)) || (n === "mind_apps" && groups.has("connect"))) names.add(n);
   }
   mcp.sort((a, b) => b.score - a.score);
   for (const { t } of mcp.slice(0, MAX_MCP_TOOLS)) names.add(t.spec.name);
