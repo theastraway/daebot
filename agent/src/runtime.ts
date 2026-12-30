@@ -979,7 +979,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   const canvasTool = createCanvasTool();
   // skill_load: the full text of a skill from the compact Skills index, on demand (tools/skill-load.ts).
   const skillLoadTool = createSkillLoadTool({ skills: () => loadSkills().skills });
-  const toolsFor = (home: string, selfBot: string | undefined, peerMain = false, localTools = false): Tool[] => {
+  const toolsFor = (home: string, selfBot: string | undefined, peerMain = false, localTools = false, connect = !selfBot && !peerMain): Tool[] => {
     const on = botsOn();
     const talk = on && botStore && botsCtx ? [createBotTalkTool({ bus: botsCtx.bus, owner: ownerKey, selfBot })] : [];
     // bot_manage: the user's own session creates and configures bots internally (never through the screen). Every bot gets the same full
@@ -1041,10 +1041,11 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       // astra_board: the Astra AI projects board, for the owner / admin main session only (static class outward keeps it from staff and public; a bot or a peer-driven turn never gets it). Offered only when PORTAL_DAEBOT_TOKEN is set.
       ...(!selfBot && !peerMain && cfg.portalDaebotToken ? [createAstraBoardTool({ baseUrl: cfg.astraPortalUrl, token: cfg.portalDaebotToken, fetchImpl: overrides.fetchImpl, actor: "Daebot" })] : []),
       ...talk, ...manage, ...self2, ...(on && !peerMain ? [createStartVoiceAgentTool()] : [])];
-    // mcp_connect is the user's own session only: a bot never proposes connections (and its turns could be peer-driven).
+    // mcp_connect: the user's own chats, with the main Daebot or with a bot (Dec 30 2026: a payroll bot could not put the Gusto card in its chat).
+    // Never a peer-driven thread or a bot's routine: nobody is there to read the card. It only proposes; the user's click connects.
     // task_decision (the OOC/EMR decision skill) is stock for every Daebot and bot, like bot_manage; it files into the MIND the session is homed in.
     const decision = peerMain ? [] : [createTaskDecisionTool({ mind: home === "main" ? boardMind : createBoardMind(clientForMind(home), { clientNames: cfg.clientNames }), board: boardIO })];
-    const withMcp = [...(overrides.mcpConnect && !selfBot && !peerMain ? [...every, createMcpConnectTool(overrides.mcpConnect, ownerKey, appsLookup)] : every), ...decision, ...(selfBot || peerMain ? [] : [boardTool])];
+    const withMcp = [...(overrides.mcpConnect && connect ? [...every, createMcpConnectTool(overrides.mcpConnect, ownerKey, appsLookup)] : every), ...decision, ...(selfBot || peerMain ? [] : [boardTool])];
     // MIND Cloud: a turn sent from the Daebot desktop app also gets the desktop's machine tools as desktop_* (offered only on such a turn; they run on the user's computer).
     // Hosted device tools: the user's own isolated browser in the daebot-browser service, and the iOS Simulator on a Mac build host.
     // They replace the local browser and simulator tools (those need the desktop app or this machine's Xcode).
@@ -1191,7 +1192,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       // what bots say to each other never lands in MAIN, which every other agent of the user can read.
       const sync: SessionSync = peer ? noSync : createSessionSync(sessionClient, sourceKey, { append: !sessionLog });
       // Tools a tier may not use are neither offered nor executable (the loop only knows this list).
-      const sessionTools = toolsFor(home, botRec?.id, !botRec && !!peer, !peer); // a bot's message to the main Daebot runs without bot_manage, mcp_connect and the board: a peer can ask, never reconfigure
+      const canConnect = !peer && (!botRec || (stored?.surface ?? opts.surface) !== "routine");
+      const sessionTools = toolsFor(home, botRec?.id, !botRec && !!peer, !peer, canConnect); // a bot's message to the main Daebot runs without bot_manage, mcp_connect and the board: a peer can ask, never reconfigure
       const allWithMcp = mcp.configured ? [...sessionTools, ...(await mcp.tools())] : sessionTools;
       const grantNow = coderGrant();
       const baseTools = tier === "admin" ? allWithMcp : allWithMcp.filter((t) => tierAllows(tier, t, undefined, grantNow));
@@ -1315,6 +1317,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         // A function: DAEBOT.md edits, renames and roster changes apply on the very next message.
         focus: focusedOn,
         skills: fileSkills,
+        ...(botId ? { job: () => botStore?.instructions(botId) } : {}),
         // The router sits below the floors: a bot's pinned model, the user's explicit pick for this chat, and the free plan (free models only) all win.
         consultBeforeDone: CONSULT_BEFORE_DONE,
         // The first request after setup runs on the fast model (first-run.ts); the same floors as the router win: a bot's pinned model,
@@ -1374,7 +1377,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
             })(),
             bot: live && botId ? { slug: live.slug, instructions: botStore!.instructions(botId), base: botBase(live.version), face: live.face } : undefined,
             roster: botsOn() ? botStore?.roster() : undefined,
-            mcp: !!overrides.mcpConnect?.enabled() && !botId,
+            mcp: !!overrides.mcpConnect?.enabled() && canConnect,
             mcpBot: !!overrides.mcpConnect?.enabled() && !!botId,
             coder: tier === "staff" ? coderGrant() : undefined,
             sessions: tools.some((t) => t.spec.name === "mind_sessions"),

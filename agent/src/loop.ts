@@ -124,6 +124,8 @@ export interface SessionDeps {
   focus?: boolean;
   /** File skills (src/skills) this session may use; computeFocus decides which are in play each turn. Absent = none. */
   skills?: readonly SkillRef[];
+  /** A bot thread: the bot's own instructions, read live. Tools and servers they name stay in play on every turn (focus.ts computeFocus). */
+  job?: () => string | undefined;
   /** The model router (provider/router.ts), called once per typed human turn with the message and the digest of the last turn. Returns undefined to abstain (a pinned model, the free plan, a photo). Absent = no routing. */
   router?: (input: { message: string; digest?: TurnDigest; hasPhoto: boolean; canBuild: boolean; hint?: ModelTier }) => RouteDecision | undefined;
   /** Consult-before-done (provider/router.ts consultBeforeDone): standard and large builds need an advisor pass before the final answer. */
@@ -396,7 +398,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     try {
       if (messages[0]?.role === "system") {
         let f: TurnFocus | undefined;
-        if (turnFocused) { refreshDynamic(); f = computeFocus(visible(liveTools), userMessage, recentRounds, deps.skills, turnContext); focusKey = f.key; }
+        if (turnFocused) { refreshDynamic(); f = computeFocus(visible(liveTools), userMessage, recentRounds, deps.skills, turnContext, deps.job?.()); focusKey = f.key; }
         messages[0] = { role: "system", content: buildSystem(f) };
       }
     } catch { /* keep the previous prompt */ }
@@ -504,7 +506,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         let offered = safe(() => kernel.allowedTools(state, shown), shown).filter(hasCap);
         if (turnFocused) {
           // Only the tools this message needs (plus core and anything used in the last 3 rounds); skill text follows the same groups.
-          const f = computeFocus(offered, turnText, recentRounds, deps.skills, turnContext);
+          const f = computeFocus(offered, turnText, recentRounds, deps.skills, turnContext, deps.job?.());
           offered = offered.filter((t) => f.toolNames.has(t.spec.name));
           roundSkills = f.skills;
           if (f.key !== focusKey) { focusKey = f.key; try { if (messages[0]?.role === "system") messages[0] = { role: "system", content: buildSystem(f) }; } catch { /* keep */ } }
