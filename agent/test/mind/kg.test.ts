@@ -80,6 +80,11 @@ test("superseded items are counted, never listed as untagged, duplicated or open
   const audit = await tool(m).run({ action: "audit" }, ctx);
   assert.match(audit.output, /Untagged \(0\)/);
   assert.match(audit.output, /Duplicated titles \(0\)/);
+
+  // an entry's graph document (entry_id on the list) is not audited twice; a real document is labelled as one
+  m.docs = [{ id: "d-of-e", title: "Agent Entry: dup", tags: [], entry_id: "e-new" }, { id: "d1", title: "loose upload", tags: [] }];
+  const a2 = await tool(m).run({ action: "audit" }, ctx);
+  assert.match(a2.output, /Untagged \(1\):\n- loose upload \[document d1\]/);
 });
 
 test("status on a blank MIND says bootstrap; bootstrap files the charter, questions and a map, once", async () => {
@@ -138,7 +143,7 @@ test("map refiles the index (supersedes the old map), save:false only shows it; 
   assert.equal(m.saved[0].title, `${MAP_PREFIX}Scout - 2026-11-20`);
   assert.ok(m.saved[0].tags.includes("supersedes:m1"));
   const audit = await t.run({ action: "audit" }, ctx);
-  assert.match(audit.output, /Untagged \(1\):\n- loose note \[e2\]/);
+  assert.match(audit.output, /Untagged \(1\):\n- loose note \[entry e2\]/);
   assert.match(audit.output, /convention issue/);
 });
 
