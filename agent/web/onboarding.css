@@ -69,3 +69,35 @@
 .ob-app-say:empty { display: none; }
 .ob-app-btn { flex: none; min-height: 36px; padding: 0 16px; border-radius: 18px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 .ob-app-btn:disabled { opacity: .5; }
+
+/* interests (interests.js): big icon tiles, search, one narrower question */
+.ob[data-step="interests"] .ob-step, .ob[data-step="more"] .ob-step { max-width: 980px; }
+.ob[data-step="interests"] .ob-pane, .ob[data-step="more"] .ob-pane { gap: 0; }
+.ob-search { width: 100%; max-width: 560px; height: 52px; margin: 0 auto; box-sizing: border-box; padding: 0 16px; border-radius: 14px; border: 1.5px solid var(--line-strong); background: var(--surface); color: var(--ink); font: inherit; font-size: 16px; }
+.ob-search:focus { outline: none; border-color: var(--ink-3); }
+.ob-group { margin-top: 28px; }
+.ob-group-name { margin: 0 0 12px; font-size: 18px; font-weight: 700; }
+.ob-group-name.with-ico { display: flex; align-items: center; gap: 10px; }
+.ob-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.ob-lists > .ob-tiles { margin-top: 22px; }
+.ob-tile { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 104px; padding: 12px 6px; border-radius: 16px; border: 2px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; cursor: pointer; transition: border-color .15s, background-color .15s; }
+.ob-tile:hover { border-color: var(--line-strong); }
+.ob-tile.on { border-color: var(--accent); background: var(--accent-soft); }
+.ob-tile.on::after { content: "✓"; position: absolute; top: 6px; right: 6px; width: 20px; height: 20px; border-radius: 6px; background: var(--accent); color: #fff; font-size: 13px; font-weight: 800; line-height: 20px; text-align: center; }
+.ob-ico { width: 40px; height: 40px; }
+.ob-ico.sm { width: 32px; height: 32px; }
+.ob-tile-name { font-size: 13px; font-weight: 600; line-height: 1.2; text-align: center; }
+.ob-own { display: block; width: 100%; max-width: 560px; min-height: 54px; margin: 16px auto 0; padding: 0 16px; border-radius: 14px; border: 2px dashed var(--accent); background: var(--surface); color: var(--ink); font: inherit; font-size: 16px; font-weight: 600; text-align: left; cursor: pointer; }
+.ob-opts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.ob-opt { min-height: 48px; padding: 8px 12px; border-radius: 12px; border: 2px solid var(--line); background: var(--surface); color: var(--ink); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.ob-opt.on { border-color: var(--accent); background: var(--accent-soft); }
+.ob-note { margin: 0; min-height: 20px; text-align: center; color: var(--ink-2); font-size: 14px; }
+.ob-primary:disabled { opacity: .4; cursor: default; }
+@media (min-width: 720px) {
+  .ob-tiles { grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px; }
+  .ob-tile { min-height: 128px; gap: 12px; }
+  .ob-ico { width: 48px; height: 48px; }
+  .ob-tile-name { font-size: 15px; }
+  .ob-opts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+}
+@media (prefers-reduced-motion: reduce) { .ob-tile { transition: none; } }

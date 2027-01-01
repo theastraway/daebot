@@ -1,6 +1,7 @@
 // Daebot web client. A thin client of the gateway: HTTP + SSE. Never touches the provider/tools/kernel.
 // All dynamic text goes through textContent / createTextNode. No innerHTML anywhere.
 
+import { forgetHere, initTester } from "./tester.js";
 import { initVoice } from "/voice.js";
 import { initVoiceAgent } from "/voiceagent.js";
 import { fromVoice } from "/voicechat-bridge.js";
@@ -2421,6 +2422,8 @@ async function boot() {
   if (!token && !state.hosted) return showTokenGate();
   // Prewarming a session boots MIND, so it only ever runs for a signed-in user (hosted: the session cookie must be valid).
   if (state.hosted && !(await showWho())) return location.replace("/");
+  setupState = json("/apps/setup").catch(() => null);
+  void startTester();
   await refreshSessions();
   mainBot.refresh();
   board.refresh();
@@ -2448,14 +2451,28 @@ async function boot() {
 
 // Shown under the first request until the server's first event (the same words as agent/src/first-run.ts FIRST_RUN_NOTICE, which then stays in the chat).
 const FIRST_RUN_WAITING = "Reading your MIND, calendar and email now. This usually takes under a minute. You can leave the app: the answer will be waiting in this chat.";
+let setupState = Promise.resolve(null); // GET /apps/setup, asked once at boot
+// Official test accounts (tester.js). After a reset made in MIND the server has just emptied Daebot's side: this page starts clean too.
+async function startTester() {
+  let me = null;
+  try { me = await json("/apps/tester"); } catch { return; }
+  if (!me || me.tester !== true) return;
+  if (me.cleared) { const keep = token; forgetHere(); if (keep) store.set("sessionStorage", "mc_token", keep); return location.reload(); }
+  initTester({
+    h, json, me,
+    where: () => { const t = document.querySelector(".ob .ob-title"); return t ? `Setup: ${t.textContent}` : document.querySelector("#thread-title, .thread-title")?.textContent?.trim() || "Chat"; },
+    signOut: async () => { const d = desktopBridge(); if (d) return d.signOut(); await fetch("/logout", { method: "POST", credentials: "same-origin", headers: { "content-type": "application/json" }, body: "{}" }).catch(() => {}); location.replace("/"); },
+  });
+}
 // First-run setup (onboarding.js): once per MIND account on this device in the iPhone app, or any browser with ?welcome=1.
 // It ends in a fresh chat that runs one request over the user's MIND and connected apps.
-function maybeOnboard() {
+async function maybeOnboard() {
+  const setup = await setupState; // a new account gets the short setup on every device
   const iosApp = document.documentElement.classList.contains("ios-app");
   let storage = null; try { storage = localStorage; } catch { /* storage off */ }
-  if (!state.hosted || !shouldOnboard({ username: state.who, iosApp, search: location.search, storage })) return;
+  if (!(setup?.needed === true && !/[?&]welcome=0/.test(location.search)) && (!state.hosted || !shouldOnboard({ username: state.who, iosApp, search: location.search, storage }))) return;
   createOnboarding({
-    h, json, storage, username: state.who,
+    h, json, storage, username: state.who, setup,
     connectApp: (e, ctl) => apps.mind.handlers.onConnect(e, ctl),
     mountForm: (kind, host) => connections.mount(kind, host),
     calendar: iosApp ? deviceCalendar() : null,
