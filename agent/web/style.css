@@ -4866,6 +4866,17 @@ button.hq-day-run { padding-left: 4px; }
 .orb-bot.working .orb-rim { inset: -5px; padding: 2.4px; background: conic-gradient(from 0deg, transparent 12%, var(--bc) 70%, var(--r-white)); animation: orb-spin 1.8s linear infinite; }
 .orb-bot.blocked .orb-pod::after { content: ""; position: absolute; inset: -6px; border-radius: 50%; border: 2px solid var(--r-warn); animation: orb-ping 2s cubic-bezier(.2, .7, .2, 1) infinite; }
 @keyframes orb-spin { to { rotate: 360deg; } }
+/* the raised hand under a bot that waits on you: always shown (every size, phone too), a click opens its answer card */
+.orb-bot.blocked .orb-tag span { display: none !important; }
+.orb-hand { position: absolute; left: 0; top: 0; display: inline-flex; align-items: center; gap: 5px; min-height: 24px; padding: 3px 10px 3px 8px; border: 0; border-radius: 999px; background: var(--r-warn); color: var(--r-bg); font: 700 11.5px/1.2 var(--sans); white-space: nowrap; cursor: pointer; box-shadow: 0 2px 10px var(--r-drop); will-change: transform; }
+.orb-hand:hover { filter: brightness(1.08); } .orb-hand:focus-visible { outline: 2px solid var(--r-ink); outline-offset: 2px; }
+.orb-hand-i { flex: none; transform-origin: 50% 90%; animation: orb-wave 2.4s ease-in-out infinite; }
+@keyframes orb-wave { 0%, 60%, 100% { rotate: 0deg; } 70% { rotate: -14deg; } 80% { rotate: 10deg; } 90% { rotate: -6deg; } }
+@media (prefers-reduced-motion: reduce) { .orb-hand-i { animation: none; } }
+.orb[data-scene="light"] .orb-hand { color: var(--r-white); }
+.orb-hand-n { display: none; } .orb-hand.miss { opacity: .18 !important; }
+.orb.phone .orb-hand { justify-content: center; gap: 1px; min-width: 24px; min-height: 24px; padding: 0 5px; font-size: 10.5px; border: 2px solid var(--r-bg); }
+.orb.phone .orb-hand-t { display: none; } .orb.phone .orb-hand-n { display: inline; } .orb.phone .orb-hand-i { width: 13px; height: 13px; }
 @keyframes orb-ping { from { scale: .92; opacity: 1; } to { scale: 1.28; opacity: 0; } }
 .orb[data-size="m"] .orb-tag span, .orb[data-size="s"] .orb-tag { display: none; } .orb[data-size="m"] .orb-bot:hover .orb-tag span, .orb[data-size="m"] .orb-bot.on .orb-tag span { display: inline; } .orb[data-size="s"] .orb-bot:hover .orb-tag, .orb[data-size="s"] .orb-bot.on .orb-tag, .orb[data-size="s"] .orb-bot.main .orb-tag { display: flex; }
 .orb-core { position: absolute; left: 0; top: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 0; border: 0; background: none; color: var(--r-ink); cursor: pointer; }

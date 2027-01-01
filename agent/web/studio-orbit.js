@@ -88,6 +88,28 @@ export function pulsePlan(v, now = Date.now()) {
   return { filed, running: ((v && v.bots) || []).filter((b) => b.status === "working").map((b) => b.id) };
 }
 
+/**
+ * The raised hand under a bot that waits on you (Anthony, Jan 1 2027: "it's supposed to have that underneath... a little hand raised").
+ * It shows whenever the bot is blocked or has something in Needs you, at every size and on a phone, not only on hover.
+ * Returns null when nothing waits, else { label, title, count }.
+ */
+export function handFor(b, needs, duty) {
+  if (!b) return null;
+  const mine = (needs || []).filter((n) => n && n.bot === b.id);
+  if (!mine.length && duty !== "blocked" && b.status !== "blocked") return null;
+  const count = mine.length;
+  return { count, label: count > 1 ? `${count} need you` : "Needs you", title: (mine[0] && mine[0].title) || "Waiting for your answer" };
+}
+
+/** The hand icon, drawn as SVG (no innerHTML): an open palm raised. */
+function handIcon() {
+  const NS = "http://www.w3.org/2000/svg", svg = document.createElementNS(NS, "svg"), path = document.createElementNS(NS, "path");
+  svg.setAttribute("viewBox", "0 0 24 24"); svg.setAttribute("width", "14"); svg.setAttribute("height", "14"); svg.setAttribute("aria-hidden", "true"); svg.setAttribute("class", "orb-hand-i");
+  path.setAttribute("d", "M18 11V6a2 2 0 0 0-4 0v0M14 10V4a2 2 0 0 0-4 0v2M10 10.5V6a2 2 0 0 0-4 0v8M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15");
+  for (const [k, v] of [["fill", "none"], ["stroke", "currentColor"], ["stroke-width", "2"], ["stroke-linecap", "round"], ["stroke-linejoin", "round"]]) path.setAttribute(k, v);
+  svg.append(path); return svg;
+}
+
 function hash(s) { let x = 2166136261; for (let i = 0; i < s.length; i++) { x ^= s.charCodeAt(i); x = Math.imul(x, 16777619); } return x >>> 0; }
 const rgb = (hex) => { const n = parseInt(hex.slice(1), 16); return [n >> 16, (n >> 8) & 255, n & 255]; };
 const mixc = (a, b, k) => a.map((x, i) => Math.round(lerp(x, b[i], k)));
@@ -109,7 +131,7 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
   const paintScene = () => { root.dataset.scene = scene; draw(); };
   const find = h("input", "orb-find"); find.type = "search"; find.placeholder = "Find a bot"; find.setAttribute("aria-label", "Find a bot"); find.autocomplete = "off";
   const matches = () => { const q = find.value.trim().toLowerCase(); return q ? view.bots.filter((b) => `${b.name} ${b.purpose || ""}`.toLowerCase().includes(q)).sort((a, b) => b.name.toLowerCase().includes(q) - a.name.toLowerCase().includes(q)) : []; };
-  find.addEventListener("input", () => { const m = new Set(matches().map((b) => b.id)); for (const [id, p] of pods) p.el.classList.toggle("miss", !!find.value.trim() && !m.has(id)); });
+  find.addEventListener("input", () => { const m = new Set(matches().map((b) => b.id)); for (const [id, p] of pods) p.el.classList.toggle("miss", !!find.value.trim() && !m.has(id)); wake(); });
   find.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); const m = matches()[0]; if (m) { find.value = ""; for (const p of pods.values()) p.el.classList.remove("miss"); select(m.id); } } else if (e.key === "Escape") { find.value = ""; for (const p of pods.values()) p.el.classList.remove("miss"); } });
   tools.append(find, btn("orb-tool sq", "\u2212", "Zoom out", () => zoomBy(1 / 1.2)), btn("orb-tool sq", "+", "Zoom in", () => zoomBy(1.2)), btn("orb-tool", "Reset", "Back to the whole team", () => { select(""); goal.zoom = 1; goal.yaw = nearest(0); goal.pitch = tilt(); glideTo(); wake(); }));
 
@@ -183,16 +205,18 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
   }
 
   function paintPods(t) {
-    const sig = JSON.stringify([view.bots.map((b) => [b.id, b.name, b.color, b.face, dutyFor(b, t), b.latest && b.latest.id, b.next && b.next.at]), view.departments.map((d) => [d.slug, d.name, d.palette, d.bots]), new Date(t).toDateString()]);
+    const sig = JSON.stringify([view.bots.map((b) => [b.id, b.name, b.color, b.face, dutyFor(b, t), b.latest && b.latest.id, b.next && b.next.at]), (view.needsYou || []).map((n) => [n.bot, n.title]), view.departments.map((d) => [d.slug, d.name, d.palette, d.bots]), new Date(t).toDateString()]);
     if (sig === podSig) return; podSig = sig;
     layout = discLayout(view);
     const n = view.bots.length; root.dataset.size = n > 26 ? "s" : n > 13 ? "m" : "l";
-    for (const [id, p] of pods) if (!layout.bots.has(id)) { p.el.remove(); pods.delete(id); }
+    for (const [id, p] of pods) if (!layout.bots.has(id)) { p.el.remove(); if (p.hand) p.hand.remove(); pods.delete(id); }
     for (const b of view.bots) {
       const at = layout.bots.get(b.id); if (!at) continue;
       const duty = dutyFor(b, t), psig = JSON.stringify([b.name, b.color, b.face, duty, podWord(b, duty, t)]);
       let p = pods.get(b.id);
-      if (!p) { const el = h("button", "orb-bot"); el.type = "button"; el.addEventListener("click", () => { if (drag && drag.moved) return; select(sel === b.id ? "" : b.id); }); el.addEventListener("pointerenter", () => { hoverId = b.id; if (p.face) p.face.hot = true; wake(); }); el.addEventListener("pointerleave", () => { hoverId = ""; if (p.face) p.face.hot = false; wake(); }); layer.append(el); p = { el, sig: "", id: b.id }; pods.set(b.id, p); }
+      const hand = handFor(b, view.needsYou, duty);
+      if (p) paintHand(p, b, hand);
+      if (!p) { const el = h("button", "orb-bot"); el.type = "button"; el.addEventListener("click", () => { if (drag && drag.moved) return; select(sel === b.id ? "" : b.id); }); el.addEventListener("pointerenter", () => { hoverId = b.id; if (p.face) p.face.hot = true; wake(); }); el.addEventListener("pointerleave", () => { hoverId = ""; if (p.face) p.face.hot = false; wake(); }); layer.append(el); p = { el, sig: "", id: b.id }; pods.set(b.id, p); paintHand(p, b, hand); }
       p.at = at; p.color = rgb(safeColor(b.color)); p.duty = duty; p.lit = litToday(b); p.reports = Math.min(10, (view.results || []).filter((r) => r.bot === b.id && r.status === "ok").length);
       if (p.sig === psig) continue; p.sig = psig;
       p.el.className = `orb-bot ${duty}${p.lit ? " lit" : ""}${b.id === "main" ? " main" : ""}${sel === b.id ? " on" : ""}`;
@@ -205,6 +229,20 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     }
     for (const [slug, el] of deptEls) if (!layout.sectors.some((s) => s.slug === slug)) { el.remove(); deptEls.delete(slug); }
     for (const s of layout.sectors) { let el = deptEls.get(s.slug); if (!el) { el = h("span", "orb-dept"); layer.append(el); deptEls.set(s.slug, el); } el.className = `orb-dept pal-${s.palette}`; el.textContent = s.name; }
+  }
+
+  /** A separate button (not inside the bot's button): a click opens what this bot waits on, where you can answer it right there. */
+  function paintHand(p, b, hand) {
+    if (!hand) { if (p.hand) { p.hand.remove(); p.hand = null; } return; }
+    if (!p.hand) {
+      const el = h("button", "orb-hand"); el.type = "button";
+      el.addEventListener("pointerdown", (e) => e.stopPropagation());
+      el.addEventListener("click", (e) => { e.stopPropagation(); openNeeds(p.id); });
+      layer.append(el); p.hand = el; p.handSig = "";
+    }
+    const sig = JSON.stringify([b.name, hand.label, hand.title]); if (p.handSig === sig) return; p.handSig = sig;
+    p.hand.replaceChildren(handIcon(), h("span", "orb-hand-t", hand.label)); if (hand.count > 1) p.hand.append(h("span", "orb-hand-n", String(hand.count)));
+    p.hand.title = hand.title; p.hand.setAttribute("aria-label", `${b.name} ${hand.label.toLowerCase()}: ${hand.title}. Answer it`);
   }
 
   // ---- the glass panel: the day, or the bot you picked ----
@@ -220,7 +258,7 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
       const id = h("div", ""); id.append(h("h3", "", b.name), h("span", `orb-st ${duty === "working" || duty === "blocked" ? duty : litToday(b) ? "fresh" : ""}`, podWord(b, duty, t)));
       hd.append(pod, id, btn("orb-x", "\u00d7", "Close", () => select(""))); out.push(hd);
       if (b.purpose) out.push(h("p", "orb-purpose", b.purpose));
-      if (b.status === "blocked") out.push(row("Needs you", ((view.needsYou || []).find((x) => x.bot === b.id) || {}).title || "Waiting for your answer", "Open it", () => openNeeds()));
+      if (b.status === "blocked") out.push(row("Needs you", ((view.needsYou || []).find((x) => x.bot === b.id) || {}).title || "Waiting for your answer", "Answer it", () => openNeeds(b.id)));
       if (b.running) out.push(row("Running now", b.running.name, nb(`Started ${clockText(b.running.at)}, ${tickText(t - new Date(b.running.at).getTime())} so far`)));
       if (b.latest) out.push(row(b.latest.status === "ok" ? "Latest report" : "Last run failed", b.latest.headline, [b.latest.detail, nb(whenText(b.latest.at, t))].filter(Boolean).join(" \u00b7 "), b.latest.threadId ? () => openReport(b.latest.threadId) : null));
       if (b.next) out.push(row("Next run", nb(nextText(b.next.at, t)).replace(/^./, (c) => c.toUpperCase()), b.next.name));
@@ -352,12 +390,18 @@ export function createOrbit({ h, avatarFor, safeColor, openReport, openBot, open
     // A bot in front never hides the name of the one behind it: it slides down just enough to clear it.
     spots.sort((a, b) => a.y - b.y);
     const tall = phone ? 24 : 40, near = phone ? 62 : 104;
-    for (let i = 1; i < spots.length; i++) for (let k = 0; k < i; k++) { const b = spots[k], f = spots[i], over = b.y + b.r + tall - (f.y - f.r); if (over > 0) f.y += Math.min(over, phone ? 26 : 46) * clamp((near - Math.abs(f.q.x - b.q.x)) / 24, 0, 1); }
+    for (let i = 1; i < spots.length; i++) for (let k = 0; k < i; k++) { const b = spots[k], f = spots[i], over = b.y + b.r + tall + (b.p.hand && !phone ? 26 : 0) - (f.y - f.r); if (over > 0) f.y += Math.min(over, phone ? 26 : 46) * clamp((near - Math.abs(f.q.x - b.q.x)) / 24, 0, 1); }
     for (const { id, p, q, s, y, r } of spots) {
       p.r = r; p.y = y; p.x = q.x;
       if (!p.tag || !p.tag.isConnected) p.tag = p.el.querySelector(".orb-tag");
       p.tw = p.tag ? p.tag.offsetWidth : 0; p.th = p.tag ? p.tag.offsetHeight : 0; p.ty = y + r + (id === sel ? 20 : 8);
       p.el.style.transform = `translate(${q.x.toFixed(1)}px,${y.toFixed(1)}px) translate(-50%,${(-r).toFixed(1)}px)`; p.el.style.setProperty("--ps", `${(base * s).toFixed(1)}px`); if (p.av) p.av.style.setProperty("--av", `${(base * s * (phone ? .6 : .66)).toFixed(1)}px`);
+      if (p.hand) {
+        // desktop: a labelled pill under the name; phone: a round hand on the bot's shoulder, where nothing else sits and the task box never covers it
+        if (phone) p.hand.style.transform = `translate(${(q.x + r * .72).toFixed(1)}px,${(y - r * .72).toFixed(1)}px) translate(-50%,-50%)`;
+        else p.hand.style.transform = `translate(${q.x.toFixed(1)}px,${(p.ty + (p.tag && p.th ? p.th + 4 : 0)).toFixed(1)}px) translate(-50%,0)`;
+        p.hand.classList.toggle("miss", p.el.classList.contains("miss")); p.hand.style.opacity = String(p.show); p.hand.style.zIndex = String(id === hoverId || id === sel ? 201 : 61 + Math.round(q.depth * 40));
+      }
       p.el.style.opacity = String(p.show); if (p.tag) p.tag.style.opacity = airy < 1 ? String(airy) : ""; p.el.style.zIndex = String(id === hoverId || id === sel ? 200 : 60 + Math.round(q.depth * 40));
     }
     const rim = phone ? [] : Array.from({ length: 96 }, (_, i) => project(disc((i / 96) * TAU, 1.09), cam));
