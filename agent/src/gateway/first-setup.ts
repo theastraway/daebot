@@ -68,6 +68,16 @@ export class FirstSetup {
     return true;
   }
 
+  /** A key this server has not seen before, checked against MIND: the account may have been reset there, which also ended the sign-in kept
+   *  here. `adopt` puts the new key in its place before this server's side is emptied. True = a reset was applied. */
+  async catchUp(owner: string, key: string, adopt: () => void): Promise<boolean> {
+    const r = await this.call(key, "GET", "/tester-account/me", undefined, 8_000);
+    const at = r.status === 200 && r.body.tester === true ? String(r.body.reset_at ?? "") : "";
+    if (!at || (this.seen[owner] ?? "") >= at) return false;
+    adopt();
+    return this.apply(owner, at);
+  }
+
   handles(path: string): boolean { return path === "/apps/setup" || path === "/apps/tester" || path.startsWith("/apps/tester/"); }
 
   async handle(p: Principal, method: string, path: string, body: Record<string, unknown>): Promise<SetupAnswer> {

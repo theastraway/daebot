@@ -1579,6 +1579,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         sendJson(res, status === 400 ? 401 : status, { error: e instanceof MindAuthError ? e.message : "could not check that key" });
         return undefined;
       }
+      const who = name;
+      await firstSetup?.catchUp(userIdFor(who), key, () => { auth.store.upsert(who, { kind: "key", mindKey: key }); auth.evict(userIdFor(who)); }).catch(() => { /* tried again with the next new key */ });
       keyIdentities.set(key, name);
     }
     res.setHeader(ACCOUNT_HEADER, encodeURIComponent(name)); // the device checks its data folder against this (src/sync/account.ts)
