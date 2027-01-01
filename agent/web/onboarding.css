@@ -104,3 +104,4 @@
 .ob-sub { text-wrap: balance; }
 .ob-mine { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px 14px; margin-top: 10px; }
 .ob-mine-one { width: 96px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.ob-title { text-wrap: balance; }
