@@ -43,6 +43,8 @@ export interface FakeMind {
   botLimit?: number;
   /** when true GET /bots answers 503 (MIND down) */
   botsDown?: boolean;
+  /** display_name on GET /profile, by username; unset = the profile has no name */
+  displayNames?: Record<string, string>;
   /** GET /profile/models (MIND's model list); undefined = the route answers the generic {ok:true} */
   models?: { id: string; name: string; tier?: string }[];
   /** MIND integrations by username -> provider -> connected account label (GET/POST /developer/v1/integrations) */
@@ -370,7 +372,7 @@ export async function startFakeMind(initial: Record<string, string> = {}): Promi
         if (!mine.some((g) => g.username === want)) return json(res, 403, { detail: "You do not have access to that MIND." });
         return json(res, 200, { access_token: `fakejwt|${want}|${username}`, token_type: "bearer", account: { username: want, role: mine.find((g) => g.username === want)!.role, is_self: want === username } });
       }
-      if (rest === "/profile") return json(res, 200, { username, bio: "" });
+      if (rest === "/profile") return json(res, 200, { username, bio: "", ...(m.displayNames?.[username] ? { display_name: m.displayNames[username] } : {}) });
       if (rest === "/profile/models" && m.models) return json(res, 200, { models: m.models, current: m.models[0]?.id });
       if (rest === "/todos" && req.method === "GET") return json(res, 200, { todos: m.todos ?? [], total: (m.todos ?? []).length });
       if (rest === "/context" && m.contextText) {

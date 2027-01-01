@@ -27,6 +27,8 @@ export interface BriefInputs {
   context: string;
   todos: BriefTodo[];
   mail: BriefMail[];
+  /** The signed-in person's first name from their own MIND profile. "" = the profile has none; undefined = the profile was not read. */
+  userName?: string;
   /** For a bot's chat: who it is. Absent = the main Daebot. */
   bot?: { name: string; purpose: string };
   /** The user's local date and weekday as the client sent it (e.g. "Friday, November 27, 2026"), for "due today" reasoning. */
@@ -57,8 +59,31 @@ function addDays(iso: string, n: number): string {
 
 /** First name from the identity text MIND returns ("Full name: Anthony Conti", "# ... Identity — Anthony Conti"). "" when not found. */
 export function nameFromContext(ctx: string): string {
-  const m = /full name:\**\s*\**\s*([A-Z][a-zA-Z'’-]{1,30})/i.exec(ctx) ?? /[Ii]dentity\s*[—–-]\s*([A-Z][a-zA-Z'’-]{1,30})\s+[A-Z]/.exec(ctx) ?? /^\s*name:\s*([A-Z][a-zA-Z'’-]{1,30})/im.exec(ctx);
+  const m = /full name:\**\s*\**\s*([A-Z][a-zA-Z'’-]{1,30})/i.exec(ctx) ?? /[Ii]dentity\s*[—–-]\s*([A-Z][a-zA-Z'’-]{1,30})\s+[A-Z]/.exec(ctx);
   return m ? m[1] : "";
+}
+
+/** First name from GET /profile (JSON text or object): display_name only, never a username or an email. "" when the profile has none,
+ *  undefined when the profile could not be read. */
+export function nameFromProfile(raw: unknown): string | undefined {
+  let j: any = raw;
+  if (typeof raw === "string") { try { j = JSON.parse(raw); } catch { return undefined; } }
+  if (!j || typeof j !== "object" || !("username" in j || "display_name" in j)) return undefined;
+  const w = typeof j.display_name === "string" ? j.display_name.trim().split(/\s+/)[0] ?? "" : "";
+  return /^[\p{L}][\p{L}'’-]{0,30}$/u.test(w) ? w : "";
+}
+
+/** The name to greet with: the person's own profile, then the identity page MIND returns. Never a name the writer picked out of the
+ *  facts: their MIND also holds documents about other people (Jan 1 2027: a client was greeted with the name of the author of a document
+ *  saved in their MIND). */
+export function greetingName(inp: Pick<BriefInputs, "userName" | "context">): string {
+  return inp.userName || nameFromContext(inp.context);
+}
+
+/** One line for the chat's own context, so a turn never takes the user's name from a document either. */
+export function whoLine(userName: string | undefined): string {
+  if (userName === undefined) return "";
+  return userName ? `User: ${userName}. Other people named in MIND are not the user.` : "User: name unknown. Never call them by a name found in MIND.";
 }
 
 const short = (s: string, n: number) => { const t = String(s || "").replace(/\s+/g, " ").trim(); return t.length > n ? t.slice(0, n - 1).replace(/\s+\S*$/, "") + "…" : t; };
@@ -67,7 +92,7 @@ const gist = (title: string, n = 60) => short(title.replace(/^[A-Z][\w &.-]{1,24
 
 /** The deterministic brief: from the to-dos alone. */
 export function factsBrief(inp: BriefInputs, now = Date.now()): OpeningBrief {
-  const name = nameFromContext(inp.context);
+  const name = greetingName(inp);
   if (inp.bot) {
     return { name, line: inp.bot.purpose ? short(`${inp.bot.name} here: ${inp.bot.purpose.replace(/[.\s]+$/, "")}.`, MAX_LINE) : "", starters: [
       { label: "What can you do?", prompt: `What can you do for me, ${inp.bot.name}? Keep it short.` },
@@ -100,7 +125,7 @@ export const BRIEF_SYSTEM = [
   "You write the opening of a new chat with the user's own AI agent. It is the first thing they see, like a sharp chief of staff glancing up as they walk in.",
   "Use ONLY the facts given (their MIND context, to-dos, unread email). Never invent a task, person, date, number or event. If there is nothing real that needs them, say so briefly or leave line empty.",
   "Return ONLY a JSON object, no prose, no code fence: {\"name\": string, \"line\": string, \"starters\": [{\"label\": string, \"prompt\": string}, ...]}",
-  "- name: the user's first name from their identity, or \"\".",
+  "- name: the user's first name exactly as given under User, or \"\". People named in the facts are not the user: never address the user as one of them.",
   "- line: one or two short plain sentences, max 220 characters, no markdown, no greeting (the app adds \"Good evening, <name>\"). Lead with what needs them most right now: something waiting on them, overdue or due today, or urgent. Name the actual thing in plain words. Mention a second thing only if it matters.",
   "- starters: exactly three. label: 2 to 6 words, an action the user would tap (\"Reply to Jordan\", \"Finish the Strata tiers\"). prompt: the full message the user is sending to their agent when they tap it, first person, specific (names, dates, the to-do's title), max 300 characters.",
   "- The starters must come from the facts, most important first. If the facts are thin, make the third one \"Plan my day\".",
@@ -112,6 +137,7 @@ export function briefMessages(inp: BriefInputs): Message[] {
   const mail = inp.mail.map((m) => `- from ${m.from}: ${m.subject}`).join("\n");
   const parts = [
     `Today is ${inp.today}.`,
+    `User: ${greetingName(inp) || "(name not known)"}`,
     inp.bot ? `This is the chat of the bot ${inp.bot.name}. Its purpose: ${inp.bot.purpose || "(none given)"}.` : "This is the user's main agent.",
     `MIND context (identity, priorities, recent activity):\n${inp.context.slice(0, MAX_CONTEXT) || "(none)"}`,
     `To-dos (most relevant first):\n${todos || "(none)"}`,
@@ -155,7 +181,7 @@ export async function writeBrief(o: { provider: Provider; model: string; inputs:
     }
     const brief = parseBrief(text);
     if (!brief) return undefined;
-    if (!brief.name) brief.name = nameFromContext(o.inputs.context);
+    brief.name = greetingName(o.inputs);
     return { brief, usage };
   } catch { return undefined; } finally {
     clearTimeout(timer);

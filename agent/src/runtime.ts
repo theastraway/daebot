@@ -132,7 +132,7 @@ import { PermissionService, isSessionMode } from "./permissions/index.ts";
 import type { SessionPermMode } from "./permissions/index.ts";
 import { SuggestionStore, awaitsUser, generateReplies, tailOf } from "./suggest/index.ts";
 import { fallbackSpeech, writeForSpeech } from "./voice/speech.ts";
-import { agendaFacts, factsBrief, mailFromMind, todosFromMind, writeBrief } from "./home/brief.ts";
+import { agendaFacts, factsBrief, mailFromMind, nameFromProfile, todosFromMind, whoLine, writeBrief } from "./home/brief.ts";
 import type { BriefInputs, OpeningBrief } from "./home/brief.ts";
 import type { SuggestionFeedback } from "./suggest/index.ts";
 import { facePersonality, faceOf } from "./bots/faces.ts";
@@ -829,6 +829,18 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   let usernameCache: { key: string; name: string | undefined } | undefined;
   const suggestCache = new Map<string, { key: string; replies: string[] }>();
   const briefCache = new Map<string, OpeningBrief>();
+  // The signed-in person's first name, from their own MIND profile (never from documents). Read once; a failed read is tried again next time.
+  let firstNameKnown: string | undefined, firstNameAt = 0;
+  const userFirstName = async (ms = 4_000): Promise<string | undefined> => {
+    if (firstNameKnown !== undefined && Date.now() - firstNameAt < 10 * 60_000) return firstNameKnown;
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<undefined>((res) => { t = setTimeout(() => res(undefined), ms); t.unref?.(); });
+    const read = client.call("profile", { action: "get" }).then(nameFromProfile, () => undefined).then((n) => {
+      if (n !== undefined) { firstNameKnown = n; firstNameAt = Date.now(); }
+      return n;
+    });
+    try { return (await Promise.race([read, late])) ?? firstNameKnown; } finally { clearTimeout(t); }
+  };
   const briefInflight = new Map<string, Promise<OpeningBrief | undefined>>();
   const briefFacts = new Map<string, { at: number; inputs: BriefInputs }>(); // what the last brief read from MIND, for spoken and day questions
   /** The "## Right now" block from the main brief's MIND read (fresh within 15 minutes, else read now with a deadline). "" when none. */
@@ -1300,6 +1312,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       // Learning scope: a bot's threads learn as the bot; a local session inside a git checkout as the workspace; everything else as the person.
       const scopeOf = (): string => botRec ? botScope(botRec.slug) : (!hosted ? workspaceScope(cwd) : undefined) ?? personScope(hosted?.username ?? learnCfg.user);
       let boot: { ok: boolean; context: string; error?: string; degraded?: boolean };
+      // Only when the signed-in person owns this MIND key: a staff or public identity on the owner's runtime is somebody else. Read alongside the boot.
+      const whoRead = tier === "admin" || hosted?.username ? userFirstName() : Promise.resolve(undefined);
       try { boot = await bootCache.get(botRec ? `${cfg.mindApiKey}|bot:${botRec.slug}` : cfg.mindApiKey, () => bootMind(clientForMind(home), { focused: focusedOn })); } catch (e) { boot = { ok: false, context: "", error: String((e as Error)?.message ?? e) }; }
       // Not awaited: the MIND agent-session record opens behind the chat (append runs after it on the same chain). Awaiting it made a reopen wait on the network.
       void sync.open({ title, sourceKey, externalId: id }).catch(() => { /* sync is best effort */ });
@@ -1308,7 +1322,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       // read fresh each session (not cached with the MIND boot). Public, staff and bot sessions never see it.
       // Focused context: the brief is not part of the boot any more; per turn at most 3 entries that match the message are attached (turnContext below).
       const brief = !focusedOn && tier === "admin" && !botRec ? mistakeBrief(overrides.mistakeDir ?? dataDir()) : "";
-      const bootContext = [boot.ok ? boot.context : "", brief].filter(Boolean).join("\n\n");
+      const bootContext = [boot.ok ? whoLine(await whoRead) : "", boot.ok ? boot.context : "", brief].filter(Boolean).join("\n\n");
       // Learning (src/learn): admin-tier sessions only. Public/staff identities neither read nor write lessons,
       // so nothing from the owner's private MIND can reach them and nothing they say can reach it.
       const learn = botRec
@@ -1905,14 +1919,15 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         const home = botRec ? clientForMind(botRec.slug) : client;
         const bootKey = botRec ? `${cfg.mindApiKey}|bot:${botRec.slug}` : cfg.mindApiKey;
         const peeked = bootCache.peek(bootKey);
-        const [ctx, todosRaw, mailRaw] = await Promise.all([
+        const [ctx, userName, todosRaw, mailRaw] = await Promise.all([
           peeked?.ok && peeked.context ? Promise.resolve(peeked.context) : within(home.context(["user", "priorities", "recent"]), 10_000),
+          userFirstName(),
           botRec ? Promise.resolve(undefined) : within(client.call("todos", { action: "list", status: "in_progress" }), 6_000),
           botRec ? Promise.resolve(undefined) : within(client.call("email", { action: "inbox", unread_only: true, top: 5 }), 5_000),
         ]);
         const inputs: BriefInputs = {
           context: String(ctx ?? ""), todos: todosFromMind(todosRaw), mail: mailFromMind(mailRaw),
-          today: o.today && o.today.length <= 60 ? o.today : new Date().toDateString(),
+          today: o.today && o.today.length <= 60 ? o.today : new Date().toDateString(), ...(userName === undefined ? {} : { userName }),
           ...(botRec ? { bot: { name: botRec.name, purpose: botRec.purpose ?? "" } } : {}),
         };
         briefFacts.set(k, { at: Date.now(), inputs });
@@ -1920,10 +1935,10 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         if (brief.source !== "empty" && !(userCap?.exceeded() || costCap?.exceeded())) {
           const r = await writeBrief({ provider, model: cfg.speechModel || cfg.models.cheap, inputs });
           if (r?.usage) { costCap?.add(r.usage.costUsd); userCap?.add(r.usage.costUsd); }
-          if (r) brief = { ...r.brief, name: r.brief.name || brief.name };
+          if (r) brief = r.brief;
         }
-        // The name does not change: a brief whose identity read timed out keeps the one we already learned.
-        if (!brief.name) brief = { ...brief, name: hit?.name || briefCache.get("main")?.name || "" };
+        // The name does not change: a brief whose profile read timed out keeps the one we already learned.
+        if (!brief.name && userName === undefined) brief = { ...brief, name: hit?.name || briefCache.get("main")?.name || "" };
         briefCache.set(k, brief);
         return brief;
       })().finally(() => briefInflight.delete(k));
@@ -1986,6 +2001,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     },
     async deleteSession(id) {
       const live = sessions.get(id);
+      await store?.settled?.(id); // its first save may still be on the way to disk: without this it landed after the delete and the chat came back
       const meta = store?.meta?.(id);
       if (!live && !(meta && mine(meta))) return false; // unknown, or another owner's: indistinguishable
       sessions.delete(id);
