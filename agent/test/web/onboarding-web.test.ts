@@ -128,10 +128,8 @@ test("createOnboarding: seven steps, both bring-your-own forms mount on pick, St
   ownAi.checked = true; ownAi.on.change(); assert.deepEqual(mounted, ["db", "llm"]);
   primary().on.click(); await tick(); assert.equal(ob.step(), "data");
   assert.equal(find(body, (x) => x.className === "ob-acc").kids.length, 4);
-  const secondary = () => find(body, (x) => x.className === "ob-secondary");
-  assert.equal(secondary().hidden, true, "no second button outside the apps step");
   primary().on.click(); await tick(); await tick(); assert.equal(ob.step(), "apps");
-  assert.equal(secondary().hidden, false); assert.equal(secondary().textContent, "Not now");
+  assert.equal(find(body, (x) => x.className === "ob-secondary"), null, "one button, never two that do the same"); assert.match(primary().textContent, /^(Next|Not now)$/);
   assert.ok(find(body, (x) => x.textContent === "Google ✓"));
   assert.ok(find(body, (x) => x.textContent === "GitHub"), "GitHub offered to connect");
   primary().on.click(); await tick(); assert.equal(ob.step(), "ready"); assert.equal(primary().textContent, "Start");
@@ -186,4 +184,19 @@ test("wiring: app.js opens it after boot; connections exposes mount; index.html 
   assert.match(web("onboarding.css"), /\.ob-back\.off \{ visibility: hidden; \}/);
   assert.doesNotMatch(web("onboarding.js"), /back\.hidden/);
   assert.doesNotMatch(web("onboarding.js"), /Claude|Anthropic's|Duet/);
+});
+
+test("interests: search, add your own, the saved body, and a first request built from them", async () => {
+  const i: any = await import(new URL("../../web/interests.js", import.meta.url).href);
+  const d = JSON.parse(web("interests.json"));
+  assert.equal(d.interests.length, 100);
+  for (const x of d.interests) assert.ok(readFileSync(join(import.meta.dirname, "..", "..", "web", "interest-icons", `${x.icon}.svg`), "utf8").includes("<svg"), x.icon);
+  assert.equal(i.findInterests(d.interests, "cook")[0].id, "cooking");
+  assert.equal(i.customInterest(d.interests, "cooking", []), "", "already on the list");
+  assert.equal(i.customInterest(d.interests, "  pigeon   racing ", []), "Pigeon racing");
+  assert.equal(i.customInterest(d.interests, "pigeon racing", ["Pigeon racing"]), "");
+  const picks = { ids: ["cooking", "restaurants"], custom: ["Pigeon racing"], details: { restaurants: ["Italian"], gone: ["x"] } };
+  assert.deepEqual(i.setupBody(d.interests, picks), { action: "complete", interests: ["Cooking", "Restaurants", "Pigeon racing"], custom: ["Pigeon racing"], details: { Restaurants: ["Italian"] } });
+  assert.match(o.firstPrompt({ likes: i.pickedLabels(d.interests, picks) }), /Pigeon racing, Cooking, Restaurants \(Italian\)/);
+  assert.match(o.firstPrompt({ apps: ["Google"], likes: ["Golf"] }), /connected apps \(Google\)/, "with apps it reads the work first");
 });

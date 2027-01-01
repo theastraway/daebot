@@ -11,8 +11,15 @@
 // Nothing here saves a choice by itself: "MIND Cloud" is the default and needs no call; the bring-your-own forms are the same forms
 // (and the same routes) as Account > LLM & database. DOM is built with createElement + textContent only. Pure helpers are exported.
 
+//
+// A new account (MIND says so: GET /apps/setup `needed`) gets the short version on every device, NEW_STEPS: what Daebot does, interests
+// (interests.js), your data, your apps, Start. Memory and AI keep their recommended defaults and stay in Settings.
+
+import { MIN_PICKS, broadPicks, paintInterests, paintMore, pickedLabels, setupBody } from "./interests.js";
+
 export const DONE_KEY = "daebot:onboarded:"; // + lowercased MIND username
 export const STEPS = Object.freeze(["welcome", "found", "memory", "ai", "data", "apps", "ready"]);
+export const NEW_STEPS = Object.freeze(["welcome", "interests", "more", "data", "apps", "ready"]);
 /** The MIND apps suggested on the apps step, in this order, when they are not connected yet. */
 export const SUGGESTED_APPS = Object.freeze(["google", "microsoft", "github", "dropbox", "slack", "notion"]);
 
@@ -86,7 +93,15 @@ export function aiState(st) {
 /** The first request Daebot runs: it reads MIND and the connected apps and answers with a picture of the work plus three offers.
  *  The answer belongs in the chat, so no word here may wake a deliverable skill (output: canvas): "this week's email" woke the newsletter
  *  skill and the whole first answer was moved to the canvas (live on daebot.live Dec 15 2026; test/skills/onboarding-first-answer.test.ts). */
-export function firstPrompt({ apps = [] } = {}) {
+export function firstPrompt({ apps = [], likes = [], now = "" } = {}) {
+  if (likes.length && !apps.length) { // a brand-new MIND has nothing to read yet: start from what they just picked
+    return [
+      `This is our first day working together. Things I enjoy in my own time (interests, not my job): ${likes.slice(0, 8).join(", ")}.${now ? ` My clock says ${now}.` : ""}`,
+      "Tell me, here in the chat, in two or three short sentences, how you can help me with those.",
+      "After that, list three things you can do for me today, each tied to one of my interests, each with one line on why I would like it.",
+      "Do not send, post or pay for anything; ask me first.",
+    ].join(" ");
+  }
   const where = apps.length ? `my MIND and my connected apps (${apps.slice(0, 5).join(", ")})` : "my MIND";
   return [
     `This is our first day working together. Look through ${where}: my priorities, open to-dos, recent notes, and if you can, my email and calendar for the week.`,
@@ -104,6 +119,8 @@ export function calendarGranted(r) { return !!r && (r.access === "granted" || r.
 const COPY = {
   welcome: { title: "Your MIND, working for you", sub: "Daebot reads your MIND and the apps you connect, gets work done while you are away, and checks with you before anything leaves your hands." },
   found: { title: "Here is what Daebot found", sub: "Daebot starts from your MIND, so it already knows your work." },
+  interests: { title: "What are you into?", sub: `Tap ${MIN_PICKS} or more. Daebot uses these to help you from day one.` },
+  more: { title: "Tell us a little more", sub: "So you get the right things, not everything." },
   memory: { title: "Where your memory lives", sub: "Your memories, to-dos and notes. You can change this any time in Account > LLM & database." },
   ai: { title: "Which AI runs Daebot", sub: "Use MIND's models on your plan, or bring your own provider and pay it directly." },
   data: { title: "How Daebot uses your data", sub: "Plain words, no surprises." },
@@ -113,12 +130,12 @@ const COPY = {
 
 const DATA_ROWS = [
   ["Works from your MIND", "Daebot reads your memories, to-dos and connected apps with your own MIND key. Nothing is shared with other accounts."],
-  ["Asks before it acts outward", "Drafting and research run on their own. Sending email, posting, paying or deleting waits for your OK."],
+  ["Asks before it sends anything", "Drafting and research run on their own. Sending email, posting, paying or deleting waits for your OK."],
   ["Learns how you work", "Lessons and preferences are saved to your own MIND, where you can read, edit or delete them."],
   ["You stay in control", "Switch an app off, change your AI or your database, or pause routines from Settings at any time."],
 ];
 
-const WELCOME_CHIPS = ["Drafted a reply, waiting for your OK", "Prepped your 2 PM", "Updated three to-dos", "Summarised your inbox"];
+const WELCOME_CHIPS = ["Drafted a reply, waiting for your OK", "Prepped your 2 PM", "Updated three to-dos", "Summarized your inbox"];
 
 /**
  * createOnboarding({ h, json, storage, username, iosApp, connectApp, mountForm, calendar, onFinish, doc })
@@ -132,7 +149,13 @@ const WELCOME_CHIPS = ["Drafted a reply, waiting for your OK", "Prepped your 2 P
 export function createOnboarding(o) {
   const { h, json, storage, username, connectApp, mountForm, calendar, onFinish } = o;
   const doc = o.doc || document;
-  let step = 0, root = null, body = null, dots = null, back = null, primary = null, secondary = null;
+  const fresh = o.setup && o.setup.needed === true; // a new account: the short version, saved to MIND
+  const picks = { ids: [], custom: [], details: {} };
+  let list = null; // interests.json
+  let note = null, saving = false, savedPicks = false;
+  const steps = () => (fresh ? NEW_STEPS.filter((s) => (s !== "interests" && s !== "more") || (!(o.setup.interests || []).length && (s === "interests" || (list && broadPicks(list.interests, picks).length)))) : STEPS);
+  const saveSetup = (b) => json("/apps/setup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
+  let step = 0, root = null, body = null, dots = null, back = null, primary = null, skip = null;
   const data = { me: null, integrations: null, brief: null, bridges: null, byo: null, memory: "cloud", ai: "cloud" };
   const loads = {};
   const load = (k, url) => (loads[k] ||= json(url).then((v) => { data[k] = v; return v; }, () => null));
@@ -149,7 +172,19 @@ export function createOnboarding(o) {
     return lab;
   }
 
+  const countPicks = () => {
+    if (!note) return;
+    const n = picks.ids.length + picks.custom.length, here = steps()[step] === "interests";
+    primary.disabled = saving || (here && !!list && n < MIN_PICKS);
+    note.textContent = !here || !n ? "" : n < MIN_PICKS ? `Pick ${MIN_PICKS - n} more` : `${n} picked`;
+  };
+
   const paint = {
+    async interests(box) {
+      if (!list) { try { list = await json("/interests.json"); } catch { box.append(el("p", "ob-cap", "This did not load. You can go on, and tell Daebot in the chat what you like.")); return; } }
+      if (root && steps()[step] === "interests") { paintInterests({ h, box, data: list, picks, onChange: countPicks }); countPicks(); }
+    },
+    more(box) { paintMore({ h, box, data: list, picks }); },
     welcome(box) {
       const hero = el("img", "ob-hero"); hero.src = "/brand/daebot-head.webp"; hero.alt = ""; hero.setAttribute("aria-hidden", "true");
       box.append(hero);
@@ -207,19 +242,20 @@ export function createOnboarding(o) {
     },
     data(box) {
       const list = el("div", "ob-acc");
-      for (const [t, d] of DATA_ROWS) { const det = el("details", "ob-acc-row"); det.append(el("summary", "ob-acc-sum", t), el("p", "ob-acc-body", d)); list.append(det); }
+      for (const [t, d] of DATA_ROWS) { const r = el("div", "ob-acc-row"); r.append(el("p", "ob-acc-sum", t), el("p", "ob-acc-body", d)); list.append(r); }
       box.append(list);
     },
     async apps(box) {
       const i = await load("integrations", "/apps/integrations");
       const have = connectedApps(i);
+      if (root && steps()[step] === "apps") primary.textContent = have.length ? "Next" : "Not now";
       const chips = el("div", "ob-have");
       if (have.length) { box.append(el("p", "ob-cap", "Already connected in MIND")); for (const n of have) chips.append(el("span", "ob-have-chip", `${n} ✓`)); box.append(chips); }
       const more = suggestApps(i, 3);
       if (more.length) box.append(el("p", "ob-cap", have.length ? "Connect more" : "Connect your first app"));
       for (const p of more) {
         const row = el("div", "ob-app");
-        const t = el("div", "ob-app-txt"); t.append(el("div", "ob-app-name", p.name), el("div", "ob-app-blurb", (p.blurb || "").slice(0, 90)));
+        const t = el("div", "ob-app-txt"); t.append(el("div", "ob-app-name", p.name), el("div", "ob-app-blurb", /caldav/i.test(p.blurb || "") ? "See and update your iCloud calendar." : (p.blurb || "").slice(0, 90)));
         const say = el("div", "ob-app-say"); say.setAttribute("role", "status");
         const b = btn("ob-app-btn", "Connect", async () => {
           let failed = false;
@@ -231,6 +267,12 @@ export function createOnboarding(o) {
       if (!have.length && !more.length) box.append(el("p", "ob-cap", "Apps could not be loaded right now. You can connect them later from Apps in the sidebar."));
     },
     ready(box) {
+      if (fresh && list && picks.ids.length + picks.custom.length) {
+        const g = el("div", "ob-mine");
+        const mine = [...picks.custom.map((c) => ({ icon: "sparkles", label: c })), ...list.interests.filter((i) => picks.ids.includes(i.id))];
+        for (const i of mine.slice(0, 9)) { const t = el("div", "ob-mine-one"), im = el("img", "ob-ico"); im.src = `/interest-icons/${i.icon}.svg`; im.alt = ""; t.append(im, el("span", "ob-tile-name", i.label)); g.append(t); }
+        box.append(g);
+      }
       if (!calendar) return;
       const row = el("div", "ob-app");
       const t = el("div", "ob-app-txt"); t.append(el("div", "ob-app-name", "Apple Calendar on this iPhone"), el("div", "ob-app-blurb", "Let Daebot read and add events on this phone. iOS asks you first."));
@@ -245,35 +287,48 @@ export function createOnboarding(o) {
   };
 
   function render() {
-    const name = STEPS[step];
+    const name = steps()[step];
     root.dataset.step = name;
-    dots.replaceChildren(...STEPS.map((_, i) => el("span", `ob-dot${i === step ? " on" : i < step ? " past" : ""}`)));
+    const row = fresh && !(o.setup.interests || []).length ? NEW_STEPS : steps(), at = row.indexOf(name); // the extra question never changes the number of dots
+    dots.replaceChildren(...row.map((_, i) => el("span", `ob-dot${i === at ? " on" : i < at ? " past" : ""}`)));
     back.classList.toggle("off", step === 0); // keeps its grid column (a [hidden] button would collapse it and squeeze the dots)
     back.disabled = step === 0;
-    const c = COPY[name];
+    const c = name === "ready" && fresh ? { title: "You are set", sub: "Daebot starts with what you just picked and comes back with three things it can do for you today." } : COPY[name];
     const box = el("div", "ob-step");
     box.append(el("h1", "ob-title", c.title), el("p", "ob-sub", c.sub));
     const pane = el("div", "ob-pane"); box.append(pane);
     body.replaceChildren(box);
     body.scrollTop = 0;
-    primary.textContent = name === "ready" ? "Start" : name === "welcome" ? "Get started" : "Next";
-    secondary.hidden = name !== "apps";
-    secondary.textContent = "Not now";
+    primary.textContent = name === "ready" ? "Start" : name === "welcome" ? "Get started" : name === "apps" && !connectedApps(data.integrations).length ? "Not now" : "Next";
+    skip.classList.toggle("off", name === "ready"); skip.disabled = name === "ready"; // nothing is left to skip
+    countPicks();
     void paint[name](pane);
   }
 
   function finish(withPrompt) {
     markOnboarded(storage, username);
+    if (fresh && !savedPicks) void saveSetup({ action: "skip" }).catch(() => { /* asked again next time */ });
     if (root) root.remove();
     root = null;
     if (doc.removeEventListener) doc.removeEventListener("visibilitychange", onVisible);
-    onFinish && onFinish(withPrompt ? firstPrompt({ apps: connectedApps(data.integrations) }) : null);
+    onFinish && onFinish(withPrompt ? firstPrompt({ now: new Date().toLocaleString("en-US", { weekday: "long", hour: "numeric", minute: "2-digit" }), apps: connectedApps(data.integrations), likes: list ? pickedLabels(list.interests, picks) : (fresh && o.setup.interests) || [] }) : null);
   }
 
   // Back from a connect tab or Safari: read the apps again so a new connection shows up with its check.
-  const onVisible = () => { if (root && !doc.hidden && STEPS[step] === "apps") { delete loads.integrations; render(); } };
+  const onVisible = () => { if (root && !doc.hidden && steps()[step] === "apps") { delete loads.integrations; render(); } };
 
-  function next() { if (step >= STEPS.length - 1) return finish(true); step++; render(); }
+  async function next() {
+    if (saving) return;
+    const now = steps()[step], last = now === "more" || (now === "interests" && !steps().includes("more"));
+    if (fresh && last && list && picks.ids.length + picks.custom.length) { // saved as soon as the picks are done, so closing the app later loses nothing
+      saving = true; primary.disabled = true; primary.textContent = "Saving";
+      try { await saveSetup(setupBody(list.interests, picks)); savedPicks = true; }
+      catch (e) { saving = false; primary.disabled = false; primary.textContent = "Try again"; note.textContent = "Your picks did not save. Check your connection."; return; }
+      saving = false;
+    }
+    if (step >= steps().length - 1) return finish(true);
+    step++; render();
+  }
 
   return {
     open() {
@@ -282,20 +337,20 @@ export function createOnboarding(o) {
       const top = el("div", "ob-top");
       back = btn("ob-back", "‹", () => { if (step > 0) { step--; render(); } }); back.setAttribute("aria-label", "Back");
       dots = el("div", "ob-dots");
-      const skip = btn("ob-skip", "Skip", () => finish(false));
+      skip = btn("ob-skip", "Skip", () => finish(false));
       top.append(back, dots, skip);
       body = el("div", "ob-body");
       const foot = el("div", "ob-foot");
       primary = btn("ob-primary", "Next", next);
-      secondary = btn("ob-secondary", "Not now", next);
-      foot.append(primary, secondary);
+      note = el("p", "ob-note"); note.setAttribute("role", "status");
+      foot.append(note, primary);
       root.append(top, body, foot);
       doc.body.append(root);
       if (doc.addEventListener) doc.addEventListener("visibilitychange", onVisible);
       render();
     },
-    step: () => STEPS[step],
-    go(i) { step = Math.max(0, Math.min(STEPS.length - 1, i)); if (root) render(); },
+    step: () => steps()[step],
+    go(i) { step = Math.max(0, Math.min(steps().length - 1, i)); if (root) render(); },
     isOpen: () => !!root,
   };
 }

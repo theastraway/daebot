@@ -1,0 +1,50 @@
+/* Official test accounts only (tester.js): the corner helper and the reset in Settings. Colours come from style.css, light and dark. */
+.tst-open { position: fixed; right: 16px; bottom: calc(112px + env(safe-area-inset-bottom)); z-index: 950; display: flex; align-items: center; gap: 8px; padding: 6px 14px 6px 6px;
+  border-radius: 16px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); box-shadow: var(--shadow); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.tst-open[hidden], .tst-panel[hidden], .tst-pic[hidden] { display: none; }
+.tst-bot { display: block; width: 42px; height: 42px; flex: none; }
+.tst-panel { position: fixed; right: 20px; bottom: 20px; z-index: 950; width: 380px; max-height: min(560px, calc(100dvh - 40px)); display: flex; flex-direction: column; overflow: hidden;
+  border-radius: 18px; border: 1px solid var(--line-strong); background: var(--surface); color: var(--ink); box-shadow: 0 24px 60px -18px rgba(20,18,17,.45); }
+.tst-head { display: flex; align-items: center; gap: 12px; padding: 12px 14px; border-bottom: 1px solid var(--line); }
+.tst-title { flex: 1; min-width: 0; display: flex; flex-direction: column; font-size: 15px; }
+.tst-title small { color: var(--ink-2); font-size: 13px; }
+.tst-x { width: 44px; height: 44px; margin-right: -8px; border: 0; background: none; color: var(--ink-2); font-size: 24px; line-height: 1; cursor: pointer; }
+.tst-log { flex: 1; min-height: 150px; overflow-y: auto; overscroll-behavior: contain; padding: 16px 14px; display: flex; flex-direction: column; gap: 12px; }
+.tst-msg { margin: 0; max-width: 88%; padding: 10px 14px; border-radius: 16px; font-size: 15px; line-height: 1.4; white-space: pre-wrap; overflow-wrap: anywhere; }
+.tst-msg.bot { align-self: flex-start; background: var(--surface-2); border-top-left-radius: 5px; }
+.tst-msg.me { align-self: flex-end; background: #2e6687; color: #fff; border-top-right-radius: 5px; }
+.tst-msg.wait { color: var(--ink-2); }
+.tst-foot { border-top: 1px solid var(--line); padding: 12px; }
+.tst-note { margin: 0 0 8px; color: var(--accent); font-size: 14px; }
+.tst-note:empty { display: none; }
+.tst-pic { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; }
+.tst-pic img { height: 48px; width: auto; border-radius: 6px; border: 1px solid var(--line); }
+.tst-rm { min-height: 40px; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.tst-row { display: flex; align-items: flex-end; gap: 8px; }
+.tst-add { flex: none; width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line-strong); background: none; color: var(--ink-2); display: grid; place-items: center; cursor: pointer; }
+.tst-text { flex: 1; min-width: 0; min-height: 44px; max-height: 128px; box-sizing: border-box; resize: none; field-sizing: content; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--ink); font: inherit; font-size: 16px; line-height: 1.35; }
+.tst-send { flex: none; height: 44px; padding: 0 16px; border-radius: 12px; border: 0; background: var(--ink); color: var(--bg); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+.tst-send:disabled { opacity: .45; }
+
+.tst-set { margin: 4px 6px 8px; padding: 12px; border: 1px solid var(--line-strong); border-radius: 12px; font-size: 14px; }
+.tst-set p { margin: 4px 0 10px; color: var(--ink-2); font-size: 13px; line-height: 1.4; white-space: normal; }
+.tst-set p.tst-note { margin: 8px 0 0; color: var(--accent); }
+.tst-acts { display: flex; gap: 8px; }
+.tst-wipe, .tst-no { flex: 1; min-height: 42px; border-radius: 10px; font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
+.tst-wipe { border: 1px solid var(--accent); background: none; color: var(--accent); }
+.tst-wipe.solid { background: #c62828; border-color: #c62828; color: #fff; }
+.tst-no { border: 1px solid var(--line-strong); background: none; color: var(--ink); }
+.tst-wipe:disabled, .tst-no:disabled { opacity: .6; }
+.tst button:focus-visible, .tst-set button:focus-visible, .ob-tile:focus-visible, .ob-opt:focus-visible, .ob-own:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+@media (max-width: 720px) {
+  body:has(> .ob) .tst-open { right: auto; left: 14px; top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); }
+  .tst-open { padding: 6px; }
+  body:has(> #tester) #thread { padding-bottom: 76px; }
+  body:has(> #tester) .ob-foot { padding-left: 82px; }
+  .tst-open-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .tst-panel { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); width: auto; max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+}
+
+/* The tester edition takes the corner mascot's place. */
+body:has(> #tester) .bot-dock { display: none; }

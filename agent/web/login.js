@@ -93,8 +93,14 @@ try { if (localStorage.getItem("daebot.returning") === "1") { document.getElemen
 
 // Which methods this deployment offers.
 (async () => {
-  let m = { owner: true, key: false, oauth: false };
-  try { const r = await fetch("/auth/methods", { cache: "no-store" }); if (r.ok) m = await r.json(); } catch { /* owner code only */ }
+  // One stalled request must not leave the page with no way in: 4 seconds a try, three tries, then both MIND ways are offered.
+  let m = null;
+  for (let i = 0; i < 3 && !m; i++) {
+    const stop = new AbortController(), timer = setTimeout(() => stop.abort(), 4000);
+    try { const r = await fetch("/auth/methods", { cache: "no-store", signal: stop.signal }); if (r.ok) m = await r.json(); } catch { /* tried again */ }
+    clearTimeout(timer);
+  }
+  m ||= { owner: true, key: true, oauth: true };
   if (m.key || m.oauth) {
     mindBox.hidden = false;
     oauthLink.hidden = !m.oauth;

@@ -93,6 +93,7 @@ import { backendOrigin, createMindClient } from "../mind/client.ts";
 import { SharedThreads, ShareError, attribute, DAEBOT_SOURCE } from "./shared-threads.ts";
 import type { SharedGrant, ShareRole } from "./shared-threads.ts";
 import { touchConnectedApps } from "../mind/connected.ts";
+import { FirstSetup } from "./first-setup.ts";
 import { addonWords, fetchIntegrations, providerFor } from "../mind/integrations.ts";
 import type { AppRow } from "../mind/integrations.ts";
 import { dataDir, cleanTitle } from "../persist.ts";
@@ -626,6 +627,18 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         onChanged: (p) => { providerCache.delete(p.id); touchConnectedApps(p.id); mcp?.noteAppsChanged(p.id); }, // a MIND app changed: MIND links its MCP server (GitHub) at the next read
         returnTo: opts.apps?.returnTo ?? (process.env.DAEBOT_PUBLIC_URL?.trim() || (hosted?.allowedHosts?.[0] && hosted.allowedHosts[0] !== "localhost" ? `https://${hosted.allowedHosts[0]}` : undefined)),
         fetchImpl: opts.apps?.fetchImpl ?? opts.auth?.fetchImpl,
+      })
+    : undefined;
+  const firstSetup = appsBase
+    ? new FirstSetup({
+        baseUrl: appsBase, keyFor: appsKeyFor, fetchImpl: opts.apps?.fetchImpl ?? opts.auth?.fetchImpl, file: join(opts.remoteDir ?? dataDir(), "tester-resets.json"),
+        wipe: async (owner) => {
+          const rt = manager.runtimeOf(owner);
+          for (const b of rt.bots?.snapshot?.() ?? []) { await rt.bots!.remove(b.id); await manager.closeBotSessions(owner, b.id); await rt.purgeBotSessions?.(b.id); exchangeHub?.purgeBot(owner, b.id); }
+          const ids = new Set([...manager.list(owner), ...manager.list(owner, { archived: true }), ...rt.listSessions()].map((s) => s.id));
+          for (const id of ids) await manager.deleteSession(id, owner);
+          rt.settings?.set({ defaultModel: null, guards: null, main: { name: null, face: null, color: null, instructions: null } });
+        },
       })
     : undefined;
   let adminLedger: AdminLedger | undefined;
@@ -1550,6 +1563,12 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
   }
 
+  /** A key not seen before may follow a tester's reset in MIND, which ended the sign-in kept here: put the new key in its place. */
+  async function afterReset(name: string, key: string): Promise<void> {
+    const uid = userIdFor(name);
+    await firstSetup?.catchUp(uid, key, auth!.store.get(uid)?.lastLoginAt ?? 0, () => { auth!.store.upsert(name, { kind: "key", mindKey: key }); auth!.evict(uid); }).catch(() => { /* tried again with the next new key */ });
+  }
+
   // The user behind an X-MIND-Key request (sync + remote-device channel): same checks as /api/agent/turn (host allowlist, no browser Origin,
   // https, key validated live against MIND, per-IP failure limiter), then a per-user rate limit. undefined = a response was already sent.
   async function keyPrincipal(req: IncomingMessage, res: ServerResponse, o: { syncLimit?: boolean } = {}): Promise<Principal | undefined> {
@@ -1572,6 +1591,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         sendJson(res, status === 400 ? 401 : status, { error: e instanceof MindAuthError ? e.message : "could not check that key" });
         return undefined;
       }
+      await afterReset(name, key);
       keyIdentities.set(key, name);
     }
     res.setHeader(ACCOUNT_HEADER, encodeURIComponent(name)); // the device checks its data folder against this (src/sync/account.ts)
@@ -2036,6 +2056,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         sendJson(res, status === 400 ? 401 : status, { error: e instanceof MindAuthError ? e.message : "could not check that key" });
         return undefined;
       }
+      await afterReset(name, key);
       keyIdentities.set(key, name);
     }
     if (!mayUse(name)) { sendJson(res, 403, { error: accessGate ? ACCESS_DENIED_MESSAGE : "That MIND account is not enabled for Daebot." }); return undefined; }
@@ -3529,6 +3550,10 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (path.startsWith("/screen/")) return hosted ? sendJson(res, 404, { error: "not found" }) : screenApi(req, res, path, new URLSearchParams(req.url!.includes("?") ? req.url!.slice(req.url!.indexOf("?") + 1) : ""), method, opts.screenFeed ?? screenFeed, { readBody, readJson, sendJson });
     if (path.startsWith("/voice/agent/")) return voiceAgent ? voiceAgent.handle(req, res, path, me) : sendJson(res, 404, { error: "voice is not available" });
     if (path.startsWith("/voice/")) return voice ? voice(req, res, path, _query, me) : sendJson(res, 404, { error: "voice is not available" });
+    if (firstSetup?.handles(path)) {
+      const r = await firstSetup.handle(me, method, path, method === "POST" ? await readJson(req, 2 * 1024 * 1024) : {});
+      return sendJson(res, r.status, r.body);
+    }
     if (path.startsWith("/apps/")) return apps ? apps(req, res, path, me) : sendJson(res, 404, { error: "apps are not available" });
     if (path === "/canvas/ticket") {
       // The Workspace canvas asks for a view ticket for a canvas it already has (from the canvas_show call in the chat).
