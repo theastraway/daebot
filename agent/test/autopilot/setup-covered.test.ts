@@ -11,7 +11,7 @@ import { queueApprovalTodo, runCycle } from "../../src/autopilot/cycle.ts";
 import type { CycleDeps } from "../../src/autopilot/cycle.ts";
 import { AutopilotStore } from "../../src/autopilot/store.ts";
 import type { BotLite } from "../../src/autopilot/core.ts";
-import { coveredEntry, coveredTopics } from "../../src/autopilot/core.ts";
+import { coveredEntry, coveredTopics, setupTopic, SETUP_LABEL } from "../../src/autopilot/core.ts";
 import { cleanSources, exportStamp, exportValues, EXPORT_MAX_AGE_MS } from "../../src/autopilot/kpi.ts";
 
 const BOTS: BotLite[] = [
@@ -147,4 +147,32 @@ test("cycle: an open setup ask whose connection exists is closed as connected; t
   assert.ok(snap, "snapshot filed");
   assert.match(snap!.content, /read-only export, 2026-12-13 12:00 UTC/);
   assert.ok(!openAsks(f).some((t) => /analytics data source/i.test(t.title)), "paying accounts are measured: no analytics ask");
+});
+
+// Dec 31 2026 (to-do 9fbcd1d5): the Dec 31 owner batch listed 13 sign-ins again. Four were feedback intake (Hook, Kobe, MIND for Science, and
+// Wick's contact-form Blob token) and fell into "other:" topics, which no kpi.covered note can match, so they came back every day.
+test("feedback intake is its own setup topic, so an operator note covers it; mailbox and CI asks keep their topics", async () => {
+  const cases: [string, string][] = [
+    ["Connect a feedback channel", "feedback"],
+    ["Enable one reachable feedback channel for Kobe AI", "feedback"],
+    ["Set up a feedback intake channel for MIND for Science", "feedback"],
+    ["Request Andrew to authorize a Vercel Blob read token for the contact form", "feedback"],
+    ["Decide whether to pause the Feedback triage routine or connect a feedback intake channel", "feedback"],
+    ["Set up a support inbox", "support-mailbox"],
+    ["** Connect a support mailbox or define the support channel for triage", "support-mailbox"],
+    ["Connect the support inbox so customer feedback can be triaged", "support-mailbox"],
+    ["Connect GitHub to this CTO bot for CI visibility", "dev-monitoring"],
+    ["Connect social analytics so weekly reports include live reach, engagement and follower data", "community-channel"],
+  ];
+  for (const [a, topic] of cases) assert.equal(setupTopic(a), topic, a);
+  assert.ok(SETUP_LABEL.feedback);
+  assert.deepEqual(coveredEntry("feedback: hourly operator router files each contact-form message on this board"), { topic: "feedback", note: "hourly operator router files each contact-form message on this board" });
+  const root = mkdtempSync(join(tmpdir(), "ap-cov-fb-"));
+  const f = fake();
+  const st = new AutopilotStore(root, "u_hook");
+  st.set({ kpi: cleanSources({ covered: ["feedback: hourly operator router files each contact-form message on this board"] }) });
+  const src = { id: "r", title: "routine" };
+  assert.equal(await queueApprovalTodo({ mind: f.mind, store: st, projectId: "board" }, src, BOTS[0], ask("Connect a feedback channel"), "cycle:1"), undefined);
+  assert.equal(openAsks(f).length, 0, "a covered feedback ask is never filed");
+  assert.ok(await queueApprovalTodo({ mind: f.mind, store: st, projectId: "board" }, src, BOTS[0], ask("Set up a support inbox"), "cycle:1"), "the mailbox ask is a different topic and still filed");
 });
