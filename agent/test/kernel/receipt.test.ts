@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canvasClaim, findClaims, markUnconfirmed, receiptGate, idleClaim, sentClaim, validReceipts } from "../../src/kernel/receipt.ts";
+import { canvasClaim, falseAllClear, findClaims, markUnconfirmed, receiptGate, idleClaim, sentClaim, validReceipts } from "../../src/kernel/receipt.ts";
 import { rec, state } from "./helpers.ts";
 
 const surf = rec("c1", "web_fetch", { url: "https://x" }, { receipt: "surface" });
@@ -312,4 +312,14 @@ test("receipt: work said, promised or refused in a turn that did none of it is s
   const v = receiptGate.preAnswer!(state({ userMessage: ask, calls: [], allCalls: [wrote] }), "The draft is updated.");
   assert.equal(v?.mustAct, true);
   assert.match(v?.fallback ?? "", /not done/);
+});
+
+test("receipt: 'all green' cannot sit over a check that failed or never ran", () => {
+  const ok = surf, base = rec("c2", "web_fetch", { url: "https://y" }, { receipt: "surface" }), bad = { ...base, result: { ...base.result, ok: false, output: "HTTP 404" } };
+  assert.match(falseAllClear("All surfaces green. Nothing to report.\nSURFACE⚠ #c5 api → HTTP 404", [ok])!.why, /own report/);
+  assert.match(falseAllClear("All systems healthy.\n\nRender events not checked this cycle.", [ok])!.why, /not checked/);
+  assert.match(falseAllClear("All checks passing.", [ok, bad])!.why, /web_fetch failed/);
+  assert.equal(falseAllClear("All surfaces green. Nothing to report.", [ok]), undefined);
+  assert.equal(falseAllClear("All surfaces green except api, which returns HTTP 404.", [ok, bad]), undefined, "says so itself");
+  assert.equal(falseAllClear("6 of 7 passed. api returned HTTP 404.", [ok, bad]), undefined);
 });
