@@ -38,7 +38,7 @@ single HTML file on the canvas that presents well on a laptop and reads well on 
 - Navigation: Left and Right arrows, Space, Page Up and Page Down, Home and End; click the right half for next, left half for back;
   a slide counter "3 / 10"; N toggles the notes; F toggles fullscreen. The current slide is kept in the URL hash.
 - Print: a print stylesheet puts one slide per page, so "Print to PDF" makes a handout.
-- A clean type scale (system-ui), one accent colour, generous margins, and contrast that works in light and dark.
+- A clean type scale (system-ui), one accent colour, generous margins, and strong contrast. A deck for a brand (MIND, a client) has ONE look, the brand's own: no `prefers-color-scheme` version.
 
 ## Quality bar
 - Every number comes from MIND, an attached file or the user's message, with its source on the slide. Never invent traction, revenue,

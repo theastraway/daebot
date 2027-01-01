@@ -38,7 +38,7 @@ that loads fast and reads well on a phone.
    space, buttons that look like buttons. Images: the user's own, https URLs they gave, or one made with `image_generate` if they want it.
 3. **Build**: one complete HTML document, inline CSS, minimal script, semantic HTML (header, main, section, footer), alt text on images,
    a meta description and title, Open Graph tags, and a real form element for sign-ups that the user wires to their own service later.
-4. **Check**: widths 360 and 1280, every button and link reachable by keyboard, text contrast readable in light and dark.
+4. **Check**: widths 360 and 1280, every button and link reachable by keyboard, text contrast readable. A page for a brand (MIND, a client) has ONE look, the brand's own: no `prefers-color-scheme` version.
 
 ## Quality bar
 - The headline passes the five-second test: a stranger can say what it is and who it is for.

@@ -10,6 +10,9 @@ test("a MIND page in the retired colours, or with the white logo on a light page
   assert.match(mindBrandProblem(`<style>body{margin:0;background:#f7f4ef}</style>${logo}`)!, /logo cannot be seen/);
   assert.match(mindBrandProblem(`<style>:root{--paper:#fff}html,body{background:var(--paper)}</style>${logo}`)!, /logo cannot be seen/);
 });
+test("a MIND page keeps one look: no light version that turns it white under the white logo", () => {
+  assert.match(mindBrandProblem(`<style>body{background:#0c0c0c}@media (prefers-color-scheme: light){body{background:#f5f0eb}}</style>${logo}`)!, /one look/);
+});
 test("a right MIND page, a dark band, the dark logo on light, and other brands pass", () => {
   assert.equal(mindBrandProblem(`<style>body{background:radial-gradient(#F8ECDC22,transparent),#0c0c0c}</style>${logo}`), undefined);
   assert.equal(mindBrandProblem(`<style>body{background:#fff}</style><img data-on-dark src="https://www.m-i-n-d.ai/landing-v1/mind-wordmark.png">`), undefined);

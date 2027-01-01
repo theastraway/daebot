@@ -20,12 +20,12 @@ The user wants to see something, not read about it. Build it and put it on the c
 - **markdown** for a plain document the user will copy or edit.
 
 ## Get the facts first
-When it is about the user's work (pipeline, projects, team, spend, goals), pull the real figures with `mind_query` or the tools that hold them before you draw anything. Label every number with where it came from. Never invent data to fill a chart. If a figure is missing, show the gap ("No Q3 numbers in MIND yet") instead of a made-up bar.
+When it is about the user's work (pipeline, projects, team, spend, goals), pull the real figures with `mind_query` or the tools that hold them before you draw anything. Label every number with where it came from. Never invent data to fill a chart. If a figure is missing, show the gap ("No Q3 numbers in MIND yet") instead of a made-up bar. Never write a testimonial, quote, customer or statistic that nobody gave you, not even as a placeholder.
 
 ## Make it good
 - One clear title, then the most important number or message first.
 - A real layout: a responsive CSS grid, generous spacing, a readable type scale (system-ui), and at most two accent colours.
-- Light and dark: use `prefers-color-scheme` and colours that work on both.
+- Light and dark: a plain tool or dashboard uses `prefers-color-scheme` and colours that work on both. A page for a brand (MIND, a client) has ONE look, the brand's own: no `prefers-color-scheme` version.
 - Charts: inline SVG drawn from the data in the page, with axes and labels. No external libraries or scripts: the canvas cannot load them, and it cannot fetch anything.
 - It must fit a phone (360 px wide) and a laptop. Check that long names wrap.
 - Self-contained: inline `<style>` and `<script>`, images as https or data: URLs.
