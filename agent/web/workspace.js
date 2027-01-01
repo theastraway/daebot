@@ -10,6 +10,8 @@
 export const WS_TOOLS = [
   { key: "canvas", label: "Canvas", pane: "canvas-pane", toggle: "btn-canvas" },
   { key: "board", label: "Board", pane: "board-drawer", toggle: "btn-board", always: true },
+  // My news (web/news.js): the person's private daily news on what they follow, from MIND. Shown when MIND has it on for the account.
+  { key: "news", label: "News", pane: "news-pane", toggle: "btn-news" },
   // The user's own MIND apps (web/mindwork.js): what Daebot builds with mind_maps, mind_docs and mind_repos lands here.
   { key: "maps", label: "Maps", pane: "maps-pane", toggle: "btn-maps" },
   { key: "docs", label: "Docs", pane: "docs-pane", toggle: "btn-docs" },
