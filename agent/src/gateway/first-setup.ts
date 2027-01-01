@@ -69,12 +69,13 @@ export class FirstSetup {
   }
 
   /** A key this server has not seen before, checked against MIND: the account may have been reset there, which also ended the sign-in kept
-   *  here. `adopt` puts the new key in its place before this server's side is emptied. True = a reset was applied. */
-  async catchUp(owner: string, key: string, adopt: () => void): Promise<boolean> {
+   *  here. `adopt` puts the new key in its place when that sign-in is older than the reset (also after a reset made here), before this
+   *  server's side is emptied. True = a reset was applied. */
+  async catchUp(owner: string, key: string, signedInAt: number, adopt: () => void): Promise<boolean> {
     const r = await this.call(key, "GET", "/tester-account/me", undefined, 8_000);
     const at = r.status === 200 && r.body.tester === true ? String(r.body.reset_at ?? "") : "";
-    if (!at || (this.seen[owner] ?? "") >= at) return false;
-    adopt();
+    if (!at) return false;
+    if (!(signedInAt > Date.parse(at))) adopt();
     return this.apply(owner, at);
   }
 
