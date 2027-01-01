@@ -161,13 +161,16 @@ export function initNews({ $, h, json }) {
     S.timer = setTimeout(() => { S.polls += 1; void load(); }, POLL_MS);
   }
 
+  let latest = 0;
   async function load() {
+    const mine = ++latest;
     try {
       const q = new URLSearchParams(); if (S.topic) q.set("topic", S.topic);
       const r = await json(`/apps/news${q.size ? `?${q}` : ""}`);
+      if (mine !== latest) return; // a newer request (another topic) answers instead
       if (!r.enabled) { toggle.hidden = true; say("My news is not on for this account."); S.data = null; S.items = []; draw(); return; }
       S.data = r; S.items = r.items || []; say("");
-    } catch (e) { say(err(e), true); }
+    } catch (e) { if (mine !== latest) return; say(err(e), true); }
     draw(); poll();
   }
 
