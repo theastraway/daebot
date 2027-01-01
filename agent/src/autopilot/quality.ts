@@ -109,7 +109,7 @@ export const PR_FILE_GRADE_MAX = 24_000;
 export function prFileSection(steps: PendingStep[]): string {
   const prs = steps.filter((s) => s.kind === "pr").slice(0, 3);
   if (!prs.length) return "";
-  const out: string[] = ["PENDING PR FILES. The execution lane commits these exact files (from the reply's <<<FILE>>> blocks, which are not repeated in the deliverable text) on a new branch off the repo's default branch and opens a pull request. Judge the code or text in each file as part of the deliverable: it IS the work, not a description of it."];
+  const out: string[] = ["PENDING PR FILES. The execution lane commits these exact files (from the reply's <<<FILE>>> blocks, or applies the reply's <<<EDIT>>> SEARCH/REPLACE hunks to the existing file; neither is repeated in the deliverable text) on a new branch off the repo's default branch and opens a pull request. Judge the code or text in each file as part of the deliverable: it IS the work, not a description of it."];
   for (const s of prs) {
     const where = `${s.repo ?? "(no repo)"}:${s.path ?? "(no path)"}`;
     if (!s.content?.trim()) { out.push(`- pr "${s.title}" ${where}: NO FILE in the reply. Nothing can be committed for this pr.`); continue; }

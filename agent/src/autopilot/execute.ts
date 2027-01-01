@@ -40,10 +40,12 @@ export interface ExecStep {
   bot?: string;
   /** v7.4 pr only: the whole file from the reply's FILE block for this path (body is then only the PR description) */
   content?: string;
+  /** Jan 1 2027 pr only: the SEARCH/REPLACE hunks from the reply's EDIT block for this path, applied by the lane to the whole base file */
+  edits?: string;
 }
 
-/** v7.4: what a pr step commits: its FILE block when it has one, else (older replies) its body. */
-export const prContent = (s: ExecStep): string => s.content ?? s.body;
+/** v7.4: what a pr step commits: its FILE block when it has one, else (older replies) its body. Jan 1 2027: an EDIT block's hunks. */
+export const prContent = (s: ExecStep): string => s.content ?? (s.edits !== undefined ? `<<<EDIT ${s.path ?? ""}>>>\n${s.edits}\n<<<END EDIT>>>\n` : s.body);
 export type Lane = "execute" | "queue" | "approval";
 export interface LaneVerdict { lane: Lane; kind?: ExecKind; why: string }
 
@@ -76,7 +78,7 @@ export interface ExecRecord {
   /** v7.3 instructions: the bot's whole instructions (DAEBOT.md) before the append, so the owner can put them back */
   beforeInstructions?: { bot: string; text: string };
   /** v9 pr: the loop's review of its own draft PR once it is a day old: merged by the loop, or handed to the owner (ref: the review to-do) */
-  review?: { at: string; verdict: "merged" | "owner"; why: string; ref?: string };
+  review?: { at: string; verdict: "merged" | "owner" | "closed"; why: string; ref?: string };
 }
 
 /** A hand-back that did not carry the step out: flagged, or (records written before the flag existed) its result says so. */
@@ -206,7 +208,7 @@ export function parseExecute(reply: string): ExecStep[] {
   const out: ExecStep[] = [];
   const text = liftUnconfirmed(reply ?? "").text;   // a document or a PR file never carries the receipt gate's marks
   // v7.4: FILE blocks carry a PR's whole file, apart from the trailer (and taken out first, so a file's own lines are never fields)
-  const { files, rest } = parseFiles(text);
+  const { files, edits, rest } = parseFiles(text);
   const parts = rest.split(/^\s*#*\s*\**EXECUTE\**:?\s*$/im).slice(1);
   for (const p of parts) {
     const f: Record<string, string> = {};
@@ -228,7 +230,8 @@ export function parseExecute(reply: string): ExecStep[] {
     if (!kind || !title) continue;
     const path = line(f.path, 300) || undefined;
     const content = path && execKind(kind) === "pr" ? files.get(normPath(path)) : undefined;
-    out.push({ ...(content !== undefined ? { content } : {}), kind, title, body: block(bodyLines.join("\n"), 12_000), to: line(f.to, 200) || undefined, repo: line(f.repo, 120) || undefined, path: line(f.path, 300) || undefined, schedule: line(f.schedule, 60) || undefined, routine: line(f.routine, 120) || undefined, enabled: line(f.enabled, 20) || undefined, bot: line(f.bot, 80) || undefined });
+    const edit = path && execKind(kind) === "pr" && content === undefined ? edits.get(normPath(path)) : undefined;
+    out.push({ ...(content !== undefined ? { content } : {}), ...(edit !== undefined ? { edits: edit } : {}), kind, title, body: block(bodyLines.join("\n"), 12_000), to: line(f.to, 200) || undefined, repo: line(f.repo, 120) || undefined, path: line(f.path, 300) || undefined, schedule: line(f.schedule, 60) || undefined, routine: line(f.routine, 120) || undefined, enabled: line(f.enabled, 20) || undefined, bot: line(f.bot, 80) || undefined });
     if (out.length >= EXEC_PER_ITEM) break;
   }
   return out;

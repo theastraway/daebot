@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runCycle } from "../../src/autopilot/cycle.ts";
+import { buildStateOf, runCycle } from "../../src/autopilot/cycle.ts";
 import type { CycleDeps, TurnOut } from "../../src/autopilot/cycle.ts";
 import { AutopilotStore } from "../../src/autopilot/store.ts";
 import type { BotLite } from "../../src/autopilot/core.ts";
@@ -57,7 +57,7 @@ function fakeMind(T0: number) {
 
 
 /** GitHub through MIND's gateway: the lane opens PR #7; later reads return `pr` / `files`; merges change the state. */
-function fakeGithub(files: Record<string, string>, pr: { patch: string; filename?: string; commits?: number; mergeable_state?: string; reviews?: unknown[]; refuseMerge?: boolean }) {
+function fakeGithub(files: Record<string, string>, pr: { patch: string; filename?: string; commits?: number; mergeable_state?: string; reviews?: unknown[]; refuseMerge?: boolean; build?: "success" | "failure" | "pending" | "none" }) {
   const calls: { name: string; args: Record<string, any> }[] = [];
   let state = "open", merged = false, draft = true;
   async function mindRest(method: string, path: string, body?: unknown): Promise<unknown> {
@@ -79,8 +79,12 @@ function fakeGithub(files: Record<string, string>, pr: { patch: string; filename
         if (a.method === "get_files") return { text: JSON.stringify([{ filename: pr.filename ?? "docs/gtm/LAUNCH_SOCIAL_PACK.md", status: "modified", additions: 1, deletions: 1, patch: pr.patch }]) };
         if (a.method === "get_reviews") return { text: JSON.stringify(pr.reviews ?? []) };
         if (a.method === "get_comments") return { text: "[]" };
+        if (a.method === "get_status") {
+          const b = pr.build ?? "success";
+          return { text: JSON.stringify(b === "none" ? { state: "pending", total_count: 0, statuses: [] } : { state: b, total_count: 1, statuses: [{ state: b, context: "Vercel", description: b === "failure" ? "Deployment has failed" : "Deployment has completed", target_url: "https://vercel.com/x/y/z" }] }) };
+        }
         return { is_error: true, text: "no such method" };
-      case "update_pull_request": draft = a.draft; return { text: "{}" };
+      case "update_pull_request": if (a.state === "closed") state = "closed"; if (a.draft !== undefined) draft = a.draft; return { text: "{}" };
       case "merge_pull_request":
         if (pr.refuseMerge) return { is_error: true, text: "tool merge_pull_request is not allowed for this connection" };
         merged = true; state = "closed"; return { text: '{"merged":true}' };
@@ -112,7 +116,7 @@ function rig(pr: Parameters<typeof fakeGithub>[1], review: string | null = "MERG
     "```", "<<<FILE docs/gtm/LAUNCH_SOCIAL_PACK.md>>>", edited.trimEnd(), "<<<END FILE>>>",
   ].join("\n");
   const deps: CycleDeps = {
-    company: "Co", tz: "America/New_York", store, mind: m.mind, bots: () => BOTS, now: () => now, mindRest: gh.mindRest as CycleDeps["mindRest"],
+    company: "Co", tz: "America/New_York", store, mind: m.mind, bots: () => BOTS, now: () => now, mindRest: gh.mindRest as CycleDeps["mindRest"], sleep: async () => {},
     async turn(_b, thread): Promise<TurnOut> {
       if (thread === "Autopilot: company goals") return { ok: true, finalText: GOALS, threadId: "g" };
       if (thread === "Autopilot: planning") return { ok: true, finalText: "```json\n" + PLAN + "\n```", threadId: "p" };
@@ -280,4 +284,52 @@ test("v9 cycle: a review turn that fails goes to the owner, never merged", async
   await runCycle(r.deps, "cycle", new AbortController().signal);
   assert.deepEqual(r.gh.calls.filter((c) => WRITES.includes(c.name)), []);
   assert.match(prRecord(r).rec!.review!.why, /review did not answer \(model down\)/);
+});
+
+// ------------------------------------------------------------------------------------------------ Jan 1 2027: never merge a red build
+test("v9.1 cycle: a draft whose Vercel build fails is closed by the loop right after it opens, never merged, and the item goes back", async () => {
+  const r = rig({ patch: SAFE_PATCH, build: "failure" });
+  const rep = await runCycle(r.deps, "cycle", new AbortController().signal);
+  const close = r.gh.calls.filter((c) => c.name === "update_pull_request");
+  assert.equal(close.length, 1);
+  assert.equal(close[0].args.state, "closed");
+  assert.equal(close[0].args.pullNumber, 7);
+  assert.ok(!r.gh.calls.some((c) => c.name === "merge_pull_request"));
+  assert.equal(rep.prRejected, 1);
+  const { item, rec } = prRecord(r);
+  assert.equal(rec, undefined, "no open PR is recorded");
+  assert.ok((r.m.comments.get(item.todo_id) ?? []).some((c) => /build failed \(Vercel failed: Deployment has failed/.test(c)), JSON.stringify(r.m.comments.get(item.todo_id)));
+});
+
+test("v9.1 review: a build that turns red after the lane's wait is closed at review time and never merged", async () => {
+  const pr = { patch: SAFE_PATCH, build: "pending" as "pending" | "failure" };
+  const r = rig(pr);
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  assert.ok(prRecord(r).rec, "a pending build leaves the draft open");
+  r.at(T0 + 25 * 3_600_000);
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  assert.ok(!r.gh.calls.some((c) => c.name === "merge_pull_request" || c.name === "update_pull_request"), "still building: not decided");
+  assert.equal(prRecord(r).rec!.review, undefined);
+  pr.build = "failure";
+  r.at(T0 + 27 * 3_600_000);
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  assert.ok(!r.gh.calls.some((c) => c.name === "merge_pull_request"), "never merged");
+  assert.deepEqual(r.gh.calls.filter((c) => c.name === "update_pull_request").map((c) => c.args.state), ["closed"]);
+  const { item, rec } = prRecord(r);
+  assert.equal(rec!.review?.verdict, "closed");
+  assert.match(rec!.review!.why, /build failed/);
+  assert.deepEqual(r.reviews, [], "the CEO is not asked to review a red build");
+  assert.ok((r.m.comments.get(item.todo_id) ?? []).some((c) => /Needs revision: draft PR .* was not merged because the repo's build failed/.test(c)));
+});
+
+test("v9.1 buildStateOf reads GitHub's combined status (the Vercel context)", () => {
+  const st = (state: string, statuses: unknown[]) => JSON.stringify({ state, total_count: statuses.length, statuses });
+  assert.equal(buildStateOf(st("failure", [{ state: "failure", context: "Vercel", description: "Deployment has failed" }])).state, "failure");
+  assert.equal(buildStateOf(st("error", [{ state: "error", context: "ci" }])).state, "failure");
+  assert.equal(buildStateOf(st("success", [{ state: "success", context: "Vercel" }])).state, "success");
+  assert.equal(buildStateOf(st("pending", [{ state: "pending", context: "Vercel" }])).state, "pending");
+  assert.equal(buildStateOf(st("pending", [])).state, "none");
+  assert.equal(buildStateOf("not json").state, "unknown");
+  // the real #18 answer through MIND's gateway
+  assert.match(buildStateOf('{"state":"failure","sha":"e818684","total_count":1,"statuses":[{"state":"failure","context":"Vercel","description":"Deployment has failed — run this Vercel CLI command","target_url":"https://vercel.com/theastraway/wick-and-edge/3Vp"}]}').why, /^Vercel failed: Deployment has failed/);
 });
