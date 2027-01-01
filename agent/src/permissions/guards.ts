@@ -17,7 +17,7 @@ export interface GuardParse { rules: PermissionRule[]; problems: string[] }
 
 const LINE = /^\s*(?:[-*]\s+)?(never|always|deny|allow)\s+([A-Za-z0-9_:.-]{1,128})\s*(?::\s*(.+?))?\s*$/i;
 const TOOL_RE = /^(group:fs-read|connector:[A-Za-z0-9_-]{1,64}|[A-Za-z0-9_:.-]{1,128})$/;
-const PATH_TOOLS = new Set(["read_file", "write_file", "edit_file", "glob", "grep"]);
+const PATH_TOOLS = new Set(["read_file", "canvas_open", "write_file", "edit_file", "glob", "grep"]);
 const COMMAND_TOOLS = new Set(["bash", "process", "terminal"]);
 const HOST_TOOLS = new Set(["web_fetch", "web_search"]);
 const MAIL_TOOLS = new Set(["send_email", "mind_mail"]);

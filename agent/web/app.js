@@ -53,6 +53,7 @@ import { initSimulatorPane, startChatText } from "/simulator-pane.js";
 import { initBrowserPane, browserActionLabel, browserArgsForCard } from "/browser-pane.js";
 import { initWorkspace } from "/workspace.js";
 import { initCanvas } from "/canvas.js";
+import { fileKind } from "/fileview.js";
 import { initMindWork, parseWsLink } from "/mindwork.js";
 import { initWorkflows } from "/workflows.js";
 import { initVoiceMenu } from "/voicemenu.js";
@@ -308,7 +309,7 @@ const fmtTok = (n) => (n >= 1000 ? `${(n / 1000).toFixed(1)}k` : String(n));
 // ---------- photos (drag and drop, paste, attach button) ----------
 const photos = initPhotos({
   els: { strip: els.attachStrip, note: els.attachNote, overlay: els.dropOverlay, picker: els.photoInput, btn: els.btnAttach, input: els.input },
-  h, icon, api, makeVideoBox: createVideoBox,
+  h, icon, api, makeVideoBox: createVideoBox, openFile: (sid, p) => { if (!canvas) return false; canvas.openFile(sid, p); return true; },
 });
 
 // ---------- thread rendering ----------
@@ -427,6 +428,16 @@ function updateAssistant(node, it) {
   }
 }
 function buildTool(it) {
+  // A real file a tool opened (canvas_open, mind_invoices): a card that opens it in the Workspace.
+  if (it.file) {
+    const card = h("div", `canvas-card ${it.status}`), txt = h("div", "cc-text");
+    txt.append(h("span", "cc-kind", fileKind(it.file)), h("strong", "cc-title", it.file.title || it.file.name));
+    const open = h("button", "btn-quiet cc-open", "Open"); open.type = "button";
+    open.addEventListener("click", () => { if (canvas) canvas.open(`file-${it.file.title || it.file.name}`); });
+    card.append(icon("i-doc"), txt, open);
+    it.parts = { state: h("span"), result: h("div") };
+    return card;
+  }
   // canvas_show: a card that opens the canvas in the Workspace, never the page source dumped into the thread.
   if (it.tool === "canvas_show" && it.args && typeof it.args.title === "string") {
     const card = h("div", `canvas-card ${it.status}`);
@@ -460,7 +471,7 @@ function buildTool(it) {
   return d;
 }
 function refreshTool(it) {
-  if (it.tool === "canvas_show" && it.node && it.node.classList.contains("canvas-card")) { it.node.className = `canvas-card ${it.status}`; return; }
+  if ((it.tool === "canvas_show" || it.file) && it.node && it.node.classList.contains("canvas-card")) { it.node.className = `canvas-card ${it.status}`; return; }
   const { state, result } = it.parts;
   it.node && (it.node.className = `tool ${it.status}`);
   state.replaceChildren();
@@ -699,7 +710,7 @@ function itemsFromHistory(events) {
         const it = { kind: "tool", receiptId: ev.receiptId, tool: ev.tool, args: ev.args, status: "run" };
         byReceipt.set(ev.receiptId, it); items.push(it); break;
       }
-      case "toolEnd": { const it = byReceipt.get(ev.receiptId); if (it) { it.status = ev.ok ? "ok" : "fail"; it.preview = ev.preview; } break; }
+      case "toolEnd": { const it = byReceipt.get(ev.receiptId); if (it) { it.status = ev.ok ? "ok" : "fail"; it.preview = ev.preview; if (ev.file) it.file = ev.file; } break; }
       case "gate": asst = null; if (!afterRetract) items.push({ kind: "gate", verdict: ev.verdict, enforced: ev.enforced }); afterRetract = false; break;
       case "confirm": asst = null; items.push({ kind: "confirm", id: ev.id, tool: ev.tool, args: ev.args, reason: ev.reason, done: true }); break;
       case "permission": { asst = null; const it = permissionItem(ev); items.push(it); permById.set(ev.id, it); break; }
@@ -1718,6 +1729,12 @@ function onEvent(id, ev, asst, toolByReceipt) {
     case "toolEnd": {
       const it = toolByReceipt.get(ev.receiptId);
       if (it) { it.status = ev.ok ? "ok" : "fail"; it.preview = ev.preview; if (it.parts) refreshTool(it); }
+      // It opened a real file: the row becomes the file's card, and the Workspace comes up on it.
+      if (it && ev.ok && ev.file) {
+        it.file = ev.file;
+        if (it.node) { const was = it.node, card = buildTool(it); for (const [k, v] of Object.entries(was.dataset)) card.dataset[k] = v; was.replaceWith(card); it.node = card; }
+        if (id === state.currentId && canvas) canvas.sync(id, transcript(id).items, true);
+      }
       // Daebot changed a map, a document or a repo in the user's MIND: the open Maps / Docs / Code tab shows it at once.
       if (/^mind_(maps|docs|repos)$/.test(ev.tool) && ev.ok && id === state.currentId && mindWork) mindWork.noteTool(ev.tool);
       if (ev.tool === "workflow" && ev.ok && id === state.currentId && workflowsTab) workflowsTab.noteTool();
@@ -2251,7 +2268,7 @@ const board = initBoard({
   },
 });
 // The canvas: what Daebot built and showed (canvas_show), hosted in the Workspace (web/canvas.js). Created first: the Workspace adopts its panel.
-canvas = initCanvas({ $, h, json, renderMarkdown });
+canvas = initCanvas({ $, h, json, api, renderMarkdown });
 // ask: a request the user typed in a Workspace tab ("Describe it and Daebot builds it", "Try it") goes to the chat as their message.
 // connectApp: the Apps card's own MIND-app connect flow (the same handler as its Connect button), then `after` when they come back.
 const askDaebot = (text, opts) => { if (matchMedia("(max-width: 700px)").matches) board.close(); return sendMessage(text, [], undefined, opts); };

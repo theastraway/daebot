@@ -5,6 +5,7 @@
 // Built with createElement and textContent only.
 
 import { writeClipboard } from "./msgmenu.js";
+import { drawFile, fileKind, fileView } from "./fileview.js";
 /** Markdown sent as an html page (kind html is the default): no tags at all, and markdown structure. Shown as the document it is,
  *  never as raw text in a frame. The same test as canvasFromArgs (src/tools/canvas.ts looksLikeMarkdown), for transcripts made before it. */
 export function looksLikeMarkdown(content) {
@@ -13,11 +14,20 @@ export function looksLikeMarkdown(content) {
   return /^\s{0,3}#{1,6}\s+\S/m.test(t) || (/^\s*\|.*\|\s*$/m.test(t) && /^\s*\|?\s*:?-{3,}/m.test(t)) || /^\s*(?:[-*]|\d+\.)\s+\S/m.test(t);
 }
 
-/** The canvases in a transcript, newest version per id, in the order they first appeared. */
+const slug = (s) => String(s).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "canvas";
+/** The canvases and opened files in a transcript, newest version per id, in the order they first appeared. */
 export function canvasesFrom(items) {
   const byId = new Map();
   for (const it of Array.isArray(items) ? items : []) {
-    if (!it || it.kind !== "tool" || it.tool !== "canvas_show" || it.status === "fail") continue;
+    if (!it || it.kind !== "tool" || it.status === "fail") continue;
+    // A real file a tool opened (canvas_open, mind_invoices): its bytes are in the chat's attachments, under file.id.
+    if (it.file && typeof it.file.id === "string") {
+      const id = slug(`file-${it.file.title || it.file.name}`), prev = byId.get(id);
+      if (prev && prev.file.id === it.file.id) { prev.receiptId = it.receiptId; byId.delete(id); byId.set(id, prev); continue; } // the same file again: it moves to the front, no new version
+      byId.set(id, { id, title: it.file.title || it.file.name, kind: "file", file: it.file, content: "", version: prev ? prev.version + 1 : 1, receiptId: it.receiptId });
+      continue;
+    }
+    if (it.tool !== "canvas_show") continue;
     const a = it.args || {};
     if (typeof a.title !== "string") continue;
     // A multi-file app (kind app): its files travel in the call; the gateway serves them under one ticket, so its pages and modules load each other.
@@ -25,7 +35,7 @@ export function canvasesFrom(items) {
     const isApp = a.kind === "app" || files.length > 0;
     if (isApp ? !files.length : typeof a.content !== "string" || !a.content.trim()) continue;
     const kind = isApp ? "app" : a.kind === "markdown" || a.kind === "svg" ? a.kind : looksLikeMarkdown(a.content) ? "markdown" : "html";
-    const id = String(a.id || a.title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48) || "canvas";
+    const id = slug(a.id || a.title);
     const prev = byId.get(id);
     byId.set(id, { id, title: a.title.slice(0, 120), kind, content: isApp ? "" : a.content, ...(isApp ? { files, entry: typeof a.entry === "string" ? a.entry : undefined } : {}), version: prev ? prev.version + 1 : 1, receiptId: it.receiptId });
   }
@@ -42,10 +52,22 @@ export function canvasFile(c) {
 /** What a canvas downloads and copies as: its text, or for an app its files as JSON ({path, content}[]). */
 export function canvasSource(c) { return c?.kind === "app" ? JSON.stringify({ title: c.title, entry: c.entry, files: c.files }, null, 2) : String(c?.content ?? ""); }
 
-export function initCanvas({ $, h, json, renderMarkdown }) {
+export function initCanvas({ $, h, json, api, renderMarkdown }) {
   const pane = $("canvas-pane"), toggle = $("btn-canvas");
   if (!pane || !toggle) return null;
-  const st = { session: "", list: [], cur: "", sig: "" };
+  const st = { session: "", list: [], made: [], opened: [], cur: "", sig: "" };
+  const bytes = new Map(); // session/file id -> the file, kept while the page is open (an id never changes its bytes)
+  async function load(f) {
+    if (f.dataUrl) return Uint8Array.from(atob(f.dataUrl.slice(f.dataUrl.indexOf(",") + 1)), (c) => c.charCodeAt(0)).buffer; // just sent, not stored yet (the page policy allows no fetch of data:)
+    const key = `${f.sid || st.session}/${f.id}`;
+    if (!bytes.has(key)) {
+      const res = await api(`/sessions/${encodeURIComponent(f.sid || st.session)}/photos/${encodeURIComponent(f.id)}`);
+      if (!res.ok) throw new Error(res.status === 404 ? "it is no longer stored in this chat" : `HTTP ${res.status}`);
+      if (bytes.size > 20) bytes.clear();
+      bytes.set(key, await res.arrayBuffer());
+    }
+    return bytes.get(key).slice(0); // pdf.js takes its copy away to its worker
+  }
   const bar = h("div", "cv-bar");
   // Which canvas: its title as plain text, and a quiet dropdown when the chat has more than one (no chips).
   const picks = h("label", "cv-picks");
@@ -67,7 +89,8 @@ export function initCanvas({ $, h, json, renderMarkdown }) {
   // Into the user's own MIND (a page becomes a MIND document, an app a MIND repo), and Publish: a link anyone with it can open, made only here, after a confirm.
   const keep = h("button", "cv-tbtn cv-keep", "Save to MIND"); keep.type = "button";
   const pub = h("button", "cv-tbtn", "Publish"); pub.type = "button"; pub.title = "Make a link to this page that anyone with it can open";
-  acts.append(keep, pub, h("i", "cv-sep"), full, save, copy);
+  const sep = h("i", "cv-sep");
+  acts.append(keep, pub, sep, full, save, copy);
   const out = h("p", "cv-out"); out.hidden = true;
   const meta = h("p", "cv-meta", "");
   bar.append(picks, meta, acts);
@@ -100,22 +123,38 @@ export function initCanvas({ $, h, json, renderMarkdown }) {
     } catch (e) { say([document.createTextNode(`Not published: ${(e && e.message) || "error"}`)], true); } finally { pub.disabled = false; }
   });
 
-  toggle.addEventListener("click", () => { pane.hidden = !pane.hidden; toggle.setAttribute("aria-expanded", String(!pane.hidden)); if (!pane.hidden) paint(); });
+  toggle.addEventListener("click", () => { pane.hidden = !pane.hidden; if (pane.hidden) { wide(false); gen++; if (stop) { stop(); stop = null; } } toggle.setAttribute("aria-expanded", String(!pane.hidden)); if (!pane.hidden) paint(); });
   const current = () => st.list.find((c) => c.id === st.cur) || st.list[st.list.length - 1];
 
   async function frameUrl(c) {
+    if (c.kind === "file") {
+      const content = new TextDecoder().decode(await load(c.file));
+      c = { kind: c.file.mime === "image/svg+xml" ? "svg" : "html", content, title: c.title };
+    }
     const r = await json("/canvas/ticket", { method: "POST", body: JSON.stringify(c.kind === "app" ? { kind: "app", files: c.files, entry: c.entry, title: c.title } : { kind: c.kind, content: c.content, title: c.title }) });
     return r.url;
   }
-  let gen = 0;
+  let gen = 0, stop = null;
   async function paintStage() {
     const c = current();
     const my = ++gen;
+    if (stop) { stop(); stop = null; }
     stage.replaceChildren();
     if (!c) { stage.append(h("p", "cv-empty", "Nothing on the canvas yet. Ask Daebot to build or show you something: a page, a chart, a one-pager.")); meta.textContent = ""; return; }
-    meta.textContent = `${c.kind === "markdown" ? "Document" : c.kind === "svg" ? "Drawing" : c.kind === "app" ? `App · ${c.files.length} files` : "Page"}${c.version > 1 ? ` · v${c.version}` : ""}`;
+    const isFile = c.kind === "file";
+    for (const b of [keep, pub, sep, copy]) b.hidden = isFile; // a file is downloaded as it is
+    meta.textContent = `${isFile ? fileKind(c.file) : c.kind === "markdown" ? "Document" : c.kind === "svg" ? "Drawing" : c.kind === "app" ? `App · ${c.files.length} files` : "Page"}${c.version > 1 ? ` · v${c.version}` : ""}`;
     say([]);
-    full.hidden = c.kind === "markdown";
+    if (isFile && fileView(c.file.mime) !== "frame") {
+      stage.append(h("p", "cv-empty", "Opening the file…"));
+      try {
+        const data = await load(c.file);
+        if (my !== gen) return;
+        const end = await drawFile({ stage, file: { ...c.file, title: c.title }, data, h, renderMarkdown, alive: () => my === gen });
+        if (my === gen) stop = end; else end();
+      } catch (e) { if (my === gen) stage.replaceChildren(h("p", "cv-empty", `${c.title} could not be opened: ${(e && e.message) || "error"}.`)); }
+      return;
+    }
     if (c.kind === "markdown") { const doc = h("article", "cv-doc md"); doc.append(renderMarkdown(c.content)); stage.append(doc); return; }
     stage.append(h("p", "cv-empty", "Loading the canvas…"));
     try {
@@ -140,20 +179,34 @@ export function initCanvas({ $, h, json, renderMarkdown }) {
     picks.hidden = !cur;
     void paintStage();
   }
-  full.addEventListener("click", async () => { const c = current(); if (!c) return; try { window.open(await frameUrl(c), "_blank", "noopener"); } catch { /* the stage shows errors */ } });
-  save.addEventListener("click", () => {
+  // Full page, over the whole app. Not a new tab: the desktop app opens no second window for its own pages, so that button did nothing there.
+  const wide = (on) => { pane.classList.toggle("cv-full", on); full.title = on ? "Close full page" : "Open full page"; full.setAttribute("aria-label", full.title); full.classList.toggle("is-done", on); };
+  full.addEventListener("click", () => wide(!pane.classList.contains("cv-full")));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape" && pane.classList.contains("cv-full")) { e.preventDefault(); e.stopImmediatePropagation(); wide(false); } }, true);
+  save.addEventListener("click", async () => {
     const c = current(); if (!c) return;
-    const f = canvasFile(c);
-    const url = URL.createObjectURL(new Blob([canvasSource(c)], { type: f.type }));
+    let data = null;
+    if (c.kind === "file") try { data = await load(c.file); } catch (e) { say([document.createTextNode(`Not downloaded: ${(e && e.message) || "error"}`)], true); return; }
+    const f = data ? { name: c.file.name, type: c.file.mime } : canvasFile(c);
+    const url = URL.createObjectURL(new Blob([data ?? canvasSource(c)], { type: f.type }));
     const a = document.createElement("a"); a.href = url; a.download = f.name; document.body.append(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 10_000);
   });
   copy.addEventListener("click", async () => { const c = current(); if (!c) return; try { await writeClipboard(canvasSource(c)); copy.classList.add("is-done"); copy.title = "Copied"; setTimeout(() => { copy.classList.remove("is-done"); copy.title = "Copy source"; }, 1400); } catch { say([document.createTextNode("Could not copy the source.")], true); } });
 
+  const merge = () => { st.list = [...st.made.filter((c) => !st.opened.some((o) => o.id === c.id)), ...st.opened]; toggle.hidden = st.list.length === 0; };
   return {
+    /** Opens an attachment of the open chat (a PDF the user sent): { id, name, mime, pages } or, just sent, { dataUrl }. */
+    openFile(sid, p) {
+      const mime = p.mime || (p.kind === "document" ? "application/pdf" : (/^data:([^;,]+)/.exec(p.dataUrl || "") || [])[1]) || "application/octet-stream";
+      const id = slug(`attached-${p.id || p.name}`);
+      st.opened = [...st.opened.filter((c) => c.id !== id), { id, title: p.name || "File", kind: "file", file: { id: p.id, sid, name: p.name || "file", mime, pages: p.pages, dataUrl: p.id ? undefined : p.dataUrl }, content: "", version: 1 }];
+      merge(); st.cur = id;
+      if (pane.hidden) toggle.click(); else paint();
+    },
     /** Shows one canvas (by its id or title) in the Workspace. */
     open(idOrTitle) {
-      const key = String(idOrTitle || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 48);
+      const key = slug(idOrTitle || "");
       const c = st.list.find((x) => x.id === key) || st.list.find((x) => x.title === idOrTitle);
       if (c) st.cur = c.id;
       if (pane.hidden) toggle.click(); else paint();
@@ -161,14 +214,14 @@ export function initCanvas({ $, h, json, renderMarkdown }) {
     /** The open chat's transcript changed: re-read its canvases. open=true brings the canvas up (a canvas_show just arrived live). */
     sync(sessionId, items, open = false) {
       const list = canvasesFrom(items);
-      const sig = `${sessionId}|${list.map((c) => `${c.id}:${c.version}`).join(",")}`;
+      const sig = `${sessionId}|${list.map((c) => `${c.id}:${c.version}:${c.file ? c.file.id : ""}`).join(",")}`;
       const changedSession = sessionId !== st.session;
-      if (changedSession) st.cur = "";
-      st.session = sessionId;
-      toggle.hidden = list.length === 0;
-      if (!list.length && !pane.hidden) toggle.click();
+      if (changedSession) { st.cur = ""; st.opened = []; }
+      st.session = sessionId; st.made = list;
+      merge();
+      if (!st.list.length && !pane.hidden) toggle.click();
       if (sig === st.sig && !open) return;
-      st.sig = sig; st.list = list;
+      st.sig = sig;
       if (open && list.length) { st.cur = list[list.length - 1].id; if (pane.hidden) toggle.click(); else paint(); return; }
       if (!pane.hidden) paint();
     },

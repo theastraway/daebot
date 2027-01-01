@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import { effectiveClass } from "./tool-class.ts";
 import { FIRST_RUN_ANSWER_NOW, FIRST_RUN_NOTICE, FIRST_RUN_READ_MS, FIRST_RUN_READ_ONLY, FIRST_RUN_TOOL_ROUNDS, firstRunNote, firstRunReads, isFirstRun } from "./first-run.ts";
 import { askedSkills, computeFocus, isAutomatedMessage, type SkillRef, type TurnFocus } from "./focus.ts";
+import { shownFile } from "./tools/file-view.ts";
 import { CANVAS_NUDGE, CANVAS_PLACED_NUDGE, CANVAS_TRIM_NUDGE, canvasDue, canvasTrimDue, docTitle } from "./skills/deliver.ts";
 import { SECRET_TOOLS, godsEyeLine, godsEyeOffNote, godsEyeOnNote, godsEyeToggle } from "./tools/secret-tools.ts";
 import { nextDigest } from "./provider/router.ts";
@@ -14,7 +15,7 @@ import type { LearnHooks } from "./learn/types.ts";
 import type {
   AgentEvent, AgentSession, CallRecord, Config, DecisionReceipt, GateVerdict, Kernel, Message, Provider,
   DeviceBridge, SessionState, SessionSync, StreamEvent, Tool, ToolCall, ToolResult, TurnState, Usage, ContextFill, Violation, Effort, RouteDecision, TurnProof, ModelTier, ToolProgressEvent } from "./types.ts";
-import { clipToolOutputs, compactMessages, estimateTokens, needsCompaction } from "./compact.ts";
+import { clipToolOutputs, compactMessages, estimateTokens, needsCompaction, windowFor } from "./compact.ts";
 import { HANDOFF_FALLBACK } from "./kernel/coder-safety.ts";
 import { UNCONFIRMED_LEAD, UNCONFIRMED_MARK, markUnconfirmed, unconfirmedClaims } from "./kernel/receipt.ts";
 import { stampWrite, turnNote } from "./kernel/source.ts";
@@ -773,12 +774,12 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
 
   /** This chat's context fill, for the composer's auto-compact meter. */
   function contextFill(used: number): ContextFill {
-    return { used: Math.max(0, Math.round(used)), window: cfg.contextWindow ?? 128_000, compactAt: cfg.compactAt ?? (deps.focus === true ? 0.4 : 0.6) };
+    return { used: Math.max(0, Math.round(used)), window: windowFor(modelNow(), cfg.contextWindow), compactAt: cfg.compactAt ?? (deps.focus === true ? 0.4 : 0.6) };
   }
 
   // Context compaction: past compactAt x contextWindow, older turns become one summary note (cheap model).
   async function* maybeCompact(signal?: AbortSignal): AsyncGenerator<AgentEvent> {
-    const window = cfg.contextWindow ?? 128_000;
+    const window = windowFor(modelNow(), cfg.contextWindow);
     const ratio = cfg.compactAt ?? (deps.focus === true ? 0.4 : 0.6);
     if (!needsCompaction(messages, window, ratio)) return;
     let r: Awaited<ReturnType<typeof compactMessages>>;
@@ -1070,7 +1071,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     }
     // A secret that a tool read (an env dump, a config file, a page) is redacted before it reaches the model, the transcript or a preview.
     const shownOutput = redactSecrets(result.output);
-    yield { type: "toolEnd", receiptId, tool: tool.spec.name, ok: result.ok, preview: shownOutput.replace(/\s+/g, " ").slice(0, 200), ...(decisionId ? { decisionId } : {}) };
+    yield { type: "toolEnd", receiptId, tool: tool.spec.name, ok: result.ok, preview: shownOutput.replace(/\s+/g, " ").slice(0, 200), ...(decisionId ? { decisionId } : {}), ...(result.ok && shownFile(result.meta?.file) ? { file: shownFile(result.meta?.file) } : {}) };
     // bot_talk leaves a card in the chat: "Messaged <agent>" with the message and the reply, opening the pair's exchange.
     const ex = result.meta?.exchange as Extract<AgentEvent, { type: "exchange" }> | undefined;
     if (ex && tool.spec.name === "bot_talk" && ex.type === "exchange") yield ex;
