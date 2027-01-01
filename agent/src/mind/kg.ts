@@ -38,7 +38,8 @@ export function kgTags(o: { kind: KgKind; topics?: string[]; entities?: string[]
 }
 
 /** `superseded`: MIND says a newer entry replaced it (superseded_by on the list answer, Jan 1 2027); an audit counts it, never lists it as an issue. */
-export interface KgItem { id?: string; title: string; tags: string[]; type: "entry" | "document"; at?: string; superseded?: boolean }
+/** `ofEntry`: a document that is an entry's knowledge-graph copy (MIND's entry_id on the document list); the entry itself is what is audited. */
+export interface KgItem { id?: string; title: string; tags: string[]; type: "entry" | "document"; at?: string; superseded?: boolean; ofEntry?: boolean }
 
 function rowsOf(text: string, keys: string[]): Record<string, unknown>[] {
   let j: unknown;
@@ -57,6 +58,7 @@ const itemOf = (r: Record<string, unknown>, type: "entry" | "document"): KgItem 
   type,
   ...(typeof (r.updated_at ?? r.created_at) === "string" ? { at: String(r.updated_at ?? r.created_at) } : {}),
   ...(typeof r.superseded_by === "string" && r.superseded_by ? { superseded: true } : {}),
+  ...(type === "document" && typeof r.entry_id === "string" && r.entry_id ? { ofEntry: true } : {}),
 });
 
 /** Reads up to `pages` pages of documents and one list of entries from a MIND. Bounded: never the whole account. */
@@ -100,8 +102,10 @@ const tagVal = (tags: string[], prefix: string): string[] => tags.filter((t) => 
  */
 export function kgStats(all: readonly KgItem[]): KgStats {
   const isSuperseded = (it: KgItem) => it.superseded === true || it.tags.some((t) => t === "superseded" || t.startsWith("superseded"));
-  const items = all.filter((it) => !isSuperseded(it));
-  const superseded = all.length - items.length;
+  const live = all.filter((it) => !isSuperseded(it));
+  const superseded = all.length - live.length;
+  // An entry's graph document carries no tags of its own (they live on the entry) and no API can tag it: audit the entry only.
+  const items = live.filter((it) => !it.ofEntry);
   const kinds: Record<string, number> = {};
   const topics = new Map<string, number>(), entities = new Map<string, number>(), titles = new Map<string, number>();
   const untagged: KgItem[] = [], noKind: KgItem[] = [], questions: KgItem[] = [];
@@ -285,9 +289,11 @@ export function createKgTool(o: KgToolOptions): Tool {
         return done(`${who.name}'s MIND is ${s.stage} (${s.total} items)`, { output: lines.join("\n"), meta });
       }
       if (action === "audit") {
+        // The id says which kind it is: a document id read as an entry is a 404 (Jan 1 2027: a tidy run lost its writes to five of those).
+        const ref = (i: KgItem) => (i.id ? ` [${i.type === "document" ? "document" : "entry"} ${i.id}]` : "");
         const lines = [
-          `Untagged (${s.untagged.length}):`, ...(s.untagged.slice(0, 15).map((i) => `- ${i.title}${i.id ? ` [${i.id}]` : ""}`)),
-          `No kind tag (${s.noKind.length}):`, ...(s.noKind.slice(0, 15).map((i) => `- ${i.title}${i.id ? ` [${i.id}]` : ""}`)),
+          `Untagged (${s.untagged.length}):`, ...(s.untagged.slice(0, 15).map((i) => `- ${i.title}${ref(i)}`)),
+          `No kind tag (${s.noKind.length}):`, ...(s.noKind.slice(0, 15).map((i) => `- ${i.title}${ref(i)}`)),
           `Duplicated titles (${s.duplicates.length}):`, ...s.duplicates.slice(0, 15).map(([t, n]) => `- ${t} (${n})`),
           `Open questions (${s.questions.length}):`, ...s.questions.slice(0, 15).map((q) => `- ${q.title}`),
           "Fix: re-file important items with mind_remember (supersedes + reason) using kind:, topic: and entity: tags; keep one of each duplicate.",
