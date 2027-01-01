@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findClaims, receiptGate, validReceipts } from "../../src/kernel/receipt.ts";
+import { findClaims, markUnconfirmed, receiptGate, sentClaim, validReceipts } from "../../src/kernel/receipt.ts";
 import { rec, state } from "./helpers.ts";
 
 const surf = rec("c1", "web_fetch", { url: "https://x" }, { receipt: "surface" });
@@ -247,4 +247,29 @@ test("receipt: 'it is open on your screen' needs a look in this very turn", () =
   assert.equal(receiptGate.preAnswer!(state({ calls: [], allCalls: [old] }), "Both PDFs are open in Preview.")?.action, "block");
   assert.equal(receiptGate.preAnswer!(state({ calls: [now], allCalls: [old, now] }), "Both PDFs are open in Preview."), undefined);
   assert.equal(receiptGate.preAnswer!(state({ calls: [], allCalls: [] }), "I'll check whether it is open in Preview. They are not open in Preview. The office is open on Monday."), undefined);
+});
+
+test("receipt: 'sent' with invented receipts is stopped, even beside a real one; a real send or a record that says so passes", () => {
+  const look = rec("c159", "view_photo", {}, { receipt: "surface" });
+  const draft = "Invoice A and Invoice B are sent. Invoice C is not.\n\nSURFACE✓ #c162 INV-9 sent to a@example.com. Status sent.\n\nSURFACE✓ #c159 The screenshot names no amount.";
+  const v = receiptGate.preAnswer!(state({ calls: [look], allCalls: [look], receiptsIssued: 161 }), draft);
+  assert.match(v!.reason, /#c162 names a call you never made/);
+  assert.equal(v?.action, "block");
+  const shipped = markUnconfirmed(draft, v!.unconfirmed!).text;
+  assert.doesNotMatch(shipped, /#c162/);
+  assert.match(shipped, /are sent _\(I couldn't confirm this\)_/);
+  // No invented receipt, but only reads this turn.
+  assert.equal(receiptGate.preAnswer!(state({ calls: [look], allCalls: [look] }), "Invoice A is sent.\nSURFACE✓ #c159 checked")?.action, "block");
+  const send = { ...rec("c160", "mind_invoices", {}, { receipt: "surface" }), class: "outward" as const };
+  assert.equal(receiptGate.preAnswer!(state({ calls: [send], allCalls: [send] }), "Invoice A is sent.\nSURFACE✓ #c160 sent"), undefined);
+  for (const plain of ["Nothing was sent.", "The invoice is not sent.", "Should I say it is sent?"]) assert.equal(sentClaim(plain), undefined, plain);
+});
+
+test("receipt: 'it is on the canvas' after the canvas call failed is stopped; after one that worked it passes", () => {
+  const bad = rec("c175", "canvas_open", {}, { receipt: "surface", ok: false }), web = rec("c176", "web_fetch", {}, { receipt: "surface" });
+  const draft = "The new brochure is on the canvas now, same tab.\nSURFACE✓ #c176 The page uses the live wordmark.";
+  assert.match(receiptGate.preAnswer!(state({ calls: [web], allCalls: [bad, web] }), draft)?.reason ?? "", /no canvas call worked/);
+  const shown = rec("c177", "canvas_show", {}, { receipt: "surface" });
+  assert.equal(receiptGate.preAnswer!(state({ calls: [web], allCalls: [bad, shown, web] }), draft), undefined);
+  assert.equal(receiptGate.preAnswer!(state({ calls: [], allCalls: [bad] }), "It is not on the canvas yet: the last try failed. I'll show it now."), undefined);
 });

@@ -2,7 +2,7 @@
 name: build-and-show
 description: Build a polished one-pager, dashboard, chart, mockup or diagram and show it on the Workspace canvas with canvas_show, from the user's own MIND data when it is about their work.
 group: build-and-show
-triggers: \b(?:one[- ]pager|dashboard|mock ?up|wireframe|landing page|chart|graph|diagram|flow ?chart|visuali[sz]e|infographic|slide|report card|show me (?:it|this|that)|put (?:it|this|that) on the canvas|canvas)\b
+triggers: \b(?:one[- ]pager|brochures?|flyers?|one[- ]sheets?|dashboard|mock ?up|wireframe|landing page|chart|graph|diagram|flow ?chart|visuali[sz]e|infographic|slide|report card|show me (?:it|this|that)|put (?:it|this|that) on the canvas|canvas)\b
 tools: canvas_show
 needs: canvas_show
 priority: 25

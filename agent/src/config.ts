@@ -139,6 +139,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     checkInMs: posMs(env.DAEBOT_CHECKIN_MS) ?? DEFAULTS.checkInMs,
     contextWindow: posInt(envOf(env, "CONTEXT_WINDOW")) ?? DEFAULTS.contextWindow,
     // Focused context (DAEBOT_FOCUSED_CONTEXT, default on): compact at 40% of the window instead of 60%.
-    compactAt: fraction(envOf(env, "COMPACT_AT")) ?? (focusedContextOn(env) ? 0.4 : DEFAULTS.compactAt),
+    compactAt: fraction(envOf(env, "COMPACT_AT")) ?? DEFAULTS.compactAt,
   };
 }

@@ -52,6 +52,12 @@ export function canvasFile(c) {
 /** What a canvas downloads and copies as: its text, or for an app its files as JSON ({path, content}[]). */
 export function canvasSource(c) { return c?.kind === "app" ? JSON.stringify({ title: c.title, entry: c.entry, files: c.files }, null, 2) : String(c?.content ?? ""); }
 
+/** What a document is, in words: "PDF · 2 pages", "Page", "App · 3 files · v2". */
+export function kindWords(c) {
+  const k = c.kind === "file" ? fileKind(c.file) : c.kind === "markdown" ? "Document" : c.kind === "svg" ? "Drawing" : c.kind === "app" ? `App · ${c.files.length} files` : "Page";
+  return `${k}${c.version > 1 ? ` · v${c.version}` : ""}`;
+}
+
 export function initCanvas({ $, h, json, api, renderMarkdown }) {
   const pane = $("canvas-pane"), toggle = $("btn-canvas");
   if (!pane || !toggle) return null;
@@ -69,12 +75,24 @@ export function initCanvas({ $, h, json, api, renderMarkdown }) {
     return bytes.get(key).slice(0); // pdf.js takes its copy away to its worker
   }
   const bar = h("div", "cv-bar");
-  // Which canvas: its title as plain text, and a quiet dropdown when the chat has more than one (no chips).
-  const picks = h("label", "cv-picks");
-  const pickSel = document.createElement("select"); pickSel.className = "cv-select"; pickSel.setAttribute("aria-label", "Canvases in this chat");
+  // Which document: its title opens the list of everything in this chat, and the arrows step through it. The list stands beside the
+  // document when the panel is wide, and drops over it when it is narrow (Jan 1 2027: one small dropdown hid the other documents).
+  const picks = h("div", "cv-picks");
+  const pickBtn = h("button", "cv-select"); pickBtn.type = "button"; pickBtn.setAttribute("aria-controls", "cv-list");
   const pickTitle = h("span", "cv-title", "");
-  picks.append(pickTitle, pickSel);
-  pickSel.addEventListener("change", () => { st.cur = pickSel.value; paint(); });
+  pickBtn.append(pickTitle);
+  const nav = h("nav", "cv-list"); nav.id = "cv-list"; nav.setAttribute("aria-label", "Documents in this chat");
+  let listOn = null; // null: open when there is room
+  const roomy = () => pane.clientWidth >= 720;
+  const showList = () => { const on = st.list.length > 1 && (listOn ?? roomy()); nav.hidden = !on; pickBtn.setAttribute("aria-expanded", String(on)); };
+  const go = (id, focus = false) => { if (!id) return; st.cur = id; if (!roomy()) listOn = null; paint(); if (focus) nav.querySelector('[aria-current="true"]')?.focus(); };
+  const step = (by) => { const l = newest(), at = l.indexOf(current()); go(l[at + by]?.id); };
+  pickBtn.addEventListener("click", () => { listOn = nav.hidden; showList(); if (!nav.hidden) nav.querySelector('[aria-current="true"]')?.focus(); });
+  nav.addEventListener("keydown", (e) => {
+    const by = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+    if (by) { e.preventDefault(); const l = newest(); go(l[l.indexOf(current()) + by]?.id, !nav.hidden && roomy()); }
+    else if (e.key === "Escape" && !roomy()) { e.preventDefault(); e.stopPropagation(); listOn = null; showList(); pickBtn.focus(); }
+  });
   const acts = h("div", "cv-acts");
   // Text for the two that act on your MIND and the web; icons (with their names on hover) for the everyday three.
   const iconBtn = (label, ico) => {
@@ -83,6 +101,11 @@ export function initCanvas({ $, h, json, api, renderMarkdown }) {
     const u = document.createElementNS("http://www.w3.org/2000/svg", "use"); u.setAttribute("href", `#${ico}`); svg.append(u); b.append(svg);
     return b;
   };
+  const back = iconBtn("Previous document", "i-chev"), fwd = iconBtn("Next document", "i-chev"); back.classList.add("cv-back");
+  const count = h("span", "cv-count", "");
+  const steps = h("div", "cv-steps"); steps.append(back, count, fwd);
+  back.addEventListener("click", () => step(-1)); fwd.addEventListener("click", () => step(1));
+  picks.append(pickBtn, steps);
   const full = iconBtn("Open full page", "i-external");
   const save = iconBtn("Download", "i-download");
   const copy = iconBtn("Copy source", "i-copy");
@@ -95,7 +118,9 @@ export function initCanvas({ $, h, json, api, renderMarkdown }) {
   const meta = h("p", "cv-meta", "");
   bar.append(picks, meta, acts);
   const stage = h("div", "cv-stage");
-  pane.append(bar, out, stage);
+  const main = h("div", "cv-main"); main.append(nav, stage);
+  pane.append(bar, out, main);
+  if (typeof ResizeObserver === "function") { let was = null; new ResizeObserver(() => { if (pane.hidden || roomy() === was) return; was = roomy(); showList(); }).observe(pane); }
   const saved = new Map(); // canvas id:version -> what Save to MIND made, so Publish reuses it
   const say = (nodes, warn = false) => { out.replaceChildren(...nodes); out.classList.toggle("warn", warn); out.hidden = !nodes.length; };
   const link = (text, href) => { const a = h("a", "mw-link", text); a.href = href; a.target = "_blank"; a.rel = "noopener"; return a; };
@@ -124,6 +149,13 @@ export function initCanvas({ $, h, json, api, renderMarkdown }) {
   });
 
   toggle.addEventListener("click", () => { pane.hidden = !pane.hidden; if (pane.hidden) { wide(false); gen++; if (stop) { stop(); stop = null; } } toggle.setAttribute("aria-expanded", String(!pane.hidden)); if (!pane.hidden) paint(); });
+  const newest = () => [...st.list].reverse(); // the last thing opened first
+  const spots = new Map(); // where each document was left, so coming back to it lands on the same page
+  const scroller = () => stage.querySelector(".fv-scroll, .cv-doc, .fv-image");
+  const spotKey = (c) => `${st.session}/${c.id}:${c.version}`;
+  let drawn = "";
+  const keepSpot = () => { const el = drawn && scroller(); if (el) { if (spots.size > 200) spots.clear(); spots.set(drawn, el.scrollTop); } drawn = ""; };
+  const backToSpot = (c) => { drawn = spotKey(c); const el = scroller(), y = spots.get(drawn); if (el && y) el.scrollTop = y; };
   const current = () => st.list.find((c) => c.id === st.cur) || st.list[st.list.length - 1];
 
   async function frameUrl(c) {
@@ -138,12 +170,13 @@ export function initCanvas({ $, h, json, api, renderMarkdown }) {
   async function paintStage() {
     const c = current();
     const my = ++gen;
+    keepSpot();
     if (stop) { stop(); stop = null; }
     stage.replaceChildren();
     if (!c) { stage.append(h("p", "cv-empty", "Nothing on the canvas yet. Ask Daebot to build or show you something: a page, a chart, a one-pager.")); meta.textContent = ""; return; }
     const isFile = c.kind === "file";
     for (const b of [keep, pub, sep, copy]) b.hidden = isFile; // a file is downloaded as it is
-    meta.textContent = `${isFile ? fileKind(c.file) : c.kind === "markdown" ? "Document" : c.kind === "svg" ? "Drawing" : c.kind === "app" ? `App · ${c.files.length} files` : "Page"}${c.version > 1 ? ` · v${c.version}` : ""}`;
+    meta.textContent = kindWords(c);
     say([]);
     if (isFile && fileView(c.file.mime) !== "frame") {
       stage.append(h("p", "cv-empty", "Opening the file…"));
@@ -151,11 +184,11 @@ export function initCanvas({ $, h, json, api, renderMarkdown }) {
         const data = await load(c.file);
         if (my !== gen) return;
         const end = await drawFile({ stage, file: { ...c.file, title: c.title }, data, h, renderMarkdown, alive: () => my === gen });
-        if (my === gen) stop = end; else end();
+        if (my === gen) { stop = end; backToSpot(c); } else end();
       } catch (e) { if (my === gen) stage.replaceChildren(h("p", "cv-empty", `${c.title} could not be opened: ${(e && e.message) || "error"}.`)); }
       return;
     }
-    if (c.kind === "markdown") { const doc = h("article", "cv-doc md"); doc.append(renderMarkdown(c.content)); stage.append(doc); return; }
+    if (c.kind === "markdown") { const doc = h("article", "cv-doc md"); doc.append(renderMarkdown(c.content)); stage.append(doc); backToSpot(c); return; }
     stage.append(h("p", "cv-empty", "Loading the canvas…"));
     try {
       const url = await frameUrl(c);
@@ -170,12 +203,21 @@ export function initCanvas({ $, h, json, api, renderMarkdown }) {
   }
   function paint() {
     const cur = current();
-    pickSel.replaceChildren();
-    for (const c of st.list) { const o = document.createElement("option"); o.value = c.id; o.textContent = c.title; o.selected = c === cur; pickSel.append(o); }
+    const l = newest(), at = l.indexOf(cur), many = l.length > 1;
     pickTitle.textContent = cur ? cur.title : "";
-    picks.title = cur ? cur.title : "";
-    picks.classList.toggle("is-multi", st.list.length > 1);
-    pickSel.hidden = st.list.length < 2; pickTitle.hidden = !pickSel.hidden;
+    pickBtn.title = cur ? (many ? `${cur.title} (show all ${l.length})` : cur.title) : "";
+    pickBtn.disabled = !many; picks.classList.toggle("is-multi", many);
+    steps.hidden = !many; count.textContent = `${at + 1} of ${l.length}`;
+    back.disabled = at <= 0; fwd.disabled = at >= l.length - 1;
+    nav.replaceChildren(...l.map((c) => {
+      const b = h("button", "cv-item"); b.type = "button"; b.title = c.title;
+      b.append(h("span", "cv-item-t", c.title), h("span", "cv-item-k", kindWords(c)));
+      if (c === cur) b.setAttribute("aria-current", "true");
+      b.addEventListener("click", () => go(c.id));
+      return b;
+    }));
+    showList();
+    nav.querySelector('[aria-current="true"]')?.scrollIntoView({ block: "nearest" });
     picks.hidden = !cur;
     void paintStage();
   }

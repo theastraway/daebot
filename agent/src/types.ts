@@ -235,6 +235,8 @@ export interface TurnState {
   userMessageIndex: number;        // increments per user message; confirmations bind to it
   calls: CallRecord[];             // calls made since the latest user message
   allCalls: CallRecord[];          // whole session
+  /** How many receipts this chat has issued, earlier runs included: a receipt numbered past it was never issued. */
+  receiptsIssued?: number;
   confirmations: Confirmation[];   // outstanding + granted
   deniedCalls?: string[];          // call signatures the user denied on a card this session: never asked again (no repeat card)
   shadow: boolean;                 // shadow mode: verdicts are logged but never block
