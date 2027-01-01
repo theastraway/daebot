@@ -121,7 +121,7 @@ import type { BrowserBridge } from "../browser/bridge.ts";
 import type { TerminalRegistry } from "../tools/terminal.ts";
 import { screenFeed } from "../screen/feed.ts";
 import type { ScreenFeed } from "../screen/feed.ts";
-import { MAX_PHOTO_BODY, checkPhotos, cleanName, isPhotoId, photoRef } from "../photos.ts";
+import { MAX_PHOTO_BODY, checkPhotos, cleanName, isPhotoId, photoRef, servedMime } from "../photos.ts";
 import type { UploadedPhoto } from "../photos.ts";
 import type { PhotoMeta } from "../photos.ts";
 import type { SessionStore } from "../persist.ts";
@@ -4449,10 +4449,15 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     try { id = decodeURIComponent(rawId); } catch { return sendJson(res, 400, { error: "bad session id" }); }
     if (manager.access(id, me.id) === "forbidden") return sendJson(res, 403, { error: "forbidden" });
     const store = manager.runtimeOf(me.id).photos;
-    const hit = store && isPhotoId(pid) ? await store.read(id, pid) : undefined;
+    let hit = store && isPhotoId(pid) ? await store.read(id, pid) : undefined;
+    // A MIND Cloud turn shown in this app opened a file a moment ago: its bytes are still on daebot.live. Fetch them now, not at the next sync.
+    if (!hit && store && isPhotoId(pid) && !hosted && syncAgent && manager.access(id, me.id)) {
+      await syncAgent.fetchPhotos(id, [pid]).catch(() => {});
+      hit = await store.read(id, pid);
+    }
     if (!hit) return sendJson(res, 404, { error: "no such photo" });
     res.writeHead(200, {
-      "content-type": hit.meta.mime,
+      "content-type": servedMime(hit.meta.mime),
       "content-length": String(hit.data.length),
       "content-disposition": `inline; filename="${cleanName(hit.meta.name, "photo")}"`,
       "cache-control": "private, no-store", // browser caches do not vary on the signed-in user

@@ -71,6 +71,10 @@ import { consultBeforeDone } from "./provider/router.ts";
 import { PROTOCOL_RULES } from "./studio/index.ts";
 import { parseGuards } from "./permissions/guards.ts";
 import { createCanvasTool } from "./tools/canvas.ts";
+import { createFileOpener, createOpenTool, FILE_BYTES_OP, readFileChunk } from "./tools/file-view.ts";
+import { createInvoicesTool } from "./mind/invoices-tool.ts";
+import { createMindAppTool } from "./mind/app-tool.ts";
+import { backendOrigin } from "./mind/client.ts";
 import { createSkillLoadTool } from "./tools/skill-load.ts";
 import { brainQuery, shapeBrain } from "./studio/brain.ts";
 import { assembleStudio, dayStartIn } from "./studio/index.ts";
@@ -281,6 +285,8 @@ export const CANVAS_SECTION = [
   "canvas_show puts what you built beside the chat, in the user's Workspace. Use it for anything visual or long: a dashboard or chart of their numbers, a web page or app mockup, a one-pager, report, plan or brief, a comparison too wide for chat, a diagram or timeline.",
   "- Build it for real: a complete, polished, responsive page with clean typography that works in light and dark. Use their real data from MIND or tools (with receipts in the chat), never filler or lorem ipsum. No external scripts or API calls; inline everything.",
   "- Chat stays short: one or two lines on what is on the canvas and the one decision or next step. Do not paste the content into the chat as well.",
+  "- A file that already exists (a PDF, a picture, a CSV, a page, a text file) opens in the same place with canvas_open: give it the path on the user's computer, an https link or an attachment id. When the user says open, show or pull up a file, call canvas_open in that turn. Never say you cannot show a PDF, never retype a file's contents to stand in for it, and never open it in another app unless they ask.",
+  "- Invoices: use mind_invoices. 'This month's invoices' means NEW ones dated this month: check the list, start each from that client's last invoice (copy_from), use the amounts the user gave, and show the PDF. An older invoice is never the answer to a request for a new one.",
   "- Changes: call canvas_show again with the same id; the user sees the new version in place.",
   "- A small site or app with several files: kind app with files [{path, content}] (an index.html plus its css and js); the preview inlines them. To keep the code in the user's own MIND, also write it with mind_repos.",
   "- The user can Save to MIND and Publish from the canvas. You never publish: if they want a link, tell them to press Publish.",
@@ -977,6 +983,11 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
   const desktopRelayTools = (): Tool[] => (relayCache ??= createDesktopRelayTools([...builtinTools, ...(builtinTools.some((t) => t.spec.name === "computer") ? [] : [createComputerTool(undefined, undefined, { platform: "darwin", native: false })])]));
   // canvas_show: Daebot shows what it built on the Workspace canvas (tools/canvas.ts). Shown to the user only, every session and bot.
   const canvasTool = createCanvasTool();
+  // mind_app: every MIND app, from MIND's own MCP server with this user's key (one per runtime, so its tool list is read once).
+  const mindAppTool = createMindAppTool({ origin: backendOrigin(cfg), key: () => billingKey() || "", fetchImpl: overrides.fetchImpl });
+  // canvas_open: a real file (PDF, picture, text, CSV, page) in the same Workspace (tools/file-view.ts).
+  const opener = photoStore ? createFileOpener({ store: photoStore }) : undefined;
+  const openTool = photoStore && opener ? createOpenTool({ store: photoStore, opener, hosted: !!hosted }) : undefined;
   // skill_load: the full text of a skill from the compact Skills index, on demand (tools/skill-load.ts).
   const skillLoadTool = createSkillLoadTool({ skills: () => loadSkills().skills });
   const toolsFor = (home: string, selfBot: string | undefined, peerMain = false, localTools = false, connect = !selfBot && !peerMain): Tool[] => {
@@ -1022,7 +1033,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
         return b ? { name: b.name, purpose: b.purpose, owner: hosted?.username } : { name: settings?.get().main?.name || hosted?.username || "Daebot", purpose: "The account's main memory: the person's work, decisions, people, projects and what their agents learn.", owner: hosted?.username };
       },
     });
-    const every = [...builtinTools, ...codeMap, kgTool, canvasTool, skillLoadTool, ...(claudeCodeTool ? [claudeCodeTool] : []), searchTool, advisorTool, ...studioTools, ...(photoTool ? [photoTool] : []), ...(documentTool ? [documentTool] : []), ...(imageTool ? [imageTool] : []), videoTool, workflowTool, ...(!selfBot && !peerMain ? [userWorkflowTool] : []), ...createMindTools({
+    const every = [...builtinTools, ...codeMap, kgTool, canvasTool, ...(openTool ? [openTool] : []), skillLoadTool, ...(claudeCodeTool ? [claudeCodeTool] : []), searchTool, advisorTool, ...studioTools, ...(photoTool ? [photoTool] : []), ...(documentTool ? [documentTool] : []), ...(imageTool ? [imageTool] : []), videoTool, workflowTool, ...(!selfBot && !peerMain ? [userWorkflowTool] : []), ...createMindTools({
       home, clientFor: clientForMind, roster: () => botStore?.roster() ?? [],
       refresh: botStore ? async () => { await botStore.list(); } : undefined,
     }, { user: hosted?.username }).filter((t) => on || t.spec.name !== "mind_tenants"),
@@ -1036,6 +1047,8 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       }),
       // mind_maps, mind_docs, mind_repos: what Daebot builds lands in the user's own MIND apps (the Workspace's Maps, Docs and Code tabs). A bot reads only.
       ...(appsOn() ? createWorkspaceTools({ clientFor: clientForMind, roster: () => botStore?.roster() ?? [], readOnly: !!selfBot }) : []),
+      // mind_invoices: the user's own invoices in MIND. Sending one always asks first. Never on a turn another agent drives.
+      ...(appsOn() && !peerMain ? [createInvoicesTool({ client: () => clientForMind("main"), opener }), mindAppTool] : []),
       // mind_sessions: the user's own Agent Sessions (their Grok bots). Main sessions only: a bot or a peer-driven turn never directs the user's other agents.
       ...(!selfBot && !peerMain ? [createMindSessionsTool({ client: () => clientForMind("main"), replyClient: () => sessionClient, user: hosted?.username })] : []),
       // astra_board: the Astra AI projects board, for the owner / admin main session only (static class outward keeps it from staff and public; a bot or a peer-driven turn never gets it). Offered only when PORTAL_DAEBOT_TOKEN is set.
@@ -2041,6 +2054,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
     /** Desktop gateway only: runs one of this machine's own tools for a MIND Cloud turn the desktop app sent (a desktop_* device call). Hosted never runs machine tools. */
     async runDesktopTool(name: string, args: Record<string, unknown>, sessionId: string, signal?: AbortSignal): Promise<ToolResult> {
       if (hosted) return { ok: false, output: "machine tools do not run on MIND Cloud" };
+      if (name === FILE_BYTES_OP) return readFileChunk(args ?? {});
       if (!DESKTOP_RELAY_NAMES.includes(name)) return { ok: false, output: `${name} is not a desktop tool` };
       const t = builtinTools.find((x) => x.spec.name === name);
       if (!t) return { ok: false, output: `${name} is not available on this computer` };

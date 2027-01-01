@@ -57,7 +57,7 @@ export interface ScopeOption {
 }
 
 export const FS_READ_TOOLS = new Set(["read_file", "glob", "grep"]);
-export const FS_PATH_TOOLS = new Set(["read_file", "write_file", "edit_file", "glob", "grep"]);
+export const FS_PATH_TOOLS = new Set(["read_file", "canvas_open", "write_file", "edit_file", "glob", "grep"]);
 const PUBLIC_MAIL = new Set(["gmail.com", "googlemail.com", "yahoo.com", "outlook.com", "hotmail.com", "live.com", "icloud.com", "me.com", "aol.com", "proton.me", "protonmail.com", "msn.com"]);
 const EMAIL_RE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+/g;
 const RECIPIENT_KEYS = new Set(["to", "cc", "bcc", "recipient", "recipients", "email", "emails", "address", "addresses", "contact_email", "send_to"]);
@@ -113,7 +113,7 @@ export function factsOf(tool: string, cls: ToolClass, args: Record<string, unkno
     const p = pathOf(cwd, a.path) ?? ((tool === "glob" || tool === "grep") ? normPath(cwd) : undefined);
     if (p) f.paths.push(p);
   }
-  if (tool === "web_fetch" && typeof a.url === "string") {
+  if ((tool === "web_fetch" || tool === "canvas_open") && typeof a.url === "string") {
     const u = normUrl(a.url);
     if (u) { f.url = u; f.host = new URL(u).hostname.toLowerCase(); }
   }
@@ -142,6 +142,8 @@ const toolMatches = (rule: PermissionRule, f: CallFacts): boolean =>
   rule.tool === f.tool ||
   // a ban on a bash command also bans typing it into a terminal session (an allow for bash never auto-allows terminal)
   (rule.effect === "deny" && rule.tool === "bash" && f.tool === "terminal" && f.command !== undefined) ||
+  // a ban on reading a file also bans opening it in the Workspace (an allow never carries over)
+  (rule.effect === "deny" && f.tool === "canvas_open" && f.paths.length > 0 && (rule.tool === "read_file" || rule.tool === "group:fs-read")) ||
   (rule.tool === "group:fs-read" && FS_READ_TOOLS.has(f.tool)) ||
   (rule.tool.startsWith("connector:") && f.connector !== undefined && rule.tool.slice(10) === f.connector);
 
@@ -399,7 +401,7 @@ export function describeCall(f: CallFacts, args: Record<string, unknown>): { tit
   if (f.command !== undefined) { title = "Run a command on this computer"; rows.push({ label: "Command", value: clip(f.command, 600) }, { label: "Folder", value: f.cwd }); }
   else if (f.tool === "write_file") { title = "Write a file"; rows.push({ label: "File", value: f.paths[0] ?? "" }); }
   else if (f.tool === "edit_file") { title = "Change a file"; rows.push({ label: "File", value: f.paths[0] ?? "" }); }
-  else if (FS_PATH_TOOLS.has(f.tool)) { title = f.tool === "read_file" ? "Read a file" : "Look through a folder"; rows.push({ label: f.tool === "read_file" ? "File" : "Folder", value: f.paths[0] ?? "" }); }
+  else if (FS_PATH_TOOLS.has(f.tool) && (f.tool !== "canvas_open" || f.paths.length)) { title = f.tool === "read_file" ? "Read a file" : f.tool === "canvas_open" ? "Open a file in the Workspace" : "Look through a folder"; rows.push({ label: f.tool === "read_file" || f.tool === "canvas_open" ? "File" : "Folder", value: f.paths[0] ?? "" }); }
   else if (f.tool === "browser") {
     const op = typeof args.action === "string" ? args.action : "use";
     title = op === "click" ? "Click in Daebot's browser" : op === "open" || op === "navigate" ? "Open a page in Daebot's browser" : "Use Daebot's browser";

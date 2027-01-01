@@ -8,7 +8,11 @@ import type { SyncHttp } from "./http.ts";
 /** Photo ids a transcript refers to, in order, without repeats. */
 export function photoIdsIn(history: HistoryEvent[]): string[] {
   const out: string[] = [];
-  for (const ev of history) if (ev.type === "user" && Array.isArray(ev.photos)) for (const p of ev.photos) if (p && typeof p.id === "string" && !out.includes(p.id)) out.push(p.id);
+  const want = (id: unknown) => { if (typeof id === "string" && !out.includes(id)) out.push(id); };
+  for (const ev of history) {
+    if (ev.type === "user" && Array.isArray(ev.photos)) for (const p of ev.photos) want(p?.id);
+    if (ev.type === "toolEnd" && ev.file) want(ev.file.id); // a file the Workspace shows
+  }
   return out;
 }
 
@@ -32,7 +36,7 @@ export async function reconcilePhotos(o: { http: SyncHttp; photos: PhotoStore; s
     if (added.ok) down++; else refused.push(m.id);
   }
   for (const m of local) {
-    if (rids.has(m.id) || m.bytes > (m.kind === "document" ? MAX_DOC_BYTES : MAX_PHOTO_BYTES)) continue;
+    if (rids.has(m.id) || m.bytes > (m.kind === "document" || m.kind === "file" ? MAX_DOC_BYTES : MAX_PHOTO_BYTES)) continue;
     const hit = await photos.read(sessionId, m.id);
     if (!hit) continue;
     try {

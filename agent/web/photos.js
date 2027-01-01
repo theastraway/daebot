@@ -151,7 +151,7 @@ export async function shrink(file) {
 const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
 const editable = (t) => !!t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName));
 
-export function initPhotos({ els, h, icon, api, onChange, makeVideoBox }) {
+export function initPhotos({ els, h, icon, api, onChange, makeVideoBox, openFile }) {
   const items = [];            // ready to send: { name, dataUrl, width, height }
   let preparing = 0;           // files still being shrunk
   let noteTimer = 0;
@@ -320,7 +320,8 @@ export function initPhotos({ els, h, icon, api, onChange, makeVideoBox }) {
         b.append(icon("i-doc"));
         const label = h("span", "msg-doc-name"); label.textContent = p.name || "PDF"; b.append(label);
         const open = () => {
-          // A PDF cannot be shown in an <img>; in-page viewers are blocked by the CSP (object-src 'none'), so open the stored file itself.
+          if (openFile && openFile(sessionId, p)) return; // the Workspace shows it beside the chat (canvas.js)
+          // No Workspace here. A PDF cannot be shown in an <img>; in-page viewers are blocked by the CSP (object-src 'none'), so open the stored file itself.
           if (p.id && sessionId) window.open(`/sessions/${encodeURIComponent(sessionId)}/photos/${encodeURIComponent(p.id)}`, "_blank", "noopener");
           else if (p.dataUrl) { const a = document.createElement("a"); a.href = p.dataUrl; a.download = p.name || "document.pdf"; a.rel = "noopener"; a.click(); }
         };

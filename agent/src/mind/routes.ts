@@ -13,6 +13,8 @@ export interface Route {
   root?: "backend";
   /** Never re-send this request after a network error or a 502/503 (a send or a create must not run twice). */
   noRetry?: boolean;
+  /** The answer is a file: kept byte for byte (as latin1) instead of decoded as text. */
+  binary?: boolean;
 }
 
 // Args that never go to MIND.
