@@ -12,7 +12,9 @@ import type { KpiSources } from "./kpi.ts";
  * mid-cycle). "skipped": a later cycle inside CREDIT_BLOCK_WINDOW_MS found it still out of credits and did nothing at all.
  */
 export type CycleStatus = "running" | "done" | "error" | "blocked" | "skipped";
-export interface CycleRecord { key: string; status: CycleStatus; startedAt: number; finishedAt?: number; summary?: string; /** which process ran it */ boot?: string }
+export interface CycleRecord { key: string; status: CycleStatus; startedAt: number; finishedAt?: number; summary?: string; /** which process ran it */ boot?: string;
+  /** Jan 1 2027: when a clean shutdown (Render's SIGTERM on a deploy) stopped it while it ran. Absent on a crash (SIGKILL, OOM). */
+  stoppedAt?: number }
 export interface AutopilotData {
   v: 1;
   projectId?: string;
@@ -47,6 +49,8 @@ export const CREDIT_MARK = "out of credits";
 export const RESUME_WINDOW_MS = 3 * 60 * 60_000;
 /** The summary `markResumed` leaves on a record it resumed; `resumedSince` counts these. */
 export const RESUMED_NOTE = "interrupted by a restart; resumed automatically";
+/** Jan 1 2027: the summary on a record a DEPLOY stopped (stoppedAt set) that was resumed; counted apart from crash resumes. */
+export const RESUMED_AFTER_DEPLOY_NOTE = "stopped by a deploy; resumed automatically";
 /** This process. A "running" cycle stamped by another process died with it (a deploy or restart): its key may run again at once. */
 export const BOOT = randomUUID();
 
@@ -91,6 +95,7 @@ export class AutopilotStore {
   begin(key: string, now: number, force = false): { ok: true } | { ok: false; why: string } {
     const have = this.data.cycles.find((c) => c.key === key);
     if (have) {
+      delete have.stoppedAt;
       if (have.status === "running" && have.boot === this.boot && now - have.startedAt < STALE_CYCLE_MS) return { ok: false, why: `cycle ${key} is already running` };
       if (have.status === "done" && !force) return { ok: false, why: `cycle ${key} already ran` };
       have.status = "running"; have.startedAt = now; have.boot = this.boot; delete have.finishedAt; delete have.summary;
@@ -135,9 +140,21 @@ export class AutopilotStore {
   }
 
   /** How many runs of `mode` were resumed after a restart within `windowMs` (default RESUME_WINDOW_MS): a resumed run that is cut off again
-   * claims a new key, so this counts the whole chain, not one record. */
-  resumedSince(mode: "cycle" | "report" | "scorecard", now: number, windowMs: number = RESUME_WINDOW_MS): number {
-    return this.data.cycles.filter((c) => c.key.startsWith(`${mode}:`) && c.summary === RESUMED_NOTE && now - (c.finishedAt ?? c.startedAt) <= windowMs).length;
+   * claims a new key, so this counts the whole chain, not one record. `note` picks crash resumes (RESUMED_NOTE) or deploy resumes. */
+  resumedSince(mode: "cycle" | "report" | "scorecard", now: number, windowMs: number = RESUME_WINDOW_MS, note: string = RESUMED_NOTE): number {
+    return this.data.cycles.filter((c) => c.key.startsWith(`${mode}:`) && c.summary === note && now - (c.finishedAt ?? c.startedAt) <= windowMs).length;
+  }
+
+  /**
+   * Jan 1 2027: marks every cycle THIS process is running as stopped by a clean shutdown (the SIGTERM Render sends before a deploy
+   * replaces the instance). Synchronous, so it lands on disk before the process exits. The next process resumes these under the deploy
+   * budget; a record without the mark died in a crash and keeps the one-resume budget. Returns how many it marked.
+   */
+  markStopped(now: number): number {
+    let n = 0;
+    for (const c of this.data.cycles) if (c.status === "running" && c.boot === this.boot && c.stoppedAt === undefined) { c.stoppedAt = now; n++; }
+    if (n) this.save();
+    return n;
   }
 
   lastDone(mode: "cycle" | "report" | "scorecard"): CycleRecord | undefined {

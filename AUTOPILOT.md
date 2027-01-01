@@ -101,3 +101,20 @@ old (`reviewDraftPr` in `cycle.ts`, `prAutoMergeCheck` in `execute.ts`):
   by age or check count.
 - Deploys are not part of the merge: a repo that auto-deploys from its default branch ships on merge; a hand-deployed one (earthmind-eye on DO1)
   still needs its deploy.
+
+
+## The writer sees why a build failed; deploys no longer kill cycles (Jan 1 2027, to-do d3756ff9)
+
+- **Build failure reason.** wick-and-edge #19 and #20 failed the repo's brand-guard prebuild test (the brand name hardcoded in
+  `content/articles.ts`), but the lane only saw Vercel's status "Deployment has failed", so the writer repeated the mistake. On a red
+  build the lane now reads the failing build's own log (`buildlog.ts`), in this order: the Vercel build log through the REST events API
+  with a read token for the deployment's team (`AUTOPILOT_VERCEL_TOKENS` = `{"<team slug>": "<token>"}` or one `AUTOPILOT_VERCEL_TOKEN`,
+  service env only); the company's own MIND Vercel connection (`get_deployment_build_logs`); else the repo's `package.json` `prebuild`
+  command, so the writer knows which guard tests the build runs. The first error lines (at most 12, about 1,500 characters, tokens
+  scrubbed) go into the revision comment, `spec.autopilot.needsRevision`, and the next work prompt ("Why the last draft PR was refused,
+  in full"). Before, the next prompt only had the 300-character `last` line.
+- **Cycles across deploys.** Daebot has a disk, so Render stops the old instance before the new one starts and a 40-minute cycle cannot
+  drain. On Render's SIGTERM the process now marks each cycle it is running `stoppedAt` (`markShutdown` / `markStopped`, a synchronous
+  write). The next process resumes a deploy-stopped cycle up to `RESUME_MAX_AFTER_DEPLOY` (6) times per mode in 3 hours; a cycle with no
+  mark died in a crash and keeps the one-resume budget (`RESUME_MAX_PER_WINDOW`, the Dec 28 crash-loop guard). At most 2 resumed runs at
+  once, as before. Work a cut-off run already finished stays finished on the board; the resumed run redoes what was in flight.

@@ -81,7 +81,7 @@ function fakeGithub(files: Record<string, string>, pr: { patch: string; filename
         if (a.method === "get_comments") return { text: "[]" };
         if (a.method === "get_status") {
           const b = pr.build ?? "success";
-          return { text: JSON.stringify(b === "none" ? { state: "pending", total_count: 0, statuses: [] } : { state: b, total_count: 1, statuses: [{ state: b, context: "Vercel", description: b === "failure" ? "Deployment has failed" : "Deployment has completed", target_url: "https://vercel.com/x/y/z" }] }) };
+          return { text: JSON.stringify(b === "none" ? { state: "pending", total_count: 0, statuses: [] } : { state: b, total_count: 1, statuses: [{ state: b, context: "Vercel", description: b === "failure" ? "Deployment has failed" : "Deployment has completed", target_url: "https://vercel.com/theastraway/co/2cj21rmimAZ2Vux4" }] }) };
         }
         return { is_error: true, text: "no such method" };
       case "update_pull_request": if (a.state === "closed") state = "closed"; if (a.draft !== undefined) draft = a.draft; return { text: "{}" };
@@ -332,4 +332,26 @@ test("v9.1 buildStateOf reads GitHub's combined status (the Vercel context)", ()
   assert.equal(buildStateOf("not json").state, "unknown");
   // the real #18 answer through MIND's gateway
   assert.match(buildStateOf('{"state":"failure","sha":"e818684","total_count":1,"statuses":[{"state":"failure","context":"Vercel","description":"Deployment has failed — run this Vercel CLI command","target_url":"https://vercel.com/theastraway/wick-and-edge/3Vp"}]}').why, /^Vercel failed: Deployment has failed/);
+});
+
+test("d3756ff9 review: a build that turns red after the lane's wait -> the close comment and needsRevision carry the build log's error lines", async () => {
+  const pr = { patch: SAFE_PATCH, build: "pending" as "pending" | "failure" };
+  const r = rig(pr);
+  const fetched: string[] = [];
+  r.deps.vercelToken = (team) => team === "theastraway" ? "tok_team_abcdefgh" : undefined;
+  r.deps.fetchImpl = (async (url: string) => { fetched.push(url); return new Response(JSON.stringify([
+    { type: "stderr", text: " FAIL  src/lib/brand-guard.test.ts > brand source of truth > does not hardcode the brand name outside the config file" },
+    { type: "stderr", text: "AssertionError: expected [ 'content/articles.ts' ] to deeply equal []" },
+  ]), { status: 200 }); }) as unknown as typeof fetch;
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  pr.build = "failure";
+  r.at(T0 + 25 * 3_600_000);
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  assert.deepEqual(fetched, ["https://api.vercel.com/v3/deployments/dpl_2cj21rmimAZ2Vux4/events?builds=1&limit=-1&slug=theastraway"]);
+  const { item, rec } = prRecord(r);
+  assert.equal(rec!.review?.verdict, "closed");
+  const c = (r.m.comments.get(item.todo_id) ?? []).join("\n");
+  assert.match(c, /Needs revision: draft PR .* was not merged because the repo's build failed .*\. The build log \(Vercel deployment dpl_2cj21rmimAZ2Vux4\) says:\n> FAIL src\/lib\/brand-guard\.test\.ts/);
+  assert.match(item.spec.autopilot.needsRevision, /AssertionError: expected \[ 'content\/articles\.ts' \]/, "kept on the board item (not overwritten by the outcome write)");
+  assert.ok(Array.isArray(item.spec.autopilot.executed) && item.spec.autopilot.executed.length, "the outcome write kept executed");
 });
