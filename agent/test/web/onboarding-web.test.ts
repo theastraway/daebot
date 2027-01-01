@@ -128,10 +128,8 @@ test("createOnboarding: seven steps, both bring-your-own forms mount on pick, St
   ownAi.checked = true; ownAi.on.change(); assert.deepEqual(mounted, ["db", "llm"]);
   primary().on.click(); await tick(); assert.equal(ob.step(), "data");
   assert.equal(find(body, (x) => x.className === "ob-acc").kids.length, 4);
-  const secondary = () => find(body, (x) => x.className === "ob-secondary");
-  assert.equal(secondary().hidden, true, "no second button outside the apps step");
   primary().on.click(); await tick(); await tick(); assert.equal(ob.step(), "apps");
-  assert.equal(secondary().hidden, false); assert.equal(secondary().textContent, "Not now");
+  assert.equal(find(body, (x) => x.className === "ob-secondary"), null, "one button, never two that do the same"); assert.match(primary().textContent, /^(Next|Not now)$/);
   assert.ok(find(body, (x) => x.textContent === "Google ✓"));
   assert.ok(find(body, (x) => x.textContent === "GitHub"), "GitHub offered to connect");
   primary().on.click(); await tick(); assert.equal(ob.step(), "ready"); assert.equal(primary().textContent, "Start");

@@ -93,10 +93,10 @@ export function aiState(st) {
 /** The first request Daebot runs: it reads MIND and the connected apps and answers with a picture of the work plus three offers.
  *  The answer belongs in the chat, so no word here may wake a deliverable skill (output: canvas): "this week's email" woke the newsletter
  *  skill and the whole first answer was moved to the canvas (live on daebot.live Dec 15 2026; test/skills/onboarding-first-answer.test.ts). */
-export function firstPrompt({ apps = [], likes = [] } = {}) {
+export function firstPrompt({ apps = [], likes = [], now = "" } = {}) {
   if (likes.length && !apps.length) { // a brand-new MIND has nothing to read yet: start from what they just picked
     return [
-      `This is our first day working together. Things I enjoy in my own time (interests, not my job): ${likes.slice(0, 8).join(", ")}.`,
+      `This is our first day working together. Things I enjoy in my own time (interests, not my job): ${likes.slice(0, 8).join(", ")}.${now ? ` My clock says ${now}.` : ""}`,
       "Tell me, here in the chat, in two or three short sentences, how you can help me with those.",
       "After that, list three things you can do for me today, each tied to one of my interests, each with one line on why I would like it.",
       "Do not send, post or pay for anything; ask me first.",
@@ -130,12 +130,12 @@ const COPY = {
 
 const DATA_ROWS = [
   ["Works from your MIND", "Daebot reads your memories, to-dos and connected apps with your own MIND key. Nothing is shared with other accounts."],
-  ["Asks before it acts outward", "Drafting and research run on their own. Sending email, posting, paying or deleting waits for your OK."],
+  ["Asks before it sends anything", "Drafting and research run on their own. Sending email, posting, paying or deleting waits for your OK."],
   ["Learns how you work", "Lessons and preferences are saved to your own MIND, where you can read, edit or delete them."],
   ["You stay in control", "Switch an app off, change your AI or your database, or pause routines from Settings at any time."],
 ];
 
-const WELCOME_CHIPS = ["Drafted a reply, waiting for your OK", "Prepped your 2 PM", "Updated three to-dos", "Summarised your inbox"];
+const WELCOME_CHIPS = ["Drafted a reply, waiting for your OK", "Prepped your 2 PM", "Updated three to-dos", "Summarized your inbox"];
 
 /**
  * createOnboarding({ h, json, storage, username, iosApp, connectApp, mountForm, calendar, onFinish, doc })
@@ -155,7 +155,7 @@ export function createOnboarding(o) {
   let note = null, saving = false, savedPicks = false;
   const steps = () => (fresh ? NEW_STEPS.filter((s) => (s !== "interests" && s !== "more") || (!(o.setup.interests || []).length && (s === "interests" || (list && broadPicks(list.interests, picks).length)))) : STEPS);
   const saveSetup = (b) => json("/apps/setup", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(b) });
-  let step = 0, root = null, body = null, dots = null, back = null, primary = null, secondary = null;
+  let step = 0, root = null, body = null, dots = null, back = null, primary = null, skip = null;
   const data = { me: null, integrations: null, brief: null, bridges: null, byo: null, memory: "cloud", ai: "cloud" };
   const loads = {};
   const load = (k, url) => (loads[k] ||= json(url).then((v) => { data[k] = v; return v; }, () => null));
@@ -242,19 +242,20 @@ export function createOnboarding(o) {
     },
     data(box) {
       const list = el("div", "ob-acc");
-      for (const [t, d] of DATA_ROWS) { const det = el("details", "ob-acc-row"); det.append(el("summary", "ob-acc-sum", t), el("p", "ob-acc-body", d)); list.append(det); }
+      for (const [t, d] of DATA_ROWS) { const r = el("div", "ob-acc-row"); r.append(el("p", "ob-acc-sum", t), el("p", "ob-acc-body", d)); list.append(r); }
       box.append(list);
     },
     async apps(box) {
       const i = await load("integrations", "/apps/integrations");
       const have = connectedApps(i);
+      if (root && steps()[step] === "apps") primary.textContent = have.length ? "Next" : "Not now";
       const chips = el("div", "ob-have");
       if (have.length) { box.append(el("p", "ob-cap", "Already connected in MIND")); for (const n of have) chips.append(el("span", "ob-have-chip", `${n} ✓`)); box.append(chips); }
       const more = suggestApps(i, 3);
       if (more.length) box.append(el("p", "ob-cap", have.length ? "Connect more" : "Connect your first app"));
       for (const p of more) {
         const row = el("div", "ob-app");
-        const t = el("div", "ob-app-txt"); t.append(el("div", "ob-app-name", p.name), el("div", "ob-app-blurb", (p.blurb || "").slice(0, 90)));
+        const t = el("div", "ob-app-txt"); t.append(el("div", "ob-app-name", p.name), el("div", "ob-app-blurb", /caldav/i.test(p.blurb || "") ? "See and update your iCloud calendar." : (p.blurb || "").slice(0, 90)));
         const say = el("div", "ob-app-say"); say.setAttribute("role", "status");
         const b = btn("ob-app-btn", "Connect", async () => {
           let failed = false;
@@ -288,7 +289,8 @@ export function createOnboarding(o) {
   function render() {
     const name = steps()[step];
     root.dataset.step = name;
-    dots.replaceChildren(...steps().map((_, i) => el("span", `ob-dot${i === step ? " on" : i < step ? " past" : ""}`)));
+    const row = fresh && !(o.setup.interests || []).length ? NEW_STEPS : steps(), at = row.indexOf(name); // the extra question never changes the number of dots
+    dots.replaceChildren(...row.map((_, i) => el("span", `ob-dot${i === at ? " on" : i < at ? " past" : ""}`)));
     back.classList.toggle("off", step === 0); // keeps its grid column (a [hidden] button would collapse it and squeeze the dots)
     back.disabled = step === 0;
     const c = name === "ready" && fresh ? { title: "You are set", sub: "Daebot starts with what you just picked and comes back with three things it can do for you today." } : COPY[name];
@@ -297,9 +299,8 @@ export function createOnboarding(o) {
     const pane = el("div", "ob-pane"); box.append(pane);
     body.replaceChildren(box);
     body.scrollTop = 0;
-    primary.textContent = name === "ready" ? "Start" : name === "welcome" ? "Get started" : "Next";
-    secondary.hidden = name !== "apps";
-    secondary.textContent = "Not now";
+    primary.textContent = name === "ready" ? "Start" : name === "welcome" ? "Get started" : name === "apps" && !connectedApps(data.integrations).length ? "Not now" : "Next";
+    skip.classList.toggle("off", name === "ready"); skip.disabled = name === "ready"; // nothing is left to skip
     countPicks();
     void paint[name](pane);
   }
@@ -310,7 +311,7 @@ export function createOnboarding(o) {
     if (root) root.remove();
     root = null;
     if (doc.removeEventListener) doc.removeEventListener("visibilitychange", onVisible);
-    onFinish && onFinish(withPrompt ? firstPrompt({ apps: connectedApps(data.integrations), likes: list ? pickedLabels(list.interests, picks) : (fresh && o.setup.interests) || [] }) : null);
+    onFinish && onFinish(withPrompt ? firstPrompt({ now: new Date().toLocaleString("en-US", { weekday: "long", hour: "numeric", minute: "2-digit" }), apps: connectedApps(data.integrations), likes: list ? pickedLabels(list.interests, picks) : (fresh && o.setup.interests) || [] }) : null);
   }
 
   // Back from a connect tab or Safari: read the apps again so a new connection shows up with its check.
@@ -336,14 +337,13 @@ export function createOnboarding(o) {
       const top = el("div", "ob-top");
       back = btn("ob-back", "‹", () => { if (step > 0) { step--; render(); } }); back.setAttribute("aria-label", "Back");
       dots = el("div", "ob-dots");
-      const skip = btn("ob-skip", "Skip", () => finish(false));
+      skip = btn("ob-skip", "Skip", () => finish(false));
       top.append(back, dots, skip);
       body = el("div", "ob-body");
       const foot = el("div", "ob-foot");
       primary = btn("ob-primary", "Next", next);
-      secondary = btn("ob-secondary", "Not now", next);
       note = el("p", "ob-note"); note.setAttribute("role", "status");
-      foot.append(note, primary, secondary);
+      foot.append(note, primary);
       root.append(top, body, foot);
       doc.body.append(root);
       if (doc.addEventListener) doc.addEventListener("visibilitychange", onVisible);

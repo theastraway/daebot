@@ -21,7 +21,7 @@
 .tst-pic img { height: 48px; width: auto; border-radius: 6px; border: 1px solid var(--line); }
 .tst-rm { min-height: 40px; border: 0; background: none; color: var(--ink); font: inherit; font-size: 14px; font-weight: 600; cursor: pointer; }
 .tst-row { display: flex; align-items: flex-end; gap: 8px; }
-.tst-add { flex: none; width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line-strong); background: none; color: var(--ink-2); font-size: 22px; cursor: pointer; }
+.tst-add { flex: none; width: 44px; height: 44px; border-radius: 12px; border: 1px solid var(--line-strong); background: none; color: var(--ink-2); display: grid; place-items: center; cursor: pointer; }
 .tst-text { flex: 1; min-width: 0; min-height: 44px; max-height: 128px; box-sizing: border-box; resize: none; field-sizing: content; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--line-strong); background: var(--bg); color: var(--ink); font: inherit; font-size: 16px; line-height: 1.35; }
 .tst-send { flex: none; height: 44px; padding: 0 16px; border-radius: 12px; border: 0; background: var(--ink); color: var(--bg); font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
 .tst-send:disabled { opacity: .45; }
@@ -40,6 +40,7 @@
 @media (max-width: 720px) {
   body:has(> .ob) .tst-open { right: auto; left: 14px; top: auto; bottom: calc(12px + env(safe-area-inset-bottom)); }
   .tst-open { padding: 6px; }
+  body:has(> #tester) #thread { padding-bottom: 76px; }
   body:has(> #tester) .ob-foot { padding-left: 82px; }
   .tst-open-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .tst-panel { left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); width: auto; max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }

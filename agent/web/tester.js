@@ -1,5 +1,5 @@
 // Official test accounts only (GET /apps/tester says who): the tester edition of Daebot in the corner, which collects feedback while
-// they use the app, and "Wipe, reset and log out" in Settings. MIND stores every message before it answers. textContent only.
+// they use the app, and "Wipe, reset and log out" in Settings. MIND stores every message before it answers. Their words only ever go in as textContent.
 
 const WIDE = 1600; // longest side of an attached picture
 
@@ -35,7 +35,9 @@ export function initTester({ h, json, me, where, signOut, doc = document, win = 
   const file = h("input", ""); file.type = "file"; file.accept = "image/*"; file.hidden = true;
   const text = h("textarea", "tst-text"); text.rows = 1; text.maxLength = 4000; text.placeholder = "What do you think?"; text.setAttribute("aria-label", "Your feedback");
   const send = button("tst-send", "Send", () => void submit());
-  row.append(file, button("tst-add", "+", () => file.click(), "Attach a picture"), text, send);
+  const attach = button("tst-add", "", () => file.click(), "Attach a picture");
+  attach.innerHTML = '<svg class="ic" width="20" height="20" aria-hidden="true"><use href="#i-image"/></svg>';
+  row.append(file, attach, text, send);
   const foot = h("div", "tst-foot"); foot.append(pic, note, row);
   panel.append(head, log, foot); root.append(opener, panel); doc.body.append(root);
 
