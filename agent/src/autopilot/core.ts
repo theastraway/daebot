@@ -63,7 +63,7 @@ export interface AutoSpec {
   reworks?: number;         // how many times a "rework the lowest-graded deliverable" item reworked this deliverable
   reworkOf?: string;        // on a rework item: the to-do id of the deliverable it reworked
   reworkBlocked?: string;
-  needsRevision?: string;   // v7.4: why the last draft PR file was refused (cleared by the next attempt)
+  needsRevision?: string;   // v7.4: why the last draft PR file was refused (cleared by the next attempt); Jan 1 2027: with the build log, shown in the next work prompt
   /** v7.5: the last cycle the grader gave no verdict on this item, with its raw reply (cleared by any verdict). */
   ungraded?: { cycle: string; why: string; raw: string };
   graderErrors?: number;    // v7.3: grader failures in a row on this item (no verdict after the format reminder); reset by any verdict   // this deliverable cannot pass without the owner (the reason): never picked for rework again
@@ -726,7 +726,7 @@ export const REPLY_FORMAT = [
   "EXECUTE blocks are the internal follow-through the autopilot carries out for you this cycle, with no owner approval: kind doc (a knowledge update filed in the company MIND), todo (a next step on the company board), routine (a NEW internal recurring job on your bot, at most hourly; its prompt must never send, post or spend), routine_change (a change to an EXISTING routine on the company's bots: its new internal prompt, a new schedule, or enabled: off to pause one that is noisy or does outward work; at most 2 per cycle, reversible), instructions (text appended to a company bot's own instructions, daebot.md: internal guidance only, at most 2000 characters and 2 per cycle, never the CEO's or an autopilot or Heartbeat bot's; reversible), pr (a draft pull request to one of the company's own repos; never merged by the autopilot; its FILE block, or EDIT block for an existing file, after the fence). Add one per concrete next step your deliverable calls for (at most 5), the body last and without code fences. Anything that would send, post, publish, spend, sign, contact a person, change a public site, DNS or production is NEVER an EXECUTE block: it goes in an APPROVAL NEEDED block.",
 ].join("\n");
 
-export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; previous?: string; routines?: string }): string {
+export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; previous?: string; revision?: string; routines?: string }): string {
   const goals = c.goals ? `\n\nCompany goals${c.goalsProposed ? " (PROPOSED, not yet confirmed by the owner)" : ""}:\n${safeText(c.goals, 2500)}` : "";
   return [
     `[Company autopilot, cycle ${o.cycle}] You were handed this item from the ${c.name} board by the CEO. Nobody is watching this thread: do the work now, in this turn.`,
@@ -734,6 +734,8 @@ export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; p
     i.description ? `Details: ${safeText(i.description, 1500)}` : "",
     doneFor(i) ? `Definition of done: ${safeText(doneFor(i)!, 600)}` : "",
     o.previous ? `Last attempt ended: ${safeText(o.previous, 400)}. Continue from there; do not start over.` : "",
+    // Jan 1 2027 (wick-and-edge #19, #20): the full reason the last draft PR was refused or failed its build (the build log's error lines).
+    o.revision ? `Why the last draft PR was refused, in full (fix exactly this; do not repeat it):\n${safeText(o.revision, 1500)}` : "",
     goals,
     c.settled ? `\n${settledRule(c.settled)}` : "",
     o.routines ? `\nThe company's routines now (id | bot | name | schedule | on/off; [locked] ones are the autopilot's own and cannot be changed):\n${safeText(o.routines, 2500)}` : "",

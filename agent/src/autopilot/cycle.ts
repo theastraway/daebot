@@ -33,6 +33,7 @@ import type { Snap } from "./scorecard.ts";
 import { EXEC_PER_CYCLE, HANDBACK_RETRIES, INSTRUCTION_CHANGES_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, PR_REVIEW_AFTER_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execKind, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute, parsePrReview, prAutoMergeCheck, prContent, prReviewPrompt, PR_REVIEW_THREAD } from "./execute.ts";
 import type { ExecRecord, ExecStep, OutcomeFacts } from "./execute.ts";
 import { applyHunks, isNotFound, parseFileContents, parseHunks, validatePrFile } from "./prfile.ts";
+import { BUILD_LOG_LINES, buildErrorLines, buildLogNote, guardNote, prebuildOf, vercelDeployment, vercelLogLines, vercelTokenFor } from "./buildlog.ts";
 import { AUTOPILOT_STATUS_NOTE } from "../mind/todo-reading.ts";
 
 export interface TurnOut { ok: boolean; finalText: string; threadId: string; error?: string }
@@ -77,6 +78,8 @@ export interface CycleDeps {
   credits?(signal: AbortSignal): Promise<number | null | undefined>;
   /** v7.3: the company bots' own instructions (DAEBOT.md), for the lane's "instructions" kind. Absent: those steps are not executed. */
   instructions?: InstructionsAccess;
+  /** Jan 1 2027: the read token for a Vercel team's build logs (default: AUTOPILOT_VERCEL_TOKENS / AUTOPILOT_VERCEL_TOKEN, gateway env). */
+  vercelToken?(team: string): string | undefined;
 }
 
 /** v7.3: read and replace one company bot's instructions (DAEBOT.md). `set` throws when the bot store refuses (over its size cap). */
@@ -158,12 +161,12 @@ export type BuildState = "success" | "failure" | "pending" | "none" | "unknown";
  * The combined commit status of a PR head (GitHub MCP pull_request_read get_status): success, failure (failure or error), pending,
  * none (no status reported), unknown (unreadable). Vercel reports its preview build here (context "Vercel").
  */
-export function buildStateOf(text: string): { state: BuildState; why: string } {
+export function buildStateOf(text: string): { state: BuildState; why: string; url?: string } {
   let j: any;
   try { j = JSON.parse(text); } catch { return { state: "unknown", why: "the build status could not be read" }; }
   const st: any[] = Array.isArray(j?.statuses) ? j.statuses : [];
   const bad = st.find((x) => /^(failure|error)$/.test(String(x?.state)));
-  if (bad || /^(failure|error)$/.test(String(j?.state)) && st.length) return { state: "failure", why: `${String(bad?.context ?? "the build")} failed${bad?.description ? `: ${prLine(bad.description, 160)}` : ""}${bad?.target_url ? ` (${prLine(bad.target_url, 160)})` : ""}` };
+  if (bad || /^(failure|error)$/.test(String(j?.state)) && st.length) return { state: "failure", url: typeof bad?.target_url === "string" ? bad.target_url : undefined, why: `${String(bad?.context ?? "the build")} failed${bad?.description ? `: ${prLine(bad.description, 160)}` : ""}${bad?.target_url ? ` (${prLine(bad.target_url, 160)})` : ""}` };
   if (!st.length) return { state: "none", why: "no build status on the PR" };
   if (st.some((x) => String(x?.state) === "pending")) return { state: "pending", why: `${st.filter((x) => String(x?.state) === "pending").map((x) => String(x?.context ?? "build")).join(", ")} still building` };
   return st.every((x) => String(x?.state) === "success") ? { state: "success", why: `${st.map((x) => String(x?.context ?? "build")).join(", ")} passed` } : { state: "unknown", why: `build status ${prLine(j?.state, 40)}` };
@@ -349,6 +352,8 @@ export class Cycle {
   private routinesChanged = new Set<string>();
   /** v7.4: board to-do id -> why its draft PR file was refused this cycle (the to-do goes back for revision) */
   private prRejected = new Map<string, string[]>();
+  /** Jan 1 2027: a red build found by the day-later review, with its log lines: checkOutcomes writes it as spec.autopilot.needsRevision. */
+  private reviewRevision = new Map<string, string>();
   private todosAdded = 0;
   /** Dec 12 2026: today's KPI priority card, which this cycle must delegate (set by the measure step). */
   private kpiMust?: string;
@@ -1256,7 +1261,7 @@ export class Cycle {
     const r = this.report;
     if (i.status === "open" || o.rework) await this.d.mind("todos", { action: "start", todo_id: i.id }, signal).catch(() => undefined);
     await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} ${o.rework ? `Rework (board item ${o.rework.id}, the KPI grade priority): sent back to` : "Delegated to"} ${bot.name} (${bot.slug}) in cycle ${r.key}${o.rework ? " with the held draft and every grader finding" : ""}.` }, signal).catch(() => undefined);
-    const text = workPrompt(this.company, i, { cycle: r.key, previous: o.rework ? undefined : i.auto.last, routines: /\broutines?\b/i.test(`${i.title} ${i.description ?? ""}`) ? this.routineList() : undefined }) + (i.auto.outward ? "\n\nThis item ends in an outward step: prepare everything (the full draft, the recipient) and put that step in an APPROVAL NEEDED block. Do not perform it." : "") + (o.extra ? `\n\n${o.extra}` : "");
+    const text = workPrompt(this.company, i, { cycle: r.key, previous: o.rework ? undefined : i.auto.last, revision: o.rework ? undefined : i.auto.needsRevision, routines: /\broutines?\b/i.test(`${i.title} ${i.description ?? ""}`) ? this.routineList() : undefined }) + (i.auto.outward ? "\n\nThis item ends in an outward step: prepare everything (the full draft, the recipient) and put that step in an APPROVAL NEEDED block. Do not perform it." : "") + (o.extra ? `\n\n${o.extra}` : "");
     let out = await this.finishCut(bot.id, threadFor(i.title), text, await this.timedTurn(bot.id, threadFor(i.title), text, signal), signal);
     // A turn that failed because the company MIND is out of credits is not the item's fault: no attempt is counted for it.
     const noCredit = !out.ok && await this.outOfCredits(signal);
@@ -1401,7 +1406,7 @@ export class Cycle {
     const prWhy = (this.prRejected.get(i.id) ?? []).join("; ");
     if (prWhy) { row.status = "needs_revision"; row.summary = `needs revision: the draft PR file was refused (${prWhy})`.slice(0, 400); }
     const spec: AutoSpec = { ...i.auto, kind: "work", attempts, bot: bot.slug, last: (prWhy ? `needs revision: the draft PR was NOT opened because ${prWhy}. Send a new file whole in a FILE block; change an existing file with SEARCH/REPLACE hunks in an EDIT block, copied exactly from the file on the default branch.` : `${res.status}: ${res.summary}`).slice(0, 300),
-      needsRevision: prWhy ? prWhy.slice(0, 300) : undefined,
+      needsRevision: prWhy ? prWhy.slice(0, 1500) : undefined,
       graderErrors: graderFailed ? (i.auto.graderErrors ?? 0) + 1 : 0,
       ...(graderFailed ? { ungraded: { cycle: r.key, why: (held || "no verdict").slice(0, 300), raw: (row.graderRaw ?? "").slice(-1500) } } : { ungraded: undefined }),
       ...(draftDoc ? { draftDoc } : {}), ...(needsOwner ? { reworkBlocked: needsOwner } : {}), ...(row.ownerInputs ? { inputAsked: true } : {}), ...(recs.length ? { executed: [...(i.auto.executed ?? []), ...recs] } : {}),
@@ -1925,10 +1930,11 @@ export class Cycle {
     if (url && num) {
       const b = await this.awaitBuild(server, owner, repo, Number(num), signal);
       if (b.state === "failure") {
+        const log = await this.buildLog(server, owner, repo, base, b.url, signal);
         const closed = await this.closePr(server, owner, repo, Number(num), signal);
         this.logPr(`draft PR ${url} ${closed ? "CLOSED" : "left open (the close failed; the day-later review closes it and never merges a red build)"}: ${b.why}`);
         // a PR that could not be closed stays on the record, so the day-later review (which never merges a red build) closes it
-        if (closed) return { rejected: `the draft PR ${url} was opened and closed again because the repo's build failed (${b.why})` };
+        if (closed) return { rejected: `the draft PR ${url} was opened and closed again because the repo's build failed (${b.why})${log}` };
       }
       if (b.state !== "success") this.logPr(`draft PR ${url}: build ${b.state} after the wait (${b.why}); the day-later review merges only a green build`);
     }
@@ -1936,10 +1942,10 @@ export class Cycle {
   }
 
   /** Reads a new draft PR's build status until it settles (success or failure) or the wait runs out. Read-only. */
-  private async awaitBuild(server: string, owner: string, repo: string, pullNumber: number, signal: AbortSignal): Promise<{ state: BuildState; why: string }> {
+  private async awaitBuild(server: string, owner: string, repo: string, pullNumber: number, signal: AbortSignal): Promise<{ state: BuildState; why: string; url?: string }> {
     const rest = this.d.mindRest!;
     const sleep = this.d.sleep ?? ((ms: number, sig?: AbortSignal) => new Promise<void>((res) => { const t = setTimeout(res, ms); sig?.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true }); }));
-    let last: { state: BuildState; why: string } = { state: "unknown", why: "the build status was not read" };
+    let last: { state: BuildState; why: string; url?: string } = { state: "unknown", why: "the build status was not read" };
     for (let i = 0; i < PR_BUILD_POLLS && !signal.aborted; i++) {
       await sleep(PR_BUILD_POLL_MS, signal);
       try { last = buildStateOf(toolText(await rest("POST", `/mcp/servers/${encodeURIComponent(server)}/tools/call`, { name: "pull_request_read", arguments: { owner, repo, pullNumber, method: "get_status" } }, signal))); }
@@ -1948,6 +1954,39 @@ export class Cycle {
       if (last.state === "none" && i + 1 >= PR_BUILD_NONE_AFTER) return last;
     }
     return last;
+  }
+
+  /**
+   * Jan 1 2027 (wick-and-edge #19, #20): WHY a build failed, for the writer. The Vercel build log's first error lines (a team read token,
+   * else the company's MIND Vercel connection), else the repo's own pre-build checks. "" when none of them can be read. Read-only.
+   */
+  private async buildLog(server: string, owner: string, repo: string, base: string, targetUrl: string | undefined, signal: AbortSignal): Promise<string> {
+    const rest = this.d.mindRest;
+    const dep = vercelDeployment(targetUrl);
+    if (dep) {
+      const token = (this.d.vercelToken ?? ((t: string) => vercelTokenFor(t)))(dep.team);
+      if (token) {
+        const lines = await vercelLogLines(this.d.fetchImpl ?? fetch, dep, token, signal).catch(() => undefined);
+        if (lines?.length) return buildLogNote(lines, `Vercel deployment ${dep.id}`);
+      }
+      if (rest) {
+        try {
+          const j = await rest("GET", "/mcp/servers", undefined, signal) as Record<string, unknown>;
+          const list = (Array.isArray(j?.servers) ? j.servers : []) as Record<string, unknown>[];
+          const v = list.find((s) => s.enabled !== false && (s.integration === "vercel" || s.name === "vercel"));
+          if (v) {
+            const t = toolText(await rest("POST", `/mcp/servers/${encodeURIComponent(String(v.id))}/tools/call`, { name: "get_deployment_build_logs", arguments: { idOrUrl: dep.id, teamId: dep.team, limit: 500 } }, signal));
+            const lines = buildErrorLines(t, BUILD_LOG_LINES);
+            if (lines.length) return buildLogNote(lines, `Vercel deployment ${dep.id}`);
+          }
+        } catch { /* no Vercel connection or no access: the repo's own checks */ }
+      }
+    }
+    if (!rest || !base) return "";
+    try {
+      const raw = toolText(await rest("POST", `/mcp/servers/${encodeURIComponent(server)}/tools/call`, { name: "get_file_contents", arguments: { owner, repo, path: "package.json", ref: base } }, signal));
+      return guardNote(prebuildOf(parseFileContents(raw)?.content ?? ""), base);
+    } catch { return ""; }
   }
 
   /** Closes a draft PR the loop itself just opened (its build failed). True when GitHub took it. */
@@ -2000,11 +2039,14 @@ export class Cycle {
     const build = buildStateOf(await call("pull_request_read", { method: "get_status" }).catch(() => ""));
     let buildBlock = "";
     if (build.state === "failure") {
+      const log = await this.buildLog(server, owner, repo, String(pr.base?.ref ?? ""), build.url, signal).catch(() => "");
       let closed = false;
       try { await call("update_pull_request", { state: "closed" }); closed = true; } catch { closed = false; }
       const note = `the repo's build failed (${build.why}); ${closed ? "the loop closed the PR" : "the close failed, close it"}`;
       this.logPr(`draft PR ${r.ref} ${closed ? "CLOSED" : "NOT merged"}: ${note}`);
-      await this.d.mind("todos", { action: "comment", todo_id: item.id, body: `${AUTO_TAG} Needs revision: draft PR ${r.ref} was not merged because ${note}. Redo the change so the build passes (change only what the task needs, as EDIT hunks for an existing file).`.slice(0, 4000) }, signal).catch(() => undefined);
+      await this.d.mind("todos", { action: "comment", todo_id: item.id, body: `${AUTO_TAG} Needs revision: draft PR ${r.ref} was not merged because ${note}${log}\nRedo the change so the build passes (change only what the task needs, as EDIT hunks for an existing file).`.slice(0, 4000) }, signal).catch(() => undefined);
+      // the board item's spec is written once, by checkOutcomes (a write here would be overwritten by its stale copy)
+      if (log) this.reviewRevision.set(item.id, `draft PR ${r.ref} failed its build${log}`.slice(0, 1500));
       if (closed) return { at: new Date(this.d.now()).toISOString(), verdict: "closed", why: `Not merged: ${note}.` };
       buildBlock = note;
     } else if (build.state === "pending" || build.state === "unknown") { this.logPr(`draft PR ${r.ref}: not decided yet, ${build.why}`); return undefined; }
@@ -2242,7 +2284,8 @@ export class Cycle {
         if (o.final) this.report.outcomesFinal = (this.report.outcomesFinal ?? 0) + 1;
       }
       if (!dirty) continue;
-      await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: { ...i.auto, executed: next } } }, signal).catch(() => undefined);
+      const rev = this.reviewRevision.get(i.id);
+      await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: { ...i.auto, executed: next, ...(rev ? { needsRevision: rev } : {}) } } }, signal).catch(() => undefined);
       if (notes.length) await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Outcome check, cycle ${this.report.key}:\n${notes.join("\n")}`.slice(0, 4000) }, signal).catch(() => undefined);
       wrote = true;
     }
