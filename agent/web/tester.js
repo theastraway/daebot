@@ -39,7 +39,7 @@ export function initTester({ h, json, me, where, signOut, doc = document, win = 
   const foot = h("div", "tst-foot"); foot.append(pic, note, row);
   panel.append(head, log, foot); root.append(opener, panel); doc.body.append(root);
 
-  let image = "", busy = false, loaded = false;
+  let image = "", busy = false, loaded = null;
   const bubble = (cls, t) => { const p = h("p", `tst-msg ${cls}`, t); log.append(p); log.scrollTop = log.scrollHeight; return p; };
   const mine = (t, withPic) => bubble("me", t ? `${t}${withPic ? "\n(picture attached)" : ""}` : "(picture attached)");
   function setPic(v) {
@@ -50,15 +50,16 @@ export function initTester({ h, json, me, where, signOut, doc = document, win = 
     panel.hidden = !on; opener.hidden = on;
     if (!on) return opener.focus();
     text.focus();
-    if (loaded) return;
-    loaded = true;
+    loaded ||= history();
+  }
+  async function history() {
     bubble("bot", me.hello || "Tell me what you like, what is confusing and what broke.");
     try { for (const i of (await json("/apps/tester/feedback")).items || []) { mine(i.text, i.picture); if (i.reply) bubble("bot", i.reply); } } catch { /* the thread starts empty */ }
   }
   async function submit() {
     const say = text.value.trim(), shot = image;
     if (busy || (say.length < 2 && !shot)) return;
-    busy = true; send.disabled = true; note.textContent = ""; text.value = ""; setPic("");
+    busy = true; send.disabled = true; await loaded; note.textContent = ""; text.value = ""; setPic("");
     const sent = mine(say, !!shot), wait = bubble("bot wait", "Saving");
     try {
       const r = await post("/apps/tester/feedback", { text: say, page: where().slice(0, 300), screen: `${win.innerWidth}x${win.innerHeight}`, agent: win.navigator.userAgent.slice(0, 400), ...(shot ? { image: shot } : {}) });
