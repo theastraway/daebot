@@ -75,6 +75,8 @@ export interface ExecRecord {
   paused?: boolean;
   /** v7.3 instructions: the bot's whole instructions (DAEBOT.md) before the append, so the owner can put them back */
   beforeInstructions?: { bot: string; text: string };
+  /** v9 pr: the loop's review of its own draft PR once it is a day old: merged by the loop, or handed to the owner (ref: the review to-do) */
+  review?: { at: string; verdict: "merged" | "owner"; why: string; ref?: string };
 }
 
 /** A hand-back that did not carry the step out: flagged, or (records written before the flag existed) its result says so. */
@@ -101,6 +103,58 @@ export const OUTCOME_MAX_CHECKS = 6;
 export const OUTCOME_WINDOW_MS = 7 * 86_400_000;
 /** Outcome checks per cycle (bounded work). */
 export const OUTCOME_PER_CYCLE = 40;
+
+// ------------------------------------------------------------------------------------------------ draft PR review (v9)
+// Dec 31 2026 (to-do 95bb1eb6): draft PRs the lane opened sat unmerged for days (earthmind-eye #13): the loop never merged, nothing asked
+// anyone to, and the outcome check went final as "open" after a week. Now a draft the loop opened is reviewed once it is a day old: a
+// low-risk one (this check) is marked ready and squash-merged by the loop; anything else becomes ONE owner review to-do. Never both, never
+// twice. AUTOPILOT_PR_AUTOMERGE=0 sends every draft to the owner instead.
+/** A draft PR the loop opened is reviewed once it is this old. */
+export const PR_REVIEW_AFTER_MS = 86_400_000;
+/** Changed lines (added + deleted) a draft may have and still be merged by the loop. */
+export const PR_AUTOMERGE_MAX_LINES = 60;
+/** Only content files: docs, pages, styles. Code, config, data and lockfiles always go to the owner. */
+const PR_SAFE_FILE = /\.(md|mdx|markdown|txt|html?|css)$/i;
+const PR_RISKY_PATH = /(^|\/)(\.github|\.circleci|\.husky|deploy|scripts?|server|api|migrations?|config|infra|functions|supabase)(\/|$)|(^|\/)\.env[^/]*$/i;
+/** A changed line that can run code, redirect, hide the page from search, carry a secret, or edit text the app translates (its key lives in
+ * the locale catalogs: earthmind-eye #13 changed a data-i18n line and broke every catalog). */
+const PR_RISKY_LINE = /<script|<iframe|<object|<embed|<form|<base\b|\bon[a-z]+\s*=|javascript:|http-equiv|<meta[^>]*\b(robots|refresh)\b|data-i18n|\bi18n\b|api[_-]?key|secret|passw(or)?d|\btoken\b|bearer\s/i;
+/** MIND and Daebot repos (sandbox flow in SANDBOX.md, public copy on m-i-n-d.ai and daebot.live): never merged by a company loop. */
+const PR_PROTECTED_REPO = /^theastraway\/(mindapp|mind|daebot)$/i;
+
+export interface PrReviewFacts {
+  repo: string;
+  state: string;
+  draft: boolean;
+  merged: boolean;
+  /** GitHub's mergeable_state: clean / has_hooks merge; unknown is not computed yet; dirty, blocked, behind, unstable do not */
+  mergeableState: string;
+  commits: number;
+  /** reviews plus conversation comments on the PR: someone weighed in, so the owner decides */
+  feedback: number;
+  files: { filename: string; status: string; additions: number; deletions: number; patch?: string }[];
+}
+
+/** Whether the loop may merge its own draft PR. "wait": GitHub has not worked out mergeability yet; check again next cycle. */
+export function prAutoMergeCheck(f: PrReviewFacts): { verdict: "merge" } | { verdict: "owner"; why: string[] } | { verdict: "wait"; why: string[] } {
+  const why: string[] = [];
+  if (PR_PROTECTED_REPO.test(f.repo)) why.push(`${f.repo} changes go through its sandbox (SANDBOX.md), never a company loop`);
+  if (f.commits !== 1) why.push(`${f.commits} commits: someone else pushed to it`);
+  if (f.feedback > 0) why.push(`${f.feedback} review${f.feedback === 1 ? "" : "s"} or comment${f.feedback === 1 ? "" : "s"} on it`);
+  if (f.files.length !== 1) why.push(`${f.files.length} files changed (the loop merges a one-file change only)`);
+  for (const x of f.files) {
+    if (!/^(modified|added)$/.test(x.status)) why.push(`${x.filename} is ${x.status}`);
+    if (!PR_SAFE_FILE.test(x.filename) || PR_RISKY_PATH.test(x.filename)) why.push(`${x.filename} is not a docs, page or style file`);
+    if (x.additions + x.deletions > PR_AUTOMERGE_MAX_LINES) why.push(`${x.additions + x.deletions} changed lines (over ${PR_AUTOMERGE_MAX_LINES})`);
+    if (x.patch === undefined) why.push(`${x.filename}: the diff could not be read`);
+    const risky = (x.patch ?? "").split("\n").filter((l) => /^[+-](?![+-]{2})/.test(l) && PR_RISKY_LINE.test(l));
+    if (risky.length) why.push(`${x.filename}: ${risky.length} changed line${risky.length === 1 ? "" : "s"} touch scripts, redirects, secrets or translated text (${line(risky[0].slice(1).trim(), 80)})`);
+  }
+  if (/^(dirty|blocked|behind|unstable)$/.test(f.mergeableState)) why.push(`GitHub says it cannot merge cleanly (${f.mergeableState})`);
+  if (why.length) return { verdict: "owner", why };
+  if (!/^(clean|has_hooks|draft)$/.test(f.mergeableState)) return { verdict: "wait", why: [`GitHub has not worked out whether it merges cleanly (${f.mergeableState || "unknown"})`] };
+  return { verdict: "merge" };
+}
 
 // eslint-disable-next-line no-control-regex
 const line = (v: unknown, max: number): string => String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
@@ -343,7 +397,9 @@ export function outcomeOf(r: ExecRecord, f: OutcomeFacts): ExecOutcome {
       if (!f.pr) return done("unknown", "the PR's state could not be read", false);
       if (f.pr.state === "merged") return done("merged", "the draft PR was merged");
       if (f.pr.state === "closed") return done("closed", "the draft PR was closed without merging");
-      return done("open", "the draft PR is open, waiting on review", false);
+      // v9: an open draft is never settled by age alone: the loop reviews it once it is a day old (merges it or hands it to the owner).
+      if (!r.review) return { status: "open", note: `the draft PR is open; the loop reviews it once it is a day old${kpiNote}`, at, final: false };
+      return done("open", `the draft PR is open, with the owner to review${r.review.ref ? ` (to-do ${r.review.ref})` : ""}`, false);
     case "prepared":
       return done("prepared", "the owner-approved step was prepared by the bot; any send waits on the owner's own \"send it\" in that thread", true);
   }

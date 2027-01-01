@@ -30,7 +30,7 @@ import { applyGoalTargets, compareGoals, decisionsWaiting, exportStamp, exportVa
 import type { KpiDeps, KpiPriority, KpiValue } from "./kpi.ts";
 import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
 import type { Snap } from "./scorecard.ts";
-import { EXEC_PER_CYCLE, HANDBACK_RETRIES, INSTRUCTION_CHANGES_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execKind, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute, prContent } from "./execute.ts";
+import { EXEC_PER_CYCLE, HANDBACK_RETRIES, INSTRUCTION_CHANGES_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, PR_REVIEW_AFTER_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execKind, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute, prAutoMergeCheck, prContent } from "./execute.ts";
 import type { ExecRecord, ExecStep, OutcomeFacts } from "./execute.ts";
 import { isNotFound, parseFileContents, validatePrFile } from "./prfile.ts";
 import { AUTOPILOT_STATUS_NOTE } from "../mind/todo-reading.ts";
@@ -140,6 +140,9 @@ const THREAD_MAX = 60;
 const PR_WRITE_TOOLS = new Set(["create_branch", "create_or_update_file", "create_pull_request"]);
 /** v7.4: the two reads a draft PR needs first: the repo's default branch, and the file it would replace there. */
 const PR_READ_TOOLS = new Set(["search_repositories", "get_file_contents"]);
+/** v9: the draft PR review (reviewDraftPr): reads, marks ready, squash-merges. Used only on a PR the loop itself opened. */
+const PR_REVIEW_TOOLS = new Set(["pull_request_read", "update_pull_request", "merge_pull_request"]);
+const prLine = (v: unknown, max: number): string => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 /** Approval items read for an owner decision per cycle. */
 const DECIDE_MAX = 40;
 /** Queue items the tidy pass may close per cycle (bounded work; the rest goes next cycle). */
@@ -1874,6 +1877,72 @@ export class Cycle {
     return { url: /https:\/\/github\.com\/[^\s"]+\/pull\/\d+/.exec(t)?.[0] };
   }
 
+  /** One log line per draft PR review, on the service log and in the cycle report. */
+  private logPr(msg: string): void {
+    const text = `[autopilot ${this.d.company}] ${msg}`;
+    (this.report.prReviews ??= []).push(msg.slice(0, 300));
+    console.log(text);
+  }
+
+  /**
+   * v9: the review of a draft PR the loop opened, once it is a day old. A low-risk one (prAutoMergeCheck: one content file the loop alone
+   * wrote, small, nothing that runs code or touches secrets or translated text, merges cleanly) is marked ready and squash-merged at the head
+   * the loop checked. Anything else, or a merge GitHub refuses, becomes ONE owner to-do to review and merge or close it. Undefined: not
+   * decided this cycle (GitHub unreachable, mergeability not computed yet); the next cycle tries again.
+   */
+  private async reviewDraftPr(r: ExecRecord, item: BoardItem, signal: AbortSignal): Promise<ExecRecord["review"] | undefined> {
+    const m = /github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(r.ref ?? "");
+    const rest = this.d.mindRest;
+    if (!m || !rest) return undefined;
+    const [, owner, repo, num] = m;
+    const server = await githubServer({ mindRest: rest } as never, signal).catch(() => undefined);
+    if (!server) return undefined;
+    const call = async (name: string, args: Record<string, unknown>) => {
+      if (!PR_REVIEW_TOOLS.has(name)) throw new Error(`refused: ${name}`);
+      return toolText(await rest("POST", `/mcp/servers/${encodeURIComponent(server)}/tools/call`, { name, arguments: { owner, repo, pullNumber: Number(num), ...args } }, signal));
+    };
+    const json = (t: string): any => { try { return JSON.parse(t); } catch { return undefined; } };
+    const pr = json(await call("pull_request_read", { method: "get" }));
+    if (!pr || typeof pr !== "object" || !pr.head?.sha) return undefined;
+    if (pr.merged || pr.state !== "open") return undefined;   // settled since the state read: the outcome check picks it up next cycle
+    const files = json(await call("pull_request_read", { method: "get_files" }));
+    const reviews = json(await call("pull_request_read", { method: "get_reviews" }));
+    const comments = json(await call("pull_request_read", { method: "get_comments" }));
+    if (!Array.isArray(files) || !Array.isArray(reviews) || !Array.isArray(comments)) return undefined;
+    const at = new Date(this.d.now()).toISOString();
+    const automerge = !/^(0|off|false|no)$/i.test(String(process.env.AUTOPILOT_PR_AUTOMERGE ?? "").trim());
+    const check = prAutoMergeCheck({ repo: `${owner}/${repo}`, state: String(pr.state), draft: !!pr.draft, merged: !!pr.merged, mergeableState: String(pr.mergeable_state ?? ""),
+      commits: Number(pr.commits ?? 0), feedback: reviews.length + comments.length,
+      files: files.map((x: any) => ({ filename: String(x.filename ?? ""), status: String(x.status ?? ""), additions: Number(x.additions ?? 0), deletions: Number(x.deletions ?? 0), patch: typeof x.patch === "string" ? x.patch : undefined })) });
+    if (check.verdict === "wait") { this.logPr(`draft PR ${r.ref}: not decided yet, ${check.why.join("; ")}`); return undefined; }
+    let why = check.verdict === "owner" ? check.why : automerge ? [] : ["AUTOPILOT_PR_AUTOMERGE is off"];
+    if (!why.length) {
+      try {
+        if (pr.draft) await call("update_pull_request", { draft: false });
+        await call("merge_pull_request", { merge_method: "squash", expectedHeadSha: pr.head.sha, commit_title: `${prLine(pr.title, 200)} (#${num})` });
+        const after = await this.prState(r.ref!, signal).catch(() => null);
+        if (after?.state === "merged") {
+          const note = `low risk (1 ${files[0]?.filename ?? "file"} change, ${Number(files[0]?.additions ?? 0) + Number(files[0]?.deletions ?? 0)} lines, only the loop's own commit, no review comments, merges cleanly): marked ready and squash-merged at ${String(pr.head.sha).slice(0, 7)}`;
+          this.logPr(`draft PR ${r.ref} MERGED: ${note}`);
+          this.report.prAutoMerged = (this.report.prAutoMerged ?? 0) + 1;
+          return { at, verdict: "merged", why: note };
+        }
+        why = ["GitHub did not merge it (the merge call returned without a merge)"];
+      } catch (e) {
+        why = [`the merge was refused: ${prLine(String((e as Error)?.message ?? e), 200)}`];
+      }
+    }
+    const bots = this.d.bots();
+    const ceo = findCeo(bots) ?? bots[0];
+    if (!ceo) return undefined;
+    const ask: Approval = { action: `Review and merge or close draft PR #${num} in ${repo}`, to: "", draft: "",
+      why: `The ${this.d.company} autopilot opened ${r.ref} ("${prLine(pr.title, 160)}") a day ago from "${prLine(item.title, 160)}". The loop did not merge it: ${why.join("; ")}. Look at the diff, then merge it (and deploy if the site needs it) or close it with a one-line reason.` };
+    const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId, group: this.d.group, covered: this.coveredMap }, { id: item.id, title: item.title }, ceo, ask, this.report.key, signal).catch(() => undefined);
+    this.logPr(`draft PR ${r.ref} -> owner review${id ? ` (to-do ${id})` : ""}: ${why.join("; ")}`);
+    this.report.prOwnerReview = (this.report.prOwnerReview ?? 0) + 1;
+    return { at, verdict: "owner", why: `Not merged by the loop: ${why.join("; ")}.${id ? ` Owner review to-do ${id}.` : ""}`, ...(id ? { ref: id } : {}) };
+  }
+
   /** The draft PR's state, read-only. */
   private async prState(url: string, signal: AbortSignal): Promise<{ state: "open" | "merged" | "closed" } | null> {
     const m = /github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(url);
@@ -2044,11 +2113,21 @@ export class Cycle {
       const notes: string[] = [];
       let dirty = false;
       for (const r of ex) {
-        if (n >= OUTCOME_PER_CYCLE || signal.aborted || r.outcome?.final || isFailedRecord(r) || r.cycle === this.report.key || now - Date.parse(r.at) > OUTCOME_WINDOW_MS + 86_400_000) { next.push(r); continue; }
+        // v9: a draft PR whose outcome went final as "open" before it was ever reviewed (records from before v9) still gets its review.
+        const unreviewed = r.kind === "pr" && !r.review && r.outcome?.status === "open";
+        if (n >= OUTCOME_PER_CYCLE || signal.aborted || (r.outcome?.final && !unreviewed) || isFailedRecord(r) || r.cycle === this.report.key || now - Date.parse(r.at) > OUTCOME_WINDOW_MS + 86_400_000) { next.push(r); continue; }
         const f: OutcomeFacts = { board: fb, now, kpi };
         if (r.kind === "doc" && r.ref) f.docExists = (await this.docText(r.ref, signal)) ? true : undefined;
         if ((r.kind === "routine" || r.kind === "routine_change") && r.ref) f.routine = this.d.routines ? this.d.routines.status(r.ref, Date.parse(r.at)) : undefined;
         if (r.kind === "pr" && r.ref) f.pr = await this.prState(r.ref, signal).catch(() => null);
+        if (r.kind === "pr" && r.ref && f.pr?.state === "open" && !r.review && now - Date.parse(r.at) >= PR_REVIEW_AFTER_MS) {
+          const rv = await this.reviewDraftPr(r, i, signal).catch((e) => { this.logPr(`draft PR ${r.ref}: review failed (${String((e as Error)?.message ?? e).slice(0, 160)}); next cycle tries again`); return undefined; });
+          if (rv) {
+            r.review = rv;
+            if (rv.verdict === "merged") f.pr = { state: "merged" };
+            notes.push(`- pr "${r.title}" (${r.ref}): ${rv.verdict === "merged" ? "MERGED by the loop after review" : "handed to the owner to review"}. ${rv.why}`);
+          }
+        }
         const o = outcomeOf(r, f);
         n++;
         if (o.status !== r.outcome?.status || o.final) notes.push(`- ${r.kind} "${r.title}"${r.ref ? ` (${r.ref})` : ""}: ${o.status.toUpperCase()}${o.final ? "" : " (checked again next cycle)"}. ${o.note}`);
