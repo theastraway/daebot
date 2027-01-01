@@ -652,6 +652,9 @@ function receiptVerdict(s: TurnState, draft: string, all = false): GateVerdict |
   // report what the records it read this turn say, and its "no meetings" what those reads returned. Facts (emails, ids, phones, $ and %)
   // are still checked against the reads. Any write in the turn, or a turn that read nothing, and the full gate applies.
   if (briefingOnly(s)) claims = claims.filter((c) => c.kind === "fact");
+  // "Reply with the single word ready": saying the word back is the whole request, not a report of work.
+  const said = draft.replace(/[^\p{L}\p{N}\s]/gu, "").trim().toLowerCase();
+  if (said && said.split(/\s+/).length <= 4 && /\b(?:reply|respond|answer|say|write|repeat|return|output)\b/i.test(s.userMessage ?? "") && (s.userMessage ?? "").toLowerCase().includes(said)) return undefined;
   if (claims.length === 0) return undefined;
   const receipts = validReceipts(draft, s.calls, earlier);
   const good = receipts.filter((r) => r.valid);

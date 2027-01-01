@@ -4,6 +4,7 @@
 // ticket (gateway/canvas.ts) and shows the page in a sandboxed frame with its own strict policy. Nothing is sent anywhere, nothing is
 // published: it is shown to the user only, which is why the tool is class read.
 import type { Tool, ToolResult } from "../types.ts";
+import { mindBrandProblem } from "./mind-brand-check.ts";
 import { done, failed } from "./contract.ts";
 
 /** Largest canvas body the tool accepts (it is stored in the session's history). */
@@ -93,6 +94,8 @@ export function canvasFromArgs(args: Record<string, unknown>): CanvasDoc | strin
   if (kind === "html") {
     const urls = outsideScripts(content);
     if (urls.length) return outsideNote("The page", urls);
+    const brand = mindBrandProblem(content);
+    if (brand) return brand;
     // Markdown under the default kind would be shown as raw text in a frame: show it as the document it is.
     if (looksLikeMarkdown(content)) return { title, kind: "markdown", content, id: autoId };
   }
@@ -105,7 +108,7 @@ export function createCanvasTool(): Tool {
       name: "canvas_show",
       description: [
         "Show the user something you built, on the canvas in their Workspace beside the chat (like an artifact): a web page or app mockup, a dashboard, a chart, a styled one-pager or report, a diagram, a table that is too wide for chat.",
-        "kind html: a COMPLETE self-contained HTML document (inline <style> and <script>; images as data: or https URLs; it cannot call any API or load other scripts). Make it polished: real layout, good typography, responsive, light and dark friendly.",
+        "kind html: a COMPLETE self-contained HTML document (inline <style> and <script>; images as data: or https URLs; it cannot call any API or load other scripts). Make it polished: real layout, good typography, responsive. A branded page has one look, the brand's own (no prefers-color-scheme version); anything else works in light and dark. Never invent a testimonial, quote or statistic.",
         "kind markdown: a document. kind svg: one <svg> drawing.",
         "kind app: a small multi-file site or app as files [{path, content}] with an index.html (entry picks another page); its files are served together, so pages link to each other (<a href=about.html>), <script type=module> files import each other (import x from './util.js'), and stylesheets and svg images load by path. Like a page it cannot fetch or call anything outside its own files. Keep it under 40 files.",
         "The user can save any canvas into their own MIND (a page becomes a MIND document, an app a MIND repo) and publish it from the Workspace; you cannot publish it. To keep an app's code in their MIND yourself, use mind_repos.",
