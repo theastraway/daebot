@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 // @ts-expect-error plain browser module
-import { discLayout, project, pulsePlan, greeting, osKind, angleOf, sideYaw } from "../../web/studio-orbit.js";
+import { discLayout, project, pulsePlan, greeting, osKind, angleOf, sideYaw, handFor } from "../../web/studio-orbit.js";
 
 const bot = (id: string, x: object = {}) => ({ id, name: id, status: "idle", ...x });
 const team = (n: number, depts = 3) => { const bots = [bot("main"), ...Array.from({ length: n }, (_, i) => bot(`b${i}`))]; return { bots, departments: [{ slug: "manager-office", name: "Manager office", bots: ["main"] }, ...Array.from({ length: depts }, (_, d) => ({ slug: `d${d}`, name: `D${d}`, palette: "teal", bots: bots.slice(1).filter((_, i) => i % depts === d).map((b) => b.id) }))] }; };
@@ -65,4 +65,17 @@ test("on a phone a picked bot stops beside the MIND, and nobody is left at the v
       if (n <= 6) for (const [k, q] of l.bots as Map<string, any>) if (k !== "main" && k !== id) assert.ok(front(q.a + yaw) > .35, `${n} ${id} leaves ${k} at the front`);
     }
   }
+});
+
+test("a bot that needs you gets a raised hand under it, with what it waits on; others get none", () => {
+  const needs = [{ bot: "a", title: "Approve the Friday summary" }, { bot: "b", title: "Which list?" }, { bot: "b", title: "Run the export?" }];
+  assert.deepEqual(handFor(bot("a", { status: "blocked" }), needs, "blocked"), { count: 1, label: "Needs you", title: "Approve the Friday summary" });
+  assert.deepEqual(handFor(bot("b", { status: "blocked" }), needs, "blocked"), { count: 2, label: "2 need you", title: "Which list?" });
+  // blocked with nothing in the list yet still raises the hand
+  assert.deepEqual(handFor(bot("c", { status: "blocked" }), needs, "blocked"), { count: 0, label: "Needs you", title: "Waiting for your answer" });
+  // a pending ask shows even if the bot's own status has not caught up
+  assert.equal(handFor(bot("a"), needs, "idle")!.label, "Needs you");
+  assert.equal(handFor(bot("d", { status: "working" }), needs, "working"), null);
+  assert.equal(handFor(bot("d"), undefined, "idle"), null);
+  assert.equal(handFor(null, needs, "blocked"), null);
 });

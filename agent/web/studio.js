@@ -732,7 +732,7 @@ export function initStudio({ json, h, ago, app, els }) {
   const ctx = () => ({ h, ago, json, app, openMind, view: st.view, people: st.people, setReportsTo, setFace, share, touch, addPerson, removePerson, refresh: () => void load(), closeSheet: () => sheet.close(), isleColor: (d) => palOf(d.palette)[3], openNeeds: () => openNeeds(), liveBits: (b) => sheetBits(h, b, botSpend(st.caps, b)), isleSpend: (d) => islandSpendRow(h, d.bots.map((id) => botSpend(st.caps, (st.view.bots || []).find((b) => b.id === id)))) });
   function openBot(bot) { if (!st.view) return; sheet.open(bot.id === "main" ? "Your main Daebot" : "Bot", botSheet(ctx(), bot), { kind: `bot:${bot.id}` }); }
   // The Overview (studio-orbit.js): the team round its MIND, drawn from the same view and the real knowledge graph.
-  const orbit = createOrbit({ h, avatarFor, safeColor, openReport: (id) => app.openSession(id), openBot: (b) => openBot(b), openNeeds: () => openNeeds(), openRoom: (key) => { st.room = key; paintRooms(); paintStage(); }, openBrain: () => openMind("main"), sendTask: async (id, text) => { await app.startThread(id, text); void load(); } });
+  const orbit = createOrbit({ h, avatarFor, safeColor, openReport: (id) => app.openSession(id), openBot: (b) => openBot(b), openNeeds: (bot) => openNeeds(bot), openRoom: (key) => { st.room = key; paintRooms(); paintStage(); }, openBrain: () => openMind("main"), sendTask: async (id, text) => { await app.startThread(id, text); void load(); } });
   // The Audit room (studio-audit.js), outside agents' sheets (studio-outside.js) and the office editor (studio-editor.js).
   const audit = createAuditRoom({ h, ago, json, openSession: (id) => app.openSession(id), avatar: (b, n) => avatarFor(h, b, n), repaint: () => { if (st.room === "audit") paintStage(); } });
   const loadAgentsInfo = async () => { if (st.agentsInfo) return st.agentsInfo; try { st.agentsInfo = await json("/studio/agents"); } catch { st.agentsInfo = { auth: "token", beat: "/studio/agents/beat" }; } return st.agentsInfo; };
@@ -754,8 +754,11 @@ export function initStudio({ json, h, ago, app, els }) {
     if (st.room === "portfolio") paintStage();
   }
   function openAddPerson() { sheet.open("Add a teammate", [h("p", "sp-hint", "Teammates are MIND accounts. Add someone here, then hand them a task or a whole thread: MIND notifies them and they work it from their own Daebot."), addPersonForm(ctx())], { kind: "add-person" }); }
-  function openNeeds() {
+  /** Everything waiting on you, or only what one bot waits on (its raised hand on the Overview). */
+  function openNeeds(bot) {
     const v = st.view; if (!v) return;
+    const mine = typeof bot === "string" && bot ? v.needsYou.filter((n) => n.bot === bot) : [];
+    if (mine.length) { const who = mine[0].botName || "This bot"; sheet.open(mine.length > 1 ? `${who}: ${mine.length} waiting on you` : `${who} needs you`, mine.map((n) => needCard(ctx(), n)), { kind: `needs:${bot}` }); return; }
     if (!v.needsYou.length) { sheet.open("Nothing waits on you", [h("p", "sp-hint", "When a bot asks a question, needs a decision or wants to run a risky tool, it shows here and you can answer without leaving the Studio.")], { kind: "needs" }); return; }
     sheet.open(`${v.needsYou.length} waiting on you`, v.needsYou.map((n) => needCard(ctx(), n)), { kind: "needs" });
   }
