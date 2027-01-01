@@ -261,7 +261,7 @@ function rig(work: string) {
   const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "autopilot-v74-")), "u_co");
   store.set({ kpi: { repos: ["theastraway/co"] } });
   const deps: CycleDeps = {
-    company: "Co", tz: "America/New_York", store, mind: m.mind, bots: () => BOTS, now: () => T0, mindRest: gh.mindRest as CycleDeps["mindRest"],
+    company: "Co", tz: "America/New_York", store, mind: m.mind, bots: () => BOTS, now: () => T0, mindRest: gh.mindRest as CycleDeps["mindRest"], sleep: async () => {},
     async turn(_b, thread): Promise<TurnOut> {
       if (thread === "Autopilot: company goals") return { ok: true, finalText: GOALS, threadId: "g" };
       if (thread === "Autopilot: planning") return { ok: true, finalText: "```json\n" + PLAN + "\n```", threadId: "p" };

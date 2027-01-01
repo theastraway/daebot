@@ -32,7 +32,7 @@ import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, s
 import type { Snap } from "./scorecard.ts";
 import { EXEC_PER_CYCLE, HANDBACK_RETRIES, INSTRUCTION_CHANGES_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, PR_REVIEW_AFTER_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execKind, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute, parsePrReview, prAutoMergeCheck, prContent, prReviewPrompt, PR_REVIEW_THREAD } from "./execute.ts";
 import type { ExecRecord, ExecStep, OutcomeFacts } from "./execute.ts";
-import { isNotFound, parseFileContents, validatePrFile } from "./prfile.ts";
+import { applyHunks, isNotFound, parseFileContents, parseHunks, validatePrFile } from "./prfile.ts";
 import { AUTOPILOT_STATUS_NOTE } from "../mind/todo-reading.ts";
 
 export interface TurnOut { ok: boolean; finalText: string; threadId: string; error?: string }
@@ -60,6 +60,8 @@ export interface CycleDeps {
   fetchImpl?: typeof fetch;
   /** MIND REST with the owner's key (GitHub reads through the company's MIND GitHub connection). */
   mindRest?: KpiDeps["mindRest"];
+  /** Jan 1 2027: the wait between reads of a new draft PR's build status (tests pass an instant one). Default: a real timer. */
+  sleep?(ms: number, signal?: AbortSignal): Promise<void>;
   /** DNS for the KPI step's public-host check (tests pass a fake). */
   resolve?: KpiDeps["resolve"];
   /** The bearer secret for one of this company's KPI feeds (bound to the owner and the feed's host; gateway env). */
@@ -142,6 +144,30 @@ const PR_WRITE_TOOLS = new Set(["create_branch", "create_or_update_file", "creat
 const PR_READ_TOOLS = new Set(["search_repositories", "get_file_contents"]);
 /** v9: the draft PR review (reviewDraftPr): reads, marks ready, squash-merges. Used only on a PR the loop itself opened. */
 const PR_REVIEW_TOOLS = new Set(["pull_request_read", "update_pull_request", "merge_pull_request"]);
+/** Jan 1 2027: after opening a draft PR the lane reads its build status (pull_request_read get_status) and closes it when the build fails. */
+const PR_BUILD_TOOLS = new Set(["pull_request_read", "update_pull_request"]);
+/** How large a file the lane asks MIND's gateway for (its default cap is 20,000 characters; MINDapp tools/call max_text). */
+export const PR_READ_MAX_TEXT = 200_000;
+/** The build wait after a draft PR opens: reads every PR_BUILD_POLL_MS, at most PR_BUILD_POLLS times (about 4 minutes, a Vercel build). */
+export const PR_BUILD_POLL_MS = 20_000;
+export const PR_BUILD_POLLS = 12;
+/** Reads with no status at all before the lane decides the repo has no build check (Vercel posts "pending" within seconds of a push). */
+export const PR_BUILD_NONE_AFTER = 4;
+export type BuildState = "success" | "failure" | "pending" | "none" | "unknown";
+/**
+ * The combined commit status of a PR head (GitHub MCP pull_request_read get_status): success, failure (failure or error), pending,
+ * none (no status reported), unknown (unreadable). Vercel reports its preview build here (context "Vercel").
+ */
+export function buildStateOf(text: string): { state: BuildState; why: string } {
+  let j: any;
+  try { j = JSON.parse(text); } catch { return { state: "unknown", why: "the build status could not be read" }; }
+  const st: any[] = Array.isArray(j?.statuses) ? j.statuses : [];
+  const bad = st.find((x) => /^(failure|error)$/.test(String(x?.state)));
+  if (bad || /^(failure|error)$/.test(String(j?.state)) && st.length) return { state: "failure", why: `${String(bad?.context ?? "the build")} failed${bad?.description ? `: ${prLine(bad.description, 160)}` : ""}${bad?.target_url ? ` (${prLine(bad.target_url, 160)})` : ""}` };
+  if (!st.length) return { state: "none", why: "no build status on the PR" };
+  if (st.some((x) => String(x?.state) === "pending")) return { state: "pending", why: `${st.filter((x) => String(x?.state) === "pending").map((x) => String(x?.context ?? "build")).join(", ")} still building` };
+  return st.every((x) => String(x?.state) === "success") ? { state: "success", why: `${st.map((x) => String(x?.context ?? "build")).join(", ")} passed` } : { state: "unknown", why: `build status ${prLine(j?.state, 40)}` };
+}
 const prLine = (v: unknown, max: number): string => String(v ?? "").replace(/\s+/g, " ").trim().slice(0, max);
 /** Approval items read for an owner decision per cycle. */
 const DECIDE_MAX = 40;
@@ -248,7 +274,7 @@ function idOf(j: unknown): string | undefined {
 }
 
 /** v7.1: the deliverable's EXECUTE steps, for the grader (they are applied only after a passing grade). */
-export const pendingOf = (text: string): PendingStep[] => parseExecute(text).map((x) => ({ kind: execKind(x.kind) ?? x.kind, title: x.title, routine: x.routine, schedule: x.schedule, enabled: x.enabled, repo: x.repo, path: x.path, ...(execKind(x.kind) === "pr" ? { content: prContent(x), fromBody: x.content === undefined } : {}) }));
+export const pendingOf = (text: string): PendingStep[] => parseExecute(text).map((x) => ({ kind: execKind(x.kind) ?? x.kind, title: x.title, routine: x.routine, schedule: x.schedule, enabled: x.enabled, repo: x.repo, path: x.path, ...(execKind(x.kind) === "pr" ? { content: prContent(x), fromBody: x.content === undefined && x.edits === undefined } : {}) }));
 
 export class Cycle {
   private d: CycleDeps;
@@ -1374,7 +1400,7 @@ export class Cycle {
     // next prompt's "Last attempt ended"). attempts still count, so a file that keeps failing stops at MAX_ATTEMPTS.
     const prWhy = (this.prRejected.get(i.id) ?? []).join("; ");
     if (prWhy) { row.status = "needs_revision"; row.summary = `needs revision: the draft PR file was refused (${prWhy})`.slice(0, 400); }
-    const spec: AutoSpec = { ...i.auto, kind: "work", attempts, bot: bot.slug, last: (prWhy ? `needs revision: the draft PR was NOT opened because ${prWhy}. Write the whole file in a FILE block (read the existing file from the default branch first when editing).` : `${res.status}: ${res.summary}`).slice(0, 300),
+    const spec: AutoSpec = { ...i.auto, kind: "work", attempts, bot: bot.slug, last: (prWhy ? `needs revision: the draft PR was NOT opened because ${prWhy}. Send a new file whole in a FILE block; change an existing file with SEARCH/REPLACE hunks in an EDIT block, copied exactly from the file on the default branch.` : `${res.status}: ${res.summary}`).slice(0, 300),
       needsRevision: prWhy ? prWhy.slice(0, 300) : undefined,
       graderErrors: graderFailed ? (i.auto.graderErrors ?? 0) + 1 : 0,
       ...(graderFailed ? { ungraded: { cycle: r.key, why: (held || "no verdict").slice(0, 300), raw: (row.graderRaw ?? "").slice(-1500) } } : { ungraded: undefined }),
@@ -1824,7 +1850,7 @@ export class Cycle {
           // v7.4: the file failed the checks: no branch, no commit, no PR. The board to-do goes back for revision with the reason.
           this.prRejected.set(src.id, [...(this.prRejected.get(src.id) ?? []), r.rejected]);
           this.report.prRejected = (this.report.prRejected ?? 0) + 1;
-          await this.d.mind("todos", { action: "comment", todo_id: src.id, body: `${AUTO_TAG} Needs revision: the draft PR "${cleanTitle(st.title)}" to ${st.repo} was NOT opened. ${r.rejected}. Next attempt: put the whole file in a FILE block (<<<FILE ${st.path}>>> ... <<<END FILE>>>); to edit an existing file, read it from the default branch first.`.slice(0, 4000) }, signal).catch(() => undefined);
+          await this.d.mind("todos", { action: "comment", todo_id: src.id, body: `${AUTO_TAG} Needs revision: the draft PR "${cleanTitle(st.title)}" to ${st.repo} was NOT opened. ${r.rejected}. Next attempt: a new file goes whole in a FILE block (<<<FILE ${st.path}>>> ... <<<END FILE>>>); an existing file is changed only by SEARCH/REPLACE hunks in an EDIT block (<<<EDIT ${st.path}>>> ... <<<END EDIT>>>) copied exactly from the default branch, keeping everything else.`.slice(0, 4000) }, signal).catch(() => undefined);
           return undefined;
         }
         return r?.url ? { ...base, ref: r.url, result: `draft PR ${r.url} (the autopilot never merges it)` } : undefined;
@@ -1854,29 +1880,81 @@ export class Cycle {
       return toolText(await rest("POST", `/mcp/servers/${encodeURIComponent(server)}/tools/call`, { name, arguments: args }, signal));
     };
     const [owner, repo] = st.repo.split("/");
-    const content = prContent(st);
     // the repo's default branch (Dec 7: hook-and-half's is not main, so the edit was made against a main without the file)
     let base = "";
     try { base = /"default_branch"\s*:\s*"([^"]+)"/.exec(await call("search_repositories", { query: `repo:${owner}/${repo}`, perPage: 1 }))?.[1] ?? ""; } catch { base = ""; }
-    // the file it replaces on that branch: its text for the checks, its sha for the update
+    // the file it replaces on that branch: its WHOLE text for the checks (Jan 1 2027: asked past the gateway's 20,000-character default,
+    // and `truncated` says when even that was not all of it), its sha for the update
     let before: { sha?: string; content: string } | undefined;
+    let truncated = false;
     const readOn = async (ref: string): Promise<"ok" | "new" | "error"> => {
-      try { const t = await call("get_file_contents", { owner, repo, path: st.path, ref }); before = parseFileContents(t); return before ? "ok" : isNotFound(t) ? "new" : "error"; }
-      catch (e) { return isNotFound(String((e as Error)?.message ?? e)) ? "new" : "error"; }
+      try {
+        const raw = await rest("POST", `/mcp/servers/${encodeURIComponent(server)}/tools/call`, { name: "get_file_contents", arguments: { owner, repo, path: st.path, ref }, max_text: PR_READ_MAX_TEXT }, signal);
+        const t = toolText(raw);
+        before = parseFileContents(t);
+        truncated = !!(raw as { truncated?: unknown } | null)?.truncated;
+        return before ? "ok" : isNotFound(t) ? "new" : "error";
+      } catch (e) { return isNotFound(String((e as Error)?.message ?? e)) ? "new" : "error"; }
     };
     if (!base) {
       for (const b of ["main", "master"]) { const r = await readOn(b); if (r !== "error") { base = b; break; } }
       if (!base) return undefined;
     } else if (await readOn(base) === "error") return undefined;   // cannot see the file it would replace: nothing is written
-    const v = validatePrFile({ path: st.path, content, base: before?.content, baseTruncated: (before?.content.length ?? 0) >= 19_000, task: `${st.title} ${src.title}` });
+    // Jan 1 2027: an existing file is changed by the worker's EDIT hunks, applied here to the whole base file
+    let content = prContent(st);
+    if (st.edits !== undefined) {
+      if (!before) return { rejected: `${st.path} does not exist on ${base}: a new file goes whole in a FILE block, not an EDIT block` };
+      if (truncated) return { rejected: `${st.path} on ${base} is longer than the autopilot could read, so the edit cannot be applied to the whole file: nothing is committed` };
+      const hunks = parseHunks(st.edits);
+      if (!hunks) return { rejected: `the EDIT block for ${st.path} is malformed: each change is <<<<<<< SEARCH, the exact existing lines, =======, the new lines, >>>>>>> REPLACE` };
+      const applied = applyHunks(st.path, before.content, hunks);
+      if (!applied.ok) return { rejected: applied.why };
+      content = applied.content;
+    }
+    const v = validatePrFile({ path: st.path, content, base: before?.content, baseTruncated: !!before && truncated, task: `${st.title} ${src.title}`, wholeFile: st.edits === undefined });
     if (!v.ok) return { rejected: v.why };
     if (before && before.content === content) return { rejected: `${st.path} is unchanged from ${base}: there is nothing to commit` };
     const branch = `autopilot/${normTitle(st.title).split(" ").slice(0, 5).join("-")}-${this.report.key.slice(6).replace(/[^0-9]/g, "")}`.slice(0, 80);
     try { await call("create_branch", { owner, repo, branch, from_branch: base }); } catch { return undefined; }
     await call("create_or_update_file", { owner, repo, path: st.path, content, message: `${cleanTitle(st.title)} (company autopilot)`, branch, ...(before?.sha ? { sha: before.sha } : {}) });
-    const desc = st.content !== undefined && st.body.trim() ? `${st.body.trim().slice(0, 3000)}\n\n` : "";
+    const desc = st.content !== undefined && st.body.trim() || st.edits !== undefined && st.body.trim() ? `${st.body.trim().slice(0, 3000)}\n\n` : "";
     const t = await call("create_pull_request", { owner, repo, title: cleanTitle(st.title), head: branch, base, draft: true, body: `${desc}Draft opened by the ${this.d.company} company autopilot (execution lane) from ${src.title} (board to-do ${src.id}), written by ${bot.name}, cycle ${this.report.key}. Review before merging; the autopilot never merges.` });
-    return { url: /https:\/\/github\.com\/[^\s"]+\/pull\/\d+/.exec(t)?.[0] };
+    const url = /https:\/\/github\.com\/[^\s"]+\/pull\/\d+/.exec(t)?.[0];
+    // Jan 1 2027: the repo's own build (the Vercel preview) must not fail. A red build closes the PR again and the item goes back.
+    const num = /\/pull\/(\d+)/.exec(url ?? "")?.[1];
+    if (url && num) {
+      const b = await this.awaitBuild(server, owner, repo, Number(num), signal);
+      if (b.state === "failure") {
+        const closed = await this.closePr(server, owner, repo, Number(num), signal);
+        this.logPr(`draft PR ${url} ${closed ? "CLOSED" : "left open (the close failed; the day-later review closes it and never merges a red build)"}: ${b.why}`);
+        // a PR that could not be closed stays on the record, so the day-later review (which never merges a red build) closes it
+        if (closed) return { rejected: `the draft PR ${url} was opened and closed again because the repo's build failed (${b.why})` };
+      }
+      if (b.state !== "success") this.logPr(`draft PR ${url}: build ${b.state} after the wait (${b.why}); the day-later review merges only a green build`);
+    }
+    return { url };
+  }
+
+  /** Reads a new draft PR's build status until it settles (success or failure) or the wait runs out. Read-only. */
+  private async awaitBuild(server: string, owner: string, repo: string, pullNumber: number, signal: AbortSignal): Promise<{ state: BuildState; why: string }> {
+    const rest = this.d.mindRest!;
+    const sleep = this.d.sleep ?? ((ms: number, sig?: AbortSignal) => new Promise<void>((res) => { const t = setTimeout(res, ms); sig?.addEventListener("abort", () => { clearTimeout(t); res(); }, { once: true }); }));
+    let last: { state: BuildState; why: string } = { state: "unknown", why: "the build status was not read" };
+    for (let i = 0; i < PR_BUILD_POLLS && !signal.aborted; i++) {
+      await sleep(PR_BUILD_POLL_MS, signal);
+      try { last = buildStateOf(toolText(await rest("POST", `/mcp/servers/${encodeURIComponent(server)}/tools/call`, { name: "pull_request_read", arguments: { owner, repo, pullNumber, method: "get_status" } }, signal))); }
+      catch { return { state: "unknown", why: "the build status could not be read" }; }   // the day-later review reads it again
+      if (last.state === "success" || last.state === "failure") return last;
+      if (last.state === "none" && i + 1 >= PR_BUILD_NONE_AFTER) return last;
+    }
+    return last;
+  }
+
+  /** Closes a draft PR the loop itself just opened (its build failed). True when GitHub took it. */
+  private async closePr(server: string, owner: string, repo: string, pullNumber: number, signal: AbortSignal): Promise<boolean> {
+    if (!PR_BUILD_TOOLS.has("update_pull_request")) return false;
+    try { toolText(await this.d.mindRest!("POST", `/mcp/servers/${encodeURIComponent(server)}/tools/call`, { name: "update_pull_request", arguments: { owner, repo, pullNumber, state: "closed" } }, signal)); return true; }
+    catch { return false; }
   }
 
   /** One log line per draft PR review, on the service log and in the cycle report. */
@@ -1917,7 +1995,20 @@ export class Cycle {
       commits: Number(pr.commits ?? 0), feedback: reviews.length + comments.length,
       files: files.map((x: any) => ({ filename: String(x.filename ?? ""), status: String(x.status ?? ""), additions: Number(x.additions ?? 0), deletions: Number(x.deletions ?? 0), patch: typeof x.patch === "string" ? x.patch : undefined })) });
     if (check.verdict === "wait") { this.logPr(`draft PR ${r.ref}: not decided yet, ${check.why.join("; ")}`); return undefined; }
-    let why = check.verdict === "owner" ? check.why : automerge ? [] : ["AUTOPILOT_PR_AUTOMERGE is off"];
+    // Jan 1 2027: never merge a red or unfinished build (wick-and-edge #18's Vercel build failed). A failed build closes the PR and the
+    // board item goes back for revision; a build still running (or unreadable) waits for the next cycle; no build check at all is fine.
+    const build = buildStateOf(await call("pull_request_read", { method: "get_status" }).catch(() => ""));
+    let buildBlock = "";
+    if (build.state === "failure") {
+      let closed = false;
+      try { await call("update_pull_request", { state: "closed" }); closed = true; } catch { closed = false; }
+      const note = `the repo's build failed (${build.why}); ${closed ? "the loop closed the PR" : "the close failed, close it"}`;
+      this.logPr(`draft PR ${r.ref} ${closed ? "CLOSED" : "NOT merged"}: ${note}`);
+      await this.d.mind("todos", { action: "comment", todo_id: item.id, body: `${AUTO_TAG} Needs revision: draft PR ${r.ref} was not merged because ${note}. Redo the change so the build passes (change only what the task needs, as EDIT hunks for an existing file).`.slice(0, 4000) }, signal).catch(() => undefined);
+      if (closed) return { at: new Date(this.d.now()).toISOString(), verdict: "closed", why: `Not merged: ${note}.` };
+      buildBlock = note;
+    } else if (build.state === "pending" || build.state === "unknown") { this.logPr(`draft PR ${r.ref}: not decided yet, ${build.why}`); return undefined; }
+    let why = buildBlock ? [buildBlock] : check.verdict === "owner" ? check.why : automerge ? [] : ["AUTOPILOT_PR_AUTOMERGE is off"];
     const bots = this.d.bots();
     const ceo = findCeo(bots) ?? bots[0];
     let reviewNote = "";
