@@ -293,6 +293,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     for (const m of deps.restore.messages) if (m.role === "assistant" && m.toolCalls?.length) { recentRounds.push(m.toolCalls.map((c) => c.name)); if (recentRounds.length > 3) recentRounds.shift(); }
     for (const m of deps.restore.messages) if (m.role === "user") { userHistory.push(m.content); priorUser.push(m.content); }
     receiptCounter = deps.restore.receiptCounter ?? 0;
+    state.receiptsIssued = receiptCounter;
     totalCost = deps.restore.totalCostUsd ?? 0;
     state.userMessageIndex = deps.restore.userMessageIndex ?? 0;
     localViolations.push(...(deps.restore.violations ?? []));
@@ -774,13 +775,13 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
 
   /** This chat's context fill, for the composer's auto-compact meter. */
   function contextFill(used: number): ContextFill {
-    return { used: Math.max(0, Math.round(used)), window: windowFor(modelNow(), cfg.contextWindow), compactAt: cfg.compactAt ?? (deps.focus === true ? 0.4 : 0.6) };
+    return { used: Math.max(0, Math.round(used)), window: windowFor(modelNow(), cfg.contextWindow), compactAt: cfg.compactAt ?? 0.6 };
   }
 
   // Context compaction: past compactAt x contextWindow, older turns become one summary note (cheap model).
   async function* maybeCompact(signal?: AbortSignal): AsyncGenerator<AgentEvent> {
     const window = windowFor(modelNow(), cfg.contextWindow);
-    const ratio = cfg.compactAt ?? (deps.focus === true ? 0.4 : 0.6);
+    const ratio = cfg.compactAt ?? 0.6;
     if (!needsCompaction(messages, window, ratio)) return;
     let r: Awaited<ReturnType<typeof compactMessages>>;
     try { r = await compactMessages(messages, { provider, model: cfg.models.cheap, signal }); } catch (e) {
@@ -1027,6 +1028,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
       if (stamped) args = stamped;
     }
     const receiptId = `c${++receiptCounter}`;
+    state.receiptsIssued = receiptCounter;
     const execCall: ToolCall = args === call.args ? call : { ...call, args };
     yield { type: "toolStart", receiptId, tool: tool.spec.name, args };
     // A long tool (loop) reports progress while it runs: each report is yielded as it arrives, then the result.

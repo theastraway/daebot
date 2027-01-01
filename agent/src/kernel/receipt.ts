@@ -478,7 +478,8 @@ export function markUnconfirmed(draft: string, claims: string[]): { text: string
   if (!want.length) return { text: draft, marked: 0 };
   let marked = 0;
   let inFence = false;
-  const lines = draft.split("\n").map((line) => {
+  // A receipt line that is itself flagged names a call never made: it is dropped, not shown as a source.
+  const lines = draft.split("\n").filter((line) => !(want.includes(line.trim()) && new RegExp(RECEIPT_PREFIX + "(?:MIND✓|SURFACE✓)").test(line))).map((line) => {
     if (/^\s*```/.test(line)) { inFence = !inFence; return line; }
     if (inFence || new RegExp(RECEIPT_PREFIX + "(?:MIND✓|SURFACE✓)").test(line)) return line;
     if (!want.some((c) => normApos(line).includes(c))) return line;
@@ -526,6 +527,32 @@ export function onScreenClaim(draft: string): string | undefined {
   return undefined;
 }
 
+const SENT = /\b(?:(?:is|are|was|were|been|got|now|both|all|just)\s+(?:now\s+|both\s+|all\s+|already\s+)?(?:sent|emailed|texted|paid)|(?:sent|emailed|texted)\s+to\s+\S+|status:?\s+sent)\b/i;
+const SENT_IN_RECORD = /(?<!\b(?:not|never|nothing|haven['’]t|hasn['’]t|wasn['’]t|isn['’]t)\s+(?:been\s+|yet\s+)?)\b(?:sent|emailed|texted|paid)\b/i;
+/** "Both invoices are sent": the kind of done that reaches other people or moves money. */
+export function sentClaim(draft: string): string | undefined {
+  for (const line of claimText(draft).split("\n")) for (const sent of line.split(/(?<=[.!?])\s+/)) {
+    const m = SENT.exec(sent);
+    if (m && !sent.trim().endsWith("?") && !NOT_A_CLAIM_SENTENCE.test(sent) && !NOT_A_CLAIM_LEAD.test(sent.slice(0, m.index)) && !/\b(?:not|never|nothing|none|neither|no|nobody)\b[^,;:]*$/i.test(sent.slice(0, m.index))) return m[0];
+  }
+  return undefined;
+}
+
+const ON_CANVAS = /\b(?:is|are|now)\s+(?:now\s+|all\s+|both\s+|open\s+|up\s+|live\s+|rebuilt\s+|updated\s+)*(?:on|in)\s+(?:the|your)\s+(?:canvas|workspace)\b|\bsame page on the canvas\b/i;
+const canvasCall = (c: CallRecord): boolean => c.tool === "canvas_show" || c.tool === "canvas_open" || c.tool === "mind_invoices";
+/** "It is on the canvas now", when the last try to put it there failed or there was none (Jan 1 2027: said twice, the old page still showing). */
+export function canvasClaim(draft: string, s: TurnState): string | undefined {
+  const all = s.allCalls?.length ? s.allCalls : s.calls;
+  const last = [...all].reverse().find(canvasCall);
+  const whole = s.receiptsIssued !== undefined && s.receiptsIssued === all.length; // every call of this chat is known
+  if (last ? last.result.ok : !whole) return undefined;
+  for (const sent of claimText(draft).split(/\n|(?<=[.!?])\s+/)) {
+    const m = ON_CANVAS.exec(sent);
+    if (m && !sent.trim().endsWith("?") && !NOT_A_CLAIM_SENTENCE.test(sent) && !NOT_A_CLAIM_LEAD.test(sent.slice(0, m.index)) && !/\b(?:not|never|nothing|none)\b/i.test(sent.slice(0, m.index))) return m[0];
+  }
+  return undefined;
+}
+
 function receiptVerdict(s: TurnState, draft: string, all = false): GateVerdict | undefined {
   const earlier = (s.allCalls ?? []).filter((c) => !s.calls.includes(c));
   const block = (reason: string, unconfirmed: string[]): GateVerdict => ({ gate: "receipt", action: "block", reason, unconfirmed });
@@ -537,6 +564,17 @@ function receiptVerdict(s: TurnState, draft: string, all = false): GateVerdict |
   // What is on the user's screen changes: a receipt from an earlier turn proves nothing now (Jan 1 2027: "Preview is open" on a day-old receipt).
   const shown = onScreenClaim(draft);
   if (shown && !s.calls.some((c) => c.result.ok)) return block(`you said '${shown}' but opened and checked nothing in this turn: open it now (canvas_open shows a file beside the chat), or say it is not open`, [shown]);
+  const canvas = canvasClaim(draft, s);
+  if (canvas) return block(`you said '${canvas}' but nothing new was put there (no canvas call worked): call canvas_show now with the full content, or say it is not showing yet`, [canvas]);
+  // A receipt line naming a call that was never made is a made-up source, and one real receipt beside it does not excuse it
+  // (Jan 1 2027: "both invoices are sent", receipts #c162 and #c163 with invented email ids; neither call existed, neither invoice went out).
+  const invented = validReceipts(draft, s.calls, earlier).filter((r) => s.receiptsIssued !== undefined && Number(r.id.slice(1)) > s.receiptsIssued);
+  if (invented.length) return block(`your receipt #${invented[0].id} names a call you never made: do the work now with a tool, or say plainly it is not done`, [...invented.map((r) => r.line.trim()), ...[sentClaim(draft)].filter((x): x is string => !!x)]);
+  // "Sent" needs the send itself (an action this turn that worked), or a record read in this chat that says so.
+  const sent = sentClaim(draft);
+  if (sent && !s.calls.some((c) => c.result.ok && c.class !== "read") && ![...s.calls, ...earlier].some((c) => c.result.ok && SENT_IN_RECORD.test(c.result.output))) {
+    return block(`you said '${sent}' but nothing was sent in this turn: send it now with the right tool (mind_invoices action "send" for an invoice), or say it is not sent`, [sent]);
+  }
   // 2. Claims: grounding. A fact copied from any successful tool output in this chat is sourced, not guessed.
   const okCalls = [...s.calls, ...earlier].filter((c) => c.result.ok);
   const grounded = okCalls.map((c) => squash(c.result.output));
