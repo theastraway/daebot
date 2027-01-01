@@ -37,7 +37,8 @@ export function kgTags(o: { kind: KgKind; topics?: string[]; entities?: string[]
   return [...new Set(out)];
 }
 
-export interface KgItem { id?: string; title: string; tags: string[]; type: "entry" | "document"; at?: string }
+/** `superseded`: MIND says a newer entry replaced it (superseded_by on the list answer, Jan 1 2027); an audit counts it, never lists it as an issue. */
+export interface KgItem { id?: string; title: string; tags: string[]; type: "entry" | "document"; at?: string; superseded?: boolean }
 
 function rowsOf(text: string, keys: string[]): Record<string, unknown>[] {
   let j: unknown;
@@ -50,11 +51,12 @@ function rowsOf(text: string, keys: string[]): Record<string, unknown>[] {
   return [];
 }
 const itemOf = (r: Record<string, unknown>, type: "entry" | "document"): KgItem => ({
-  ...(r.id !== undefined || r._id !== undefined ? { id: String(r.id ?? r._id) } : {}),
+  ...(r.id !== undefined || r.entry_id !== undefined || r._id !== undefined ? { id: String(r.id ?? r.entry_id ?? r._id) } : {}),
   title: one(r.title ?? r.name ?? (typeof r.content === "string" ? r.content.slice(0, 80) : ""), 160) || "(untitled)",
   tags: Array.isArray(r.tags) ? r.tags.map((t) => one(t, 80)).filter(Boolean) : [],
   type,
   ...(typeof (r.updated_at ?? r.created_at) === "string" ? { at: String(r.updated_at ?? r.created_at) } : {}),
+  ...(typeof r.superseded_by === "string" && r.superseded_by ? { superseded: true } : {}),
 });
 
 /** Reads up to `pages` pages of documents and one list of entries from a MIND. Bounded: never the whole account. */
@@ -91,12 +93,18 @@ export interface KgStats {
 
 const tagVal = (tags: string[], prefix: string): string[] => tags.filter((t) => t.toLowerCase().startsWith(prefix)).map((t) => t.slice(prefix.length));
 
-/** Counts and health of a MIND from its listed items. Pure. */
-export function kgStats(items: readonly KgItem[]): KgStats {
+/**
+ * Counts and health of a MIND from its listed items. Pure. A superseded item (MIND's superseded_by, or a "superseded" tag) is counted in
+ * `superseded` and nowhere else: it is not untagged, not a duplicate and not an open question any more (before Jan 1 2027 a nightly tidy
+ * saw every row it had just superseded as still broken and would redo it; to-do 3dd815ba).
+ */
+export function kgStats(all: readonly KgItem[]): KgStats {
+  const isSuperseded = (it: KgItem) => it.superseded === true || it.tags.some((t) => t === "superseded" || t.startsWith("superseded"));
+  const items = all.filter((it) => !isSuperseded(it));
+  const superseded = all.length - items.length;
   const kinds: Record<string, number> = {};
   const topics = new Map<string, number>(), entities = new Map<string, number>(), titles = new Map<string, number>();
   const untagged: KgItem[] = [], noKind: KgItem[] = [], questions: KgItem[] = [];
-  let superseded = 0;
   let charter: KgItem | undefined, map: KgItem | undefined;
   for (const it of items) {
     if (it.title.startsWith(CHARTER_PREFIX) && !charter) charter = it;
@@ -108,7 +116,6 @@ export function kgStats(items: readonly KgItem[]): KgStats {
     if (k[0] === "question") questions.push(it);
     for (const t of tagVal(it.tags, "topic:")) topics.set(t, (topics.get(t) ?? 0) + 1);
     for (const e of tagVal(it.tags, "entity:")) entities.set(e, (entities.get(e) ?? 0) + 1);
-    if (it.tags.some((t) => t === "superseded" || t.startsWith("superseded"))) superseded++;
     const key = it.title.toLowerCase();
     titles.set(key, (titles.get(key) ?? 0) + 1);
   }
