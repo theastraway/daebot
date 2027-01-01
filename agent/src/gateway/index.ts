@@ -780,7 +780,13 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     inputs: () => { let streams = 0; for (const s of subscribers.values()) streams += s.size; for (const s of shareStreams.values()) streams += s.size; return { liveSessions: manager.count(), busySessions: manager.busyCount(), streams, backgroundSessions: manager.backgroundCount() }; },
   }) : undefined;
   // Hosted only (the desktop shell has its own SIGTERM handling): print the final line, then let the signal stop the process as before.
-  const onTerm = () => { try { loadLog?.emit("final"); } catch { /* the log line must never block shutdown */ } process.kill(process.pid, "SIGTERM"); };
+  // Jan 1 2027: first mark the company cycles this process is running as stopped by a deploy (the next process resumes them under the
+  // deploy budget, not the one-resume crash budget). Synchronous disk write; `routines` may not exist yet during boot.
+  const onTerm = () => {
+    try { const n = routines?.autopilot.markShutdown() ?? 0; if (n) process.stderr.write(`[daebot] autopilot: ${n} running cycle${n === 1 ? "" : "s"} marked stopped by a deploy\n`); } catch { /* never blocks shutdown */ }
+    try { loadLog?.emit("final"); } catch { /* the log line must never block shutdown */ }
+    process.kill(process.pid, "SIGTERM");
+  };
   if (loadLog && hosted && envOf(process.env, "PARENT_PIPE") !== "1") process.once("SIGTERM", onTerm);
   const stallWatch = loadLog ? startStallWatch((line) => process.stdout.write(line)) : undefined;
   const bootProfile = loadLog && hosted && process.env.DAEBOT_BOOT_PROFILE !== "0" ? startBootProfile((line) => process.stdout.write(line)) : undefined;
@@ -4664,6 +4670,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (resumeFirst) clearTimeout(resumeFirst);
       if (resumeEvery) clearInterval(resumeEvery);
       if (resumeSlots) clearInterval(resumeSlots);
+      try { routines?.autopilot.markShutdown(); } catch { /* best effort */ }
       routines?.runner.stop();
       workflowClock?.stop();
       ccRelease?.stop();

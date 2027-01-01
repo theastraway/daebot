@@ -19,7 +19,7 @@ import type { DigestEntry } from "../autopilot/decisions.ts";
 import type { AutopilotMode, BotLite, CycleReport } from "../autopilot/core.ts";
 import { LANE_ROUTINE_PREFIX, queueApprovalTodo, runCycle } from "../autopilot/cycle.ts";
 import type { InstructionsAccess, LaneRoutine, RoutineAccess } from "../autopilot/cycle.ts";
-import { AutopilotStore } from "../autopilot/store.ts";
+import { AutopilotStore, RESUMED_AFTER_DEPLOY_NOTE, RESUMED_NOTE } from "../autopilot/store.ts";
 import { cleanSources, feedSecretFor } from "../autopilot/kpi.ts";
 import { OwnerGroups, cleanGroup } from "../autopilot/owner.ts";
 import { BatchStore, batchConfig, batchTick } from "../autopilot/batch.ts";
@@ -91,6 +91,14 @@ export const RESUME_WAITING = "waiting for a free place";
  * after it was already resumed once is closed, and the next scheduled cycle does the work. */
 export const RESUME_MAX_PER_WINDOW = 1;
 export const RESUME_ALREADY = "already resumed once in the last 3 hours; the next scheduled run picks it up";
+/**
+ * Jan 1 2027: a cycle a DEPLOY stopped (clean SIGTERM, stoppedAt on the record) resumes up to this many times per mode in the window.
+ * That day daebot prod deployed 6+ times (other workers' releases) and 7 Wick cycles died, because the one-resume budget above was meant
+ * for crash loops. A deploy is not a crash loop: the old process exits on purpose and nothing it ran caused it. Each resumed run only
+ * redoes the in-flight item (finished items are already on the board). Crash-killed cycles keep RESUME_MAX_PER_WINDOW.
+ */
+export const RESUME_MAX_AFTER_DEPLOY = 6;
+export const RESUME_DEPLOY_ALREADY = `already resumed ${RESUME_MAX_AFTER_DEPLOY} times after deploys in the last 3 hours; the next scheduled run picks it up`;
 
 export function createAutopilot(d: AutopilotDeps) {
   const now = d.now ?? Date.now;
@@ -538,9 +546,13 @@ export function createAutopilot(d: AutopilotDeps) {
         const r = routines.find((x) => x.autopilot === mode);
         if (!r || !r.enabled) { st.markResumed(rec.key, t, "interrupted by a restart; not resumed (the autopilot is turned off)"); out.push({ owner, mode, key: rec.key, started: false, why: "turned off" }); continue; }
         if (d.runner().isRunning(r.id)) { out.push({ owner, mode, key: rec.key, started: false, why: "already running" }); continue; }
-        if (st.resumedSince(mode, t) >= RESUME_MAX_PER_WINDOW) { st.markResumed(rec.key, t, `interrupted by a restart; not resumed (${RESUME_ALREADY})`); out.push({ owner, mode, key: rec.key, started: false, why: RESUME_ALREADY }); continue; }
+        const byDeploy = rec.stoppedAt !== undefined;
+        if (byDeploy ? st.resumedSince(mode, t, undefined, RESUMED_AFTER_DEPLOY_NOTE) >= RESUME_MAX_AFTER_DEPLOY : st.resumedSince(mode, t) >= RESUME_MAX_PER_WINDOW) {
+          const why = byDeploy ? RESUME_DEPLOY_ALREADY : RESUME_ALREADY;
+          st.markResumed(rec.key, t, `${byDeploy ? "stopped by a deploy" : "interrupted by a restart"}; not resumed (${why})`); out.push({ owner, mode, key: rec.key, started: false, why }); continue;
+        }
         if (running >= maxRunning) { out.push({ owner, mode, key: rec.key, started: false, why: RESUME_WAITING }); continue; }
-        st.markResumed(rec.key, t);
+        st.markResumed(rec.key, t, byDeploy ? RESUMED_AFTER_DEPLOY_NOTE : RESUMED_NOTE);
         const f = d.runner().runNow(owner, book.botId, r.id);
         if (!f.ok) {
           // Put it back: the next pass tries again.
@@ -557,7 +569,17 @@ export function createAutopilot(d: AutopilotDeps) {
     return out;
   }
 
-  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted, ensureScorecards, routineApprovals, boardProjects, digest, laneRoutines, ownerBatch, recordDecision };
+  /**
+   * Jan 1 2027: the process is shutting down cleanly (SIGTERM before a deploy): mark every cycle it is running, so the next process
+   * knows a deploy stopped them (resumed under RESUME_MAX_AFTER_DEPLOY), not a crash. Synchronous. Returns how many were marked.
+   */
+  function markShutdown(): number {
+    let n = 0;
+    for (const s of stores.values()) { try { n += s.markStopped(now()); } catch { /* one unwritable store never blocks the rest */ } }
+    return n;
+  }
+
+  return { run, api, enable, storeOf, pendingApprovals, resumeInterrupted, markShutdown, ensureScorecards, routineApprovals, boardProjects, digest, laneRoutines, ownerBatch, recordDecision };
 }
 
 const esc = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
