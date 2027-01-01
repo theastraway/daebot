@@ -618,6 +618,23 @@ function idleVerdict(s: TurnState, draft: string): GateVerdict | undefined {
   };
 }
 
+// "All green" over a check that failed or never ran (Jan 1 2027: "All surfaces green. Nothing to report.", and below it an HTTP 404 and "Render
+// events not checked this cycle", on a day with an outage). The headline is what people read, so the exception belongs in it.
+const ALL_CLEAR = /\ball\s+(?:\w+\s+){0,3}(?:green|clear|healthy|passing|operational|up and running)\b|\beverything(?:['’]s| is| looks)\s+(?:green|healthy|fine|up|working|clear)\b|\bno (?:issues|problems|failures)(?:\s+(?:found|detected|to report))?\s*[.!]/i;
+const EXCEPTION = /\b(?:except|but|other than|apart from|aside from|however|not checked|could(?:n['’]t| not) check)\b/i;
+const NOT_CLEAR = /[⚠✗❌]|\b(?:HTTP|status)\s*(?:code\s*)?[45]\d\d\b|\b(?:not|never|wasn['’]t|weren['’]t|could(?:n['’]t| not)(?: be)?)\s+check(?:ed)?\b|\bskipped\b/i;
+export function falseAllClear(draft: string, calls: CallRecord[]): { text: string; why: string } | undefined {
+  const line = draft.split(/(?<=[.!?])\s+|\n/).find((x) => ALL_CLEAR.test(x) && !EXCEPTION.test(x));
+  if (!line) return undefined;
+  const rest = draft.replace(line, "");
+  const own = NOT_CLEAR.exec(rest)?.[0];
+  if (own) return { text: ALL_CLEAR.exec(line)![0], why: `your own report also says '${own}'` };
+  const last = new Map<string, CallRecord>(); // a check that failed and then passed on a retry is fine
+  for (const c of calls) last.set(c.tool + JSON.stringify(c.call.args ?? {}), c);
+  const failed = [...last.values()].find((c) => !c.result.ok);
+  return failed ? { text: ALL_CLEAR.exec(line)![0], why: `${failed.tool} failed in this turn and you did not say so` } : undefined;
+}
+
 function receiptVerdict(s: TurnState, draft: string, all = false): GateVerdict | undefined {
   const earlier = (s.allCalls ?? []).filter((c) => !s.calls.includes(c));
   const block = (reason: string, unconfirmed: string[]): GateVerdict => ({ gate: "receipt", action: "block", reason, unconfirmed });
@@ -631,6 +648,8 @@ function receiptVerdict(s: TurnState, draft: string, all = false): GateVerdict |
   if (shown && !s.calls.some((c) => c.result.ok)) return block(`you said '${shown}' but opened and checked nothing in this turn: open it now (canvas_open shows a file beside the chat), or say it is not open`, [shown]);
   const idle = all ? undefined : idleVerdict(s, draft);
   if (idle) return idle;
+  const clear = falseAllClear(draft, s.calls);
+  if (clear) return block(`you said '${clear.text}' but ${clear.why}: open with what failed or was not checked, and count only the checks that passed`, [clear.text]);
   const canvas = canvasClaim(draft, s);
   if (canvas) return block(`you said '${canvas}' but nothing new was put there (no canvas call worked): call canvas_show now with the full content, or say it is not showing yet`, [canvas]);
   // A receipt line naming a call that was never made is a made-up source, and one real receipt beside it does not excuse it
