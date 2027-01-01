@@ -73,7 +73,10 @@ old (`reviewDraftPr` in `cycle.ts`, `prAutoMergeCheck` in `execute.ts`):
 - **Merged by the loop** when all of these hold: one file, a docs, page or style file (`.md .mdx .txt .html .css`, not under `server/ api/
   scripts/ deploy/ config/ .github/`), at most 60 changed lines, no changed line with a script, event handler, redirect, robots meta, secret or
   `data-i18n`/`i18n` text, only the loop's own commit, no reviews or comments, GitHub says it merges cleanly, and the repo is not MINDapp, MIND
-  or daebot. It is marked ready and squash-merged at the head it checked (`expectedHeadSha`).
+  or daebot. Then the company's CEO bot reviews the diff (thread "Autopilot: draft PR review") and must answer MERGE: it holds anything
+  that would look broken on a 390 px phone, states a fact or shortcut it cannot confirm, removes content, reads as filler, or touches prices,
+  legal or contact text. Only then is it marked ready and squash-merged at the head it checked (`expectedHeadSha`). A HOLD or a failed
+  review turn goes to the owner.
 - **Otherwise one owner to-do** ("Approval needed: Review and merge or close draft PR #N in repo") with the reasons, asked once.
 - A merge GitHub refuses goes to the owner with the reason. `AUTOPILOT_PR_AUTOMERGE=0` on the service sends every draft to the owner.
 - Each review writes one log line (`[autopilot <company>] draft PR <url> MERGED: ...` or `-> owner review ...`) to the service log and the
