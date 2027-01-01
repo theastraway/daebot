@@ -64,13 +64,17 @@ test("a reset made here wipes only after MIND said yes", async () => {
   assert.deepEqual(no.wiped, []);
 });
 
-test("a new key after a reset replaces the dead sign-in, then empties Daebot, once", async () => {
-  const r = rig({ "GET /tester-account/me": [200, { tester: true, reset_at: "2027-01-01T10:00:00" }] });
+test("a new key after a reset replaces the dead sign-in, then empties Daebot once", async () => {
+  const at = Date.parse("2027-01-01T10:00:00+00:00");
+  const r = rig({ "GET /tester-account/me": [200, { tester: true, reset_at: "2027-01-01T10:00:00+00:00" }] });
   const order: string[] = [];
-  assert.equal(await r.s.catchUp("u_alice", "mind_new", () => { order.push(`adopt, wiped ${r.wiped.length}`); }), true);
+  assert.equal(await r.s.catchUp("u_alice", "mind_new", at - 5000, () => { order.push(`adopt, wiped ${r.wiped.length}`); }), true);
   assert.deepEqual([order, r.wiped, r.calls[0].key], [["adopt, wiped 0"], ["u_alice"], "mind_new"]);
-  assert.equal(await r.s.catchUp("u_alice", "mind_new2", () => { order.push("again"); }), false);
-  assert.equal(order.length, 1);
+  // Already emptied here (a reset made in Daebot), but the kept sign-in is still the dead one: replaced, not emptied again.
+  assert.equal(await r.s.catchUp("u_alice", "mind_new2", at - 5000, () => { order.push("adopt again"); }), false);
+  assert.deepEqual([order.length, r.wiped.length], [2, 1]);
+  // Signed in after the reset: that sign-in is good and stays.
+  assert.equal(await r.s.catchUp("u_alice", "mind_new3", at + 5000, () => { throw new Error("kept"); }), false);
   const plain = rig({ "GET /tester-account/me": [200, { tester: false }] });
-  assert.equal(await plain.s.catchUp("u_bob", "k", () => { throw new Error("never"); }), false);
+  assert.equal(await plain.s.catchUp("u_bob", "k", 0, () => { throw new Error("never"); }), false);
 });

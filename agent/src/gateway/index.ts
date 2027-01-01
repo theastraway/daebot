@@ -1560,7 +1560,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   /** A key not seen before may follow a tester's reset in MIND, which ended the sign-in kept here: put the new key in its place. */
   async function afterReset(name: string, key: string): Promise<void> {
     const uid = userIdFor(name);
-    await firstSetup?.catchUp(uid, key, () => { auth!.store.upsert(name, { kind: "key", mindKey: key }); auth!.evict(uid); }).catch(() => { /* tried again with the next new key */ });
+    await firstSetup?.catchUp(uid, key, auth!.store.get(uid)?.lastLoginAt ?? 0, () => { auth!.store.upsert(name, { kind: "key", mindKey: key }); auth!.evict(uid); }).catch(() => { /* tried again with the next new key */ });
   }
 
   // The user behind an X-MIND-Key request (sync + remote-device channel): same checks as /api/agent/turn (host allowlist, no browser Origin,
