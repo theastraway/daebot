@@ -57,6 +57,7 @@ import { initCanvas } from "/canvas.js";
 import { fileKind } from "/fileview.js";
 import { initMindWork, parseWsLink } from "/mindwork.js";
 import { initWorkflows } from "/workflows.js";
+import { initNews } from "/news.js";
 import { initVoiceMenu } from "/voicemenu.js";
 import { initMainInstructions } from "/maininstr.js";
 import { initStudio } from "/studio.js";
@@ -2286,6 +2287,7 @@ const disconnectApp = (p, after) => {
 mindWork = initMindWork({ $, h, json, renderMarkdown, ask: askDaebot, connectApp, disconnectApp, openAppsCard: () => apps.open() });
 // Workflows: the user's own automation workflows in the Workspace (web/workflows.js).
 workflowsTab = initWorkflows({ $, h, json, ask: askDaebot, connectApp });
+initNews({ $, h, json });
 // The Workspace: one panel for the canvas, the board (past jobs under Done), the browser, the simulator, the terminal and Safety (web/workspace.js).
 // The account menu's Settings group. Opened after the current click has finished bubbling (the menu's own close-on-outside-click
 // would shut it at once), with the sidebar brought out first on a phone.

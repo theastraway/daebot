@@ -4,8 +4,8 @@ import { readFileSync } from "node:fs";
 // @ts-expect-error plain browser module
 import { WS_TOOLS, visibleTools, pickTab, safetyStatus } from "../../web/workspace.js";
 
-test("the Workspace hosts the canvas, board, MIND apps, workflows, browser, simulator, terminal and Safety; Safety is a status in the head, never a tab", () => {
-  assert.deepEqual(WS_TOOLS.map((t: { key: string }) => t.key), ["canvas", "board", "maps", "docs", "code", "mindapps", "workflows", "browser", "simulator", "terminal", "safety"]);
+test("the Workspace hosts the canvas, board, My news, MIND apps, workflows, browser, simulator, terminal and Safety; Safety is a status in the head, never a tab", () => {
+  assert.deepEqual(WS_TOOLS.map((t: { key: string }) => t.key), ["canvas", "board", "news", "maps", "docs", "code", "mindapps", "workflows", "browser", "simulator", "terminal", "safety"]);
   const none = visibleTools(WS_TOOLS, () => false).map((t: { key: string }) => t.key);
   assert.deepEqual(none, ["board"]);
   const browsing = visibleTools(WS_TOOLS, (t: { key: string }) => t.key === "browser").map((t: { key: string }) => t.key);

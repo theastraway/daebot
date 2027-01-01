@@ -94,6 +94,7 @@ import { SharedThreads, ShareError, attribute, DAEBOT_SOURCE } from "./shared-th
 import type { SharedGrant, ShareRole } from "./shared-threads.ts";
 import { touchConnectedApps } from "../mind/connected.ts";
 import { FirstSetup } from "./first-setup.ts";
+import { MyNews } from "./my-news.ts";
 import { addonWords, fetchIntegrations, providerFor } from "../mind/integrations.ts";
 import type { AppRow } from "../mind/integrations.ts";
 import { dataDir, cleanTitle } from "../persist.ts";
@@ -641,6 +642,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         },
       })
     : undefined;
+  const myNews = appsBase ? new MyNews({ baseUrl: appsBase, keyFor: appsKeyFor, fetchImpl: opts.apps?.fetchImpl ?? opts.auth?.fetchImpl }) : undefined;
   let adminLedger: AdminLedger | undefined;
   let angerLedger: AngerLedger | undefined;
   const anger = (): AngerLedger => (angerLedger ??= new AngerLedger(opts.adminLog?.dir ?? dataDir()));
@@ -3552,6 +3554,10 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     if (path.startsWith("/voice/")) return voice ? voice(req, res, path, _query, me) : sendJson(res, 404, { error: "voice is not available" });
     if (firstSetup?.handles(path)) {
       const r = await firstSetup.handle(me, method, path, method === "POST" ? await readJson(req, 2 * 1024 * 1024) : {});
+      return sendJson(res, r.status, r.body);
+    }
+    if (myNews?.handles(path)) {
+      const r = await myNews.handle(me, method, path, method === "POST" ? await readJson(req, 64 * 1024) : {}, _query);
       return sendJson(res, r.status, r.body);
     }
     if (path.startsWith("/apps/")) return apps ? apps(req, res, path, me) : sendJson(res, 404, { error: "apps are not available" });
