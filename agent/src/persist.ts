@@ -96,6 +96,8 @@ export interface SessionStore {
   list(): StoredMeta[];
   /** Cheap ownership lookup (no file read after the first scan). */
   meta?(id: string): StoredMeta | undefined;
+  /** Waits for the writes of one session that are already queued (a delete right after a message must not miss the file about to land). */
+  settled?(id: string): Promise<void>;
   /** Deletes a saved session (used when a bot is deleted: its threads go with it). */
   remove?(id: string): Promise<void>;
   /** Called after every successful save (the record as written). Used by device sync. Returns the unsubscribe function. */
@@ -401,6 +403,9 @@ export function createFileStore(dir: string): SessionStore {
         const evs = JSON.parse(gunzipSync(await readFile(join(archDirOf(id), segName(s.n)))).toString("utf8"));
         return Array.isArray(evs) ? (evs as HistoryEvent[]) : undefined;
       } catch { return undefined; }
+    },
+    async settled(id) {
+      for (let q = queues.get(id); q; q = queues.get(id)) { await q.catch(() => {}); if (queues.get(id) === q) break; }
     },
     async remove(id) {
       scan();
