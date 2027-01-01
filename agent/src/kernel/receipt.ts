@@ -553,6 +553,59 @@ export function canvasClaim(draft: string, s: TurnState): string | undefined {
   return undefined;
 }
 
+// ---- Work claimed, promised or refused in a turn that did none of it (Jan 1 2027: nine asks for one line in an email draft, answered
+// "the draft is updated", "the new draft is in Gmail, the old one is deleted", "I will do it", "I cannot edit it", with no call at all).
+// A general rule, for every kind of work: the words need a call from THIS turn. The next round is then forced to call a tool.
+const THING = String.raw`(?:draft|e-?mail|message|reply|file|folder|document|doc|page|brochure|deck|report|sheet|spreadsheet|invoice|contract|form|pdf|image|photo|video|event|meeting|invite|reminder|task|to-?do|card|project|note|contact|record|ticket|routine|bot|setting|branch|repo|site|post|line|sentence|section|version|one|change|edit|copy|list|logo)s?`;
+const DID = String.raw`(?:updated|saved|edited|changed|deleted|removed|added|replaced|discarded|created|rebuilt|rewritten|renamed|moved|scheduled|booked|cancell?ed|uploaded|downloaded|installed|posted|published|filed|submitted|archived|corrected|fixed|inserted|connected|turned (?:on|off))`;
+const DID_IT = new RegExp(String.raw`\b(?:the|your|that|this|a|new|old|both|all)\b[^.!?\n]{0,60}?\b${THING}\b[^.!?\n]{0,40}?\b(?:is|are|was|were|has been|have been)\s+(?:now\s+|all\s+|both\s+|already\s+|just\s+)*${DID}\b|\b${THING}\s+(?:now\s+)?(?:saved|added|updated|deleted|created|removed|replaced)\b(?!\s+(?:by|in the past))|\bI(?:['’]ve| have)?\s+(?:just\s+|now\s+|also\s+)*(?:${DID}|wrote|put|set up)\b|\b(?:draft|e-?mail|event|file|document)\s+is\s+(?:now\s+)?in\s+(?:your\s+)?(?:Gmail|Outlook|Drafts|calendar|mailbox|Downloads|Desktop)\b`, "i");
+const WILL_DO = /^(?:(?:ok(?:ay)?|got it|understood|right|yes|sure|you(?:['’]re| are) right)[,.!:]?\s+)*(?:(?:now|next)[,:]?\s+)?(?:I(?:['’]ll|\s+will|['’]m going to|\s+am going to)\s+(?:now\s+|just\s+|go\s+)?(?:do|add|update|edit|change|fix|put|save|send|create|make|open|write|build|move|delete|replace|type|read|pull|check|look|get|find|run)\b|(?:next|now)\s+I\s+\w+|(?:doing|fixing|adding|updating|saving|sending|pulling|checking|opening|building|writing)\s+(?:it|that|this|them|the)\b)/i;
+const WAITS = /\b(?:if|when|once|unless|until|after|whether|as soon as|next time|from now on|in (?:the )?future|tomorrow|later|tonight|every|each|say|tell me|want me|your (?:ok|okay|yes|go))\b|\b(?:will|['’]ll|going to)\s+not\b|\bwon['’]t\b|\?/i;
+const CANT = new RegExp(String.raw`\bI\s+(?:can['’]?t|cannot|can not|am (?:not able|unable) to|have no way to|don['’]t have (?:a way|access|the ability) to)\s+(?:see or |see and )?(?:directly\s+)?(?:edit|update|change|open|send|save|delete|read|access|reach|touch|type|see|show|create|move|book|schedule)\b[^.!?\n]{0,60}?\b(?:${THING}|gmail|outlook|inbox|mailbox|drafts|calendar|drive|window|screen|canvas|workspace|MIND)\b`, "i");
+// The user asks about the past or about the work itself: a recap of earlier turns is then the right answer.
+const ASKS_ABOUT = /^\s*(?:(?:so|and|but|ok(?:ay)?|wait)[,\s]+)*(?:what|which|who|when|where|how (?:many|much|long|come|did)|did|have|has|are|is|was|were|why|status|recap|summar|explain|tell me)\b/i;
+// Notes Daebot keeps for itself: never proof that the user's own thing changed.
+const OWN_NOTES = /^(?:task_board|mind_remember|mind_context|mind_query|todo|learn|skill_load|tool_search|advisor|recall)\b/;
+
+const didWork = (c: CallRecord): boolean => c.result.ok && c.class !== "read" && !OWN_NOTES.test(c.tool);
+const sentences = (draft: string): string[] => claimText(stripReceiptLines(draft)).split(/\n+|(?<=[.!?])\s+/).map((x) => x.replace(/^[\s>*_#-]+/, "").trim()).filter(Boolean);
+
+export function idleClaim(s: TurnState, draft: string): { kind: "did" | "will" | "cant"; text: string } | undefined {
+  const asked = (s.latestUserText ?? s.userMessage ?? "").trim();
+  if (!asked || asked.startsWith("[") || s.briefing) return undefined; // a routine, a bot or a grader writes reports, not replies
+  if (s.calls.some(didWork)) return undefined;
+  const all = sentences(draft);
+  const raw = draft.split("\n").filter((l) => /^\s*(?:[-*•]\s*)?(?:\*\*)?SURFACE✓/.test(l)).map((l) => l.replace(/^.*?#c\d+\s*/, ""));
+  // Recounting work an earlier turn really did is fine when the user asked about it, or when the sentence says it was earlier.
+  const recap = ASKS_ABOUT.test(asked) && (s.allCalls ?? []).some(didWork);
+  const EARLIER = /\b(?:earlier|before|already|yesterday|last (?:time|turn|week|night)|previous(?:ly)?|at \d|on (?:mon|tue|wed|thu|fri|sat|sun|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec))\b/i;
+  const denies = /\b(?:not|never|nothing|none|neither|no|nobody|wasn['’]t|weren['’]t|isn['’]t|didn['’]t|haven['’]t|hasn['’]t|false|lied|wrong(?:ly)?|claimed|said|you)\b/i;
+  // Work another turn or a coding agent did, checked on its surface in this turn, is proved by that check. Mail, calendar, canvas and
+  // invoices are not: a lookup there never shows that this turn changed them.
+  const checked = !/\b(?:draft|gmail|outlook|e-?mail|calendar|canvas|invoice)s?\b/i.test(draft) && validReceipts(draft, s.calls).some((r) => r.valid && r.kind === "surface");
+  if (!recap && !checked) for (const x of [...all, ...raw]) {
+    const m = DID_IT.exec(x);
+    if (!m || x.endsWith("?") || denies.test(x.slice(0, m.index + m[0].length)) || EARLIER.test(x) || NOT_A_CLAIM_SENTENCE.test(x) || NOT_A_CLAIM_LEAD.test(x.slice(0, m.index))) continue;
+    return { kind: "did", text: m[0] };
+  }
+  const tail = all.slice(-4);
+  const will = tail.find((x) => WILL_DO.test(x) && !WAITS.test(x));
+  if (will && !tail.some((x) => x.endsWith("?"))) return { kind: "will", text: will.slice(0, 160) };
+  const cant = s.calls.length === 0 ? all.find((x) => CANT.test(x)) : undefined;
+  return cant ? { kind: "cant", text: CANT.exec(cant)![0] } : undefined;
+}
+
+function idleVerdict(s: TurnState, draft: string): GateVerdict | undefined {
+  const c = idleClaim(s, draft);
+  if (!c) return undefined;
+  const why = c.kind === "did" ? `you said '${c.text}' but no call in this turn changed anything` : c.kind === "will" ? `you said '${c.text}' and then stopped without doing it` : `you said '${c.text}' without trying`;
+  return {
+    gate: "receipt", action: "block", mustAct: true, unconfirmed: [c.text],
+    reason: `${why}. Do the work NOW with a tool, in this turn, then check the result and report only what it says. An existing email draft: mind_mail action "drafts" finds it and "edit_draft" changes it in place. If a tool fails, try the next way; if nothing works, say which tool failed and what it said.`,
+    fallback: c.kind === "cant" ? undefined : "That is not done. I haven't changed anything yet, and I should not have said otherwise.",
+  };
+}
+
 function receiptVerdict(s: TurnState, draft: string, all = false): GateVerdict | undefined {
   const earlier = (s.allCalls ?? []).filter((c) => !s.calls.includes(c));
   const block = (reason: string, unconfirmed: string[]): GateVerdict => ({ gate: "receipt", action: "block", reason, unconfirmed });
@@ -564,6 +617,8 @@ function receiptVerdict(s: TurnState, draft: string, all = false): GateVerdict |
   // What is on the user's screen changes: a receipt from an earlier turn proves nothing now (Jan 1 2027: "Preview is open" on a day-old receipt).
   const shown = onScreenClaim(draft);
   if (shown && !s.calls.some((c) => c.result.ok)) return block(`you said '${shown}' but opened and checked nothing in this turn: open it now (canvas_open shows a file beside the chat), or say it is not open`, [shown]);
+  const idle = all ? undefined : idleVerdict(s, draft);
+  if (idle) return idle;
   const canvas = canvasClaim(draft, s);
   if (canvas) return block(`you said '${canvas}' but nothing new was put there (no canvas call worked): call canvas_show now with the full content, or say it is not showing yet`, [canvas]);
   // A receipt line naming a call that was never made is a made-up source, and one real receipt beside it does not excuse it

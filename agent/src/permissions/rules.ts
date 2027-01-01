@@ -465,7 +465,13 @@ export function describeCall(f: CallFacts, args: Record<string, unknown>): { tit
     const text = (v: unknown, n: number): string => (typeof v === "string" ? clip(oneLine(v), n) : "");
     const addrs = (v: unknown): string => (Array.isArray(v) ? clip(v.map((x) => oneLine(String(x))).join(", "), 200) : text(v, 200));
     const compose = op === "save_draft" && !text(args.message_id, 80);
-    title = op === "send" ? "Send an email" : op === "save_draft" ? (compose ? "Save a new email draft in your mailbox" : "Save a draft reply in your mailbox") : "Read your email";
+    title = op === "send" ? "Send an email" : op === "save_draft" ? (compose ? "Save a new email draft in your mailbox" : "Save a draft reply in your mailbox") : op === "edit_draft" ? "Change a draft in your mailbox" : "Read your email";
+    if (op === "edit_draft") {
+      rows.push({ label: "Draft", value: text(args.draft, 160) });
+      for (const e of (Array.isArray(args.edits) ? args.edits : []).slice(0, 5) as { find?: unknown; replace?: unknown }[]) rows.push({ label: text(e?.find, 200) ? "Change" : "Add", value: text(e?.find, 200) ? `${text(e.find, 200)} → ${text(e?.replace, 400)}` : text(e?.replace, 400) });
+      if (text(args.subject, 160)) rows.push({ label: "Subject", value: text(args.subject, 160) });
+      if (addrs(args.to)) rows.push({ label: "To", value: addrs(args.to) });
+    }
     if (op === "send") {
       rows.push({ label: "To", value: addrs(args.to) });
       if (addrs(args.cc)) rows.push({ label: "Cc", value: addrs(args.cc) });

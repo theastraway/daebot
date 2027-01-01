@@ -126,6 +126,7 @@ import { createTaskDecisionTool } from "./board/decision.ts";
 import type { McpConnectService } from "./mcpconnect/service.ts";
 import type { McpServerConfig } from "./mcp/client.ts";
 import { repairMessages } from "./persist.ts";
+import { healState } from "./heal.ts";
 import { botBase } from "./bots/versions.ts";
 import { PermissionService, isSessionMode } from "./permissions/index.ts";
 import type { SessionPermMode } from "./permissions/index.ts";
@@ -1436,7 +1437,10 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
             agendaFacts: botId ? undefined : curAgendaFacts,
           });
         },
-        restore: stored ? { ...stored.state, messages: opts.fresh ? [] : repairMessages(wasInterrupted ? dropOpenTurn(stored.state.messages) : stored.state.messages), violations: stored.violations } : undefined,
+        restore: stored ? (() => {
+          const healed = opts.fresh ? { ...stored.state, messages: [] } : healState({ ...stored.state, messages: repairMessages(stored.state.messages) }, stored.history ?? []);
+          return { ...healed, messages: wasInterrupted ? dropOpenTurn(healed.messages) : healed.messages, violations: stored.violations };
+        })() : undefined,
       });
 
       const entry: Entry = {

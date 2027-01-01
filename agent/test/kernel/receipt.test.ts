@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findClaims, markUnconfirmed, receiptGate, sentClaim, validReceipts } from "../../src/kernel/receipt.ts";
+import { findClaims, markUnconfirmed, receiptGate, idleClaim, sentClaim, validReceipts } from "../../src/kernel/receipt.ts";
 import { rec, state } from "./helpers.ts";
 
 const surf = rec("c1", "web_fetch", { url: "https://x" }, { receipt: "surface" });
@@ -272,4 +272,22 @@ test("receipt: 'it is on the canvas' after the canvas call failed is stopped; af
   const shown = rec("c177", "canvas_show", {}, { receipt: "surface" });
   assert.equal(receiptGate.preAnswer!(state({ calls: [web], allCalls: [bad, shown, web] }), draft), undefined);
   assert.equal(receiptGate.preAnswer!(state({ calls: [], allCalls: [bad] }), "It is not on the canvas yet: the last try failed. I'll show it now."), undefined);
+});
+
+test("receipt: work said, promised or refused in a turn that did none of it is stopped, and the next round must act", () => {
+  const ask = "add one line to the gmail draft";
+  const wrote = rec("c170", "send_email", { action: "draft" }, { receipt: "surface" }); wrote.class = "write";
+  const look = rec("c171", "mind_mail", { action: "search" }, { receipt: "mind" }); look.class = "read";
+  const idle = (d: string, calls = [] as typeof wrote[], user = ask) => idleClaim(state({ userMessage: user, calls, allCalls: [wrote, ...calls] }), d)?.kind;
+  for (const d of ["The draft is updated. Your edits are still there. Still a draft. Not sent.", "The new draft is in Gmail. The old one is deleted.", "I added the line under the second item."]) assert.equal(idle(d), "did", d);
+  assert.equal(idle("The draft is updated.", [look]), "did", "a lookup is not the work");
+  assert.equal(idle("You are right. I can update it. I will do it on the draft that is open."), "will");
+  assert.equal(idle("Saving the draft now. Not asking again."), "will");
+  assert.equal(idle("I cannot edit a compose window that is already on your screen from here."), "cant");
+  assert.equal(idle("The draft is updated.", [wrote]), undefined, "the work was done in this turn");
+  for (const d of ["I have not changed the draft yet.", "Want me to add it after the second item?", "I'll send it once you say go.", "The saved lines I reported were false: no draft was updated."]) assert.equal(idle(d), undefined, d);
+  assert.equal(idle("I saved the draft with your text.", [], "what did you do with the draft?"), undefined, "a recap of real work");
+  const v = receiptGate.preAnswer!(state({ userMessage: ask, calls: [], allCalls: [wrote] }), "The draft is updated.");
+  assert.equal(v?.mustAct, true);
+  assert.match(v?.fallback ?? "", /not done/);
 });

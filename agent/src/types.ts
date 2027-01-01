@@ -53,7 +53,7 @@ export interface Provider {
   /** noReasoning: ask the model to answer straight away (OpenRouter `reasoning.enabled: false`): latency-bound calls such as the speech writer. */
   /** background: no person is waiting on this call (an autopilot turn). OpenRouter-style providers then drop the latency sort, so
    *  routing picks the cheaper endpoint (MIND's proxy: Cohere/DeepInfra cache reads for DeepSeek, to-do 29667ac8). */
-  stream(req: { model: string; messages: Message[]; tools: ToolSpec[]; signal?: AbortSignal; pinModel?: boolean; bot?: string; effort?: Effort; noReasoning?: boolean; background?: boolean }): AsyncIterable<StreamEvent>;
+  stream(req: { model: string; messages: Message[]; tools: ToolSpec[]; signal?: AbortSignal; pinModel?: boolean; bot?: string; effort?: Effort; noReasoning?: boolean; background?: boolean; mustCallTool?: boolean }): AsyncIterable<StreamEvent>;
 }
 
 /** The model tiers the router chooses between (provider/policy.ts has the table; cheapest first). */
@@ -223,6 +223,8 @@ export interface GateVerdict {
   unconfirmed?: string[];
   /** Out of regenerations, ship this text instead of the draft (the draft itself is what must not reach the user). */
   fallback?: string;
+  /** The draft claimed or promised work no call did: the next round must call a tool, not rewrite the sentence. */
+  mustAct?: boolean;
 }
 
 export interface TurnState {

@@ -130,7 +130,7 @@ export function createOpenRouterProvider(cfg: Config, fetchImpl: typeof fetch = 
   const url = opts.url ?? OPENROUTER_URL;
   const cacheMarker = (opts.name ?? "openrouter") === "openrouter" || opts.name === "mind";
 
-  async function open(model: string, req: { messages: Message[]; tools: ToolSpec[]; signal?: AbortSignal; bot?: string; effort?: Effort; noReasoning?: boolean; background?: boolean }): Promise<Response> {
+  async function open(model: string, req: { messages: Message[]; tools: ToolSpec[]; signal?: AbortSignal; bot?: string; effort?: Effort; noReasoning?: boolean; background?: boolean; mustCallTool?: boolean }): Promise<Response> {
     const body: Record<string, unknown> = {
       model,
       // Never put an image in front of a text-only model: OpenRouter answers 404 "No endpoints found that support image input".
@@ -150,7 +150,7 @@ export function createOpenRouterProvider(cfg: Config, fetchImpl: typeof fetch = 
     // turn reads the whole earlier prompt at 0.1x input price instead of paying for it again (Bedrock included).
     // OpenRouter and MIND's proxy (which forwards to OpenRouter) only: a local server would not know the field.
     if (cacheMarker && wantsCacheControl(model)) body.cache_control = { type: "ephemeral" };
-    if (req.tools.length) { body.tools = toWireTools(req.tools); body.tool_choice = "auto"; }
+    if (req.tools.length) { body.tools = toWireTools(req.tools); body.tool_choice = req.mustCallTool ? "required" : "auto"; }
     // The router's reasoning effort (OpenRouter's unified `reasoning` parameter; a model without reasoning ignores it).
     if (req.noReasoning) body.reasoning = { enabled: false };
     else if (req.effort) body.reasoning = { effort: req.effort };
@@ -173,6 +173,8 @@ export function createOpenRouterProvider(cfg: Config, fetchImpl: typeof fetch = 
         if (res.ok && res.body) return res;
         const text = await res.text().catch(() => "");
         const err = opts.errorFor?.(res.status, text, model) ?? new ProviderHttpError(res.status, httpErrorMessage(opts.name, model, res.status, text, res.headers.get("content-type")));
+        // Some models refuse a forced tool call: ask again the ordinary way instead of failing the turn.
+        if (body.tool_choice === "required" && (res.status === 400 || res.status === 404 || res.status === 422)) { body.tool_choice = "auto"; lastErr = err; continue; }
         if (!retryable(res.status)) throw err;
         lastErr = err;
       } catch (e) {
