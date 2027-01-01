@@ -32,6 +32,11 @@ export function mindBrandProblem(html: string): string | undefined {
   if (typed) return "NOT SHOWN: the MIND logo is typed as letters. Use the real file as an <img>: https://www.m-i-n-d.ai/landing-v1/mind-wordmark.png on near-black, https://www.m-i-n-d.ai/logo-words.png on light. Then call canvas_show again.";
   if (!/brand (?:guide|book|kit)|style guide/i.test(text) && /#[0-9a-f]{6}\b|\bword-?mark\b|mind-wordmark|logo-words/i.test(text)) return "NOT SHOWN: the page tells its reader about its own colours or logo file. That note is for the user, not for the page: take it out and call canvas_show again.";
   if (/@media[^{]*prefers-color-scheme/i.test(html)) return "NOT SHOWN: a MIND page has one look and this one changes colours with the reader's light or dark setting, which hides the logo and text. Delete every prefers-color-scheme block, keep the one look, and call canvas_show again.";
+  const images = html.match(/<img\b[^>]*>/gi) ?? [];
+  const logos = images.filter((i) => LOGO.test(i));
+  if (logos.some((i) => /filter\s*:/i.test(i))) return "NOT SHOWN: a CSS filter on the MIND logo removes its red accent. Use the file as it is and call canvas_show again.";
+  // Only when the logo is the page's one picture: on a page with photos, the crop is most likely theirs.
+  if (WHITE_LOGO.test(html) && logos.length === images.length && /object-fit\s*:\s*cover/i.test(html)) return "NOT SHOWN: object-fit: cover cuts letters off mind-wordmark.png, which has no margins. Give it a height and width: auto, remove object-fit, and call canvas_show again.";
   const bg = WHITE_LOGO.test(html) ? pageBackground(html) : undefined;
   if (bg && luminance(bg) > 0.5 && !/data-on-dark/i.test(html)) return `NOT SHOWN: mind-wordmark.png is the white logo and this page's background is light (${bg}), so the logo cannot be seen. Make the page near-black #0c0c0c (the MIND look), or use https://www.m-i-n-d.ai/logo-words.png on light. If the logo really sits on a dark band, put data-on-dark on its <img>. Then call canvas_show again.`;
   return undefined;
