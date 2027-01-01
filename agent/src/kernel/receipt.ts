@@ -515,6 +515,17 @@ export function briefingOnly(s: TurnState): boolean {
   return s.briefing === true && s.calls.length > 0 && s.calls.every((c) => c.class === "read");
 }
 
+const ON_SCREEN_APP = String.raw`(?:Preview|Safari|Chrome|Finder|Acrobat|(?:the|your|a)\s+(?:screen|browser|workspace|desktop|mac))`;
+const ON_SCREEN = new RegExp(String.raw`\b${ON_SCREEN_APP}\s+is\s+(?:now\s+)?(?:open|frontmost|in front|the front app)\b|\b(?:is|are)\s+(?:now\s+|all\s+|both\s+)?(?:open|up|showing)\s+(?:in|on)\s+${ON_SCREEN_APP}\b`, "i");
+/** "Preview is open with your three PDFs": what is on the screen right now, which only a look in this turn can show. */
+export function onScreenClaim(draft: string): string | undefined {
+  for (const line of claimText(draft).split("\n")) for (const sent of line.split(/(?<=[.!?])\s+/)) {
+    const m = ON_SCREEN.exec(sent);
+    if (m && !sent.trim().endsWith("?") && !NOT_A_CLAIM_SENTENCE.test(sent) && !NOT_A_CLAIM_LEAD.test(sent.slice(0, m.index))) return m[0];
+  }
+  return undefined;
+}
+
 function receiptVerdict(s: TurnState, draft: string, all = false): GateVerdict | undefined {
   const earlier = (s.allCalls ?? []).filter((c) => !s.calls.includes(c));
   const block = (reason: string, unconfirmed: string[]): GateVerdict => ({ gate: "receipt", action: "block", reason, unconfirmed });
@@ -523,6 +534,9 @@ function receiptVerdict(s: TurnState, draft: string, all = false): GateVerdict |
   if (wrong.length && !all) return block(wrong[0].reason + (wrong.length > 1 ? ` (${wrong.length - 1} more cited figure${wrong.length > 2 ? "s" : ""} not in their sources: ${wrong.slice(1, 4).map((w) => `'${w.fig}'`).join(", ")})` : ""), wrong.map((w) => w.fig));
   const phantom = phantomCitations(draft, s.calls, earlier);
   if (phantom.length && !all) return block(`#${phantom[0]} is not a call from this chat: cite a call you made, or say plainly you couldn't confirm it`, []);
+  // What is on the user's screen changes: a receipt from an earlier turn proves nothing now (Jan 1 2027: "Preview is open" on a day-old receipt).
+  const shown = onScreenClaim(draft);
+  if (shown && !s.calls.some((c) => c.result.ok)) return block(`you said '${shown}' but opened and checked nothing in this turn: open it now (canvas_open shows a file beside the chat), or say it is not open`, [shown]);
   // 2. Claims: grounding. A fact copied from any successful tool output in this chat is sourced, not guessed.
   const okCalls = [...s.calls, ...earlier].filter((c) => c.result.ok);
   const grounded = okCalls.map((c) => squash(c.result.output));

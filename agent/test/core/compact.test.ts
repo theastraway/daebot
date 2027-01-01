@@ -1,7 +1,7 @@
 // Context compaction: older turns -> one summary note; last 8 turns and all receipt lines kept; never fails the chat.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { SUMMARY_TAG, clipToolOutputs, compactMessages, estimateTokens, needsCompaction, receiptLines } from "../../src/compact.ts";
+import { SUMMARY_TAG, clipToolOutputs, compactMessages, estimateTokens, needsCompaction, receiptLines, windowFor } from "../../src/compact.ts";
 import { createAgentSession } from "../../src/loop.ts";
 import type { Message, Provider, StreamEvent } from "../../src/types.ts";
 import { FakeKernel, FakeSync, baseCfg, collect, usage } from "./helpers.ts";
@@ -139,4 +139,22 @@ test("loop: past the threshold the session compacts, tells the user, and keeps a
   const state = session.exportState!();
   assert.ok(state.messages.some((m) => m.role === "system" && m.content.startsWith(SUMMARY_TAG)));
   assert.ok(state.messages.filter((m) => m.role === "user").length <= 9, "history stays bounded");
+});
+
+test("a model that holds more gets a larger window; an operator's own setting is kept", () => {
+  assert.equal(windowFor("x-ai/grok-4.7", 128_000), 256_000);
+  assert.equal(windowFor("anthropic/claude-opus-5.6"), 256_000);
+  assert.equal(windowFor("some/unknown-model", 128_000), 128_000);
+  assert.equal(windowFor("x-ai/grok-4.7", 64_000), 64_000);
+});
+
+test("record ids found in the compacted turns survive, with what they belong to (Jan 1 2027: three invoices it had just found were forgotten)", async () => {
+  const { p } = summarizer("The user wants the January invoices.");
+  const msgs = convo(12);
+  const id = "1f2e3d4c-5b6a-4789-8abc-def012345678";
+  msgs.splice(3, 0, { role: "tool", name: "x", toolCallId: "t1", content: `${"y".repeat(5000)} INV-9 | draft | id=${id}` } as Message);
+  const r = await compactMessages(msgs, { provider: p, model: "c" });
+  assert.match(r!.messages[1].content, new RegExp(`INV-9 \\| draft \\| id=${id}`));
+  const again = await compactMessages([r!.messages[0], r!.messages[1], ...convo(12).slice(1)], { provider: p, model: "c" });
+  assert.match(again!.messages[1].content, new RegExp(id), "and the next compaction keeps it too");
 });

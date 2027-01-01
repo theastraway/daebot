@@ -238,3 +238,13 @@ test("receipt: media just made and shown in the answer backs 'done' without a SU
   // Showing the image backs only the completion words: an invented money fact beside it still blocks.
   assert.equal(receiptGate.preAnswer!(state({ calls: [img] }), show + "\n\nYour Stripe balance is $4,210.")?.action, "block");
 });
+
+test("receipt: 'it is open on your screen' needs a look in this very turn", () => {
+  const old = rec("c102", "desktop_bash", {}, { receipt: "surface" });
+  const now = rec("c103", "desktop_bash", {}, { receipt: "surface" });
+  const draft = "Preview is open with the three real PDFs.\nSURFACE✓ #c102 open on Documents";
+  assert.equal(receiptGate.preAnswer!(state({ calls: [], allCalls: [old] }), draft)?.action, "block");
+  assert.equal(receiptGate.preAnswer!(state({ calls: [], allCalls: [old] }), "Both PDFs are open in Preview.")?.action, "block");
+  assert.equal(receiptGate.preAnswer!(state({ calls: [now], allCalls: [old, now] }), "Both PDFs are open in Preview."), undefined);
+  assert.equal(receiptGate.preAnswer!(state({ calls: [], allCalls: [] }), "I'll check whether it is open in Preview. They are not open in Preview. The office is open on Monday."), undefined);
+});

@@ -91,7 +91,7 @@ export function createMindClient(cfg: Config, fetchImpl?: typeof fetch, opts: Mi
     try {
       const init: RequestInit = {
         method: route.method,
-        headers: { "X-API-Key": key, "Content-Type": "application/json", Accept: "application/json", ...(opts.bot ? { "X-MIND-Bot": opts.bot } : {}) },
+        headers: { "X-API-Key": key, "Content-Type": "application/json", Accept: route.binary ? "*/*" : "application/json", ...(opts.bot ? { "X-MIND-Bot": opts.bot } : {}) },
         signal: ctrl.signal,
       };
       if (route.method !== "GET" && route.method !== "DELETE") init.body = JSON.stringify(route.body ?? {});
@@ -103,6 +103,7 @@ export function createMindClient(cfg: Config, fetchImpl?: typeof fetch, opts: Mi
         if (signal?.aborted) throw new MindHttpError(`MIND ${label}: aborted`, -1);
         throw new MindHttpError(aborted ? `MIND ${label}: timed out after ${Math.round(ms / 1000)}s` : `MIND ${label}: network error (${scrub(String((e as Error)?.message ?? e)).slice(0, 80)})`, 0);
       }
+      if (res.ok && route.binary) return Buffer.from(await res.arrayBuffer()).toString("latin1");
       const text = await res.text();
       if (!res.ok) {
         let detail = "";
@@ -203,6 +204,9 @@ export function createMindClient(cfg: Config, fetchImpl?: typeof fetch, opts: Mi
     },
     async rest(r, signal) {
       return parse(await request(`${r.method} ${r.path.split("?")[0]}`, { method: r.method, path: r.path, ...(r.query ? { query: r.query } : {}), ...(r.body !== undefined ? { body: r.body as Record<string, unknown> } : {}), ...(r.noRetry ? { noRetry: true } : {}), ...(r.timeoutMs ? { timeoutMs: r.timeoutMs } : {}), ...(r.root === "backend" ? { root: "backend" as const } : {}) }, signal));
+    },
+    async bytes(r, signal) {
+      return Buffer.from(await request(`GET ${r.path}`, { method: "GET", path: r.path, binary: true, ...(r.timeoutMs ? { timeoutMs: r.timeoutMs } : {}), ...(r.root === "backend" ? { root: "backend" as const } : {}) }, signal), "latin1");
     },
     async call(tool, args, signal) {
       const name = tool.replace(/^mind_/, "");

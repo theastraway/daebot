@@ -149,14 +149,14 @@ test("cycle: an open setup ask whose connection exists is closed as connected; t
   assert.ok(!openAsks(f).some((t) => /analytics data source/i.test(t.title)), "paying accounts are measured: no analytics ask");
 });
 
-// Dec 31 2026 (to-do 9fbcd1d5): the Dec 31 owner batch listed 13 sign-ins again. Four were feedback intake (Hook, Kobe, MIND for Science, and
+// Dec 31 2026 (to-do 9fbcd1d5): the Dec 31 owner batch listed 13 sign-ins again. Four were feedback intake (Hook, Acme, MIND for Science, and
 // Wick's contact-form Blob token) and fell into "other:" topics, which no kpi.covered note can match, so they came back every day.
 test("feedback intake is its own setup topic, so an operator note covers it; mailbox and CI asks keep their topics", async () => {
   const cases: [string, string][] = [
     ["Connect a feedback channel", "feedback"],
-    ["Enable one reachable feedback channel for Kobe AI", "feedback"],
+    ["Enable one reachable feedback channel for Acme AI", "feedback"],
     ["Set up a feedback intake channel for MIND for Science", "feedback"],
-    ["Request Andrew to authorize a Vercel Blob read token for the contact form", "feedback"],
+    ["Request Jordan to authorize a Vercel Blob read token for the contact form", "feedback"],
     ["Decide whether to pause the Feedback triage routine or connect a feedback intake channel", "feedback"],
     ["Set up a support inbox", "support-mailbox"],
     ["** Connect a support mailbox or define the support channel for triage", "support-mailbox"],

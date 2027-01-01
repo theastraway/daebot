@@ -23,7 +23,16 @@ export type DocMime = (typeof DOC_MIMES)[number];
 export type AttachmentMime = PhotoMime | DocMime;
 export const ACCEPTED_MIMES = [...PHOTO_MIMES, ...DOC_MIMES] as const;
 export const isDocMime = (m: string): m is DocMime => (DOC_MIMES as readonly string[]).includes(m);
-export type AttachmentKind = "photo" | "document";
+export type AttachmentKind = "photo" | "document" | "file";
+/** Other files shown in the Workspace (canvas_open): text that is previewed, and files that can only be downloaded. Never an upload type. */
+export const FILE_MIMES = ["text/plain", "text/csv", "text/markdown", "text/html", "application/json", "image/svg+xml",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  "application/vnd.openxmlformats-officedocument.presentationml.presentation", "application/zip", "application/octet-stream"] as const;
+export type FileMime = (typeof FILE_MIMES)[number];
+export type StoredMime = AttachmentMime | FileMime;
+export const isTextMime = (m: string): boolean => m.startsWith("text/") || m === "application/json" || m === "image/svg+xml";
+/** What a stored attachment is served as. A page or a drawing someone else wrote is never served as one from Daebot's own address. */
+export const servedMime = (m: string): string => ((ACCEPTED_MIMES as readonly string[]).includes(m) ? m : isTextMime(m) ? "text/plain; charset=utf-8" : "application/octet-stream");
 
 export const MAX_PHOTOS_PER_MESSAGE = 5;
 /** Decoded bytes per photo. The web client shrinks to 1568px JPEG first, which is a few hundred KB; this is the hard ceiling. */
@@ -41,7 +50,7 @@ const MAX_SIDE = 12_000;
 
 // ---------------------------------------------------------------- validation
 
-export interface UploadedPhoto { name: string; mime: AttachmentMime; /** "photo" (default) or "document"; checkPhotos always sets it */ kind?: AttachmentKind; data: Buffer; width: number; height: number; pages?: number }
+export interface UploadedPhoto { name: string; mime: StoredMime; /** "photo" (default), "document" or "file"; checkPhotos always sets it */ kind?: AttachmentKind; data: Buffer; width: number; height: number; pages?: number }
 export type PhotoCheck = { ok: true; photos: UploadedPhoto[] } | { ok: false; status: number; error: string };
 
 const fail = (status: number, error: string): PhotoCheck => ({ ok: false, status, error });
@@ -100,6 +109,30 @@ export function imageSize(buf: Buffer, mime: PhotoMime): { width: number; height
   } catch {
     return undefined;
   }
+}
+
+const EXT_MIME: Record<string, FileMime> = {
+  csv: "text/csv", tsv: "text/csv", md: "text/markdown", markdown: "text/markdown", html: "text/html", htm: "text/html", json: "application/json", svg: "image/svg+xml",
+  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document", xlsx: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  pptx: "application/vnd.openxmlformats-officedocument.presentationml.presentation", zip: "application/zip",
+};
+
+/** Any file's bytes as a stored attachment: what it is comes from the bytes first, its name second. A string is why it cannot be kept. */
+export function fileFromBytes(rawName: string, data: Buffer): UploadedPhoto | string {
+  if (!data.length) return "the file is empty";
+  if (data.length > MAX_DOC_BYTES) return `the file is ${(data.length / 1048576).toFixed(1)} MB; the limit is ${MAX_DOC_BYTES / 1048576} MB`;
+  const name = cleanName(rawName, "file");
+  if (isPdf(data)) return { name, mime: "application/pdf", kind: "document", data, width: 0, height: 0, pages: pdfText(data).pageCount };
+  if (data.length <= MAX_PHOTO_BYTES) for (const mime of PHOTO_MIMES) {
+    const s = imageSize(data, mime);
+    if (s && s.width > 0 && s.height > 0 && s.width <= MAX_SIDE && s.height <= MAX_SIDE) return { name, mime, kind: "photo", data, ...s };
+  }
+  const ext = name.includes(".") ? name.split(".").pop()!.toLowerCase() : "";
+  const byName = Object.hasOwn(EXT_MIME, ext) ? EXT_MIME[ext] : undefined;
+  let text = !data.includes(0);
+  if (text) try { new TextDecoder("utf-8", { fatal: true }).decode(data); } catch { text = false; }
+  const mime: FileMime = text ? (byName && isTextMime(byName) ? byName : "text/plain") : byName && !isTextMime(byName) ? byName : "application/octet-stream";
+  return { name, mime, kind: "file", data, width: 0, height: 0 };
 }
 
 /**
@@ -169,7 +202,7 @@ export function messageWithPhotos(text: string, photos: PhotoRef[] | undefined):
 
 // ---------------------------------------------------------------- store
 
-export interface PhotoMeta extends PhotoRef { mime: AttachmentMime; bytes: number; at: number }
+export interface PhotoMeta extends PhotoRef { mime: StoredMime; bytes: number; at: number }
 
 /** The client-facing reference for a stored attachment. A document says so (`kind: "document"` + its page count); a photo's shape is unchanged from before documents existed. */
 export function photoRef(m: PhotoMeta): PhotoRef {
@@ -268,19 +301,33 @@ export class PhotoStore {
     });
   }
 
+  /** Keeps a file the Workspace shows (canvas_open, an invoice). The same bytes under the same name are kept once per chat. */
+  async keepFile(sessionId: string, name: string, data: Buffer): Promise<{ ok: true; meta: PhotoMeta } | { ok: false; error: string }> {
+    const f = fileFromBytes(name, data);
+    if (typeof f === "string") return { ok: false, error: f };
+    for (const m of this.list(sessionId)) {
+      if (m.name !== f.name || m.bytes !== data.length) continue;
+      const had = await this.read(sessionId, m.id);
+      if (had?.data.equals(data)) return { ok: true, meta: m };
+    }
+    const r = await this.add(sessionId, [f]);
+    return r.ok ? { ok: true, meta: r.photos[0] } : { ok: false, error: r.error };
+  }
+
   /** Device sync: stores an attachment made on another device, under the SAME id (the transcript names attachments by id). Idempotent. */
   importPhoto(sessionId: string, meta: PhotoMeta, data: Buffer): Promise<AddResult> {
     return this.serial(sessionId, async (): Promise<AddResult> => {
       if (!isPhotoId(meta.id)) return { ok: false, status: 400, error: "bad id" };
-      if (!(ACCEPTED_MIMES as readonly string[]).includes(meta.mime ?? "")) return { ok: false, status: 415, error: "unsupported attachment type" };
+      const other = (FILE_MIMES as readonly string[]).includes(meta.mime ?? "");
+      if (!other && !(ACCEPTED_MIMES as readonly string[]).includes(meta.mime ?? "")) return { ok: false, status: 415, error: "unsupported attachment type" };
       const doc = isDocMime(meta.mime);
-      const cap = doc ? MAX_DOC_BYTES : MAX_PHOTO_BYTES;
+      const cap = doc || other ? MAX_DOC_BYTES : MAX_PHOTO_BYTES;
       if (data.length === 0 || data.length > cap) return { ok: false, status: 413, error: doc ? "document too large" : "photo too large" };
       let width = 0, height = 0, pages: number | undefined;
       if (doc) {
         if (!isPdf(data)) return { ok: false, status: 400, error: "not a valid PDF" };
         pages = pdfText(data).pageCount;
-      } else {
+      } else if (!other) {
         const size = imageSize(data, meta.mime as PhotoMime);
         if (!size || size.width < 1 || size.height < 1) return { ok: false, status: 400, error: "not a valid image" };
         width = size.width; height = size.height;
@@ -292,7 +339,7 @@ export class PhotoStore {
       if (this.ownerBytes() + data.length > MAX_OWNER_BYTES) return { ok: false, status: 413, error: "attachment storage is full" };
       const dir = this.sdir(sessionId);
       const n = Number(/^p(\d+)$/.exec(meta.id)?.[1] ?? 0);
-      const kept: PhotoMeta = { id: meta.id, name: cleanName(meta.name, meta.id), width, height, mime: meta.mime, kind: doc ? "document" : "photo", ...(pages ? { pages } : {}), bytes: data.length, at: Number(meta.at) || Date.now() };
+      const kept: PhotoMeta = { id: meta.id, name: cleanName(meta.name, meta.id), width, height, mime: meta.mime, kind: doc ? "document" : other ? "file" : "photo", ...(pages ? { pages } : {}), bytes: data.length, at: Number(meta.at) || Date.now() };
       try {
         await mkdir(dir, { recursive: true, mode: 0o700 });
         await writeFile(join(dir, `${meta.id}.bin`), data, { mode: 0o600 });

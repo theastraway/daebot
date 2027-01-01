@@ -279,6 +279,8 @@ export interface MindClient {
   /** One REST call on /developer/v1 with this client's key, parsed JSON back (the Studio Projects board, gateway/work.ts). Absent on fakes. */
   /** root "backend": MIND's API origin, for the app routes outside /developer/v1 (the mind maps at /mindmaps). */
   rest?(route: { method: "GET" | "POST" | "PATCH" | "PUT" | "DELETE"; path: string; query?: Record<string, string>; body?: unknown; noRetry?: boolean; timeoutMs?: number; root?: "backend" }, signal?: AbortSignal): Promise<unknown>;
+  /** One GET whose answer is a file (an invoice PDF), as bytes. Absent on fakes. */
+  bytes?(route: { path: string; root?: "backend"; timeoutMs?: number }, signal?: AbortSignal): Promise<Buffer>;
 }
 
 export interface SessionSync {
@@ -327,7 +329,7 @@ export interface NoticeAction { kind: "move_to_cloud" | "run_here"; label: strin
 export type AgentEvent =
   | { type: "text"; delta: string }                                   // streaming assistant text
   | { type: "toolStart"; receiptId: string; tool: string; args: Record<string, unknown> }
-  | { type: "toolEnd"; receiptId: string; tool: string; ok: boolean; preview: string; /** mind_decision_record: the receipt id it filed */ decisionId?: string; /** A routed simulator job only: the screenshot, back to the web user who asked (devices/simulator-hosted.ts). */ images?: string[] }
+  | { type: "toolEnd"; receiptId: string; tool: string; ok: boolean; preview: string; /** mind_decision_record: the receipt id it filed */ decisionId?: string; /** A file this call opened in the Workspace. */ file?: ShownFile; /** A routed simulator job only: the screenshot, back to the web user who asked (devices/simulator-hosted.ts). */ images?: string[] }
   // kernel intervened (or would have). tool/args: the call a pre-tool gate refused or held (the Studio audit trail reads them).
   | { type: "gate"; verdict: GateVerdict; enforced: boolean; tool?: string; args?: Record<string, unknown> }
   | { type: "confirm"; id: string; tool: string; args: Record<string, unknown>; reason: string } // needs a new user message
@@ -372,7 +374,9 @@ export type AgentEvent =
 export interface PermissionOption { id: string; label: string; broad: boolean }
 
 /** An attachment on a user's message: a photo, or a document (PDF). The bytes live server-side per session (src/photos.ts); the model reaches a photo through view_photo and a document through read_document. */
-export interface PhotoRef { id: string; name: string; width: number; height: number; kind?: "photo" | "document"; pages?: number }
+export interface PhotoRef { id: string; name: string; width: number; height: number; kind?: "photo" | "document" | "file"; pages?: number }
+/** A file a tool opened in the Workspace (canvas_open, mind_invoices): its bytes are in the chat's own attachment store under `id`. */
+export interface ShownFile { id: string; name: string; title: string; mime: string; bytes: number; pages?: number }
 
 // A persisted transcript item: live AgentEvents plus the user's own messages (which are never live events).
 // id = stable message id (menu: reactions, unread, reply). rid = the run (request) that produced it. quote = the message a user reply answers.

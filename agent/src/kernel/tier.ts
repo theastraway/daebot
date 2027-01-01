@@ -35,6 +35,10 @@ export function tierAllows(tier: Tier, tool: Pick<Tool, "spec" | "class" | "clas
   // else, so a staff user (every hosted account that is not an admin) may send their own email. The danger gate still asks before every
   // send with the exact recipients and text, and the permission rules and blocked domains still apply.
   if (tier === "staff" && tool.spec.name === "send_email" && isOwnMailTool(tool)) return true;
+  // A public identity (a stranger talking to a bot) never reads the owner's invoices or MIND apps, and never opens a file from the owner's computer.
+  if (tier === "public" && (tool.spec.name === "mind_invoices" || tool.spec.name === "mind_app" || tool.spec.name === "canvas_open")) return false;
+  // mind_invoices sends and deletes only the signed-in user's OWN invoices, with their own MIND key; the danger gate still asks every time.
+  if (tier === "staff" && (tool.spec.name === "mind_invoices" || tool.spec.name === "mind_app")) return true;
   // bot_manage deletes only the user's OWN bot (local, their own data) and always asks first (irreversible class), so staff may reach it.
   if (tier === "staff" && tool.spec.name === "bot_manage") return true;
   // With no args (listing) judge by the loosest class the tool can take: static class, then classFor({}) is not trusted.
