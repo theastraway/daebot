@@ -101,3 +101,6 @@
   .ob-opts { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (prefers-reduced-motion: reduce) { .ob-tile { transition: none; } }
+.ob-sub { text-wrap: balance; }
+.ob-mine { display: flex; flex-wrap: wrap; justify-content: center; gap: 18px 14px; margin-top: 10px; }
+.ob-mine-one { width: 96px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
