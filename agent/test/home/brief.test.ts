@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { factsBrief, mailFromMind, nameFromContext, parseBrief, pickTodos, spokenOpener, todosFromMind, writeBrief, briefMessages, BRIEF_SYSTEM } from "../../src/home/brief.ts";
+import { factsBrief, mailFromMind, nameFromContext, nameFromProfile, parseBrief, pickTodos, spokenOpener, todosFromMind, whoLine, writeBrief, briefMessages, BRIEF_SYSTEM } from "../../src/home/brief.ts";
 import type { BriefInputs, BriefTodo } from "../../src/home/brief.ts";
 import type { Provider, StreamEvent } from "../../src/types.ts";
 
@@ -22,6 +22,29 @@ test("nameFromContext reads the first name from MIND's identity text", () => {
   assert.equal(nameFromContext(CTX), "Anthony");
   assert.equal(nameFromContext("# Canonical User Identity — Maria Lopez\nstuff"), "Maria");
   assert.equal(nameFromContext("nothing here"), "");
+});
+
+test("a name in the user's documents is never taken for the user's (Jan 1 2027: a client was greeted as Anthony)", async () => {
+  const context = "## RECENT\n- Anthony Conti operating standard - used by Castaldi Ventures Daebot\n  name: Anthony\n- Talked to Anthony about the site";
+  const out = '{"name":"Anthony","line":"The site is waiting on you.","starters":[{"label":"Open the site","prompt":"Open the site."}]}';
+  const inp: BriefInputs = { ...INP, context };
+  const greet = async (userName?: string) => (await writeBrief({ provider: new Writer(out), model: "m", inputs: { ...inp, ...(userName === undefined ? {} : { userName }) } }))?.brief.name;
+  assert.equal(await greet("Andrew"), "Andrew");
+  assert.equal(await greet(""), "", "no name on the profile: no name in the greeting");
+  assert.equal(await greet(), "", "profile not read: still no guess");
+  assert.equal(factsBrief({ ...inp, userName: "Andrew" }).name, "Andrew");
+  assert.match(briefMessages({ ...inp, userName: "Andrew" })[1].content as string, /^Today is .*\n\nUser: Andrew\n/);
+  assert.match(whoLine("Andrew"), /^User: Andrew\. Other people/);
+  assert.match(whoLine(""), /Never call them by a name/);
+  assert.equal(whoLine(undefined), "");
+});
+
+test("nameFromProfile: the display name's first word, never the username or email", () => {
+  assert.equal(nameFromProfile('{"username":"andrewcastaldi","display_name":"Andrew Castaldi"}'), "Andrew");
+  assert.equal(nameFromProfile({ username: "andrewcastaldi", display_name: null }), "");
+  assert.equal(nameFromProfile({ username: "x", display_name: "x@y.com" }), "");
+  assert.equal(nameFromProfile("MIND is down"), undefined);
+  assert.equal(nameFromProfile({ detail: "error" }), undefined);
 });
 
 test("factsBrief: a real line and starters from the to-dos; bots get their own; nothing at all is empty", () => {

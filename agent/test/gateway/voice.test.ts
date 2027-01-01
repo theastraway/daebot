@@ -230,6 +230,7 @@ test("GET /home/brief: the user's opening from their MIND to-dos, written by the
   const writer = new FakeProvider([{ text: '{"name":"Alice","line":"The Q4 budget is waiting on you.","starters":[{"label":"Finish Q4 budget","prompt":"Help me finish the Q4 budget."},{"label":"Plan my day","prompt":"Plan my day."}]}' }]);
   const r = await rig(writer);
   try {
+    r.fake.displayNames = { alice: "Alice Example" };
     r.fake.todos = [{ todo_id: "t1", title: "Finish the Q4 budget", status: "in_progress", priority: "high", waiting_on_reply: true }];
     const alice = await r.cookie(r.keys.alice);
     assert.equal((await http(r.gw.url, "GET", "/home/brief", { headers: H })).status, 401);
