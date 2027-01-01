@@ -293,6 +293,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     for (const m of deps.restore.messages) if (m.role === "assistant" && m.toolCalls?.length) { recentRounds.push(m.toolCalls.map((c) => c.name)); if (recentRounds.length > 3) recentRounds.shift(); }
     for (const m of deps.restore.messages) if (m.role === "user") { userHistory.push(m.content); priorUser.push(m.content); }
     receiptCounter = deps.restore.receiptCounter ?? 0;
+    state.receiptsIssued = receiptCounter;
     totalCost = deps.restore.totalCostUsd ?? 0;
     state.userMessageIndex = deps.restore.userMessageIndex ?? 0;
     localViolations.push(...(deps.restore.violations ?? []));
@@ -473,6 +474,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     let failure = "";
     let pendingNarration = "";
     let regenerations = 0;
+    let mustAct = false; // the last draft claimed or promised work nothing did: the next round has to call a tool
     let answerChain: (typeof answerChains)[number] | undefined; // this turn's chain of final-draft blocks (see answerChains)
     // Every draft the receipt gate withheld this turn. The user saw none of it; if the turn runs out of
     // regenerations, the fullest one ships (marked unverified) so the content is never silently lost.
@@ -522,6 +524,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
 
         // ---- provider call. Text streams to the client as it arrives; if pre_answer then withholds the draft,
         // a `retract` event tells every surface to take it back before the regenerated text streams.
+        const forced = mustAct && specs.length > 0; mustAct = false;
         let text = "";
         const toolCalls: ToolCall[] = [];
         let usage: Usage | undefined;
@@ -536,7 +539,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
           const said = withServedModel(messages[0].content, { model: servedFor.get(useModel) ?? useModel, chosen: modelNow(), ...(deps.identity ?? {}) });
           if (said !== messages[0].content) messages[0] = { role: "system", content: said };
         }
-        for await (const ev of abortableStream(provider.stream({ model: useModel, messages: [...sendMessages], tools: specs, signal, ...(useEffort ? { effort: useEffort } : {}), ...(turnLane === "autopilot" ? { background: true } : {}) }) as AsyncIterable<StreamEvent>, signal)) {
+        for await (const ev of abortableStream(provider.stream({ model: useModel, messages: [...sendMessages], tools: specs, signal, ...(useEffort ? { effort: useEffort } : {}), ...(turnLane === "autopilot" ? { background: true } : {}), ...(forced ? { mustCallTool: true } : {}) }) as AsyncIterable<StreamEvent>, signal)) {
           if (ev.type === "text") { text += ev.delta; if (ev.delta) yield { type: "text", delta: ev.delta }; }
           else if (ev.type === "thinking") { if (ev.delta) yield { type: "thinking", delta: ev.delta }; } // inner voice: shown, never part of `text`
           else if (ev.type === "toolCall") toolCalls.push(ev.call);
@@ -652,6 +655,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         if (!enforced()) { finalText = stripWithheldMarks(text); yield* emitUsage(); break; }
         if (regenerations < MAX_REGENERATIONS) {
           regenerations++;
+          mustAct = verdict.mustAct === true;
           withheldDrafts.push(text);
           const handoff = verdict.gate === "coder-safety";
           messages.push({ role: "assistant", content: handoff ? WITHHELD_MARK : `${WITHHELD_MARK}\n${text}` });
@@ -774,13 +778,13 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
 
   /** This chat's context fill, for the composer's auto-compact meter. */
   function contextFill(used: number): ContextFill {
-    return { used: Math.max(0, Math.round(used)), window: windowFor(modelNow(), cfg.contextWindow), compactAt: cfg.compactAt ?? (deps.focus === true ? 0.4 : 0.6) };
+    return { used: Math.max(0, Math.round(used)), window: windowFor(modelNow(), cfg.contextWindow), compactAt: cfg.compactAt ?? 0.6 };
   }
 
   // Context compaction: past compactAt x contextWindow, older turns become one summary note (cheap model).
   async function* maybeCompact(signal?: AbortSignal): AsyncGenerator<AgentEvent> {
     const window = windowFor(modelNow(), cfg.contextWindow);
-    const ratio = cfg.compactAt ?? (deps.focus === true ? 0.4 : 0.6);
+    const ratio = cfg.compactAt ?? 0.6;
     if (!needsCompaction(messages, window, ratio)) return;
     let r: Awaited<ReturnType<typeof compactMessages>>;
     try { r = await compactMessages(messages, { provider, model: cfg.models.cheap, signal }); } catch (e) {
@@ -1027,6 +1031,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
       if (stamped) args = stamped;
     }
     const receiptId = `c${++receiptCounter}`;
+    state.receiptsIssued = receiptCounter;
     const execCall: ToolCall = args === call.args ? call : { ...call, args };
     yield { type: "toolStart", receiptId, tool: tool.spec.name, args };
     // A long tool (loop) reports progress while it runs: each report is yielded as it arrives, then the result.

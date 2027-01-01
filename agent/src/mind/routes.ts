@@ -249,6 +249,8 @@ function emailRoute(args: Record<string, unknown>, action: string): Route {
   switch (action) {
     case "status": return { method: "GET", path: "/email/status", root, timeoutMs };
     case "inbox": return { method: "GET", path: "/email/inbox", root, timeoutMs, query: toQuery(pick(args, ["top", "unread_only", "page_token"])) };
+    case "drafts": return { method: "GET", path: "/email/drafts", root, timeoutMs, query: toQuery(pick(args, ["q", "provider"])) };
+    case "edit_draft": return { method: "POST", path: "/email/draft/edit", root, timeoutMs: 60_000, noRetry: true, body: { ...pick(args, ["draft", "edits", "body_text", "subject", "provider"]), ...Object.fromEntries(["to", "cc", "bcc"].filter((k) => Array.isArray(args[k])).map((k) => [k, args[k]])) } };
     case "search": return { method: "GET", path: "/email/search", root, timeoutMs, query: toQuery(pick(args, ["q", "limit"])) };
     case "thread": return { method: "GET", path: `/email/thread/${need(args, "thread_id", "email", action)}`, root, timeoutMs };
     case "message": return { method: "GET", path: `/email/message/${need(args, "message_id", "email", action)}`, root, timeoutMs };

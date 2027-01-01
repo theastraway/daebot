@@ -52,10 +52,14 @@ async function drawPdf({ stage, data, h, alive }) {
   if (!alive()) { void task.destroy(); return () => {}; }
   const wrap = h("div", "fv-pdf"), bar = h("div", "fv-bar"), scroll = h("div", "fv-scroll");
   scroll.tabIndex = 0; scroll.setAttribute("aria-label", "Pages");
-  const where = h("span", "fv-where", `Page 1 of ${doc.numPages}`);
+  const where = h("label", "fv-where"), pageIn = document.createElement("input");
+  pageIn.className = "fv-page-in"; pageIn.type = "text"; pageIn.inputMode = "numeric"; pageIn.value = "1"; pageIn.setAttribute("aria-label", "Go to page"); pageIn.title = "Type a page number and press Enter";
+  where.append("Page", pageIn, `of ${doc.numPages}`);
   const btn = (text, label) => { const b = h("button", "cv-tbtn", text); b.type = "button"; b.setAttribute("aria-label", label); b.title = label; return b; };
   const out = btn("−", "Zoom out"), pct = h("span", "fv-pct", ""), inn = btn("+", "Zoom in"), fit = btn("Fit width", "Fit the page to the width");
-  bar.append(where, out, pct, inn, fit);
+  const up = btn("Previous", "Previous page"), down = btn("Next", "Next page");
+  bar.append(where, up, down, h("span", "fv-gap"), out, pct, inn, fit);
+  up.hidden = down.hidden = doc.numPages < 2; pageIn.disabled = doc.numPages < 2;
   wrap.append(bar, scroll); stage.replaceChildren(wrap);
   const first = await doc.getPage(1), base = first.getViewport({ scale: 1 });
   let zoom = 1, stopped = false, gen = 0;
@@ -90,7 +94,15 @@ async function drawPdf({ stage, data, h, alive }) {
   const again = () => { gen++; pct.textContent = `${Math.round(fitScale(base) * zoom * 100)}%`; pages.forEach(size); for (const p of near) void draw(p); };
   const to = (z) => { const at = scroll.scrollTop / Math.max(1, scroll.scrollHeight); zoom = Math.max(0.25, Math.min(5, z)); again(); scroll.scrollTop = at * scroll.scrollHeight; };
   out.addEventListener("click", () => to(zoom / 1.25)); inn.addEventListener("click", () => to(zoom * 1.25)); fit.addEventListener("click", () => to(1));
-  scroll.addEventListener("scroll", () => { const mid = scroll.scrollTop + scroll.clientHeight / 2; let n = 1; for (const p of pages) if (p.box.offsetTop - scroll.offsetTop <= mid) n = p.n; where.textContent = `Page ${n} of ${doc.numPages}`; }, { passive: true });
+  const pageAt = () => { const mid = scroll.scrollTop + scroll.clientHeight / 2; let n = 1; for (const p of pages) if (p.box.offsetTop - scroll.offsetTop <= mid) n = p.n; return n; };
+  const mark = () => { const n = pageAt(); if (document.activeElement !== pageIn) pageIn.value = String(n); up.disabled = n <= 1; down.disabled = n >= doc.numPages; };
+  const toPage = (n) => { const p = pages[Math.max(1, Math.min(doc.numPages, n)) - 1]; scroll.scrollTop = p.box.offsetTop - scroll.offsetTop - 12; mark(); };
+  up.addEventListener("click", () => toPage(pageAt() - 1)); down.addEventListener("click", () => toPage(pageAt() + 1));
+  const typed = () => { const n = parseInt(pageIn.value, 10); if (n) toPage(n); pageIn.value = String(pageAt()); };
+  pageIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); typed(); pageIn.select(); } });
+  pageIn.addEventListener("focus", () => pageIn.select()); pageIn.addEventListener("blur", typed);
+  scroll.addEventListener("keydown", (e) => { const by = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0; if (by && scroll.scrollWidth <= scroll.clientWidth) { e.preventDefault(); toPage(pageAt() + by); } });
+  scroll.addEventListener("scroll", mark, { passive: true }); mark();
   let width = scroll.clientWidth, timer = 0;
   const ro = new ResizeObserver(() => { if (Math.abs(scroll.clientWidth - width) < 4) return; width = scroll.clientWidth; clearTimeout(timer); timer = setTimeout(again, 120); });
   ro.observe(scroll);

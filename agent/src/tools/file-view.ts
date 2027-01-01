@@ -146,7 +146,7 @@ export function createOpenTool(o: { store: Pick<PhotoStore, "read" | "list">; op
           if (!r.ok) return fail(r.code === "timeout" ? "the computer did not answer; it may be asleep" : r.error || "the desktop app could not read it");
           const t = r.result as ToolResult | null;
           if (!t || typeof t.output !== "string") return fail("the desktop app answered with something that is not a file");
-          if (!t.ok && /is not a desktop tool/.test(t.output)) return fail("the Daebot app on that computer is too old to hand over files; it needs the latest version (Settings, Check for updates)");
+          if (!t.ok && /is not a desktop tool/.test(t.output)) return fail("the Daebot app on that computer is too old to hand over files; it needs the latest version (Settings, Check for updates). NOTHING was shown. For an html, svg, markdown, CSV or text file, read it and pass its content to canvas_show now; only a PDF or picture has to wait for the update");
           return t;
         });
       } else data = await readWhole((offset) => readFileChunk({ path, offset }, ctx.cwd));

@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { findClaims, receiptGate, validReceipts } from "../../src/kernel/receipt.ts";
+import { canvasClaim, findClaims, markUnconfirmed, receiptGate, idleClaim, sentClaim, validReceipts } from "../../src/kernel/receipt.ts";
 import { rec, state } from "./helpers.ts";
 
 const surf = rec("c1", "web_fetch", { url: "https://x" }, { receipt: "surface" });
@@ -247,4 +247,65 @@ test("receipt: 'it is open on your screen' needs a look in this very turn", () =
   assert.equal(receiptGate.preAnswer!(state({ calls: [], allCalls: [old] }), "Both PDFs are open in Preview.")?.action, "block");
   assert.equal(receiptGate.preAnswer!(state({ calls: [now], allCalls: [old, now] }), "Both PDFs are open in Preview."), undefined);
   assert.equal(receiptGate.preAnswer!(state({ calls: [], allCalls: [] }), "I'll check whether it is open in Preview. They are not open in Preview. The office is open on Monday."), undefined);
+});
+
+test("receipt: 'sent' with invented receipts is stopped, even beside a real one; a real send or a record that says so passes", () => {
+  const look = rec("c159", "view_photo", {}, { receipt: "surface" });
+  const draft = "Invoice A and Invoice B are sent. Invoice C is not.\n\nSURFACE✓ #c162 INV-9 sent to a@example.com. Status sent.\n\nSURFACE✓ #c159 The screenshot names no amount.";
+  const v = receiptGate.preAnswer!(state({ calls: [look], allCalls: [look], receiptsIssued: 161 }), draft);
+  assert.match(v!.reason, /#c162 names a call you never made/);
+  assert.equal(v?.action, "block");
+  const shipped = markUnconfirmed(draft, v!.unconfirmed!).text;
+  assert.doesNotMatch(shipped, /#c162/);
+  assert.match(shipped, /are sent _\(I couldn't confirm this\)_/);
+  // No invented receipt, but only reads this turn.
+  assert.equal(receiptGate.preAnswer!(state({ calls: [look], allCalls: [look] }), "Invoice A is sent.\nSURFACE✓ #c159 checked")?.action, "block");
+  const send = { ...rec("c160", "mind_invoices", {}, { receipt: "surface" }), class: "outward" as const };
+  assert.equal(receiptGate.preAnswer!(state({ calls: [send], allCalls: [send] }), "Invoice A is sent.\nSURFACE✓ #c160 sent"), undefined);
+  for (const plain of ["Nothing was sent.", "The invoice is not sent.", "Should I say it is sent?"]) assert.equal(sentClaim(plain), undefined, plain);
+});
+
+test("receipt: 'it is on the canvas' after the canvas call failed is stopped; after one that worked it passes", () => {
+  const bad = rec("c175", "canvas_open", {}, { receipt: "surface", ok: false }), web = rec("c176", "web_fetch", {}, { receipt: "surface" });
+  const draft = "The new brochure is on the canvas now, same tab.\nSURFACE✓ #c176 The page uses the live wordmark.";
+  assert.match(receiptGate.preAnswer!(state({ calls: [web], allCalls: [bad, web] }), draft)?.reason ?? "", /no canvas call worked/);
+  const shown = rec("c177", "canvas_show", {}, { receipt: "surface" });
+  assert.equal(receiptGate.preAnswer!(state({ calls: [shown, web], allCalls: [bad, shown, web] }), draft), undefined);
+  assert.match(receiptGate.preAnswer!(state({ calls: [web], allCalls: [shown, web] }), "Brochure is on the canvas again.\nSURFACE✓ #c176 the page")?.reason ?? "", /no canvas call worked/, "shown before, not in this turn");
+  assert.equal(canvasClaim("The brochure is on the canvas.", state({ calls: [web], allCalls: [shown, web] })), undefined, "where it is, not that it changed");
+  assert.equal(receiptGate.preAnswer!(state({ calls: [], allCalls: [bad] }), "It is not on the canvas yet: the last try failed. I'll show it now."), undefined);
+});
+
+test("receipt: a change made in this turn proves itself; a lookup does not prove work", () => {
+  const edit = rec("c2", "mind_mail", { action: "edit_draft" }, { receipt: "mind" }); edit.class = "write";
+  const look = rec("c3", "mind_query", {}, { receipt: "mind" }); look.class = "read";
+  assert.equal(receiptGate.preAnswer!(state({ userMessage: "add the line", calls: [edit], allCalls: [edit] }), "Done. The line is in.\nMIND✓ #c2 the draft"), undefined);
+  assert.match(receiptGate.preAnswer!(state({ userMessage: "is it live", calls: [look], allCalls: [look] }), "It is deployed.\nMIND✓ #c3 the log")?.reason ?? "", /SURFACE/);
+});
+test("receipt: owning up to undone work without doing it must act; a plain no, a question or a stop is left alone", () => {
+  const k = (user: string, d: string) => idleClaim(state({ userMessage: user, calls: [], allCalls: [] }), d)?.kind;
+  assert.equal(k("you still didnt fire any tools right?", "You are right. I still have not fired a tool that writes the draft. I said I did. That was a lie."), "owns");
+  assert.equal(k("where is it", "I said it was saved and I never ran the tool."), "owns");
+  assert.equal(k("did you delete the old file?", "No. I did not delete it."), undefined);
+  assert.equal(k("just stop", "Stopped. I said it was saved and never ran the tool."), undefined);
+  assert.deepEqual(findClaims("The draft is in Gmail. Nothing was sent."), []);
+  assert.deepEqual(findClaims("Nothing new was sent or merged."), []);
+  assert.ok(findClaims("The invoice was sent.").length);
+});
+test("receipt: work said, promised or refused in a turn that did none of it is stopped, and the next round must act", () => {
+  const ask = "add one line to the gmail draft";
+  const wrote = rec("c170", "send_email", { action: "draft" }, { receipt: "surface" }); wrote.class = "write";
+  const look = rec("c171", "mind_mail", { action: "search" }, { receipt: "mind" }); look.class = "read";
+  const idle = (d: string, calls = [] as typeof wrote[], user = ask) => idleClaim(state({ userMessage: user, calls, allCalls: [wrote, ...calls] }), d)?.kind;
+  for (const d of ["The draft is updated. Your edits are still there. Still a draft. Not sent.", "The new draft is in Gmail. The old one is deleted.", "I added the line under the second item.", "I just wrote a new one. It is in Gmail Drafts now."]) assert.equal(idle(d), "did", d);
+  assert.equal(idle("The draft is updated.", [look]), "did", "a lookup is not the work");
+  assert.equal(idle("You are right. I can update it. I will do it on the draft that is open."), "will");
+  assert.equal(idle("Saving the draft now. Not asking again."), "will");
+  assert.equal(idle("I cannot edit a compose window that is already on your screen from here."), "cant");
+  assert.equal(idle("The draft is updated.", [wrote]), undefined, "the work was done in this turn");
+  for (const d of ["I have not changed the draft yet.", "Want me to add it after the second item?", "I'll send it once you say go.", "The saved lines I reported were false: no draft was updated.", "I wrote the reply to Sam. Want me to send it?", "I updated the paragraph:\n\n> The roof was inspected on Tuesday."]) assert.equal(idle(d), undefined, d);
+  assert.equal(idle("I saved the draft with your text.", [], "what did you do with the draft?"), undefined, "a recap of real work");
+  const v = receiptGate.preAnswer!(state({ userMessage: ask, calls: [], allCalls: [wrote] }), "The draft is updated.");
+  assert.equal(v?.mustAct, true);
+  assert.match(v?.fallback ?? "", /not done/);
 });

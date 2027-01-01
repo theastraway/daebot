@@ -4,8 +4,9 @@
 //     for the same id the newer writer (the record with the later updatedAt) wins its version of that message;
 //   - everything else (title, model, archived, unread marker, per-message reactions, task board...) is last-writer-wins on the
 //     whole record by updatedAt;
-//   - the model context (state) comes from the side whose transcript is more complete, so a resumed chat never forgets a message.
+//   - the model context (state) comes from the side that got furthest; turns it lacks are put back from the transcript when the chat opens (heal.ts).
 import { createHash } from "node:crypto";
+import { furthest } from "../heal.ts";
 import type { StoredSession } from "../persist.ts";
 import type { HistoryEvent } from "../types.ts";
 
@@ -70,7 +71,8 @@ export function mergeRecords(a: StoredSession | undefined, b: StoredSession): St
   if (!a) return b;
   const { win, lose } = pickWinner(a, b);
   const history = mergeHistory(win.history, lose.history);
-  const moreComplete = history.length > win.history.length && lose.history.length >= win.history.length ? lose : win;
+  // The side that got furthest, never simply the later save: a rename or a mirror copy saved later can hold an older context (Jan 1 2027).
+  const state = furthest(win.state, lose.state);
   const out: StoredSession = {
     ...win,
     owner: a.owner ?? b.owner,
@@ -79,8 +81,8 @@ export function mergeRecords(a: StoredSession | undefined, b: StoredSession): St
     updatedAt: Math.max(a.updatedAt, b.updatedAt),
     ...(Math.max(a.metaAt ?? 0, b.metaAt ?? 0) ? { metaAt: Math.max(a.metaAt ?? 0, b.metaAt ?? 0) } : {}),
     history,
-    state: moreComplete.state,
-    violations: moreComplete.violations,
+    state,
+    violations: (state === win.state ? win : lose).violations,
   };
   // A thread the winner has no value for keeps the other side's (bot, peer and model never vanish in a merge).
   for (const k of ["bot", "peer", "model"] as const) if (out[k] === undefined && lose[k] !== undefined) out[k] = lose[k];

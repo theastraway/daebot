@@ -2,9 +2,9 @@
 name: mind-ui-design-standards
 description: MIND's web page standard. For any website, landing page or webpage: write a complete Page Build Spec (sections, motion, color, type, assets, mobile, verification) first, then build the whole page.
 group: mind-ui-design-standards
-triggers: \b(?:(?:build|make|design|redesign|create) (?:me )?(?:a |an |the |my )?(?:website|web ?site|landing page|web ?page|home ?page|marketing page|site)|make (?:it|this|the page) look (?:good|great|better|premium)|page build spec|cinematic (?:site|page))\b
+triggers: \b(?:mind[- ]?brand(?:ed|ing)?|on[- ]brand|brand(?:ed|ing) (?:page|look|style|colou?rs?|guidelines?)|brochures?|flyers?|one[- ]sheets?|sell sheets?|(?:increase|improve|upgrade|redo) (?:the )?design|design (?:it )?(?:10|ten) ?x|10x (?:the )?design|(?:build|make|design|redesign|create) (?:me )?(?:a |an |the |my )?(?:website|web ?site|landing page|web ?page|home ?page|marketing page|site)|make (?:it|this|the page) look (?:good|great|better|premium)|page build spec|cinematic (?:site|page))\b
 tools: canvas_show, image_generate, write_file, edit_file, bash, mind_query, mind_remember
-needs: write_file
+needs: canvas_show
 priority: 28
 license: FSL-1.1-ALv2
 source: Astra AI, ported from Claude Code skill mind-ui-design-standards (Dec 2026)
@@ -42,7 +42,7 @@ social proof, primary CTA, partners, footer. No section ships unplanned.
 **1.3 Color system.** Exact hex for every role and how colors behave on state change (hover washes, accent reveals, scrims over imagery,
 blend modes). Text over images always gets a scrim; meet contrast minimums; never rely on color alone. State light, dark or both.
 MIND's own palette: cream `#F8ECDC`, MIND red `#F43F3F` (primary: CTAs, brand marks), MIND blue `#397DA4` (second accent: focus,
-selection, links, info, chart series 2; dark mode `#6FAACB`; AA text `#2E6687`), near-black plate `#0c0c0c`, white at low opacity for
+selection, links, info, chart series 2; dark mode `#6FAACB`; AA text `#2E6687`), near-black plate `#0c0c0c` with a faint red glow (the signature background), white at low opacity for
 hairlines. Red leads, blue supports. For anyone else's work, use their real brand palette, never an approximation.
 
 **1.4 Typography.** Display and body families (MIND: extra-bold uppercase sans for headers, Playfair Display italic for accent words),
