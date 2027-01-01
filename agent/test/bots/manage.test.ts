@@ -170,3 +170,15 @@ test("a staff identity (the hosted default) may use bot_manage, and its delete s
   ev = await collect(s.send("send it"));
   assert.equal(store.bySlug("gone"), undefined);
 });
+
+test("create_from_template makes a Studio engine bot on the Olympus Studio island with its allowlist in DAEBOT.md", async () => {
+  const { store } = memStore();
+  const t = tool(store);
+  const r = await run(t, { action: "create_from_template", template: "studio-estimate" });
+  assert.equal(r.ok, true, r.output);
+  const b = store.bySlug("studio-estimate")!;
+  assert.equal(b.department, "Olympus Studio");
+  assert.ok(store.instructions(b.id).includes("Allowed Olympus endpoints"));
+  const again = await run(t, { action: "create_from_template", template: "studio-estimate" });
+  assert.match(again.output, /exists/);
+});
