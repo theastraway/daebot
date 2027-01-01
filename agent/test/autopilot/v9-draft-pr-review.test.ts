@@ -10,7 +10,7 @@ import { runCycle } from "../../src/autopilot/cycle.ts";
 import type { CycleDeps, TurnOut } from "../../src/autopilot/cycle.ts";
 import { AutopilotStore } from "../../src/autopilot/store.ts";
 import type { BotLite } from "../../src/autopilot/core.ts";
-import { OUTCOME_MAX_CHECKS, outcomeOf, prAutoMergeCheck } from "../../src/autopilot/execute.ts";
+import { OUTCOME_MAX_CHECKS, PR_REVIEW_THREAD, outcomeOf, parsePrReview, prAutoMergeCheck, prReviewPrompt } from "../../src/autopilot/execute.ts";
 import type { ExecRecord, PrReviewFacts } from "../../src/autopilot/execute.ts";
 
 const PACK = ["# Launch social pack", "", "Owner steps are marked [OWNER].", ""].concat(
@@ -97,10 +97,11 @@ const T0 = Date.parse("2026-12-07T13:00:30Z");
 const SAFE_PATCH = "@@ -1,3 +1,3 @@\n # Launch social pack\n-See https://example.com/start-here\n+See https://example.com/start";
 const I18N_PATCH = '@@ -57,7 +57,7 @@\n-      <p class="loader-status" data-i18n>Initializing photorealistic world...</p>\n+      <p class="loader-status" data-i18n>God\'s Eye, live aircraft on a 3D globe.</p>';
 
-function rig(pr: Parameters<typeof fakeGithub>[1]) {
+function rig(pr: Parameters<typeof fakeGithub>[1], review: string | null = "MERGE\nA small docs fix that reads fine on a phone.") {
   let now = T0;
   const m = fakeMind(T0);
   const gh = fakeGithub({ "docs/gtm/LAUNCH_SOCIAL_PACK.md": PACK }, pr);
+  const reviews: string[] = [];
   const store = new AutopilotStore(mkdtempSync(join(tmpdir(), "autopilot-v9-")), "u_co");
   store.set({ kpi: { repos: ["theastraway/co"] } });
   const edited = PACK.replace("https://example.com/start-here", "https://example.com/start");
@@ -115,10 +116,11 @@ function rig(pr: Parameters<typeof fakeGithub>[1]) {
     async turn(_b, thread): Promise<TurnOut> {
       if (thread === "Autopilot: company goals") return { ok: true, finalText: GOALS, threadId: "g" };
       if (thread === "Autopilot: planning") return { ok: true, finalText: "```json\n" + PLAN + "\n```", threadId: "p" };
+      if (thread === PR_REVIEW_THREAD) { reviews.push(_b); return review === null ? { ok: false, finalText: "", threadId: "r", error: "model down" } : { ok: true, finalText: review, threadId: "r" }; }
       return { ok: true, finalText: work, threadId: "w" };
     },
   };
-  return { m, gh, deps, at: (ms: number) => { now = ms; } };
+  return { m, gh, deps, reviews, at: (ms: number) => { now = ms; } };
 }
 const prRecord = (r: ReturnType<typeof rig>) => {
   const item = [...r.m.todos.values()].find((t) => t.title === "Fix the launch pack links")!;
@@ -200,6 +202,8 @@ test("v9 cycle: a low-risk draft is left alone for a day, then marked ready and 
   assert.equal(rec!.outcome?.status, "merged");
   assert.equal(rec!.outcome?.final, true);
   assert.equal(rep!.prAutoMerged, 1);
+  assert.deepEqual(r.reviews, ["b_000000000001"], "the CEO bot reviewed it once");
+  assert.match(rec!.review!.why, /CEO review: MERGE, A small docs fix/);
   assert.ok(logs.some((l) => /^\[autopilot Co\] draft PR https:\/\/github.com\/theastraway\/co\/pull\/7 MERGED: low risk/.test(l)), logs.join("\n"));
   assert.ok((r.m.comments.get(item.todo_id) ?? []).some((c) => /MERGED by the loop after review/.test(c)));
 });
@@ -243,4 +247,37 @@ test("v9 cycle: AUTOPILOT_PR_AUTOMERGE=0 sends even a low-risk draft to the owne
     assert.deepEqual(r.gh.calls.filter((c) => WRITES.includes(c.name)), []);
     assert.match(prRecord(r).rec!.review!.why, /AUTOPILOT_PR_AUTOMERGE is off/);
   } finally { delete process.env.AUTOPILOT_PR_AUTOMERGE; }
+});
+
+test("v9 review: the prompt carries the diff and the HOLD rules; the verdict parser is strict", () => {
+  const p = prReviewPrompt("Co", { url: "https://github.com/theastraway/co/pull/7", title: "T", body: "B", file: "app/demo.html", patch: "+<div style=\"grid-template-columns:1fr 1fr\">" });
+  assert.match(p, /grid-template-columns/);
+  assert.match(p, /390 px phone/);
+  assert.match(p, /cannot confirm/);
+  assert.deepEqual(parsePrReview("MERGE\nfine"), { merge: true, why: "fine" });
+  assert.deepEqual(parsePrReview("**MERGE** - fine"), { merge: true, why: "fine" });
+  assert.equal(parsePrReview("HOLD\ntwo columns on a phone").merge, false);
+  assert.equal(parsePrReview("HOLD\ntwo columns on a phone").why, "two columns on a phone");
+  assert.equal(parsePrReview("Looks good to me, MERGE").merge, false, "the verdict must lead");
+  assert.equal(parsePrReview("").merge, false);
+});
+
+test("v9 cycle: a draft that passes the check but the CEO review holds (the earthmind #35 kind) goes to the owner, never merged", async () => {
+  const r = rig({ patch: SAFE_PATCH }, "HOLD\nA fixed two-column grid with no phone breakpoint, and 'Press I' is not confirmed.");
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  r.at(T0 + 25 * 3_600_000);
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  assert.deepEqual(r.gh.calls.filter((c) => WRITES.includes(c.name)), []);
+  const rec = prRecord(r).rec!;
+  assert.equal(rec.review?.verdict, "owner");
+  assert.match(rec.review!.why, /CEO held it in review: A fixed two-column grid/);
+});
+
+test("v9 cycle: a review turn that fails goes to the owner, never merged", async () => {
+  const r = rig({ patch: SAFE_PATCH }, null);
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  r.at(T0 + 25 * 3_600_000);
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  assert.deepEqual(r.gh.calls.filter((c) => WRITES.includes(c.name)), []);
+  assert.match(prRecord(r).rec!.review!.why, /review did not answer \(model down\)/);
 });

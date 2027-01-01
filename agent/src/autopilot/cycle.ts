@@ -30,7 +30,7 @@ import { applyGoalTargets, compareGoals, decisionsWaiting, exportStamp, exportVa
 import type { KpiDeps, KpiPriority, KpiValue } from "./kpi.ts";
 import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
 import type { Snap } from "./scorecard.ts";
-import { EXEC_PER_CYCLE, HANDBACK_RETRIES, INSTRUCTION_CHANGES_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, PR_REVIEW_AFTER_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execKind, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute, prAutoMergeCheck, prContent } from "./execute.ts";
+import { EXEC_PER_CYCLE, HANDBACK_RETRIES, INSTRUCTION_CHANGES_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, PR_REVIEW_AFTER_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execKind, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute, parsePrReview, prAutoMergeCheck, prContent, prReviewPrompt, PR_REVIEW_THREAD } from "./execute.ts";
 import type { ExecRecord, ExecStep, OutcomeFacts } from "./execute.ts";
 import { isNotFound, parseFileContents, validatePrFile } from "./prfile.ts";
 import { AUTOPILOT_STATUS_NOTE } from "../mind/todo-reading.ts";
@@ -181,6 +181,8 @@ export const MAX_GRADER_ERRORS = 3;
  * with one on both the draft and the revision: the 77 minutes above plus 10, still inside the 90-minute cycle limit.
  */
 export const CONTINUE_TURN_MS = 5 * 60_000;
+/** v9: the CEO bot's review of a low-risk draft PR before the loop merges it. */
+export const PR_REVIEW_TURN_MS = 4 * 60_000;
 const CONTINUE_MAX = 2;
 /**
  * v7.5: the cycle's own time budget (routines/runner.ts stops a cycle at 90 minutes). A REVISION or correction turn may run past the
@@ -1916,13 +1918,27 @@ export class Cycle {
       files: files.map((x: any) => ({ filename: String(x.filename ?? ""), status: String(x.status ?? ""), additions: Number(x.additions ?? 0), deletions: Number(x.deletions ?? 0), patch: typeof x.patch === "string" ? x.patch : undefined })) });
     if (check.verdict === "wait") { this.logPr(`draft PR ${r.ref}: not decided yet, ${check.why.join("; ")}`); return undefined; }
     let why = check.verdict === "owner" ? check.why : automerge ? [] : ["AUTOPILOT_PR_AUTOMERGE is off"];
+    const bots = this.d.bots();
+    const ceo = findCeo(bots) ?? bots[0];
+    let reviewNote = "";
+    if (!why.length) {
+      // The content review: the company's CEO bot reads the diff and must answer MERGE (mobile layout, unconfirmed claims, filler copy).
+      const f0 = files[0] ?? {};
+      const out = ceo ? await this.timedTurn(ceo.id, PR_REVIEW_THREAD, prReviewPrompt(this.d.company, { url: r.ref!, title: String(pr.title ?? ""), body: String(pr.body ?? ""), file: String(f0.filename ?? ""), patch: String(f0.patch ?? "") }), signal, PR_REVIEW_TURN_MS).catch(() => undefined) : undefined;
+      if (!out?.ok) why = [`the ${ceo?.name ?? "CEO"} review did not answer${out?.error ? ` (${prLine(out.error, 120)})` : ""}`];
+      else {
+        const v = parsePrReview(out.finalText);
+        if (!v.merge) why = [`${ceo!.name} held it in review: ${v.why}`];
+        else reviewNote = `; ${ceo!.name} review: MERGE${v.why ? `, ${v.why}` : ""}`;
+      }
+    }
     if (!why.length) {
       try {
         if (pr.draft) await call("update_pull_request", { draft: false });
         await call("merge_pull_request", { merge_method: "squash", expectedHeadSha: pr.head.sha, commit_title: `${prLine(pr.title, 200)} (#${num})` });
         const after = await this.prState(r.ref!, signal).catch(() => null);
         if (after?.state === "merged") {
-          const note = `low risk (1 ${files[0]?.filename ?? "file"} change, ${Number(files[0]?.additions ?? 0) + Number(files[0]?.deletions ?? 0)} lines, only the loop's own commit, no review comments, merges cleanly): marked ready and squash-merged at ${String(pr.head.sha).slice(0, 7)}`;
+          const note = `low risk (1 ${files[0]?.filename ?? "file"} change, ${Number(files[0]?.additions ?? 0) + Number(files[0]?.deletions ?? 0)} lines, only the loop's own commit, no review comments, merges cleanly${reviewNote}): marked ready and squash-merged at ${String(pr.head.sha).slice(0, 7)}`;
           this.logPr(`draft PR ${r.ref} MERGED: ${note}`);
           this.report.prAutoMerged = (this.report.prAutoMerged ?? 0) + 1;
           return { at, verdict: "merged", why: note };
@@ -1932,8 +1948,6 @@ export class Cycle {
         why = [`the merge was refused: ${prLine(String((e as Error)?.message ?? e), 200)}`];
       }
     }
-    const bots = this.d.bots();
-    const ceo = findCeo(bots) ?? bots[0];
     if (!ceo) return undefined;
     const ask: Approval = { action: `Review and merge or close draft PR #${num} in ${repo}`, to: "", draft: "",
       why: `The ${this.d.company} autopilot opened ${r.ref} ("${prLine(pr.title, 160)}") a day ago from "${prLine(item.title, 160)}". The loop did not merge it: ${why.join("; ")}. Look at the diff, then merge it (and deploy if the site needs it) or close it with a one-line reason.` };

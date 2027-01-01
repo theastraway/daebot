@@ -135,6 +135,30 @@ export interface PrReviewFacts {
   files: { filename: string; status: string; additions: number; deletions: number; patch?: string }[];
 }
 
+/** v9: the CEO bot's review of a draft that passed prAutoMergeCheck: it must answer MERGE before the loop merges. */
+export const PR_REVIEW_THREAD = "Autopilot: draft PR review";
+export function prReviewPrompt(company: string, p: { url: string; title: string; body: string; file: string; patch: string }): string {
+  return [
+    `You are reviewing a draft pull request the ${company} autopilot opened a day ago, before it goes live. The loop merges it only if you answer MERGE.`,
+    `PR: ${p.url}`, `Title: ${p.title}`, `File: ${p.file}`, "", "Description:", p.body.slice(0, 1500), "", "Diff:", "```diff", p.patch.slice(0, 6000), "```", "",
+    "Answer HOLD if any of these is true:",
+    "- it would look broken or cramped on a 390 px phone (a fixed two-column or wide layout with no breakpoint, fixed widths, overflow)",
+    "- it states a fact, number, data source, feature or keyboard shortcut you cannot confirm from the diff or what you know of the product",
+    "- it removes or breaks working content, links or code, or duplicates what the page already says",
+    "- the copy is filler, hype or reads as AI boilerplate, or it touches prices, legal text, contact details or anything a customer relies on",
+    "- you are not sure",
+    "Otherwise answer MERGE.",
+    "Reply with the verdict alone on the first line (MERGE or HOLD), then one line saying why.",
+  ].join("\n");
+}
+/** The verdict from the review reply: the first word of the first non-empty line; anything else counts as HOLD. */
+export function parsePrReview(text: string): { merge: boolean; why: string } {
+  const lines = text.split("\n").map((l) => l.replace(/^[\s*#>`_-]+|[\s*`_]+$/g, "").trim()).filter(Boolean);
+  const v = /^(MERGE|HOLD)\b[\s:.*_`-]*(.*)$/i.exec(lines[0] ?? "");
+  const why = line((v?.[2] || lines[1] || "").trim(), 240);
+  return v?.[1].toUpperCase() === "MERGE" ? { merge: true, why } : { merge: false, why: v ? why || "the reviewer said HOLD" : "the review gave no MERGE or HOLD verdict" };
+}
+
 /** Whether the loop may merge its own draft PR. "wait": GitHub has not worked out mergeability yet; check again next cycle. */
 export function prAutoMergeCheck(f: PrReviewFacts): { verdict: "merge" } | { verdict: "owner"; why: string[] } | { verdict: "wait"; why: string[] } {
   const why: string[] = [];
