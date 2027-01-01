@@ -14,7 +14,7 @@ This file is the reusable spec. It applies to the 8 Astra companies on daebot.li
 |---|---|---|---|
 | Measure | `kpi.ts` | Reads 3-5 KPIs read-only and files a dated snapshot. A source the company cannot read becomes one setup ask, never a blocker. | Company MIND |
 | Plan | `core.ts`, `cycle.ts` | Picks at most 3 board items that move the behind-target KPI and hands each one to a bot by role. | Company board |
-| Build | `execute.ts`, `prfile.ts` | Carries out safe steps, such as opening a draft PR that contains the real file. | Company repo (draft PR) |
+| Build | `execute.ts`, `prfile.ts` | Carries out safe steps, such as opening a draft PR that contains the real file. A day later the loop reviews its own draft (v9): a low-risk one is marked ready and squash-merged, anything else becomes one owner review to-do. | Company repo (draft PR, merge) |
 | Check | `quality.ts` | A deliverable ships only at a grade of 8/10 or better, with no factual error and no unverified claim. | Board |
 | Decide | `decisions.ts` | The CEO decides reversible, zero-cost items itself. Everything else becomes an owner decision. | Digest |
 | Approve | `batch.ts` | One daily batch per owner across all their companies (section 3). | Owner's MIND, LIFE "Needs you" |
@@ -63,3 +63,24 @@ Each company lists its connectors in its fact sheet: social (Blotato key and acc
 5. Watch the first week's scorecard. Cut every routine that did not ship.
 
 Changes to this loop follow `SANDBOX.md`: sandbox first, then main.
+
+## Draft PR review (v9, Dec 31 2026)
+
+Draft PRs the execution lane opened used to sit unmerged (earthmind-eye #13 waited from Dec 28): the loop never merged, nothing asked anyone
+to, and the outcome check settled them as "open" after six checks. Now the outcome check reviews each draft the loop opened once it is 24 hours
+old (`reviewDraftPr` in `cycle.ts`, `prAutoMergeCheck` in `execute.ts`):
+
+- **Merged by the loop** when all of these hold: one file, a docs, page or style file (`.md .mdx .txt .html .css`, not under `server/ api/
+  scripts/ deploy/ config/ .github/`), at most 60 changed lines, no changed line with a script, event handler, redirect, robots meta, secret or
+  `data-i18n`/`i18n` text, only the loop's own commit, no reviews or comments, GitHub says it merges cleanly, and the repo is not MINDapp, MIND
+  or daebot. Then the company's CEO bot reviews the diff (thread "Autopilot: draft PR review") and must answer MERGE: it holds anything
+  that would look broken on a 390 px phone, states a fact or shortcut it cannot confirm, removes content, reads as filler, or touches prices,
+  legal or contact text. Only then is it marked ready and squash-merged at the head it checked (`expectedHeadSha`). A HOLD or a failed
+  review turn goes to the owner.
+- **Otherwise one owner to-do** ("Approval needed: Review and merge or close draft PR #N in repo") with the reasons, asked once.
+- A merge GitHub refuses goes to the owner with the reason. `AUTOPILOT_PR_AUTOMERGE=0` on the service sends every draft to the owner.
+- Each review writes one log line (`[autopilot <company>] draft PR <url> MERGED: ...` or `-> owner review ...`) to the service log and the
+  cycle report (`prReviews`, `prAutoMerged`, `prOwnerReview`), and a comment on the board item. An unreviewed open draft is never settled
+  by age or check count.
+- Deploys are not part of the merge: a repo that auto-deploys from its default branch ships on merge; a hand-deployed one (earthmind-eye on DO1)
+  still needs its deploy.

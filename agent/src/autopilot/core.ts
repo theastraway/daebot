@@ -1116,6 +1116,10 @@ export interface CycleReport {
   pausesHeld?: number;
   /** v7.4: draft PRs not opened because the file failed the checks (their to-dos went back for revision) */
   prRejected?: number;
+  /** v9: draft PRs the loop reviewed after a day: merged by the loop, handed to the owner, and one log line per review */
+  prAutoMerged?: number;
+  prOwnerReview?: number;
+  prReviews?: string[];
   /** v5: hand-backs of an approved step that failed this cycle (not counted as executed), and failed ones retried this cycle */
   handbackFailed?: number;
   handbackRetried?: number;
