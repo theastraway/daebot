@@ -57,6 +57,31 @@ test("stats: stage, charter and map, kinds, topics, entities, duplicates, questi
   assert.match(steps, /open question/);
 });
 
+test("superseded items are counted, never listed as untagged, duplicated or open (to-do 3dd815ba)", async () => {
+  const s = kgStats([
+    { title: "Acme: prefers email", tags: ["kind:fact", "entity:Acme"], type: "entry" },
+    { title: "Acme: prefers email", tags: [], type: "entry", superseded: true },
+    { title: "Open question: best day", tags: ["kind:question"], type: "entry", superseded: true },
+    { title: "old note", tags: ["superseded"], type: "document" },
+    { title: "loose note", tags: [], type: "entry" },
+  ]);
+  assert.equal(s.superseded, 3);
+  assert.equal(s.total, 2, "total counts the live items");
+  assert.deepEqual(s.duplicates, []);
+  assert.deepEqual(s.untagged.map((i) => i.title), ["loose note"]);
+  assert.equal(s.questions.length, 0);
+
+  // the list answers carry MIND's superseded_by (and entries their entry_id): scanMind reads both
+  const m = new FakeMind();
+  m.entries = [
+    { entry_id: "e-old", title: "dup", tags: [], superseded_by: "e-new" },
+    { entry_id: "e-new", title: "dup", tags: ["kind:fact"], superseded_by: null },
+  ];
+  const audit = await tool(m).run({ action: "audit" }, ctx);
+  assert.match(audit.output, /Untagged \(0\)/);
+  assert.match(audit.output, /Duplicated titles \(0\)/);
+});
+
 test("status on a blank MIND says bootstrap; bootstrap files the charter, questions and a map, once", async () => {
   const m = new FakeMind();
   const t = tool(m);
