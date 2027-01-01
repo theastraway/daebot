@@ -431,6 +431,9 @@ export function setupTopic(action: string): string {
   if (/\b(ci|uptime|monitoring|error[- ]track\w*|sentry|crashlytics|eas|app store connect|play console|build health|vercel api|render status|actions read)\b/.test(t)) return "dev-monitoring";
   if (/\b(mailbox|inbox|gmail|microsoft 365|outlook|support)\b/.test(t)) return "support-mailbox";
   if (/\b(community|discord|read path|reader|social|scheduler|blotato|buffer|linkedin|twitter|instagram|tiktok|bluesky)\b/.test(t)) return "community-channel";
+  // Dec 31 2026 (to-do 9fbcd1d5): feedback intake (a contact form, its Blob store, a feedback channel) was an "other:" topic, so no operator
+  // note could cover it and the same asks came back in every owner batch. A mailbox ask stays "support-mailbox" (checked first).
+  if (/\b(feedback|contact[- ]forms?|vercel blob|blob (read )?token)\b/.test(t)) return "feedback";
   if (/\b(analytics|posthog)\b/.test(t)) return "analytics";
   if (/\b(stripe|billing|payments?|financial|finance|revenue|zeffy|aplos|invoices?)\b/.test(t)) return "finance-data";
   if (/\bdata source\b/.test(t)) return "analytics";
@@ -452,6 +455,7 @@ export const SETUP_PROVIDERS: Record<string, RegExp> = {
   "community-channel": /^(blotato|buffer|linkedin|twitter|x|instagram|discord|slack)$/,
   "dev-monitoring": /^(sentry|render|vercel)$/,
   crm: /^(hubspot|salesforce|pipedrive)$/,
+  feedback: /^(intercom|typeform|tally|zendesk|canny)$/,
 };
 
 /** A setup topic named by the operator in `kpi.covered` ("finance-data: weekly Stripe aggregate export") or a topic word it maps to. */
@@ -494,6 +498,7 @@ export const SETUP_LABEL: Record<string, string> = {
   github: "Connect GitHub",
   "dev-monitoring": "Connect build, store and error monitoring (read-only)",
   crm: "Connect the CRM",
+  feedback: "Connect a feedback intake channel",
 };
 
 /** Every "APPROVAL NEEDED" block of a worker reply: action, to, draft (multi-line), why. A block without an action is dropped. */
