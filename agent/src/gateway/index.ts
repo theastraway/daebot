@@ -1563,6 +1563,12 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
     }
   }
 
+  /** A key not seen before may follow a tester's reset in MIND, which ended the sign-in kept here: put the new key in its place. */
+  async function afterReset(name: string, key: string): Promise<void> {
+    const uid = userIdFor(name);
+    await firstSetup?.catchUp(uid, key, () => { auth!.store.upsert(name, { kind: "key", mindKey: key }); auth!.evict(uid); }).catch(() => { /* tried again with the next new key */ });
+  }
+
   // The user behind an X-MIND-Key request (sync + remote-device channel): same checks as /api/agent/turn (host allowlist, no browser Origin,
   // https, key validated live against MIND, per-IP failure limiter), then a per-user rate limit. undefined = a response was already sent.
   async function keyPrincipal(req: IncomingMessage, res: ServerResponse, o: { syncLimit?: boolean } = {}): Promise<Principal | undefined> {
@@ -1585,8 +1591,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         sendJson(res, status === 400 ? 401 : status, { error: e instanceof MindAuthError ? e.message : "could not check that key" });
         return undefined;
       }
-      const who = name;
-      await firstSetup?.catchUp(userIdFor(who), key, () => { auth.store.upsert(who, { kind: "key", mindKey: key }); auth.evict(userIdFor(who)); }).catch(() => { /* tried again with the next new key */ });
+      await afterReset(name, key);
       keyIdentities.set(key, name);
     }
     res.setHeader(ACCOUNT_HEADER, encodeURIComponent(name)); // the device checks its data folder against this (src/sync/account.ts)
@@ -2051,6 +2056,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         sendJson(res, status === 400 ? 401 : status, { error: e instanceof MindAuthError ? e.message : "could not check that key" });
         return undefined;
       }
+      await afterReset(name, key);
       keyIdentities.set(key, name);
     }
     if (!mayUse(name)) { sendJson(res, 403, { error: accessGate ? ACCESS_DENIED_MESSAGE : "That MIND account is not enabled for Daebot." }); return undefined; }
