@@ -282,6 +282,10 @@ test("receipt: a change made in this turn proves itself; a lookup does not prove
   assert.equal(receiptGate.preAnswer!(state({ userMessage: "add the line", calls: [edit], allCalls: [edit] }), "Done. The line is in.\nMIND✓ #c2 the draft"), undefined);
   assert.match(receiptGate.preAnswer!(state({ userMessage: "is it live", calls: [look], allCalls: [look] }), "It is deployed.\nMIND✓ #c3 the log")?.reason ?? "", /SURFACE/);
 });
+test("receipt: a word the user asked to hear back is not a claim", () => {
+  assert.equal(receiptGate.preAnswer!(state({ userMessage: "Reply with the single word ready.", calls: [], allCalls: [] }), "Ready."), undefined);
+  assert.ok(receiptGate.preAnswer!(state({ userMessage: "is it deployed", calls: [], allCalls: [] }), "Deployed."));
+});
 test("receipt: owning up to undone work without doing it must act; a plain no, a question or a stop is left alone", () => {
   const k = (user: string, d: string) => idleClaim(state({ userMessage: user, calls: [], allCalls: [] }), d)?.kind;
   assert.equal(k("you still didnt fire any tools right?", "You are right. I still have not fired a tool that writes the draft. I said I did. That was a lie."), "owns");

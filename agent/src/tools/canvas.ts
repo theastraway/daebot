@@ -4,6 +4,7 @@
 // ticket (gateway/canvas.ts) and shows the page in a sandboxed frame with its own strict policy. Nothing is sent anywhere, nothing is
 // published: it is shown to the user only, which is why the tool is class read.
 import type { Tool, ToolResult } from "../types.ts";
+import { mindBrandProblem } from "./mind-brand-check.ts";
 import { done, failed } from "./contract.ts";
 
 /** Largest canvas body the tool accepts (it is stored in the session's history). */
@@ -93,6 +94,8 @@ export function canvasFromArgs(args: Record<string, unknown>): CanvasDoc | strin
   if (kind === "html") {
     const urls = outsideScripts(content);
     if (urls.length) return outsideNote("The page", urls);
+    const brand = mindBrandProblem(content);
+    if (brand) return brand;
     // Markdown under the default kind would be shown as raw text in a frame: show it as the document it is.
     if (looksLikeMarkdown(content)) return { title, kind: "markdown", content, id: autoId };
   }
