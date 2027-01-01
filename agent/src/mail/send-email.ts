@@ -15,6 +15,7 @@
 // the kernel's danger gate and the permission card ask the user every time with the exact recipients and body. A bot session may only
 // draft. Every route runs as the signed-in user (their MIND key, their Resend connection, their own computer), never anyone else's.
 import { execFile } from "node:child_process";
+import { twinDraft } from "./twin-draft.ts";
 import { readFile, stat } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
 import { gzipSync } from "node:zlib";
@@ -463,7 +464,7 @@ function buildSendEmailTool(d: SendEmailDeps): Tool {
         "Send an email for the user: the ONE way to send. It picks the route itself and the result says which account or app it used: the account the user named (from / via), else their primary connected mailbox in MIND (Gmail or Outlook), " +
         "then any other connected mailbox, then their Resend connection, then the mail app on their computer (Apple Mail / Outlook), then computer control of a signed-in webmail tab. " +
         (d.readOnly ? "This bot session can only draft (action draft); the user sends. " : "action send SENDS a real email: the user is shown the exact recipients and text and must say go, every time. Use it when the user said send (\"send it\" after a draft you wrote means send that draft); never send unasked. ") +
-        "action draft saves it in their mailbox's Drafts (or opens a filled compose window in the mail app) and sends nothing. action methods lists every way this user can send right now. " +
+        "action draft saves a NEW email in their mailbox's Drafts (or opens a filled compose window in the mail app) and sends nothing. action methods lists every way this user can send right now. " +
         "Reply on a thread with reply_to_message_id (an id from mind_mail inbox/search/thread): only the MIND mailbox route keeps the thread. attachments are file paths on the computer that runs the route. " +
         "If it says no route is available, tell the user that and the one step it names; do not try a browser, osascript or the screen yourself instead.",
       parameters: {
@@ -471,6 +472,7 @@ function buildSendEmailTool(d: SendEmailDeps): Tool {
         properties: {
           action: { type: "string", enum: actions, description: "send (only when the user said send), draft, or methods" },
           to: { type: "array", items: { type: "string" }, description: "recipient addresses (a reply may leave it empty: it goes to the thread)" },
+          another: { type: "boolean", description: "draft: true only when the user wants a second draft beside one that exists" },
           cc: { type: "array", items: { type: "string" } },
           bcc: { type: "array", items: { type: "string" } },
           subject: { type: "string" },
@@ -539,6 +541,8 @@ function buildSendEmailTool(d: SendEmailDeps): Tool {
         const base: Record<string, unknown> = { ...(provider ? { provider } : {}) };
         try {
           if (action === "draft") {
+            const twin = replyTo || rawArgs.another === true ? undefined : await twinDraft((q) => c.call("email", { action: "drafts", q }, ctx.signal), to, msg.subject);
+            if (twin) return { ok: false, output: twin };
             const j = parseJ(await c.call("email", { action: "save_draft", ...base, ...(replyTo ? { message_id: replyTo } : {}), ...(to.length ? { to } : {}), ...(cc.length ? { cc } : {}), ...(bcc.length ? { bcc } : {}), ...(msg.subject ? { subject: msg.subject } : {}), body_text: body }, ctx.signal));
             const id = oneLineUntrusted(j?.draft ?? j?.draft_id ?? "", 120);
             return { ok: true, output: `Saved a draft in ${route.account} (${PROVIDER_NAME[route.provider]})${id ? `, draft id ${id}` : ""}. Nothing was sent: the user reviews and sends it.` };
@@ -684,7 +688,7 @@ export function emailCapabilityLines(f: EmailFacts): string[] {
   out.push(routes.length ? `Routes this user has here, in the order send_email tries them: ${routes.join("; ")}.` : "This user has no way to send email here yet.");
   const hasMailbox = m?.kind === "ok" && m.mailboxes.some((b) => b.canSend);
   if (!hasMailbox && !f.readOnly) out.push(`If they ask to send: say plainly it cannot go out yet and the one step: connect Gmail (Google) or Outlook (Microsoft 365) in Apps > Connectors${f.hosted && !f.machine ? ", or open this chat in the Daebot desktop app to use their computer's mail app" : ""}.`);
-  out.push("A named account wins (\"from my Outlook\": from \"outlook\"); it never falls back to another account. Replies keep the thread only through the mailbox route (reply_to_message_id from mind_mail). Drafts: send_email action draft. cc, bcc and attachments (file paths) are supported. send_email action methods lists all of this live: use it when the user asks how you can send email.");
+  out.push("A named account wins (\"from my Outlook\": from \"outlook\"); it never falls back to another account. Replies keep the thread only through the mailbox route (reply_to_message_id from mind_mail). A NEW draft: send_email action draft. A draft that already exists: mind_mail action drafts finds it and action edit_draft changes it in place (one call when the user names it: action edit_draft, draft \"invoice to Sam\", edits with find and replace); never make a second draft and never ask the user to paste a line. cc, bcc and attachments (file paths) are supported. send_email action methods lists all of this live: use it when the user asks how you can send email.");
   out.push("", "## Controlling the computer");
   if (f.machine === "desktop") out.push("This turn has the user's own computer attached through the Daebot desktop app: desktop_computer and desktop_app drive its apps and screen (they need the app's Accessibility and Screen Recording permissions). Prefer a connector or send_email first.");
   else if (f.machine === "mac" || f.machine === "windows") out.push(f.screenTools.some((t) => t === "computer" || t === "app") ? `You run on the user's ${f.machine === "mac" ? "Mac" : "PC"}: the computer and app tools drive its screen and apps (the app needs Accessibility and Screen Recording permissions). Use them last, after connectors and send_email.` : "Computer control is switched off on this computer.");

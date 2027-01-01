@@ -356,7 +356,7 @@ test("a bot session reads as the main account, may save drafts but never send, a
   const tools = botSessionTools(createAppTools({ clientFor: () => c, readOnly: true, botSlug: "partnerships", blockedDomains: [] }));
   const mail = tools.find((t) => t.spec.name === "mind_mail")!;
   const cal = tools.find((t) => t.spec.name === "mind_calendar")!;
-  assert.deepEqual(((mail.spec.parameters.properties as Record<string, { enum: string[] }>).action).enum, ["status", "inbox", "search", "thread", "message", "draft", "save_draft"]);
+  assert.deepEqual(((mail.spec.parameters.properties as Record<string, { enum: string[] }>).action).enum, ["status", "inbox", "search", "thread", "message", "draft", "drafts", "save_draft", "edit_draft"]);
   assert.deepEqual(((cal.spec.parameters.properties as Record<string, { enum: string[] }>).action).enum, ["list"]);
   assert.equal((mail.spec.parameters.properties as Record<string, unknown>).reply_to_message_id, undefined);
   assert.equal((await mail.run({ action: "inbox" }, CTX)).ok, true);
@@ -368,8 +368,8 @@ test("a bot session reads as the main account, may save drafts but never send, a
   assert.equal(d.ok, true, d.output);
   assert.match(d.output, /draft id r-1/);
   assert.match(d.output, /Nothing was sent/);
-  assert.deepEqual(c.calls.map((x) => x.args.action), ["inbox", "save_draft"], "the send never reached MIND");
-  assert.deepEqual(c.calls[1].args, { action: "save_draft", body_text: "Draft body", to: ["dana@example-partner.com"], subject: "Hello" });
+  assert.deepEqual(c.calls.map((x) => x.args.action), ["inbox", "drafts", "save_draft"], "the send never reached MIND");
+  assert.deepEqual(c.calls[2].args, { action: "save_draft", body_text: "Draft body", to: ["dana@example-partner.com"], subject: "Hello" });
 });
 
 test("save_draft: a new email needs to[] and a subject; addresses are checked; MIND gets to/cc/subject on the draft route", async () => {
@@ -383,13 +383,14 @@ test("save_draft: a new email needs to[] and a subject; addresses are checked; M
   assert.equal(c.calls.length, 0);
   const r = await mail.run({ action: "save_draft", to: ["a@b.co"], cc: ["c@d.co"], subject: "Hi", body_text: "Body" }, CTX);
   assert.equal(r.ok, true);
-  const route = routeFor("email", c.calls[0].args);
+  assert.equal(c.calls[0].args.action, "drafts", "the mailbox is checked for the same draft first");
+  const route = routeFor("email", c.calls[1].args);
   assert.deepEqual([route.method, route.path, route.noRetry], ["POST", "/email/draft/save", true]);
   assert.deepEqual(route.body, { body_text: "Body", to: ["a@b.co"], cc: ["c@d.co"], subject: "Hi" });
   // a reply still works as before
   const reply = await mail.run({ action: "save_draft", message_id: "m1", body_text: "Thanks" }, CTX);
   assert.equal(reply.ok, true);
-  assert.deepEqual(routeFor("email", c.calls[1].args).body, { message_id: "m1", body_text: "Thanks" });
+  assert.deepEqual(routeFor("email", c.calls[2].args).body, { message_id: "m1", body_text: "Thanks" });
 });
 
 test("blocked domains: no draft or send to them, including a reply to a message from them; subdomains count", async () => {
@@ -454,4 +455,20 @@ test("permission cards: a new-email draft shows To and Subject; a contact update
   const cd = describeCall(factsOf("mind_contacts", "write", cu, "/"), cu);
   assert.equal(cd.title, "Update a contact in your MIND CRM");
   assert.equal(Object.fromEntries(cd.detail.map((x) => [x.label, x.value])).Stage, "contacted");
+});
+
+test("an existing draft is changed in place, read back, and a change that did not land is said to have failed", async () => {
+  let text = "Hi Sam,\n\nSame kind of line as before.\n\nI am the lead. Robin is the engineer.";
+  const c = stubClient((_t, a) => (a.action === "edit_draft" ? { status: "saved", draft_id: "r-1", to: ["sam@example.com"], subject: "January Invoice", text, attachments: [] } : a.action === "drafts" ? { drafts: [{ draft_id: "r-1", id: "m1", to: ["sam@example.com"], subject: "January Invoice", preview: "Hi Sam", date: "" }] } : { id: "m1", body: text }));
+  const mail = createAppTools({ clientFor: () => c, blockedDomains: [] }).find((t) => t.spec.name === "mind_mail")!;
+  const edit = { action: "edit_draft", draft: "January invoice to Sam", edits: [{ find: "Same kind of line as before.", replace: "Same kind of line as before.\n\nI am the lead. Robin is the engineer." }] };
+  const ok1 = await mail.run(edit, CTX);
+  assert.equal(ok1.ok, true, ok1.output);
+  assert.match(ok1.output, /Changed in place and read back: draft id r-1/);
+  text = "Hi Sam,\n\nSame kind of line as before.";
+  const no = await mail.run(edit, CTX);
+  assert.equal(no.ok, false);
+  assert.match(no.output, /not in yet/);
+  assert.match((await mail.run({ action: "search", q: "in:drafts January" }, CTX)).output, /Drafts in the user's mailbox|draft id r-1/);
+  assert.deepEqual(c.calls.at(-2)!.args, { action: "drafts", q: "January" }, "a search for drafts reads the real Drafts folder");
 });

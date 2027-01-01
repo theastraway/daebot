@@ -126,6 +126,7 @@ import { createTaskDecisionTool } from "./board/decision.ts";
 import type { McpConnectService } from "./mcpconnect/service.ts";
 import type { McpServerConfig } from "./mcp/client.ts";
 import { repairMessages } from "./persist.ts";
+import { healState } from "./heal.ts";
 import { botBase } from "./bots/versions.ts";
 import { PermissionService, isSessionMode } from "./permissions/index.ts";
 import type { SessionPermMode } from "./permissions/index.ts";
@@ -288,7 +289,7 @@ export const CANVAS_SECTION = [
   "- A file that already exists (a PDF, a picture, a CSV, a page, a text file) opens in the same place with canvas_open: give it the path on the user's computer, an https link or an attachment id. When the user says open, show or pull up a file, call canvas_open in that turn. Never say you cannot show a PDF, never retype a file's contents to stand in for it, and never open it in another app unless they ask.",
   "- Invoices: use mind_invoices. 'This month's invoices' means NEW ones dated this month: check the list, start each from that client's last invoice (copy_from), use the amounts the user gave, and show the PDF. An older invoice is never the answer to a request for a new one.",
   "- Changes: call canvas_show again with the same id; the user sees the new version in place. A file you wrote on a computer is NOT on the canvas: only a canvas_show or canvas_open that worked puts it there. If the user says they don't see it, believe them: show it again in that turn, never tell them to reopen the tab.",
-  "- A design ask (\"10x\", \"less like a document\", \"on brand\") is a new design, not new colours: a full-bleed hero, one big idea, real hierarchy, varied sections, generous space. Say only what helps the reader decide. Never put internal notes (where a colour or figure came from, the invoice terms, your own arithmetic) on a page a client will read.",
+  "- A design ask (\"10x\", \"less like a document\", \"on brand\") is a new design, not new colours: a full-bleed hero, one big idea, real hierarchy, varied sections, generous space. Say only what helps the reader decide. Never put internal notes (where a colour came from, how the invoice is split or agreed, what another client pays, your own arithmetic, \"the band the user named\") on a page a client will read: before you show it, read every line as that client and cut what was meant for the user.",
   "- Before you call canvas_show, read your page as a stranger: every word is readable without hovering or scrolling effects (body text at least 70% contrast, nothing hidden or dimmed until hover), the first screen is filled and says what it is, no price or number breaks across lines, and it works at 390 px. Every statistic or 'most companies' line on the page comes from a source you read in this chat, named on the page in small type; if you have no source, cut the line.",
   "- A small site or app with several files: kind app with files [{path, content}] (an index.html plus its css and js); the preview inlines them. To keep the code in the user's own MIND, also write it with mind_repos.",
   "- The user can Save to MIND and Publish from the canvas. You never publish: if they want a link, tell them to press Publish.",
@@ -1436,7 +1437,10 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
             agendaFacts: botId ? undefined : curAgendaFacts,
           });
         },
-        restore: stored ? { ...stored.state, messages: opts.fresh ? [] : repairMessages(wasInterrupted ? dropOpenTurn(stored.state.messages) : stored.state.messages), violations: stored.violations } : undefined,
+        restore: stored ? (() => {
+          const healed = opts.fresh ? { ...stored.state, messages: [] } : healState({ ...stored.state, messages: repairMessages(stored.state.messages) }, stored.history ?? []);
+          return { ...healed, messages: wasInterrupted ? dropOpenTurn(healed.messages) : healed.messages, violations: stored.violations };
+        })() : undefined,
       });
 
       const entry: Entry = {
