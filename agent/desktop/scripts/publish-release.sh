@@ -8,7 +8,11 @@
 #
 # Usage:
 #   publish-release.sh <artifactsDir> <version> --notes "..." [--platforms mac,windows,linux]
-#                       [--dry-run] [--force] [--skip-registry]
+#                       [--dry-run] [--force] [--skip-registry] [--allow-unsigned-windows]
+#
+# Windows installers must be signed by the Astra AI Azure Trusted Signing identity (scripts/check-win-signature.mjs):
+# reputation with SmartScreen and antivirus (McAfee) builds on that identity, and an unsigned release starts from zero.
+# --allow-unsigned-windows skips that check; only for an emergency Anthony ordered.
 #
 # <artifactsDir> is what electron-builder wrote (agent/desktop/dist): the installers AND the
 # latest*.yml feed files. The feed files are NOT optional for Mac/Windows in-app update:
@@ -36,7 +40,7 @@ REGISTRY_BASE="https://mindapp.onrender.com/developer/v1/mac-releases"
 
 DIR=""; VERSION=""; NOTES="${RELEASE_NOTES:-}"
 PLATFORMS="mac,windows,linux"
-DRY_RUN=0; FORCE=0; SKIP_REGISTRY=0
+DRY_RUN=0; FORCE=0; SKIP_REGISTRY=0; ALLOW_UNSIGNED_WIN=0
 
 usage() {
     sed -n '3,20p' "$0" | sed 's/^# \{0,1\}//'
@@ -50,6 +54,7 @@ while [ $# -gt 0 ]; do
         --dry-run)     DRY_RUN=1; shift ;;
         --force)       FORCE=1; shift ;;
         --skip-registry) SKIP_REGISTRY=1; shift ;;
+        --allow-unsigned-windows) ALLOW_UNSIGNED_WIN=1; shift ;;
         -h|--help)     usage 0 ;;
         *)             if [ -z "$DIR" ]; then DIR="$1"; elif [ -z "$VERSION" ]; then VERSION="$1"; else echo "error: unexpected argument $1" >&2; usage 1; fi; shift ;;
     esac
@@ -148,6 +153,24 @@ if ! node "$CHECK_FEEDS" --dir "$DIR" --feeds "$FEEDS_CSV" --expect-version "$VE
     echo "error: a feed in $DIR does not match the installers next to it; nothing was uploaded." >&2
     echo "       Windows: node scripts/write-win-feeds.mjs $DIR $VERSION rewrites latest.yml and latest-arm64.yml from the final exes." >&2
     exit 1
+fi
+
+# ---------------------------------------------------------------- 1b2. Windows installers must carry the Astra AI Trusted Signing signature
+# (Jan 1 2027: McAfee blocked 0.3.110 as a brand-new file; reputation only accrues if every release keeps the same signer.)
+WIN_EXES=()
+for f in "${WANTED[@]}"; do case "$f" in *.exe) WIN_EXES+=("$DIR/$f") ;; esac; done
+if [ "${#WIN_EXES[@]}" -gt 0 ]; then
+    echo ""
+    if [ "$ALLOW_UNSIGNED_WIN" = 1 ]; then
+        echo "==> WARNING: --allow-unsigned-windows: Windows signature check SKIPPED (SmartScreen and antivirus will treat this release as unknown)" >&2
+    else
+        echo "==> Windows signature: every installer signed by CN=Astra AI (Azure Trusted Signing), timestamped"
+        if ! node "$SCRIPT_DIR/check-win-signature.mjs" "${WIN_EXES[@]}"; then
+            echo "error: a Windows installer is not signed by Astra AI; nothing was uploaded." >&2
+            echo "       Rebuild signed: DAEBOT_WIN_SIGN=jsign DAEBOT_WIN_SIGN_CMD=\$HOME/.claude/scripts/azure-win-sign.sh npm run dist:win (RELEASE.md)." >&2
+            exit 1
+        fi
+    fi
 fi
 
 # ---------------------------------------------------------------- 1c. room on the droplet
