@@ -24,23 +24,113 @@ export const normPath = (p: string): string => p.trim().replace(/^[`'"]+|[`'"]+$
 /**
  * Every FILE block of a reply: `<<<FILE path>>>` on its own line, the whole file, then `<<<END FILE>>>` on its own line. Sentinel lines,
  * not code fences, so a file that itself has fences (a Markdown doc, a README) survives intact. A block that is never closed is dropped:
- * a cut-off file must not be committed.
+ * a cut-off file must not be committed. EDIT blocks (`<<<EDIT path>>>` ... `<<<END EDIT>>>`, see parseHunks) are lifted out the same way.
  */
-export function parseFiles(text: string): { files: Map<string, string>; rest: string } {
+export function parseFiles(text: string): { files: Map<string, string>; edits: Map<string, string>; rest: string } {
   const files = new Map<string, string>();
+  const edits = new Map<string, string>();
   const rest: string[] = [];
   const lines = (text ?? "").replace(/\r/g, "").split("\n");
   for (let n = 0; n < lines.length; n++) {
     const m = FILE_OPEN.exec(lines[n]);
-    if (!m) { rest.push(lines[n]); continue; }
+    const e = m ? null : EDIT_OPEN.exec(lines[n]);
+    if (!m && !e) { rest.push(lines[n]); continue; }
+    const close = m ? FILE_CLOSE : EDIT_CLOSE;
     let end = -1;
-    for (let k = n + 1; k < lines.length; k++) if (FILE_CLOSE.test(lines[k])) { end = k; break; }
+    for (let k = n + 1; k < lines.length; k++) if (close.test(lines[k])) { end = k; break; }
     if (end < 0) { rest.push(...lines.slice(n)); break; }
     const body = lines.slice(n + 1, end).join("\n");
-    if (body.length <= PR_FILE_MAX) files.set(normPath(m[1]), body.endsWith("\n") || !body ? body : `${body}\n`);
+    if (m && body.length <= PR_FILE_MAX) files.set(normPath(m[1]), body.endsWith("\n") || !body ? body : `${body}\n`);
+    if (e && body.length <= PR_FILE_MAX) { const k = normPath(e[1]); edits.set(k, edits.has(k) ? `${edits.get(k)}\n${body}` : body); }
     n = end;
   }
-  return { files, rest: rest.join("\n") };
+  return { files, edits, rest: rest.join("\n") };
+}
+
+// ------------------------------------------------------------------------------------------------ targeted edits (Jan 1 2027)
+// theastraway/wick-and-edge #18 (Jan 1 2027): to add one article the worker rewrote the whole 46 KB src/content/articles.ts, and the
+// copy it rewrote from was cut: MIND's MCP gateway returns at most 20,000 characters of a tool result, so get_file_contents showed the
+// bot (and the lane) less than half the file. The PR dropped Lesson 4, dozens of paragraphs and the exported articleBySlug /
+// articleWordCount, and the Vercel build failed. The size check passed because the file grew overall. Now an existing file is changed
+// by SEARCH/REPLACE hunks the lane applies to the WHOLE base file (read with max_text past the 20k cap), and guardPrChange refuses a
+// change that deletes more than 20% of the file's lines or removes an export.
+
+const EDIT_OPEN = /^[ \t]*<<<\s*EDIT\s*:?\s*(.+?)\s*>>>[ \t]*$/;
+const EDIT_CLOSE = /^[ \t]*<<<\s*END\s*EDIT\s*>>>[ \t]*$/;
+const H_SEARCH = /^[ \t]*<{5,}\s*SEARCH\s*$/;
+const H_SPLIT = /^[ \t]*={5,}\s*$/;
+const H_REPLACE = /^[ \t]*>{5,}\s*REPLACE\s*$/;
+
+/** An existing file larger than this is never rewritten whole: the worker sends EDIT hunks (a model's whole-file copy drifts and cuts). */
+export const WHOLE_FILE_MAX = 12_000;
+/** The most of an existing file's lines one change may delete, unless the task says the file is being cut down on purpose. */
+export const DELETE_MAX_RATIO = 0.2;
+
+export interface Hunk { search: string; replace: string }
+
+/** The SEARCH/REPLACE hunks of one EDIT block body. undefined: the body is malformed (a hunk not closed, no hunks at all). */
+export function parseHunks(body: string): Hunk[] | undefined {
+  const lines = (body ?? "").replace(/\r/g, "").split("\n");
+  const out: Hunk[] = [];
+  for (let n = 0; n < lines.length; n++) {
+    if (!lines[n].trim()) continue;
+    if (!H_SEARCH.test(lines[n])) return undefined;
+    const split = lines.findIndex((l, k) => k > n && H_SPLIT.test(l));
+    const end = split < 0 ? -1 : lines.findIndex((l, k) => k > split && H_REPLACE.test(l));
+    if (split < 0 || end < 0) return undefined;
+    out.push({ search: lines.slice(n + 1, split).join("\n"), replace: lines.slice(split + 1, end).join("\n") });
+    n = end;
+  }
+  return out.length ? out : undefined;
+}
+
+const count = (hay: string, needle: string): number => { let c = 0; for (let i = hay.indexOf(needle); i >= 0; i = hay.indexOf(needle, i + 1)) c++; return c; };
+
+/**
+ * Applies the hunks to the whole base file, in order. Each SEARCH must be non-empty and match the current text exactly once (a second
+ * try ignores trailing spaces on each line); anything else refuses the whole edit, so nothing half-applied is ever committed.
+ */
+export function applyHunks(path: string, base: string, hunks: Hunk[]): { ok: true; content: string } | { ok: false; why: string } {
+  let cur = base.replace(/\r/g, "");
+  for (const [i, h] of hunks.entries()) {
+    const at = `${path} edit ${i + 1} of ${hunks.length}`;
+    if (!h.search.trim()) return { ok: false, why: `${at} has an empty SEARCH: copy the exact existing lines to replace (to add text, search for the line it goes next to and repeat that line in REPLACE)` };
+    let search = h.search, text = cur;
+    let c = count(text, search);
+    if (c === 0) {
+      const trimEnd = (s: string) => s.split("\n").map((l) => l.replace(/[ \t]+$/, "")).join("\n");
+      if (count(trimEnd(cur), trimEnd(search)) === 1) { text = trimEnd(cur); search = trimEnd(search); c = 1; }
+    }
+    if (c === 0) return { ok: false, why: `${at}: its SEARCH text is not in the file on the default branch (copy it exactly, character for character)` };
+    if (c > 1) return { ok: false, why: `${at}: its SEARCH text appears ${c} times in the file; include more surrounding lines so it matches once` };
+    cur = text.replace(search, () => h.replace);
+  }
+  return { ok: true, content: cur.endsWith("\n") || !cur ? cur : `${cur}\n` };
+}
+
+/** The names a JavaScript / TypeScript module exports (declarations, export lists, default). Empty for other languages. */
+export function exportedNames(path: string, content: string): Set<string> {
+  const out = new Set<string>();
+  if (!["js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx"].includes(ext(path))) return out;
+  const src = content.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^\s*\/\/.*$/gm, "");
+  for (const m of src.matchAll(/^\s*export\s+(?:declare\s+)?(?:default\s+)?(?:async\s+)?(?:abstract\s+)?(?:function\*?|const|let|var|class|interface|type|enum|namespace)\s+([A-Za-z_$][\w$]*)/gm)) out.add(m[1]);
+  for (const m of src.matchAll(/^\s*export\s+(?:type\s+)?\{([^}]*)\}/gm)) for (const part of m[1].split(",")) { const n = /(?:\bas\s+)?([A-Za-z_$][\w$]*)\s*$/.exec(part.trim()); if (n && n[1] !== "type") out.add(n[1]); }
+  if (/^\s*export\s+default\b/m.test(src)) out.add("default");
+  return out;
+}
+
+/** Lines of the base that the new file no longer has (as a multiset, so a duplicated line removed once counts once). Blank lines skipped. */
+export function deletedLines(base: string, content: string): string[] {
+  const left = new Map<string, number>();
+  for (const l of content.split("\n")) { const k = l.trim(); if (k) left.set(k, (left.get(k) ?? 0) + 1); }
+  const gone: string[] = [];
+  for (const l of base.split("\n")) {
+    const k = l.trim();
+    if (!k) continue;
+    const n = left.get(k) ?? 0;
+    if (n > 0) left.set(k, n - 1); else gone.push(k);
+  }
+  return gone;
 }
 
 /** The base file as GitHub's MCP get_file_contents returns it through MIND's gateway ("successfully downloaded text file (SHA: x)\n..."). */
@@ -70,7 +160,10 @@ export const CITATION_MARK = /\b(?:SURFACE|MIND|WEB|REPO|SOURCE)\s?✓|✓\s?#c\
 export function looksLikeProse(content: string): boolean {
   const lines = content.split("\n").map((l) => l.trim()).filter(Boolean);
   if (!lines.length) return false;
-  const sentencey = (l: string) => l.split(/\s+/).length >= 12 && (l.match(/[a-z0-9)\]]\.\s+[A-Z(]/g) ?? []).length >= 1 && !/[;{}]\s*$/.test(l);
+  // Jan 1 2027: a sentence inside a string literal is data in code (a content module such as wick-and-edge's articles.ts is mostly
+  // quoted paragraphs), not a write-up committed in place of the file
+  const quoted = (l: string) => /^(?:[\w$]+\s*:\s*)?["'`].*["'`]\s*[,;)\]]?\s*$/.test(l);
+  const sentencey = (l: string) => !quoted(l) && l.split(/\s+/).length >= 12 && (l.match(/[a-z0-9)\]]\.\s+[A-Z(]/g) ?? []).length >= 1 && !/[;{}]\s*$/.test(l);
   const prose = lines.filter(sentencey).length;
   return lines.length <= 3 ? prose >= 1 : prose / lines.length > 0.5;
 }
@@ -166,6 +259,8 @@ export interface PrFileCheck {
   baseTruncated?: boolean;
   /** the step's title and the board to-do's title: "delete", "remove the file", "replace with a stub" allow a big shrink */
   task?: string;
+  /** Jan 1 2027: the content came from the worker's whole-file FILE block (not EDIT hunks the lane applied to the whole base) */
+  wholeFile?: boolean;
 }
 
 /** A shrink is allowed only when the task says the file is being cut down on purpose. */
@@ -176,6 +271,9 @@ const SHRINK_OK = /\b(delete|remove (?:the )?(?:file|contents?)|empty (?:the )?f
  * - it carries the bots' citation markers (SURFACE✓, MIND✓): a write-up, not the file
  * - a code or config file that does not parse (node --check, py_compile, JSON.parse, YAML shape) or reads as sentences
  * - an edit that cuts the existing file by more than 70%, or to under 5 lines, unless the task says so
+ * - (Jan 1 2027) an edit that deletes more than 20% of the existing file's lines, or removes an exported name, unless the task says so
+ * - (Jan 1 2027) any change to an existing file the lane could not read whole, and a whole-file rewrite of an existing file over
+ *   WHOLE_FILE_MAX characters (it must come as EDIT hunks)
  */
 export function validatePrFile(c: PrFileCheck, syntax: SyntaxCheck = checkSyntax): { ok: true } | { ok: false; why: string } {
   const content = c.content ?? "";
@@ -187,12 +285,22 @@ export function validatePrFile(c: PrFileCheck, syntax: SyntaxCheck = checkSyntax
     if (!s.ok) return { ok: false, why: `${c.path} is ${s.why ?? "not valid code"}` };
     if (looksLikeProse(content)) return { ok: false, why: `${c.path} reads as prose sentences, not ${e} code` };
   }
+  if (c.base !== undefined && c.baseTruncated) return { ok: false, why: `${c.path} on the default branch is longer than the autopilot could read, so the change cannot be checked against the whole file: nothing is committed` };
+  if (c.base !== undefined && c.wholeFile && c.base.length > WHOLE_FILE_MAX) return { ok: false, why: `${c.path} is ${c.base.length} characters, too long to rewrite whole (a rewritten copy drops parts of it): send the change as SEARCH/REPLACE hunks in an EDIT block (<<<EDIT ${c.path}>>> ... <<<END EDIT>>>)` };
   if (c.base !== undefined && c.base.trim() && !SHRINK_OK.test(c.task ?? "")) {
     const was = c.base.length, now = content.length;
     const wasLines = c.base.split("\n").filter((l) => l.trim()).length;
     const nowLines = content.split("\n").filter((l) => l.trim()).length;
     if (now < was * 0.3) return { ok: false, why: `${c.path} would shrink from ${was} to ${now} characters (over 70% cut)${c.baseTruncated ? ", and the existing file is longer still" : ""}: write the whole edited file, not a summary of the edit` };
     if (wasLines >= 5 && nowLines < 5) return { ok: false, why: `${c.path} would go from ${wasLines} lines to ${nowLines}: write the whole edited file, not a summary of the edit` };
+  }
+  if (c.base !== undefined && c.base.trim() && !SHRINK_OK.test(c.task ?? "")) {
+    const baseLines = c.base.split("\n").filter((l) => l.trim()).length;
+    const gone = deletedLines(c.base, content);
+    if (baseLines >= 10 && gone.length > baseLines * DELETE_MAX_RATIO) return { ok: false, why: `${c.path}: the change deletes ${gone.length} of its ${baseLines} lines (over ${Math.round(DELETE_MAX_RATIO * 100)}%), e.g. "${gone[0].slice(0, 80)}": change only what the task needs and keep everything else` };
+    const now = exportedNames(c.path, content);
+    const lost = [...exportedNames(c.path, c.base)].filter((n) => !now.has(n) && !new RegExp(`\\b${n.replace(/\$/g, "\\$")}\\b`).test(c.task ?? ""));
+    if (lost.length) return { ok: false, why: `${c.path}: the change removes the export${lost.length === 1 ? "" : "s"} ${lost.slice(0, 5).join(", ")} that other files may import: keep ${lost.length === 1 ? "it" : "them"}` };
   }
   return { ok: true };
 }

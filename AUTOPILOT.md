@@ -64,6 +64,23 @@ Each company lists its connectors in its fact sheet: social (Blotato key and acc
 
 Changes to this loop follow `SANDBOX.md`: sandbox first, then main.
 
+## Content PRs never delete existing code (v9.1, Jan 1 2027)
+
+wick-and-edge #18 rewrote the whole 46 KB `src/content/articles.ts` to add one article. MIND's MCP gateway returns at most 20,000 characters of a
+tool result, so the copy the bot rewrote from was cut: Lesson 4, dozens of paragraphs and the exported `articleBySlug` / `articleWordCount`
+were gone and the Vercel build failed. The old guard only refused a file cut by more than 70%, and #18 had grown overall. Now:
+
+- **Edits, not rewrites.** A new file (or an existing one under 12,000 characters) goes whole in a `<<<FILE path>>>` block. An existing file is
+  changed by SEARCH/REPLACE hunks in an `<<<EDIT path>>>` block (`parseHunks` / `applyHunks` in `prfile.ts`). The lane reads the WHOLE base
+  file (`max_text: 200000` on MIND's `tools/call`; the gateway's `truncated` flag refuses the change if it still could not read it all) and
+  applies the hunks to it; each SEARCH must match exactly once, or nothing is committed.
+- **Guard before any branch or commit** (`validatePrFile`): refused when it deletes more than 20% of the existing file's lines, removes an
+  exported name (unless the task names it), rewrites a file over 12,000 characters whole, or the file could not be read whole; plus the v7.4
+  checks (parse, prose, citation marks, 70% cut). A refusal comments on the board item in MIND (the rejection log) and sends it back.
+- **Build gate.** After the draft PR opens the lane reads its build status (`pull_request_read get_status`, where Vercel reports the preview
+  build) for up to 4 minutes. A failed build closes the PR again and sends the item back. The v9 review merges only when the build is green
+  (or the repo has no build check), waits while it is pending, and closes a red one; the CEO is never asked to review a red build.
+
 ## Draft PR review (v9, Dec 31 2026)
 
 Draft PRs the execution lane opened used to sit unmerged (earthmind-eye #13 waited from Dec 28): the loop never merged, nothing asked anyone
