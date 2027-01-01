@@ -96,7 +96,7 @@ export function aiState(st) {
 export function firstPrompt({ apps = [], likes = [] } = {}) {
   if (likes.length && !apps.length) { // a brand-new MIND has nothing to read yet: start from what they just picked
     return [
-      `This is our first day working together. I just told you what I am into: ${likes.slice(0, 8).join(", ")}.`,
+      `This is our first day working together. Things I enjoy in my own time (interests, not my job): ${likes.slice(0, 8).join(", ")}.`,
       "Tell me, here in the chat, in two or three short sentences, how you can help me with those.",
       "After that, list three things you can do for me today, each tied to one of my interests, each with one line on why I would like it.",
       "Do not send, post or pay for anything; ask me first.",
@@ -266,6 +266,12 @@ export function createOnboarding(o) {
       if (!have.length && !more.length) box.append(el("p", "ob-cap", "Apps could not be loaded right now. You can connect them later from Apps in the sidebar."));
     },
     ready(box) {
+      if (fresh && list && picks.ids.length + picks.custom.length) {
+        const g = el("div", "ob-mine");
+        const mine = [...picks.custom.map((c) => ({ icon: "sparkles", label: c })), ...list.interests.filter((i) => picks.ids.includes(i.id))];
+        for (const i of mine.slice(0, 9)) { const t = el("div", "ob-mine-one"), im = el("img", "ob-ico"); im.src = `/interest-icons/${i.icon}.svg`; im.alt = ""; t.append(im, el("span", "ob-tile-name", i.label)); g.append(t); }
+        box.append(g);
+      }
       if (!calendar) return;
       const row = el("div", "ob-app");
       const t = el("div", "ob-app-txt"); t.append(el("div", "ob-app-name", "Apple Calendar on this iPhone"), el("div", "ob-app-blurb", "Let Daebot read and add events on this phone. iOS asks you first."));
@@ -285,7 +291,7 @@ export function createOnboarding(o) {
     dots.replaceChildren(...steps().map((_, i) => el("span", `ob-dot${i === step ? " on" : i < step ? " past" : ""}`)));
     back.classList.toggle("off", step === 0); // keeps its grid column (a [hidden] button would collapse it and squeeze the dots)
     back.disabled = step === 0;
-    const c = COPY[name];
+    const c = name === "ready" && fresh ? { title: "You are set", sub: "Daebot starts with what you just picked and comes back with three things it can do for you today." } : COPY[name];
     const box = el("div", "ob-step");
     box.append(el("h1", "ob-title", c.title), el("p", "ob-sub", c.sub));
     const pane = el("div", "ob-pane"); box.append(pane);

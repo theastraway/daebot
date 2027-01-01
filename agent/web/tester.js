@@ -100,6 +100,7 @@ export function initTester({ h, json, me, where, signOut, doc = document, win = 
       const no = button("tst-no", "Cancel", idle);
       acts.replaceChildren(no, go);
     }
+    box.addEventListener("click", (e) => e.stopPropagation()); // swapping the buttons would read as a click outside the menu and close it
     idle();
     box.append(h("b", "", "Official tester"), say, acts, err);
     list.prepend(box);
