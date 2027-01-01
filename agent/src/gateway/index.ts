@@ -799,6 +799,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   // deploy budget, not the one-resume crash budget). Synchronous disk write; `routines` may not exist yet during boot.
   const onTerm = () => {
     try { const n = routines?.autopilot.markShutdown() ?? 0; if (n) process.stderr.write(`[daebot] autopilot: ${n} running cycle${n === 1 ? "" : "s"} marked stopped by a deploy\n`); } catch { /* never blocks shutdown */ }
+    try { const n = routines?.runner.markShutdown() ?? 0; if (n) process.stderr.write(`[daebot] routines: ${n} run${n === 1 ? "" : "s"} stopped by a deploy, will start again\n`); } catch { /* never blocks shutdown */ }
     try { loadLog?.emit("final"); } catch { /* the log line must never block shutdown */ }
     process.kill(process.pid, "SIGTERM");
   };
@@ -4648,6 +4649,8 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
   // (its first tick), then look again every few minutes (a resume refused because the routine was busy is retried).
   const resumeCutOff = (): void => {
     for (const r of routines?.autopilot.resumeInterrupted() ?? []) if (r.started || r.why === "turned off" || r.why === RESUME_ALREADY) process.stderr.write(`[daebot] autopilot ${r.mode} ${r.key} for ${r.owner}: ${r.started ? "resumed after a restart" : `not resumed (${r.why})`}\n`);
+    // Ordinary routines a deploy stopped while they had only read.
+    for (const r of routines?.runner.resumeCutOff() ?? []) process.stderr.write(`[daebot] routine ${r.routine} for ${r.owner}: ${r.started ? "started again after a deploy" : `not started again (${r.why})`}\n`);
   };
   const autopilotResume = (): void => {
     noteActivity("job autopilot.resume");
@@ -4702,6 +4705,7 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
       if (resumeEvery) clearInterval(resumeEvery);
       if (resumeSlots) clearInterval(resumeSlots);
       try { routines?.autopilot.markShutdown(); } catch { /* best effort */ }
+      try { routines?.runner.markShutdown(); } catch { /* best effort */ }
       routines?.runner.stop();
       workflowClock?.stop();
       ccRelease?.stop();
