@@ -110,7 +110,14 @@ if (platforms.includes("mac")) {
 // ---- windows / linux (informational: unsigned is the default and always builds)
 if (platforms.includes("win")) {
   const az = env.DAEBOT_WIN_SIGN === "azure";
-  add("windows", "installer signing", "ok", az ? "DAEBOT_WIN_SIGN=azure (opt-in Azure Artifact Signing; needs 7 Azure vars, see agent/DEPLOY.md)" : "unsigned (default, builds anywhere, SmartScreen asks once). Nothing required.");
+  const js = env.DAEBOT_WIN_SIGN === "jsign";
+  // An unsigned Windows build still builds, but publish-release.sh refuses to upload it (scripts/check-win-signature.mjs):
+  // SmartScreen and antivirus reputation only carries over when every release has the same Astra AI signer.
+  add("windows", "installer signing", az || js ? "ok" : "warn",
+    az ? "DAEBOT_WIN_SIGN=azure (Azure Artifact Signing on a Windows host; needs 7 Azure vars, see agent/DEPLOY.md)"
+      : js ? `DAEBOT_WIN_SIGN=jsign (Azure Artifact Signing from this Mac via ${env.DAEBOT_WIN_SIGN_CMD || "DAEBOT_WIN_SIGN_CMD (not set)"})`
+      : "unsigned: builds, but publish-release.sh will not upload it",
+    "For a release: export DAEBOT_WIN_SIGN=jsign DAEBOT_WIN_SIGN_CMD=$HOME/.claude/scripts/azure-win-sign.sh (RELEASE.md).");
   if (az) {
     const need = ["AZURE_TENANT_ID", "AZURE_CLIENT_ID", "AZURE_CLIENT_SECRET", "DAEBOT_AZURE_ENDPOINT", "DAEBOT_AZURE_ACCOUNT", "DAEBOT_AZURE_PROFILE", "DAEBOT_WIN_PUBLISHER"].filter((n) => !isSet(n));
     add("windows", "Azure signing variables", need.length ? "missing" : "ok", need.length ? `missing: ${need.join(", ")}` : "all 7 set", "Set the missing variables, or unset DAEBOT_WIN_SIGN to build unsigned.");
