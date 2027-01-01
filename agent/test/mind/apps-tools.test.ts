@@ -368,8 +368,8 @@ test("a bot session reads as the main account, may save drafts but never send, a
   assert.equal(d.ok, true, d.output);
   assert.match(d.output, /draft id r-1/);
   assert.match(d.output, /Nothing was sent/);
-  assert.deepEqual(c.calls.map((x) => x.args.action), ["inbox", "save_draft"], "the send never reached MIND");
-  assert.deepEqual(c.calls[1].args, { action: "save_draft", body_text: "Draft body", to: ["dana@example-partner.com"], subject: "Hello" });
+  assert.deepEqual(c.calls.map((x) => x.args.action), ["inbox", "drafts", "save_draft"], "the send never reached MIND");
+  assert.deepEqual(c.calls[2].args, { action: "save_draft", body_text: "Draft body", to: ["dana@example-partner.com"], subject: "Hello" });
 });
 
 test("save_draft: a new email needs to[] and a subject; addresses are checked; MIND gets to/cc/subject on the draft route", async () => {
@@ -383,13 +383,14 @@ test("save_draft: a new email needs to[] and a subject; addresses are checked; M
   assert.equal(c.calls.length, 0);
   const r = await mail.run({ action: "save_draft", to: ["a@b.co"], cc: ["c@d.co"], subject: "Hi", body_text: "Body" }, CTX);
   assert.equal(r.ok, true);
-  const route = routeFor("email", c.calls[0].args);
+  assert.equal(c.calls[0].args.action, "drafts", "the mailbox is checked for the same draft first");
+  const route = routeFor("email", c.calls[1].args);
   assert.deepEqual([route.method, route.path, route.noRetry], ["POST", "/email/draft/save", true]);
   assert.deepEqual(route.body, { body_text: "Body", to: ["a@b.co"], cc: ["c@d.co"], subject: "Hi" });
   // a reply still works as before
   const reply = await mail.run({ action: "save_draft", message_id: "m1", body_text: "Thanks" }, CTX);
   assert.equal(reply.ok, true);
-  assert.deepEqual(routeFor("email", c.calls[1].args).body, { message_id: "m1", body_text: "Thanks" });
+  assert.deepEqual(routeFor("email", c.calls[2].args).body, { message_id: "m1", body_text: "Thanks" });
 });
 
 test("blocked domains: no draft or send to them, including a reply to a message from them; subdomains count", async () => {

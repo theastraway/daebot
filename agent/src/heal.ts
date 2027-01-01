@@ -67,7 +67,7 @@ export function graftTurns(messages: Message[], history: HistoryEvent[]): { mess
     out.push(...own);
     if (k === undefined) continue;
     // A copy saved in the middle of a turn has the calls but not the answer.
-    if (turns[k].final && !own.some((m) => m.role === "assistant" && !m.toolCalls?.length && m.content.trim())) out.push({ role: "assistant", content: turns[k].final });
+    if (turns[k].final && !own.some((m) => m.content === REMOVED_REPLY || (m.role === "assistant" && !m.toolCalls?.length && m.content.trim()))) out.push({ role: "assistant", content: turns[k].final });
     next = k + 1;
   }
   addUpTo(turns.length);
@@ -76,17 +76,21 @@ export function graftTurns(messages: Message[], history: HistoryEvent[]): { mess
 
 /** Replies that claimed work nothing did, out of the context: the model copies its own past sentences. */
 export function dropFakes(messages: Message[]): { messages: Message[]; removed: number } {
-  let max = 0, removed = 0, calls = 0, user = "";
+  let max = 0, removed = 0, user = "";
+  // Narration before a call ("Building it now.") is true: only a turn that ends with no call at all can hold an idle claim.
+  const worked = new Set<number>();
+  let at = -1;
+  messages.forEach((m, i) => { if (m.role === "user") at = i; else if (m.role === "tool") worked.add(at); });
   const note = (s: string): void => { for (const m of s.matchAll(/#c(\d+)/g)) max = Math.max(max, Number(m[1])); };
-  const out = messages.map((m) => {
-    if (m.role === "user") { calls = 0; user = m.content; return m; }
-    if (m.role === "tool") { calls++; const id = /^\[#c(\d+) /.exec(m.content); if (id) max = Math.max(max, Number(id[1])); return m; }
+  const out = messages.map((m, i) => {
+    if (m.role === "user") { at = i; user = m.content; return m; }
+    if (m.role === "tool") { const id = /^\[#c(\d+) /.exec(m.content); if (id) max = Math.max(max, Number(id[1])); return m; }
     if (m.role === "system") { if (m.content.startsWith("[context summary")) note(m.content); return m; }
     if (m.toolCalls?.length || !m.content.trim()) return m;
     const cited = [...m.content.matchAll(CITED)].map((x) => Number(x[1]));
     const invented = max > 0 && cited.some((n) => n > max);
-    const idle = calls === 0 && user ? idleClaim({ userMessage: user, calls: [], allCalls: [] } as unknown as TurnState, m.content) : undefined;
-    if (!invented && !idle) return m;
+    const idle = !worked.has(at) && user ? idleClaim({ userMessage: user, calls: [], allCalls: [] } as unknown as TurnState, m.content) : undefined;
+    if (!invented && (!idle || idle.kind === "owns")) return m;
     removed++;
     return { role: "system" as const, content: REMOVED_REPLY };
   });

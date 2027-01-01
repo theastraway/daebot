@@ -424,13 +424,14 @@ test("mind_mail: body aliases, 'none' ids, and a missing action is a draft or a 
   const t = createMailTool({ clientFor: () => c });
   const r = await t.run({ to: ["anthony@example.com"], subject: "[Daebot send test] x", message: "Line one.\nLine two.", reply_to_message_id: "none" }, CTX);
   assert.equal(r.ok, true, r.output);
-  assert.deepEqual(c.calls[0], { action: "save_draft", body_text: "Line one.\nLine two.", to: ["anthony@example.com"], subject: "[Daebot send test] x" });
+  assert.equal(c.calls[0].action, "drafts", "the mailbox is checked for the same draft first");
+  assert.deepEqual(c.calls[1], { action: "save_draft", body_text: "Line one.\nLine two.", to: ["anthony@example.com"], subject: "[Daebot send test] x" });
   const inc = await t.run({ body_text: "The fix is live.", subject: "x", reply_to_message_id: "none" }, CTX);
   assert.equal(inc.ok, false);
   assert.match(inc.output, /Nothing was read or saved.*Call it like this: mind_mail \{"action":"save_draft","to":\["x@y\.com"\],"subject":"…","body_text":"the whole email text"\}/);
   const nobody = await t.run({ action: "save_draft", to: ["a@x.io"], subject: "s" }, CTX);
   assert.match(nobody.output, /needs body_text.*Call it like this/);
-  assert.equal(c.calls.length, 1, "neither failure reached MIND");
+  assert.equal(c.calls.length, 2, "neither failure reached MIND");
   const props = t.spec.parameters.properties as Record<string, { enum?: string[] }>;
   assert.equal(props.action.enum!.includes("send"), false, "send_email is the one way to send");
 });
