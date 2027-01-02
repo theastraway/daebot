@@ -161,6 +161,7 @@ async function serve(cfg: ReturnType<typeof loadConfig>, argv: string[], embed?:
   // Over 70% full it raises an alarm: shown on /health ("disk") and logged once (then daily) as a MIND entry with the owner's key. No email or message.
   if (hosted) void import("./data-usage.ts").then((m) => m.startDataUsageMonitor(dataDir(), {
     compact: (idle) => sessionStore.compactCold!(idle),
+    recode: (budgetMs) => sessionStore.recodeCold!({ budgetMs }),
     metas: () => sessionStore.list(),
     onAlarm: cfg.mindApiKey ? async (a, top) => {
       const { createMindClient } = await import("./mind/client.ts");
