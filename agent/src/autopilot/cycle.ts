@@ -30,7 +30,7 @@ import { applyGoalTargets, compareGoals, decisionsWaiting, exportStamp, exportVa
 import type { KpiDeps, KpiPriority, KpiValue } from "./kpi.ts";
 import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
 import type { Snap } from "./scorecard.ts";
-import { EXEC_PER_CYCLE, HANDBACK_RETRIES, INSTRUCTION_CHANGES_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, PR_REVIEW_AFTER_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execKind, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute, parsePrReview, prAutoMergeCheck, prContent, prReviewPrompt, PR_REVIEW_THREAD } from "./execute.ts";
+import { EXEC_PER_CYCLE, HANDBACK_RETRIES, INSTRUCTION_CHANGES_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, PR_REVIEW_AFTER_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execKind, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute, parsePrReview, prAutoMergeCheck, prContent, prReviewPrompt, prStateOf, PR_REVIEW_THREAD } from "./execute.ts";
 import type { ExecRecord, ExecStep, OutcomeFacts } from "./execute.ts";
 import { applyHunks, isNotFound, parseFileContents, parseHunks, validatePrFile } from "./prfile.ts";
 import { BUILD_LOG_LINES, buildErrorLines, buildLogNote, guardNote, prebuildOf, vercelDeployment, vercelLogLines, vercelTokenFor } from "./buildlog.ts";
@@ -2177,13 +2177,17 @@ export class Cycle {
   private async prState(url: string, signal: AbortSignal): Promise<{ state: "open" | "merged" | "closed" } | null> {
     const m = /github\.com\/([^/]+)\/([^/]+)\/pull\/(\d+)/.exec(url);
     if (!m || !this.d.mindRest) return null;
-    const d = { mindRest: this.d.mindRest } as never;
+    const rest = this.d.mindRest;
+    const d = { mindRest: rest } as never;
     const server = await githubServer(d, signal);
     if (!server) return null;
-    const t = await ghRead(d, server, "search_pull_requests", { query: `repo:${m[1]}/${m[2]} is:pr ${m[3]}`, perPage: 5 }, signal);
-    if (/"merged"\s*:\s*true|"merged_at"\s*:\s*"\d/.test(t)) return { state: "merged" };
-    if (/"state"\s*:\s*"closed"/.test(t)) return { state: "closed" };
-    return { state: "open" };
+    const num = Number(m[3]);
+    // Jan 2 2027: read this PR by its number (read-only "get"); the search is only a fallback, and only the hit with this number counts.
+    try {
+      const got = prStateOf(toolText(await rest("POST", `/mcp/servers/${encodeURIComponent(server)}/tools/call`, { name: "pull_request_read", arguments: { owner: m[1], repo: m[2], pullNumber: num, method: "get" } }, signal)), num);
+      if (got) return got;
+    } catch { /* fall back to the search */ }
+    return prStateOf(await ghRead(d, server, "search_pull_requests", { query: `repo:${m[1]}/${m[2]} is:pr ${m[3]}`, perPage: 5 }, signal), num);
   }
 
   /**
@@ -2344,7 +2348,9 @@ export class Cycle {
       let dirty = false;
       for (const r of ex) {
         // v9: a draft PR whose outcome went final as "open" before it was ever reviewed (records from before v9) still gets its review.
-        const unreviewed = r.kind === "pr" && !r.review && r.outcome?.status === "open";
+        // Jan 2 2027: so does one that went final as "merged" from the old free-text search (earthmind #35): it is read again by number, once.
+        const recheck = r.kind === "pr" && !r.review && !r.prVerified && r.outcome?.status === "merged";
+        const unreviewed = r.kind === "pr" && !r.review && (r.outcome?.status === "open" || recheck);
         if (n >= OUTCOME_PER_CYCLE || signal.aborted || (r.outcome?.final && !unreviewed) || isFailedRecord(r) || r.cycle === this.report.key || now - Date.parse(r.at) > OUTCOME_WINDOW_MS + 86_400_000) { next.push(r); continue; }
         const f: OutcomeFacts = { board: fb, now, kpi };
         if (r.kind === "doc" && r.ref) f.docExists = (await this.docText(r.ref, signal)) ? true : undefined;
@@ -2360,8 +2366,8 @@ export class Cycle {
         }
         const o = outcomeOf(r, f);
         n++;
-        if (o.status !== r.outcome?.status || o.final) notes.push(`- ${r.kind} "${r.title}"${r.ref ? ` (${r.ref})` : ""}: ${o.status.toUpperCase()}${o.final ? "" : " (checked again next cycle)"}. ${o.note}`);
-        next.push({ ...r, outcome: o, checks: (r.checks ?? 0) + 1 });
+        if (o.status !== r.outcome?.status || (o.final && !recheck)) notes.push(`- ${r.kind} "${r.title}"${r.ref ? ` (${r.ref})` : ""}: ${o.status.toUpperCase()}${o.final ? "" : " (checked again next cycle)"}. ${o.note}`);
+        next.push({ ...r, outcome: o, checks: (r.checks ?? 0) + 1, ...(r.kind === "pr" && f.pr ? { prVerified: true } : {}) });
         dirty = true;
         this.report.outcomes = (this.report.outcomes ?? 0) + 1;
         if (o.final) this.report.outcomesFinal = (this.report.outcomesFinal ?? 0) + 1;
