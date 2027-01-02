@@ -30,7 +30,7 @@ export interface VoiceOptions {
   fetchImpl?: typeof fetch;
   now?: () => number;
   /** The speech writer: what to SAY for a written answer (runtime.spokenReply). Absent = the deterministic fallback only. */
-  spoken?(p: Principal, chatId: string | undefined, text: string, signal?: AbortSignal): Promise<{ text: string; rewritten: boolean }>;
+  spoken?(p: Principal, chatId: string | undefined, text: string, signal?: AbortSignal, onFirstSentence?: (sentence: string) => void): Promise<{ text: string; rewritten: boolean; first?: string }>;
   /** Called with the key after a successful call so the credits chip can refresh. */
   onUsed?(key: string): void;
 }
@@ -103,6 +103,20 @@ function mapError(status: number, body: string): { status: number; body: Record<
   return { status: 502, body: { error: "voice_failed", message: "The voice service could not finish that request." } };
 }
 
+/** Two mp3 responses played back to back are one valid mp3 stream; other formats (pcm, ulaw, opus) are not split. */
+export function isMp3(voice: BotVoice | undefined): boolean {
+  return !voice?.outputFormat || /^mp3_/.test(voice.outputFormat);
+}
+
+/** Bytes of a leading ID3v2 tag (0 when there is none), or undefined when fewer than 10 bytes are in to tell. */
+export function id3Length(b: Uint8Array): number | undefined {
+  const tag = [0x49, 0x44, 0x33]; // "ID3"
+  for (let i = 0; i < Math.min(3, b.length); i++) if (b[i] !== tag[i]) return 0;
+  if (b.length < 10) return undefined;
+  const size = ((b[6] & 0x7f) << 21) | ((b[7] & 0x7f) << 14) | ((b[8] & 0x7f) << 7) | (b[9] & 0x7f);
+  return 10 + size + (b[5] & 0x10 ? 10 : 0); // footer flag adds 10
+}
+
 /** Speech-to-text mishears the product's name ("Jaybot", "Day bot", "Davebot"): fix it before it reaches the chat. */
 export function fixWakeWords(text: string): string {
   return text.replace(/\b(?:jay|j|day|dey|dae|dey|they|de|dee|dave|deb|daybe)[ -]?bots?\b/gi, (m) => (/s$/i.test(m) ? "Daebots" : "Daebot"));
@@ -144,6 +158,36 @@ export function createVoiceHandler(o: VoiceOptions): (req: IncomingMessage, res:
     if (!limiter.enter(p.id)) { req.resume(); return json(res, 429, { error: "slow_down", message: "Another voice request is still running." }, { "retry-after": "2" }); }
     let spokenText: string | undefined;
     let rewritten = false;
+    let answer = false; // rewrite mode: a written answer being spoken (its first byte is timed as tts_first_byte_answer)
+    /** Copies one upstream audio body into the response with backpressure. False when the listener left (stop there). */
+    const pipeAudio = async (up: Response, timed: boolean, dropId3 = false): Promise<boolean> => {
+      const reader = up.body!.getReader();
+      let head: Uint8Array | undefined = dropId3 ? new Uint8Array(0) : undefined; // collecting the start of a part that must lose its ID3 tag
+      let firstByte = timed;
+      const stop = () => { void reader.cancel().catch(() => {}); }; // the listener left: stop pulling audio nobody hears
+      req.once("close", stop);
+      res.once?.("close", stop); // the listener hung up mid-part
+      try {
+        for (;;) {
+          const got = await reader.read();
+          let done = got.done;
+          let value: Uint8Array | undefined = got.value;
+          if (head) {
+            // A second mp3 part starts with its own ID3 tag: mid-stream that is not audio and decoders stop on it ("Header missing").
+            if (!done) { const h2 = new Uint8Array(head.length + value!.length); h2.set(head); h2.set(value!, head.length); head = h2; }
+            const cut = id3Length(head);
+            if (cut === undefined && !done) continue; // not enough bytes yet to know
+            if (cut !== undefined && cut > head.length && !done) continue; // the tag goes on into the next chunk
+            value = head.subarray(Math.min(cut ?? 0, head.length)); head = undefined; done = false;
+            if (!value.length) continue;
+          }
+          if (done || !value) return !res.destroyed;
+          if (firstByte) { firstByte = false; noteTiming(answer ? "tts_first_byte_answer" : "tts_first_byte", Date.now() - started); }
+          if (!res.write(value)) await new Promise<void>((r) => { res.once("drain", r); res.once("close", r); }); // backpressure
+          if (res.destroyed) return false;
+        }
+      } finally { req.off?.("close", stop); res.off?.("close", stop); }
+    };
     try {
       let upstream: Response;
       if (isStt) {
@@ -164,15 +208,37 @@ export function createVoiceHandler(o: VoiceOptions): (req: IncomingMessage, res:
         try { b = JSON.parse(raw.toString("utf8") || "{}"); } catch { return json(res, 400, { error: "invalid JSON" }); }
         let text = typeof b?.text === "string" ? b.text.trim() : "";
         if (!text) return json(res, 400, { error: "text required" });
+        // The voice: an explicit `voice` object (the settings form previewing unsaved edits) or the saved voice of `bot` (a slug, or "main").
+        const bot = typeof b?.bot === "string" && /^[a-z0-9-]{1,32}$/.test(b.bot) ? b.bot : undefined;
+        const voice = b?.voice && typeof b.voice === "object" ? cleanVoice(b.voice) : bot ? o.voiceOf?.(p, bot) : undefined;
+        // The bot slug goes along so MIND applies that bot's spend cap and ledgers the spend to it.
+        const speak = (words: string, signal: AbortSignal) => f(`${base}/audio/speech`, { method: "POST", headers: { "X-API-Key": key, "Content-Type": "application/json", ...(bot ? { "X-Daebot-Bot": bot } : {}) }, body: JSON.stringify(ttsBodyFor(voice, words)), signal });
         // rewrite: true = `text` is a WRITTEN answer (markdown, any length). The speech writer turns it into what a person would say on a call;
         // the deterministic cleanup is the fallback. `chat` names the session so the writer sees the user's question (scoped to this principal).
         if (b?.rewrite === true) {
+          answer = true;
           if (text.length > MAX_REWRITE_INPUT) text = text.slice(0, MAX_REWRITE_INPUT);
           const chat = typeof b.chat === "string" && /^[A-Za-z0-9_-]{1,120}$/.test(b.chat) ? b.chat : undefined;
-          let spoken: { text: string; rewritten: boolean } | undefined;
           const w0 = Date.now();
-          try { spoken = o.spoken ? await o.spoken(p, chat, text, AbortSignal.timeout(9_000)) : undefined; } catch { spoken = undefined; }
-          noteTiming(spoken?.rewritten ? "speech_writer" : "speech_writer_skipped", Date.now() - w0);
+          // First sentence first (mp3 only: two mp3 streams play back to back as one): the writer's opening sentence goes to the voice the
+          // moment it is complete, and the rest follows in the same audio stream. Sophi measured 1.61 s -> 1.36 s median reply this way.
+          let first: { said: string; audio: Promise<Response | undefined> } | undefined;
+          let gotFirst: () => void = () => {};
+          const firstSeen = new Promise<"first">((r) => { gotFirst = () => r("first"); });
+          const onFirst = o.spoken && isMp3(voice) ? (said: string) => {
+            if (first || said.length > MAX_TTS_CHARS) return;
+            first = { said, audio: speak(said, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)).catch(() => undefined) };
+            gotFirst();
+          } : undefined;
+          const writing = (async () => {
+            try { return o.spoken ? await o.spoken(p, chat, text, AbortSignal.timeout(9_000), onFirst) : undefined; } catch { return undefined; }
+          })().then((sp) => { noteTiming(sp?.rewritten ? "speech_writer" : "speech_writer_skipped", Date.now() - w0); return sp; });
+          if ((await Promise.race([writing.then(() => "done" as const), firstSeen])) === "first" || first) {
+            const up = await first!.audio;
+            if (up?.ok && up.body) return void await speakInTwo(up, first!.said, writing);
+            void up?.body?.cancel().catch(() => {}); // the quick start failed: say it all in one piece below, nothing was played yet
+          }
+          const spoken = await writing;
           const said = (spoken?.text ?? "").trim() || fallbackSpeech(text);
           if (!said) return json(res, 400, { error: "nothing_to_say", message: "There was nothing to read aloud." });
           rewritten = !!spoken?.rewritten;
@@ -180,11 +246,36 @@ export function createVoiceHandler(o: VoiceOptions): (req: IncomingMessage, res:
           spokenText = text;
         }
         if (text.length > MAX_TTS_CHARS) return json(res, 413, { error: "too_large", message: `Speak at most ${MAX_TTS_CHARS} characters at a time.` });
-        // The voice: an explicit `voice` object (the settings form previewing unsaved edits) or the saved voice of `bot` (a slug, or "main").
-        const bot = typeof b?.bot === "string" && /^[a-z0-9-]{1,32}$/.test(b.bot) ? b.bot : undefined;
-        const voice = b?.voice && typeof b.voice === "object" ? cleanVoice(b.voice) : bot ? o.voiceOf?.(p, bot) : undefined;
-        // The bot slug goes along so MIND applies that bot's spend cap and ledgers the spend to it.
-        upstream = await f(`${base}/audio/speech`, { method: "POST", headers: { "X-API-Key": key, "Content-Type": "application/json", ...(bot ? { "X-Daebot-Bot": bot } : {}) }, body: JSON.stringify(ttsBodyFor(voice, text)), signal: AbortSignal.timeout(UPSTREAM_TIMEOUT_MS) });
+        upstream = await speak(text, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS));
+
+        /** The first sentence is already being voiced: stream it now, then the rest of the writer's words in the same response. */
+        async function speakInTwo(up: Response, said: string, writing: Promise<{ text: string; rewritten: boolean; first?: string } | undefined>): Promise<void> {
+          const used = up.headers.get("x-mind-credits-used") ?? "";
+          o.onUsed?.(key!);
+          // x-daebot-spoken carries the words known when the audio starts (the first sentence); x-daebot-spoken-more says more follows.
+          res.writeHead(200, { "content-type": "audio/mpeg", "cache-control": "no-store", "x-content-type-options": "nosniff", "referrer-policy": "no-referrer",
+            ...(/^[0-9.]{1,12}$/.test(used) ? { "x-mind-credits-used": used } : {}), "x-daebot-spoken": encodeURIComponent(said), "x-daebot-rewritten": "1", "x-daebot-spoken-more": "1" });
+          const gone = new AbortController();
+          // The listener hung up (the response closed before we ended it). Not req "close": that fires once the request body is read.
+          res.once("close", () => { if (!res.writableEnded) gone.abort(); });
+          // The rest is voiced as soon as the writer is done, while the first sentence is still playing.
+          const rest = writing.then(async (sp) => {
+            const all = (sp?.text ?? "").trim();
+            const more = all.startsWith(said) ? all.slice(said.length).trim().slice(0, Math.max(0, MAX_TTS_CHARS - said.length)) : "";
+            if (more.length < 2 || gone.signal.aborted) return undefined;
+            return speak(more, AbortSignal.any([gone.signal, AbortSignal.timeout(UPSTREAM_TIMEOUT_MS)])).catch(() => undefined);
+          });
+          try {
+            if (await pipeAudio(up, true)) {
+              const up2 = await rest;
+              if (up2?.ok && up2.body) { o.onUsed?.(key!); await pipeAudio(up2, false, true); }
+              else void up2?.body?.cancel().catch(() => {});
+            } else { gone.abort(); void rest.then((r) => r?.body?.cancel().catch(() => {})); }
+          } catch {
+            gone.abort(); void rest.then((r) => r?.body?.cancel().catch(() => {})); // part one broke off: do not voice the rest
+          }
+          res.end();
+        }
       }
       if (!upstream.ok) {
         const m = mapError(upstream.status, await upstream.text().catch(() => ""));
@@ -203,16 +294,7 @@ export function createVoiceHandler(o: VoiceOptions): (req: IncomingMessage, res:
       // Streamed through as it arrives: the browser starts playing the first words while the rest is still being made (time to first audio).
       if (upstream.body) {
         res.writeHead(200, head);
-        const reader = upstream.body.getReader();
-        let firstByte = true;
-        req.once("close", () => { void reader.cancel().catch(() => {}); }); // the listener left: stop pulling audio nobody hears
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          if (firstByte) { firstByte = false; noteTiming(spokenText !== undefined ? "tts_first_byte_answer" : "tts_first_byte", Date.now() - started); }
-          if (!res.write(value)) await new Promise<void>((r) => { res.once("drain", r); res.once("close", r); }); // backpressure
-          if (res.destroyed) break;
-        }
+        await pipeAudio(upstream, true);
         return void res.end();
       }
       const audio = Buffer.from(await upstream.arrayBuffer());

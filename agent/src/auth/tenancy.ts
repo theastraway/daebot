@@ -164,7 +164,7 @@ export function createRuntimeHub(o: HubOptions): { runtimeFor(p: Principal): Run
       suggestReplies: (id, signal) => inner.suggestReplies?.(id, signal) ?? Promise.resolve({ replies: [] }),
       recordSuggestionFeedback: (id, fb) => inner.recordSuggestionFeedback?.(id, fb) ?? false,
       openingBrief: (o) => inner.openingBrief?.(o) ?? Promise.resolve(undefined),
-      spokenReply: (id, text, signal) => inner.spokenReply?.(id, text, signal) ?? Promise.resolve({ text: fallbackSpeech(text ?? ""), rewritten: false }),
+      spokenReply: (id, text, signal, onFirstSentence) => inner.spokenReply?.(id, text, signal, onFirstSentence) ?? Promise.resolve({ text: fallbackSpeech(text ?? ""), rewritten: false }),
       purgeBotSessions: (id) => inner.purgeBotSessions?.(id) ?? Promise.resolve(0),
       deleteSession: (id) => inner.deleteSession?.(id) ?? Promise.resolve(false),
       renameSession: (id, title) => inner.renameSession?.(id, title) ?? Promise.resolve(false),

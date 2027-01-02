@@ -491,9 +491,9 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
         now: opts.voice?.now,
         onUsed: opts.voice?.onUsed ?? ((key) => { try { auth?.credits?.get(key, true).catch(() => {}); } catch { /* best effort */ } }),
         // The speech writer runs on the user's own runtime (their model, their caps). An unknown chat id is just "no question" there.
-        spoken: opts.voice?.spoken ?? (async (p, chatId, text, signal) => {
+        spoken: opts.voice?.spoken ?? (async (p, chatId, text, signal, onFirstSentence) => {
           const rt = manager.runtimeOf(p.id);
-          return rt.spokenReply ? rt.spokenReply(chatId && rt.history?.(chatId) ? chatId : "", text, signal) : { text: "", rewritten: false };
+          return rt.spokenReply ? rt.spokenReply(chatId && rt.history?.(chatId) ? chatId : "", text, signal, onFirstSentence) : { text: "", rewritten: false };
         }),
       })
     : undefined;

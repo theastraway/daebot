@@ -11,7 +11,10 @@ import type { Message, Provider, StreamEvent, Usage } from "../types.ts";
 export const MAX_SPOKEN_CHARS = 700;      // about 45 seconds of speech: a reply on a call, not a reading
 const MAX_ANSWER_CHARS = 12_000;          // what the writer sees of the written answer
 const MAX_QUESTION_CHARS = 1_500;
-export const SPEECH_TIMEOUT_MS = 3_500;   // the user is waiting in silence: a slow writer loses to the (good) deterministic fallback
+export const SPEECH_TIMEOUT_MS = 3_500;
+/** The writer's answer limit. Room for five sentences many times over; with no limit at all OpenRouter's first word came ~0.15 s later
+ *  (Sophi, theastraway/mind-companion PR 50, Jan 1 2027). */
+export const SPEECH_MAX_TOKENS = 1500;   // the user is waiting in silence: a slow writer loses to the (good) deterministic fallback
 
 export const SPEECH_SYSTEM = [
   "You are the voice of an assistant on a live voice call. You get the user's last words and the assistant's WRITTEN answer, which is also on the user's screen.",
@@ -186,7 +189,10 @@ export function cleanWriterOutput(raw: string): string {
  */
 export async function writeForSpeech(o: {
   provider: Provider; model: string; question: string; answer: string; botName?: string; signal?: AbortSignal; timeoutMs?: number;
-}): Promise<{ text: string; usage?: Usage; skipped?: boolean } | undefined> {
+  /** Called once with the first spoken sentence the moment it is complete, so text to speech can start while the writer goes on.
+   *  The final `text` then always begins with exactly that sentence (it is never said twice or changed). */
+  onFirstSentence?: (sentence: string) => void;
+}): Promise<{ text: string; usage?: Usage; skipped?: boolean; first?: string } | undefined> {
   const answer = String(o.answer || "").trim();
   if (!answer) return undefined;
   // Already speech: a few plain sentences with nothing to strip. No model call, no latency, no cost (plainSpeech still strips the filler).
@@ -197,20 +203,66 @@ export async function writeForSpeech(o: {
   if (o.signal) { if (o.signal.aborted) ac.abort(); else o.signal.addEventListener("abort", onAbort, { once: true }); }
   const timer = setTimeout(() => ac.abort(), o.timeoutMs ?? SPEECH_TIMEOUT_MS);
   timer.unref?.();
+  let text = "";
+  let first: { said: string; rawEnd: number } | undefined;
+  /** The final words: the first sentence exactly as it was already handed to the voice, then the rest. */
+  const finish = (raw: string): string => {
+    if (!first) return plainSpeech(cleanWriterOutput(raw));
+    const rest = plainSpeech(cleanWriterOutput(raw.slice(first.rawEnd)).replace(/^["”'’)\]]+\s*/, ""), Math.max(0, MAX_SPOKEN_CHARS - first.said.length));
+    return rest.length >= 2 ? `${first.said} ${rest}` : first.said;
+  };
   try {
-    let text = "";
     let usage: Usage | undefined;
-    for await (const ev of o.provider.stream({ model: o.model, messages: speechMessages(o.question, answer, o.botName), tools: [], signal: ac.signal, noReasoning: true }) as AsyncIterable<StreamEvent>) {
-      if (ev.type === "text") text += ev.delta;
-      else if (ev.type === "done") usage = ev.usage;
+    for await (const ev of o.provider.stream({ model: o.model, messages: speechMessages(o.question, answer, o.botName), tools: [], signal: ac.signal, noReasoning: true, maxTokens: SPEECH_MAX_TOKENS }) as AsyncIterable<StreamEvent>) {
+      if (ev.type === "text") {
+        text += ev.delta;
+        if (!first && o.onFirstSentence) {
+          first = openingSentence(text);
+          if (first) { try { o.onFirstSentence(first.said); } catch { /* the listener's problem, not the writer's */ } }
+        }
+      } else if (ev.type === "done") usage = ev.usage;
     }
-    const spoken = plainSpeech(cleanWriterOutput(text));
+    const spoken = finish(text);
     if (spoken.length < 2) return undefined;
-    return { text: spoken, usage };
+    return { text: spoken, usage, ...(first ? { first: first.said } : {}) };
   } catch {
+    // The first sentence is already being said: finish with what was complete, never switch to other words.
+    if (first) { const cut = lastSentenceEnd(text); return { text: finish(cut > first.rawEnd ? text.slice(0, cut) : text.slice(0, first.rawEnd)), first: first.said }; }
     return undefined;
   } finally {
     clearTimeout(timer);
     o.signal?.removeEventListener("abort", onAbort);
   }
+}
+
+// ---------- the first sentence, as soon as it is surely complete ----------
+const SHORTEST_OPENING = 8; // "Oh no!" alone sounds clipped: very short openings wait for the next sentence
+const SENTENCE_END = /[.!?]+["')\]\u201d\u2019]*(?=\s)/g;
+const NOT_AN_END = /(?:\b(?:mr|mrs|ms|dr|st|jr|sr|vs|etc|prof|no|approx|dept|inc|ltd|e\.g|i\.e)|\b[a-z]|\b[ap]\.m|\.\.)\.["')\]\u201d\u2019]*$/i;
+
+/**
+ * The opening spoken sentence of the writer's raw output once it is surely finished (it is followed by more text), or undefined.
+ * `said` is that sentence after the same cleanup every spoken word gets; `rawEnd` is where it ends in the raw output.
+ * Waits when the end could be an abbreviation, an initial or an ellipsis (a decimal never has a space after its point), or inside open quotes, or before a leaked <think>.
+ */
+export function openingSentence(raw: string): { said: string; rawEnd: number } | undefined {
+  const s = String(raw || "");
+  if (/^\s*</.test(s)) return undefined;
+  SENTENCE_END.lastIndex = 0;
+  for (let m = SENTENCE_END.exec(s); m; m = SENTENCE_END.exec(s)) {
+    const end = m.index + m[0].length;
+    const one = s.slice(0, end);
+    if (NOT_AN_END.test(one)) continue;
+    if (((one.match(/"/g) ?? []).length % 2) !== 0 || (one.match(/\u201c/g) ?? []).length !== (one.match(/\u201d/g) ?? []).length) continue;
+    const said = plainSpeech(cleanWriterOutput(one.replace(/^\s*["\u201c]/, "")).replace(/["\u201d]$/, ""));
+    if (said.length >= SHORTEST_OPENING && /[.!?]["')\]\u201d\u2019]*$/.test(said)) return { said, rawEnd: end };
+  }
+  return undefined;
+}
+
+function lastSentenceEnd(raw: string): number {
+  let at = -1;
+  SENTENCE_END.lastIndex = 0;
+  for (let m = SENTENCE_END.exec(raw + " "); m; m = SENTENCE_END.exec(raw + " ")) at = Math.min(raw.length, m.index + m[0].length);
+  return at;
 }
