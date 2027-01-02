@@ -14,7 +14,7 @@
 import {
   APPROVAL_PREFIX, AUTO_TAG, BOARD_LIMIT, GOALS_TITLE, classifyApproval, normTitle, sameWork, setupTopic, LAUNCH_PROJECT_TITLE, MIN_OPEN, PROJECT_TITLE,
   FACT_CHECK_PREFIX, approvalDecision, approvalKey, cycleKey, factCheckFlags, factCheckItem, cycleLog, dedupePlan, documentFrom, eodReport, findCeo, goalsPrompt, goalsProposed,
-  blockedFallbackPrompt, heldRetryLine, isApproval, ownerInputs, waitingSteps, spentKpiCards, splitSettled, isOpenWork, kpiCardFor, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned,
+  blockedFallbackPrompt, heldRetryLine, isApproval, ownerInputs, waitingSteps, spentKpiCards, splitSettled, isOpenWork, kpiCardFor, parsePlan, parseResult, pickBot, planPrompt, selectNext, summarize, toBoardItem, workPrompt, zoned, staleWork, STALE_MAX,
   continuePrompt, cutOff, doneFor, internalDone, isRework, reworkBrief, reworkTarget, stitch, REPLY_FORMAT, isOwnerAskItem, carriedAsk, OWNER_ASK_WHY, MAX_ATTEMPTS, coveredTopics,
 } from "./core.ts";
 import { normalizeProviders } from "../mind/integrations.ts";
@@ -429,6 +429,9 @@ export class Cycle {
       if (await this.tidyApprovals(board, bots, signal)) board = await this.board(signal);
       await this.decideApprovals(board, bots, signal);
       board = await this.board(signal);
+      // Jan 2 2027 (to-do 113bc032): a brief or snapshot for a day that has passed is closed, so live work gets the slots (and, when the
+      // board runs short, the CEO plans new work).
+      try { if (await this.expireStale(board, signal)) board = await this.board(signal); } catch { /* extra; never costs the cycle */ }
       if (board.filter(isOpenWork).length < MIN_OPEN) {
         await this.plan(ceo, board, bots, signal);
         board = await this.board(signal);
@@ -580,6 +583,23 @@ export class Cycle {
     await this.d.mind("todos", { action: "complete", todo_id: i.id, notes: note }, signal).catch(() => undefined);
   }
 
+  /** Jan 2 2027: closes open work that is out of date (staleWork), at most STALE_MAX a cycle; never today's KPI card. */
+  private async expireStale(board: BoardItem[], signal: AbortSignal): Promise<boolean> {
+    const today = zoned(this.d.now(), this.d.tz).date;
+    let n = 0;
+    for (const i of board) {
+      if (n >= STALE_MAX) break;
+      if (i.id === this.kpiMust || i.auto.kpi) continue;
+      const why = staleWork(i, today, this.d.now());
+      if (!why) continue;
+      await this.d.mind("todos", { action: "update", todo_id: i.id, spec: { ...i.spec, autopilot: { ...i.auto, dismissed: "expired", handled: true } } }, signal).catch(() => undefined);
+      await this.complete(i, `${AUTO_TAG} closed as out of date: ${why}. Not done and nothing was executed; the team plans it again if it is still needed.`, signal);
+      n++;
+    }
+    this.report.expired = (this.report.expired ?? 0) + n;
+    return n > 0;
+  }
+
   private async board(signal: AbortSignal): Promise<BoardItem[]> {
     const j = await this.d.mind("todos", { action: "list", project_id: this.projectId, limit: BOARD_LIMIT }, signal);
     const main = listOf(j, "todos", "items").map(toBoardItem).filter((x): x is BoardItem => !!x);
@@ -616,6 +636,7 @@ export class Cycle {
     this.company.goals = goals;
     this.company.settled = settled;
     this.company.goalsProposed = goalsProposed(text);
+    this.company.repos = (st.data.kpi?.repos ?? []).filter((r) => /^[\w.-]+\/[\w.-]+$/.test(r));
     this.report.goalsDocId ??= st.data.goalsDocId;
   }
 
