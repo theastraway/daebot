@@ -10,7 +10,7 @@ import { buildStateOf, runCycle } from "../../src/autopilot/cycle.ts";
 import type { CycleDeps, TurnOut } from "../../src/autopilot/cycle.ts";
 import { AutopilotStore } from "../../src/autopilot/store.ts";
 import type { BotLite } from "../../src/autopilot/core.ts";
-import { OUTCOME_MAX_CHECKS, PR_REVIEW_THREAD, outcomeOf, parsePrReview, prAutoMergeCheck, prReviewPrompt } from "../../src/autopilot/execute.ts";
+import { OUTCOME_MAX_CHECKS, PR_REVIEW_THREAD, outcomeOf, parsePrReview, prAutoMergeCheck, prReviewPrompt, prStateOf } from "../../src/autopilot/execute.ts";
 import type { ExecRecord, PrReviewFacts } from "../../src/autopilot/execute.ts";
 
 const PACK = ["# Launch social pack", "", "Owner steps are marked [OWNER].", ""].concat(
@@ -354,4 +354,61 @@ test("d3756ff9 review: a build that turns red after the lane's wait -> the close
   assert.match(c, /Needs revision: draft PR .* was not merged because the repo's build failed .*\. The build log \(Vercel deployment dpl_2cj21rmimAZ2Vux4\) says:\n> FAIL src\/lib\/brand-guard\.test\.ts/);
   assert.match(item.spec.autopilot.needsRevision, /AssertionError: expected \[ 'content\/articles\.ts' \]/, "kept on the board item (not overwritten by the outcome write)");
   assert.ok(Array.isArray(item.spec.autopilot.executed) && item.spec.autopilot.executed.length, "the outcome write kept executed");
+});
+
+// ------------------------------------------------------------------------------------------------ Jan 2 2027: the PR's own state
+test("e200628c prStateOf: only the PR with that number counts (earthmind #35 was called merged because another hit was)", () => {
+  const search = JSON.stringify({ total_count: 3, items: [
+    { number: 34, state: "closed", pull_request: { merged_at: "2026-12-30T10:00:00Z" } },
+    { number: 135, state: "closed", merged_at: "2026-12-29T10:00:00Z" },
+    { number: 35, state: "open", pull_request: { merged_at: null } },
+  ] });
+  assert.deepEqual(prStateOf(search, 35), { state: "open" });
+  assert.deepEqual(prStateOf(search, 34), { state: "merged" });
+  assert.equal(prStateOf(search, 36), null, "not in the result: unknown, never open or merged");
+  assert.deepEqual(prStateOf(JSON.stringify({ number: 35, state: "open", merged: false, draft: true }), 35), { state: "open" });
+  assert.deepEqual(prStateOf(JSON.stringify({ number: 35, state: "closed", merged: true }), 35), { state: "merged" });
+  assert.deepEqual(prStateOf(JSON.stringify({ number: 35, state: "closed", merged: false }), 35), { state: "closed" });
+  assert.equal(prStateOf("not json", 35), null);
+  assert.equal(prStateOf(JSON.stringify({ number: 35 }), 35), null);
+});
+
+test("e200628c cycle: a draft that went final as 'merged' from the old search (no prVerified) is read again, found open, and reviewed", async () => {
+  const r = rig({ patch: I18N_PATCH, filename: "index.html" });
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  const { item } = prRecord(r);
+  // what the old check wrote on earthmind #35's item on Jan 1: a final "merged" outcome for an open draft, never reviewed
+  item.spec.autopilot.executed = item.spec.autopilot.executed.map((x: ExecRecord) => x.kind === "pr"
+    ? { ...x, prVerified: undefined, outcome: { status: "merged", note: "the draft PR was merged", at: new Date(T0).toISOString(), final: true } } : x);
+  r.at(T0 + 25 * 3_600_000);
+  const rep = await runCycle(r.deps, "cycle", new AbortController().signal);
+  assert.deepEqual(r.gh.calls.filter((c) => WRITES.includes(c.name)), [], "never merged");
+  const asks = [...r.m.todos.values()].filter((t) => /^Approval needed: Review and merge or close draft PR #7 in co$/.test(t.title));
+  assert.equal(asks.length, 1);
+  const { rec } = prRecord(r);
+  assert.equal(rec!.review?.verdict, "owner");
+  assert.equal(rec!.outcome?.status, "open");
+  assert.equal(rec!.prVerified, true);
+  assert.equal(rep.prOwnerReview, 1);
+});
+
+test("e200628c cycle: a PR that really was merged is re-read once, stays merged, and is not commented again", async () => {
+  const r = rig({ patch: I18N_PATCH, filename: "index.html" });
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  const { item } = prRecord(r);
+  await r.gh.mindRest("POST", "/mcp/servers/srv_gh/tools/call", { name: "merge_pull_request", arguments: {} });
+  item.spec.autopilot.executed = item.spec.autopilot.executed.map((x: ExecRecord) => x.kind === "pr"
+    ? { ...x, prVerified: undefined, outcome: { status: "merged", note: "the draft PR was merged", at: new Date(T0).toISOString(), final: true } } : x);
+  const before = (r.m.comments.get(item.todo_id) ?? []).length;
+  r.at(T0 + 25 * 3_600_000);
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  const { rec } = prRecord(r);
+  assert.equal(rec!.outcome?.status, "merged");
+  assert.equal(rec!.prVerified, true);
+  assert.equal(rec!.review, undefined);
+  assert.equal((r.m.comments.get(item.todo_id) ?? []).filter((c) => /draft PR was merged/.test(c)).length, (r.m.comments.get(item.todo_id) ?? []).slice(0, before).filter((c) => /draft PR was merged/.test(c)).length, "no new merged comment");
+  const reads = r.gh.calls.filter((c) => c.name === "pull_request_read" && c.args.method === "get").length;
+  r.at(T0 + 30 * 3_600_000);
+  await runCycle(r.deps, "cycle", new AbortController().signal);
+  assert.equal(r.gh.calls.filter((c) => c.name === "pull_request_read" && c.args.method === "get").length, reads, "not read again");
 });
