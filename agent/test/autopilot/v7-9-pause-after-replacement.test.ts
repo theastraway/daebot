@@ -90,7 +90,7 @@ test("v7.9: the pause comes first in the reply but the replacements go to approv
   // The Dec 8 AC2 shape: the pause first, then per-brand routines the lane refused (a refund or a price in the prompt reads as money).
   const reply = [...head, ...pause,
     ...brand("Acme AI", "Check acme.example: does the refund policy match the SaaS tiers $19/$49/$149 per month? File a MIND entry."),
-    ...brand("Bright Harbor", "Check wickandedge.com: does the refund policy match the offering? File a MIND entry."), "```"].join("\n");
+    ...brand("Bright Harbor", "Check wickandedge.com: does the refund policy match the $29 candle bundle? File a MIND entry."), "```"].join("\n");
   const r = rig(reply);
   const rep = await runCycle(r.deps, "cycle", new AbortController().signal);
   assert.equal(r.existing.get("r_comp")!.enabled, true, "the old routine is NOT paused while its replacements wait on the owner");
@@ -131,7 +131,9 @@ test("v7.9 lane: a prompt's own forbidding clause is not an outward act; every o
   assert.equal(executionLane(step("Read the board. Do not publish anything; file a MIND entry.")).lane, "execute");
   assert.equal(executionLane(step("Do not wait for the owner; send the email to the waitlist.")).lane, "approval");
   assert.equal(executionLane(step("Never skip a day. Post the day's tip to LinkedIn.")).lane, "approval");
-  assert.equal(executionLane(step("Check the refund policy. Never send anything.")).lane, "approval", "money words outside a guard still go to the owner");
+  // v7.10 (Jan 2 2027): reading a refund policy is internal (the topic of a read-only clause is not an act); a refund or price is not
+  assert.equal(executionLane(step("Check the refund policy. Never send anything.")).lane, "execute", "a read-only check of a money topic is internal");
+  assert.equal(executionLane(step("Check the refund policy and refund the customer. Never send anything.")).lane, "approval", "money acts outside a guard still go to the owner");
   assert.equal(withoutGuards("Never send, post or email. File it.").includes("send"), false);
   assert.equal(promptOutward("Don't email anyone; write a MIND entry."), false);
   assert.equal(promptOutward("Email the summary to the team."), true);

@@ -268,8 +268,28 @@ function internalTo(to: string, company?: string): boolean {
 // A double negative ("Don't forget to email", "never fail to post") is an order, not a guard: it is left in and checked.
 const GUARD_CLAUSE = /\b(?:never|do not|don't|must not|should not|may not|cannot|can't)\b(?!\s+(?:forget|fail|hesitate|neglect|omit|miss|skip|stop|delay|wait|ignore|hold)\b)[^.;:!?\n]*/gi;
 export function withoutGuards(s: string): string { return s.replace(GUARD_CLAUSE, " "); }
-/** outwardWords for a prompt or instructions a bot will follow unwatched: its forbidding clauses do not count as acts. */
-export function promptOutward(s: string, o: { platforms?: boolean } = {}): boolean { return outwardWords(withoutGuards(s), o); }
+/**
+ * v7.10 (Jan 2 2027, MIND loop graded D): a read-only routine that CHECKS a topic ("compare the live Terms of Service page",
+ * "check the refund page is linked", "scan the homepage for claims") read as outward because the topic itself is a money, legal or
+ * public-site word. The narrowed MIND "Compliance check" prompt went to the owner 5 times (Dec 18 to Jan 2), the owner gate bounced
+ * each ask, and the routine kept timing out. In a clause that only reads (a read verb, no write verb), the topic it reads is
+ * dropped before the check; an act in the same clause ("check the refund policy and refund the customer", "$19", "email", "post")
+ * is still outward, and any clause that edits the thing it names is checked in full.
+ */
+const READ_VERB = /\b(check|checks|checking|compare|compares|comparing|scan|scans|scanning|review|reviews|reviewing|read|reads|reading|audit|audits|auditing|verify|verifies|verifying|inspect|inspects|look at|visit|fetch|web_fetch|confirm (?:that|whether|the)|report|flag|list|query|monitor)\b/i;
+const WRITE_VERB = /\b(edit|edits|change|changes|update|updates|rewrite|rewrites|replace|replaces|fix|fixes|add|adds|remove|removes|delete|deletes|push|pushes|set|sets|modify|modifies|create|creates|put|apply|applies|draft|write (?:to|on|the copy)|sign|signs|sign up|signup|register|registers|log ?in|submit|submits|fill|fills|order|orders|book|books)\b/i;
+const READ_TOPIC = new RegExp([
+  /\brefund (?:polic(?:y|ies)|pages?|terms)\b/.source,
+  /\bterms of service\b/.source,
+  /\b(?:pricing|subscription|plans?) (?:pages?|tiers?)\b/.source,
+  /\b(?:needs?|for|to) (?:a |an )?(?:lawyer|attorney)\b/.source,
+  PUBLIC_SITE.source,
+].join("|"), "gi");
+function readTopicsDropped(s: string): string {
+  return s.split(/(?<=[.!?;])\s+|\n+/).map((c) => (READ_VERB.test(c) && !WRITE_VERB.test(c) ? c.replace(READ_TOPIC, " ") : c)).join("\n");
+}
+/** outwardWords for a prompt or instructions a bot will follow unwatched: its forbidding clauses, and the topics its read-only clauses read, do not count as acts. */
+export function promptOutward(s: string, o: { platforms?: boolean } = {}): boolean { return outwardWords(readTopicsDropped(withoutGuards(s)), o); }
 
 /** True when a text describes an act toward a real person, a public place, money, the law, DNS or production. */
 /** A title that STARTS with an outward verb ("Post Instagram carousel", "Share the deck", "Pitch Patch Westchester") is outward. */
