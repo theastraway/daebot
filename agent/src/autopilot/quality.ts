@@ -379,11 +379,19 @@ export function correctionPrompt(g: Grade, o: { task?: string; draft: string }):
     "[Company autopilot, quality gate, correction pass] Your revised deliverable is correct except for the factual error(s) below; the grader already found the right value for each. Apply EXACTLY these corrections, and fix anything that follows from them (a total, a count, a weekday). Change nothing else. Send the WHOLE corrected deliverable again (not a list of changes).",
     `Your revised draft (between the markers):\n<<<DRAFT\n${o.draft.slice(0, BODY_MAX).replace(/```/g, "'''")}\nDRAFT>>>`,
     `Corrections to apply:\n${g.errors.map((e) => `- "${e.claim}" -> ${e.correct}${e.source ? ` (${e.source})` : ""}`).join("\n")}`,
-    "Do not add new numbers, dates, prices or names. Same reply format as before: the deliverable inside ONE ```markdown fenced block, then the ```autopilot block with RESULT and SUMMARY.",
+    "Do not add new numbers, dates, prices or names. Same reply format as before: the deliverable inside ONE ```markdown fenced block, then the ```autopilot block with RESULT and SUMMARY and " + KEEP_STEPS,
   ].filter(Boolean).join("\n\n");
 }
 
 /** The one send-back to the author: fix exactly what the grader found, return the whole corrected deliverable. */
+/**
+ * Jan 2 2027 (to-do 113bc032): MIND for Science's QA bot wrote a draft PR for the CSS contrast fix (pr step with repo, path and an EDIT
+ * block). The grader sent the prose back for one wrong contrast figure; the revision prompt asked only for "RESULT and SUMMARY", so the
+ * revised reply kept the pr step but dropped its path line and EDIT block, and the lane sent the fix to the owner ("the file path is
+ * missing"). A revision repeats every EXECUTE step in full. (The cycle also carries a dropped path and file over: carryPrFiles.)
+ */
+export const KEEP_STEPS = "every EXECUTE block from your last reply again, in full (a pr step with its repo: and path: lines, and its FILE or EDIT block after the fence), fixed where the findings touch them.";
+
 export function revisePrompt(g: Grade, o: { task?: string; draft?: string } = {}): string {
   return [
     o.task ? `${o.task}\n\n---` : "",
@@ -391,7 +399,7 @@ export function revisePrompt(g: Grade, o: { task?: string; draft?: string } = {}
     o.draft ? `Your previous draft (between the markers; keep what was right, fix what the grader found):\n<<<DRAFT\n${o.draft.slice(0, BODY_MAX).replace(/```/g, "'''")}\nDRAFT>>>` : "",
     gradeNote(g),
     "For every factual error, use the corrected value and put its source next to it. For every unverified claim, verify it against a primary source and cite it, or remove it, or mark it UNKNOWN. Do not add new unsourced numbers, dates, prices or names.",
-    "Same reply format as before: the deliverable inside ONE ```markdown fenced block, then the ```autopilot block with RESULT and SUMMARY.",
+    "Same reply format as before: the deliverable inside ONE ```markdown fenced block, then the ```autopilot block with RESULT and SUMMARY and " + KEEP_STEPS,
   ].filter(Boolean).join("\n\n");
 }
 

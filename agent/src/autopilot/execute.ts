@@ -257,6 +257,24 @@ export function parseExecute(reply: string): ExecStep[] {
   return out;
 }
 
+/**
+ * Jan 2 2027 (to-do 113bc032): a revision of a deliverable (after the quality gate sent it back) may repeat a pr step without the path
+ * line or the FILE / EDIT block the first reply had. A revised pr step that has no path, or no file of its own, takes them from the one
+ * pr step to the same repo in the earlier reply (the grader's findings are about the deliverable's prose; the file is unchanged). A
+ * step with its own path and file is left as it is; two earlier pr steps to the same repo leave it as it is too (no guessing).
+ */
+export function carryPrFiles(revised: ExecStep[], earlier: ExecStep[]): ExecStep[] {
+  const hasFile = (s: ExecStep) => s.content !== undefined || s.edits !== undefined;
+  const repo = (s: ExecStep) => (s.repo ?? "").toLowerCase().trim();
+  return revised.map((s) => {
+    if (execKind(s.kind) !== "pr" || (s.path && hasFile(s))) return s;
+    const from = earlier.filter((e) => execKind(e.kind) === "pr" && e.path && hasFile(e) && repo(e) === repo(s) && (!s.path || normPath(s.path) === normPath(e.path)));
+    if (from.length !== 1) return s;
+    const e = from[0];
+    return { ...s, path: e.path, ...(e.content !== undefined ? { content: e.content } : {}), ...(e.edits !== undefined ? { edits: e.edits } : {}) };
+  });
+}
+
 // ------------------------------------------------------------------------------------------------ the lane classifier
 // Words that make a step outward, whatever its kind says. Deliberately wide: a false "approval" costs the owner one decision, a false
 // "execute" could cost a real send, so every doubt goes to the owner.
