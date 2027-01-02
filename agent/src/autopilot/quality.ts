@@ -511,6 +511,23 @@ export function checkCitations(cited: Cited, docs: DocRef[], filed: Iterable<str
   return out;
 }
 
+/**
+ * Jan 2 2027 (card d94568f7): the company's own record text (board items, KPI snapshot, goals, settled facts) for namesFile, without the
+ * quality gate's own findings ("cited source "x" is not in the company MIND", "Cites 2 sources the company MIND does not have"): a rework
+ * card carries those, and a file name the gate flagged must not count as named by the company because the flag quoted it.
+ */
+export function ownRecordText(parts: Array<string | undefined>): string {
+  return parts.filter(Boolean).join("\n").split("\n")
+    .filter((l) => !/not in the company MIND|the company MIND does not have|\bunverified\b|held draft|quality gate/i.test(l)).join("\n");
+}
+
+/** Jan 2 2027: whether `text` names the file `p` as a whole word (case-insensitive; "latest.yml" does not match inside "notlatest.yml"). */
+export function namesFile(text: string, p: string): boolean {
+  if (!p || !text) return false;
+  const esc = p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return new RegExp(`(?<![\\w.-])${esc}(?![\\w-]|\\.\\w)`, "i").test(text);
+}
+
 /** The grader's view of the citation check. Empty when the deliverable cites no MIND source. */
 export function citationsSection(c: CitationCheck): string {
   if (!c.found.length && !c.missing.length && !c.filed.length) return "";

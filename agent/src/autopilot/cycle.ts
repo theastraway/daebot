@@ -24,7 +24,7 @@ import { CREDIT_MARK } from "./store.ts";
 import type { OwnerGroups } from "./owner.ts";
 import { MISSING_INPUT, PACKET_MAX, THEME_LABEL, actionSig, digestDoc, digestEntries, kpiOfApproval, kpiRecommend, packetOk, packetText, parsePicks, partialApproval, picksPrompt, recommend, sameDecision, splitPacket, triage } from "./decisions.ts";
 import type { PacketChild, Theme, Triage } from "./decisions.ts";
-import { anchorRegrade, changedLines, checkCitations, citedSources, idsIn, correctable, correctionPrompt, enforceGate, gradeNote, formatReminderPrompt, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt, type PendingStep } from "./quality.ts";
+import { anchorRegrade, changedLines, checkCitations, citedSources, idsIn, namesFile, ownRecordText, correctable, correctionPrompt, enforceGate, gradeNote, formatReminderPrompt, gradePrompt, parseGrade, passes, quickGradePrompt, revisePrompt, type PendingStep } from "./quality.ts";
 import type { CitationCheck, DocRef, Grade, Measured, QueueItem } from "./quality.ts";
 import { applyGoalTargets, compareGoals, decisionsWaiting, exportStamp, exportValues, ghRead, githubServer, kpiBrief, measure, missingOf, priorityOf, setupAskAction, snapshotDoc, toolText } from "./kpi.ts";
 import type { KpiDeps, KpiPriority, KpiValue } from "./kpi.ts";
@@ -1581,7 +1581,27 @@ export class Cycle {
     // Dec 12 2026 (EarthMind 10:00 ET, card e2bafec7, 9/10 with every claim checked): "app/landing.html" and "app/index.html" are files in
     // the company's own repo (the grader read them from GitHub at a SHA), not MIND documents. A cited path the company MIND lacks is looked
     // up, read-only, in the company's own repos (the KPI config's repos) before it counts as unverified.
-    const paths = checkCitations(cited, [...docs, ...extra], filed).missing.filter((x) => !/^[0-9a-f-]{8,36}$/.test(x));
+    const missingPaths = checkCitations(cited, [...docs, ...extra], filed).missing.filter((x) => !/^[0-9a-f-]{8,36}$/.test(x));
+    // Jan 2 2027 (week Dec 26 - Jan 1: 9 near-pass drafts held at 9-9.5/10 in MfS, Wick & Edge, AC2 and YSF, card d94568f7): "DAEBOT.md" is
+    // a company bot's own instruction file, read with bot_manage read_instructions (the grader confirmed it that way), not a MIND document.
+    // Bare, or under one of the company's bot slugs, it is the company's own record whenever the company has bots.
+    const slugs = new Set(this.d.bots().flatMap((b) => [b.slug, b.name]).filter(Boolean).map((s) => String(s).toLowerCase()));
+    // Jan 2 2027 (MIND CEO memos Dec 26 and Dec 27, 9/10 and held): "latest-mac.yml", "latest.yml" were file names quoted from the title
+    // of an approval the memo names by id on the same table row (| `f3ea0040` | Restore the auto-update feed: serve latest-mac.yml ... |).
+    // A file name on the same line as a board to-do's id, when that to-do's own title or description names it, is quoted from that record,
+    // which is checked; so is a name the KPI snapshot, goals or settled facts hold. Never "any board item": bots' own notes name files that
+    // exist nowhere (design/tokens.json, Jan 1), and this item and the draft it reworks are left out (a rework card quotes the gate's findings).
+    const self = new Set([i.id, i.auto.reworkOf].filter(Boolean).map((x) => String(x).toLowerCase()));
+    const ownRecords = ownRecordText([this.kpiDoc, this.company.goals ?? "", this.company.settled ?? ""]);
+    const quotedFromTodo = (p: string): boolean => body.split("\n").some((line) => namesFile(line, p) && idsIn(line).some((id) =>
+      this.lastBoard.some((b) => !self.has(b.id.toLowerCase()) && b.id.toLowerCase().startsWith(id) && namesFile(ownRecordText([b.title, b.description]), p))));
+    const paths: string[] = [];
+    for (const p of missingPaths) {
+      const parts = p.split("/");
+      if (/^daebot\.md$/i.test(parts[parts.length - 1]) && slugs.size && (parts.length === 1 || (parts.length === 2 && slugs.has(parts[0].toLowerCase())))) { extra.push({ id: `bot:${p}`, title: p }); continue; }
+      if (namesFile(ownRecords, p) || quotedFromTodo(p)) { extra.push({ id: `board:${p}`, title: p }); continue; }
+      paths.push(p);
+    }
     // Folder paths first: a bare file name ("index.html" beside "app/index.html") is then matched by the repo file already found.
     for (const p of [...paths].sort((a, b) => Number(b.includes("/")) - Number(a.includes("/"))).slice(0, 4)) {
       if (!p.includes("/") && extra.some((x) => x.id.startsWith("repo:") && x.title.toLowerCase().endsWith(`/${p.toLowerCase()}`))) continue;
