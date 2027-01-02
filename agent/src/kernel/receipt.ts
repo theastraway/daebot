@@ -627,7 +627,7 @@ const EXCEPTION = /\b(?:except|but|other than|apart from|aside from|however|not 
 const DENIED = /(?:\bnot|\bcannot|n['’]t)\s+(?:(?:be|say|call|it|quite|yet|currently)\s+){0,3}["“'*_]*(?:all|everything)\b/i;
 // "daebot.live/health → passed (disk, bots all green)": an address named BEFORE the words on that line makes them about that one site.
 const ONE_SITE = /\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/i;
-const NOT_CLEAR = /[⚠✗❌]|\b(?:HTTP|status)\s*(?:code\s*)?[45]\d\d\b|\b(?:not|never|wasn['’]t|weren['’]t|could(?:n['’]t| not)(?: be)?)\s+check(?:ed)?\b|\bskipped\b/i;
+const NOT_CLEAR = /[⚠✗❌]|\b(?:HTTP|status)\s*(?:code\s*)?[45]\d\d\b|\b(?:not|never|wasn['’]t|weren['’]t|could(?:n['’]t| not)(?: be)?)\s+check(?:ed)?\b|\bskipped\b|\b(?:un(?:reachable|available|checked|verified)|inaccessible)\b|\b(?:can(?:no|['’])t|could(?: not|n['’]t))\s+(?:be\s+)?(?:check|read|reach|fetch|access|load|see|verif|quer)\w*/i;
 /** Answers the USER said are expected ("a 404 on api.example.com is expected, not a failure"): host + code. The bot's own "(expected)" never counts. */
 function expectedAnswers(users: string[]): { host: string; code: string }[] {
   const out: { host: string; code: string }[] = [];
@@ -670,7 +670,7 @@ function receiptVerdict(s: TurnState, draft: string, all = false): GateVerdict |
   const idle = all ? undefined : idleVerdict(s, draft);
   if (idle) return idle;
   const clear = falseAllClear(draft, s.calls, [...userTexts(s), ...(s.taskText ? [s.taskText] : [])]);
-  if (clear) return block(`you said '${clear.text}' but ${clear.why}: open with what failed or was not checked, and count only the checks that passed`, [clear.text]);
+  if (clear) return block(`you said '${clear.text}' but ${clear.why}: open with what failed or was not checked, and count only the checks that passed. Anything you did not try in THIS turn, try now with its tool: an earlier report that it could not be done proves nothing`, [clear.text]);
   const canvas = canvasClaim(draft, s);
   if (canvas) return block(`you said '${canvas}' but nothing new was put there (no canvas call worked): call canvas_show now with the full content, or say it is not showing yet`, [canvas]);
   // A receipt line naming a call that was never made is a made-up source, and one real receipt beside it does not excuse it
