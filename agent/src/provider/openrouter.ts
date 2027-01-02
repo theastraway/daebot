@@ -130,7 +130,7 @@ export function createOpenRouterProvider(cfg: Config, fetchImpl: typeof fetch = 
   const url = opts.url ?? OPENROUTER_URL;
   const cacheMarker = (opts.name ?? "openrouter") === "openrouter" || opts.name === "mind";
 
-  async function open(model: string, req: { messages: Message[]; tools: ToolSpec[]; signal?: AbortSignal; bot?: string; effort?: Effort; noReasoning?: boolean; background?: boolean; mustCallTool?: boolean }): Promise<Response> {
+  async function open(model: string, req: { messages: Message[]; tools: ToolSpec[]; signal?: AbortSignal; bot?: string; effort?: Effort; noReasoning?: boolean; background?: boolean; mustCallTool?: boolean; maxTokens?: number }): Promise<Response> {
     const body: Record<string, unknown> = {
       model,
       // Never put an image in front of a text-only model: OpenRouter answers 404 "No endpoints found that support image input".
@@ -154,6 +154,8 @@ export function createOpenRouterProvider(cfg: Config, fetchImpl: typeof fetch = 
     // The router's reasoning effort (OpenRouter's unified `reasoning` parameter; a model without reasoning ignores it).
     if (req.noReasoning) body.reasoning = { enabled: false };
     else if (req.effort) body.reasoning = { effort: req.effort };
+    // An answer limit on latency-bound calls (the speech writer): OpenRouter starts the first token sooner when one is set.
+    if (req.maxTokens && req.maxTokens > 0) body.max_tokens = Math.floor(req.maxTokens);
     let lastErr: unknown;
     for (let attempt = 0; attempt < 2; attempt++) {
       if (req.signal?.aborted) throw abortError();

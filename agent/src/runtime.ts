@@ -1964,7 +1964,7 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       }
       return { ok: true };
     },
-    async spokenReply(id, text, signal) {
+    async spokenReply(id, text, signal, onFirstSentence) {
       const e = sessions.get(id);
       const tail = e ? tailOf(e.recorder.events()) : undefined;
       const answer = (typeof text === "string" && text.trim() ? text : tail?.lastText ?? "").trim();
@@ -1973,9 +1973,9 @@ export function createRuntime(cfg: Config, overrides: RuntimeOverrides = {}): Ru
       if (userCap?.exceeded() || costCap?.exceeded()) return fallback;
       const question = [...(tail?.transcript ?? [])].reverse().find((m) => m.role === "user")?.text ?? "";
       const botName = e?.bot ? botStore?.get(e.bot)?.name : settings?.get().main?.name || "Daebot";
-      const r = await writeForSpeech({ provider, model: cfg.speechModel || cfg.models.cheap, question, answer, botName, signal });
+      const r = await writeForSpeech({ provider, model: cfg.speechModel || cfg.models.cheap, question, answer, botName, signal, onFirstSentence });
       if (r?.usage) { costCap?.add(r.usage.costUsd); userCap?.add(r.usage.costUsd); }
-      return r ? { text: r.text, rewritten: !r.skipped } : fallback;
+      return r ? { text: r.text, rewritten: !r.skipped, ...(r.first ? { first: r.first } : {}) } : fallback;
     },
     recordSuggestionFeedback(id, fb: SuggestionFeedback) {
       const e = sessions.get(id);

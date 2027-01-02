@@ -53,7 +53,9 @@ export interface Provider {
   /** noReasoning: ask the model to answer straight away (OpenRouter `reasoning.enabled: false`): latency-bound calls such as the speech writer. */
   /** background: no person is waiting on this call (an autopilot turn). OpenRouter-style providers then drop the latency sort, so
    *  routing picks the cheaper endpoint (MIND's proxy: Cohere/DeepInfra cache reads for DeepSeek, to-do 29667ac8). */
-  stream(req: { model: string; messages: Message[]; tools: ToolSpec[]; signal?: AbortSignal; pinModel?: boolean; bot?: string; effort?: Effort; noReasoning?: boolean; background?: boolean; mustCallTool?: boolean }): AsyncIterable<StreamEvent>;
+  /** maxTokens: an answer limit (OpenAI/OpenRouter `max_tokens`). Set on latency-bound calls: with no limit at all OpenRouter's first token
+   *  came about 0.15 s later (Sophi measurements, Jan 1 2027). Chat turns leave it unset. */
+  stream(req: { model: string; messages: Message[]; tools: ToolSpec[]; signal?: AbortSignal; pinModel?: boolean; bot?: string; effort?: Effort; noReasoning?: boolean; background?: boolean; mustCallTool?: boolean; maxTokens?: number }): AsyncIterable<StreamEvent>;
 }
 
 /** The model tiers the router chooses between (provider/policy.ts has the table; cheapest first). */
@@ -485,7 +487,7 @@ export interface Runtime {
   recordSuggestionFeedback?(id: string, fb: import("./suggest/index.ts").SuggestionFeedback): boolean;
   /** What to SAY for an answer on a voice call: a fast model rewrites the written answer for the ear (voice/speech.ts). `text` defaults to the
    *  latest assistant answer of the session. Always returns words (the deterministic fallback when the writer is slow, fails or the cap is hit). */
-  spokenReply?(id: string, text?: string, signal?: AbortSignal): Promise<{ text: string; rewritten: boolean }>;
+  spokenReply?(id: string, text?: string, signal?: AbortSignal, onFirstSentence?: (sentence: string) => void): Promise<{ text: string; rewritten: boolean; first?: string }>;
   /** A message sent while this chat's turn runs: saved, handed to the running turn, and answered at once by the orchestrator (an aside). ok false: no turn running here. */
   steer?(id: string, text: string): { ok: boolean };
   /** What a new chat (and a voice call) opens with: the user's first name, one or two lines of what needs them, three starters (home/brief.ts).
