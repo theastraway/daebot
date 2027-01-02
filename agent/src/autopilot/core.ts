@@ -173,6 +173,64 @@ export function itemOutcome(i: BoardItem): string {
 export const isApproval = (i: BoardItem): boolean => i.auto.kind === "approval" || i.title.startsWith(APPROVAL_PREFIX);
 export const isOpenWork = (i: BoardItem): boolean => !isApproval(i) && !i.auto.human && (i.status === "open" || i.status === "in_progress");
 
+// ------------------------------------------------------------------------------------------------ out-of-date work
+// Jan 2 2027 (to-do 113bc032): MIND for Science's board held 85 open items, most of them a day's artifact for a day long gone ("Compile
+// and file Dec 25 morning brief", "KPI Dashboard Dec 28 compile and file", "Acknowledge no-intake status continues hour 17 of day").
+// selectNext works the oldest first, so the Jan 2 08:43 cycle compiled the Dec 24 morning brief and the Dec 26 KPI snapshot, and the
+// one real code fix on the board (the CSS contrast fix for the company's own repo) never got a slot. The board is never short of open
+// work, so the CEO never planned anything new either. A dated artifact whose day has passed is closed as out of date, with the reason.
+/** A dated artifact this many days past its day is out of date (today and the two days before stay workable). */
+export const STALE_DAYS = 2;
+/** The most out-of-date items closed in one cycle (board writes). */
+export const STALE_MAX = 30;
+/** Work that is ABOUT one day: a brief, a snapshot, a report for that day. A date elsewhere ("per the Dec 20 decision") does not count. */
+const DATED_ARTIFACT = /\b(morning brief|brief|snapshot|dashboard|report|digest|recap|stand-?up|ops check|smoke test|build check|health check|check-?in|scorecard)\b/i;
+/** Words that tie an item to the day it was written. */
+const RELATIVE_DAY = /\b(today'?s|tonight'?s|this morning'?s|tomorrow'?s|hour \d+ of (?:the )?day|\d+ days? (?:out|left|away))\b/i;
+const MON: Record<string, number> = { jan: 0, feb: 1, mar: 2, apr: 3, may: 4, jun: 5, jul: 6, aug: 7, sep: 8, oct: 9, nov: 10, dec: 11 };
+const ymd = (ms: number): string => new Date(ms).toISOString().slice(0, 10);
+
+/**
+ * The latest calendar day a title names (YYYY-MM-DD), or undefined. A month and day with no year is in `today`'s year, or the year
+ * before when that would put it more than 6 months ahead ("Dec 24" read on Jan 2 2027 is Dec 24 2026).
+ */
+export function titleDay(text: string, today: string): string | undefined {
+  const t0 = Date.parse(`${today}T00:00:00Z`);
+  if (!Number.isFinite(t0)) return undefined;
+  const year = Number(today.slice(0, 4));
+  const out: string[] = [];
+  for (const m of text.matchAll(/\b(20\d\d)-(\d\d)-(\d\d)\b/g)) out.push(`${m[1]}-${m[2]}-${m[3]}`);
+  for (const m of text.matchAll(/\b(jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+(\d{1,2})(?:\s*[-–]\s*(\d{1,2}))?(?:,?\s+(20\d\d))?\b/gi)) {
+    const d = Number(m[3] ?? m[2]);
+    if (d < 1 || d > 31) continue;
+    const mo = MON[m[1].toLowerCase().slice(0, 3)];
+    let y = m[4] ? Number(m[4]) : year;
+    let t = Date.UTC(y, mo, d);
+    if (!m[4] && t - t0 > 183 * 86_400_000) { y--; t = Date.UTC(y, mo, d); }
+    out.push(ymd(t));
+  }
+  return out.sort().pop();
+}
+
+/**
+ * Why an open board item is out of date, or undefined when it is still live work. `today` is the company's local date (YYYY-MM-DD),
+ * `now` the clock. Only work items (never an approval) that are either a dated artifact whose day is more than STALE_DAYS past, or
+ * tied to "today" / "hour N of day" / "N days out" and created more than STALE_DAYS ago.
+ */
+export function staleWork(i: BoardItem, today: string, now: number): string | undefined {
+  if (!isOpenWork(i)) return undefined;
+  const title = i.title.replace(/\*\*/g, "");
+  const cutoff = ymd(Date.parse(`${today}T00:00:00Z`) - STALE_DAYS * 86_400_000);
+  if (DATED_ARTIFACT.test(title)) {
+    const day = titleDay(title, today);
+    if (day && day < cutoff) return `it is the ${DATED_ARTIFACT.exec(title)![1].toLowerCase()} for ${day}, and that day has passed (today is ${today})`;
+  }
+  if (RELATIVE_DAY.test(title) && i.createdAt && i.createdAt < now - STALE_DAYS * 86_400_000) {
+    return `it speaks of "${RELATIVE_DAY.exec(title)![1]}" as of ${ymd(i.createdAt)}, more than ${STALE_DAYS} days ago`;
+  }
+  return undefined;
+}
+
 /**
  * v6.1 (Dec 3 2026): a title that asks someone to DECIDE (approve, reject, accept, sign off): only the owner can do that, so it is never
  * work for a bot. The Dec 3 cycles delegated "Review and approve LAB guest pitch", "Approve or edit reject the Company Goals doc v3",
@@ -589,7 +647,7 @@ export function cycleKey(mode: AutopilotMode, t: number, tz: string): string {
 }
 
 // ------------------------------------------------------------------------------------------------ prompts
-export interface PromptCompany { name: string; goals: string; goalsProposed: boolean; settled?: string }
+export interface PromptCompany { name: string; goals: string; goalsProposed: boolean; settled?: string; /** Jan 2 2027: the company's own repos (KPI config) */ repos?: string[] }
 
 /** The most of the settled section a prompt carries. */
 export const SETTLED_MAX = 3000;
@@ -738,6 +796,9 @@ export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; p
     o.revision ? `Why the last draft PR was refused, in full (fix exactly this; do not repeat it):\n${safeText(o.revision, 1500)}` : "",
     goals,
     c.settled ? `\n${settledRule(c.settled)}` : "",
+    // Jan 2 2027 (to-do 113bc032): a code fix sat on MIND for Science's board for weeks as a "spec" because the worker did not know which
+    // repo was the company's own; a pr EXECUTE block goes only to one of these.
+    c.repos?.length ? `\nThe company's own code repos (the only repos a pr EXECUTE block may name; read a file there with the github tools before you change it): ${c.repos.slice(0, 5).join(", ")}. For an item that changes the product's code or styles, the deliverable is that change as a pr EXECUTE block with its EDIT block, not a spec for someone else.` : "",
     o.routines ? `\nThe company's routines now (id | bot | name | schedule | on/off; [locked] ones are the autopilot's own and cannot be changed):\n${safeText(o.routines, 2500)}` : "",
     "",
     RULES,
@@ -749,7 +810,7 @@ export function workPrompt(c: PromptCompany, i: BoardItem, o: { cycle: string; p
 
 export function planPrompt(c: PromptCompany, o: { board: BoardItem[]; roster: BotLite[]; cycle: string; want: number; lastCycle?: string; kpi?: string }): string {
   const open = o.board.filter(isOpenWork).map((i) => `- [${i.status}] ${i.title}`).slice(0, 25);
-  const done = o.board.filter((i) => !isApproval(i) && i.status === "done").sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).map((i) => { const o = itemOutcome(i); return `- ${i.title}${o ? ` -> ${line(o, 300)}` : ""}`; }).slice(0, 12);
+  const done = o.board.filter((i) => !isApproval(i) && i.status === "done" && !i.auto.dismissed).sort((a, b) => (b.updatedAt ?? 0) - (a.updatedAt ?? 0)).map((i) => { const o = itemOutcome(i); return `- ${i.title}${o ? ` -> ${line(o, 300)}` : ""}`; }).slice(0, 12);
   const waiting = o.board.filter((i) => isApproval(i) && i.status !== "done").map((i) => `- ${i.title}`).slice(0, 10);
   const roster = o.roster.map((b) => `- ${b.slug}: ${b.name}${b.purpose ? ` (${line(b.purpose, 120)})` : ""}`).slice(0, 40);
   return [
@@ -1084,6 +1145,8 @@ export interface CycleReport {
   handedBack: string[];
   /** Approval-queue items closed because they never needed the owner. */
   tidied?: number;
+  /** Jan 2 2027: open work closed as out of date (a dated brief or snapshot whose day has passed; staleWork). */
+  expired?: number;
   /** v3 decision load: decided by the CEO itself, merged into a theme decision, owner decisions and setup asks left after the cycle */
   ceoDecided?: number;
   /** Dec 11 2026: approvals a KPI card asked for, kept as their own decision (not merged into a theme packet) this cycle. */
@@ -1175,6 +1238,7 @@ export function summarize(r: CycleReport): string {
   if (r.pausesHeld) parts.push(`${r.pausesHeld} routine pause${r.pausesHeld === 1 ? "" : "s"} held until the replacement routines are live`);
   if (r.execToApproval) parts.push(`${r.execToApproval} step${r.execToApproval === 1 ? "" : "s"} sent to the approval queue by the execution lane`);
   if (r.outcomes) parts.push(`${r.outcomes} outcome check${r.outcomes === 1 ? "" : "s"} (${r.outcomesFinal ?? 0} settled)`);
+  if (r.expired) parts.push(`${r.expired} out-of-date item${r.expired === 1 ? "" : "s"} closed (a brief or snapshot for a day that has passed)`);
   if (r.tidied) parts.push(`${r.tidied} approval item${r.tidied === 1 ? "" : "s"} closed as not needing the owner`);
   if (r.handedBack.length) parts.push(`${r.handedBack.length} approved item${r.handedBack.length === 1 ? "" : "s"} handed back`);
   if (r.ceoDecided) parts.push(`${r.ceoDecided} decided by the CEO in policy`);
@@ -1207,7 +1271,9 @@ export function cycleLog(company: string, r: CycleReport): string {
 export function eodReport(company: string, date: string, o: { board: BoardItem[]; dayStart: number; cycles: { key: string; summary: string }[] }): string {
   const today = (i: BoardItem) => (i.updatedAt ?? 0) >= o.dayStart;
   const work = o.board.filter((i) => !isApproval(i));
-  const doneToday = work.filter((i) => i.status === "done" && today(i));
+  // Jan 2 2027: an item the loop closed as out of date (staleWork) is not work done today; it is counted on its own line
+  const doneToday = work.filter((i) => i.status === "done" && today(i) && !i.auto.dismissed);
+  const expiredToday = work.filter((i) => i.status === "done" && today(i) && i.auto.dismissed === "expired").length;
   const inProgress = work.filter((i) => i.status === "in_progress");
   const blocked = work.filter((i) => i.status === "blocked");
   const openW = work.filter((i) => i.status === "open");
@@ -1217,7 +1283,7 @@ export function eodReport(company: string, date: string, o: { board: BoardItem[]
   return [
     `# End of day report - ${company} - ${date}`,
     `Written by the CEO autopilot. Cycles today: ${o.cycles.length ? o.cycles.map((c) => `${c.key.split("T")[1] ?? c.key}:00 ${c.summary}`).join("; ") : "none"}.`,
-    `## Done today (${doneToday.length})\n${doneToday.map(li).join("\n") || "- nothing finished today"}`,
+    `## Done today (${doneToday.length})\n${doneToday.map(li).join("\n") || "- nothing finished today"}${expiredToday ? `\n\n${expiredToday} out-of-date item${expiredToday === 1 ? "" : "s"} (a brief or snapshot for a day that has passed) closed, not done.` : ""}`,
     `## In progress (${inProgress.length})\n${inProgress.map(li).join("\n") || "- none"}`,
     `## Blocked (${blocked.length})\n${blocked.map(li).join("\n") || "- none"}`,
     `## Waiting on your approval (${waiting.length})\n${waiting.map((i) => `- ${i.title.replace(APPROVAL_PREFIX, "")}${i.auto.to ? ` -> ${i.auto.to}` : ""}${i.auto.why ? `: ${i.auto.why}` : ""}`).join("\n") || "- nothing"}\nApprove by marking the to-do done in the ${PROJECT_TITLE} project (or comment \"reject\"). Nothing outward happens without it.`,
