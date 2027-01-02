@@ -69,5 +69,5 @@ test("Dec 28 2026: one account's key on another account's folder moves nothing i
     await desk.close();
     desk = await deskRig(rig, rig.keys.alice, { dir }); // the right key again: sync works
     await until(async () => { const s = JSON.parse((await desk.api("GET", "/sync/status")).body); return s.rounds > 0 && !s.lastError; });
-  } finally { await desk.close(); await rig.gw.close(); }
+  } finally { await desk.close(); await rig.close(); }
 });
