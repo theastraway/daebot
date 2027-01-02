@@ -683,6 +683,18 @@ export function confirmedByGrader(claim: string): boolean {
   return /\b(?:no (?:source|citation)|not cited|uncited|without (?:a )?(?:source|citation)|lacks? (?:a )?(?:source|citation)|missing (?:a )?(?:source|citation)|(?:source|citation) (?:is )?missing)\b/i.test(c);
 }
 
+/**
+ * Jan 2 2027 (MINDforScience forced cycle 01:25 ET, card d9ae9a22, held at 9.3/10): the only "unverified" finding was "2.4% card
+ * processing fee ($1 min) - properly marked UNVERIFIED FROM PRIMARY SOURCE because wyobiz.wyo.gov ... return 503". The rubric says a claim
+ * the author marked UNKNOWN or UNVERIFIED is an honest gap, NOT unverified; the grader said so itself and listed it anyway. A finding that
+ * says the author marked the claim UNVERIFIED, UNKNOWN or as an estimate is dropped in code; it stays in reasons.
+ */
+export function markedByAuthor(claim: string): boolean {
+  const c = String(claim ?? "");
+  if (/\b(?:not|never|isn't|is not|wasn't|without being|should be|must be|needs? to be)\s+(?:properly\s+|clearly\s+)?(?:marked|labell?ed|flagged)\b/i.test(c)) return false;
+  return /\b(?:marked|labell?ed|flagged|tagged)\s+(?:as\s+)?[`'"*(\[]*(?:UNVERIFIED|UNKNOWN|ESTIMATE)\b/.test(c);
+}
+
 export function enforceGate(g: Grade, o: { body: string; citations?: CitationCheck; measured?: Measured }): Grade {
   const out: Grade = { ...g, errors: [...g.errors], unverified: [...g.unverified], reasons: [...g.reasons] };
   const same = out.errors.filter(restatesClaim);
@@ -706,10 +718,10 @@ export function enforceGate(g: Grade, o: { body: string; citations?: CitationChe
     out.score = Math.min(out.score, 6);
   }
   const known = [...(o.citations?.found ?? []), ...(o.citations?.filed ?? [])].filter((x) => /^[0-9a-f]{8}/i.test(x));
-  const noise = out.unverified.filter((u) => citesKnownRecord(u.claim, known) || statesAbsence(u.claim) || confirmedByGrader(u.claim));
+  const noise = out.unverified.filter((u) => citesKnownRecord(u.claim, known) || statesAbsence(u.claim) || confirmedByGrader(u.claim) || markedByAuthor(u.claim));
   if (noise.length) {
     out.unverified = out.unverified.filter((u) => !noise.includes(u));
-    for (const u of noise) out.reasons.push(`Ignored an "unverified" finding that only ${statesAbsence(u.claim) ? "says a record does not exist" : confirmedByGrader(u.claim) ? "faults the citation of a claim the grader confirmed" : "cites a record the company MIND holds"}: "${u.claim}".`.slice(0, 300));
+    for (const u of noise) out.reasons.push(`Ignored an "unverified" finding that only ${statesAbsence(u.claim) ? "says a record does not exist" : markedByAuthor(u.claim) ? "names a claim the author already marked UNVERIFIED or UNKNOWN" : confirmedByGrader(u.claim) ? "faults the citation of a claim the grader confirmed" : "cites a record the company MIND holds"}: "${u.claim}".`.slice(0, 300));
   }
   const missing = o.citations?.missing ?? [];
   for (const m of missing) {
