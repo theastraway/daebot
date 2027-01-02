@@ -3,6 +3,7 @@
 // half-written "*.tmp" files an atomic write leaves behind when the disk is full (they were never renamed into place, so no data is lost).
 import { lstat, readdir, readFile, statfs, unlink } from "node:fs/promises";
 import { join, relative } from "node:path";
+import { brotliCompressSync, constants as zc, gunzipSync, gzipSync } from "node:zlib";
 
 export interface UsageEntry { path: string; bytes: number; files: number; dir: boolean }
 export interface DiskStats { total: number; free: number; used: number; usedPct: number }
@@ -145,6 +146,45 @@ export function breakdownLines(s: SessionsBreakdown): string[] {
   ];
 }
 
+/**
+ * Boot-only measurement (to-do 8049554e): for up to `n` gzipped session files spread over sessions/, the raw JSON size, the stored gzip
+ * size, and what gzip -9 and brotli (q5, q9) would take, with the CPU time of each, plus the share of the raw bytes per top-level field.
+ * Read-only. Tells whether a stronger codec for cold sessions is worth it before one is built.
+ */
+export async function compressionSample(dir: string, n = 40): Promise<string[]> {
+  let names: string[];
+  try { names = (await readdir(dir)).filter((x) => x.endsWith(".json.gz")).sort(); } catch { return []; }
+  if (!names.length) return [];
+  const step = Math.max(1, Math.floor(names.length / n));
+  const pick = names.filter((_, i) => i % step === 0).slice(0, n);
+  const t = { raw: 0, gz: 0, gz9: 0, br5: 0, br9: 0, msGz9: 0, msBr5: 0, msBr9: 0 };
+  const fields = new Map<string, number>();
+  for (const f of pick) {
+    let buf: Buffer;
+    try { buf = await readFile(join(dir, f)); } catch { continue; }
+    let raw: Buffer;
+    try { raw = gunzipSync(buf); } catch { continue; }
+    t.raw += raw.length; t.gz += buf.length;
+    let a = Date.now(); t.gz9 += gzipSync(raw, { level: 9 }).length; t.msGz9 += Date.now() - a;
+    a = Date.now(); t.br5 += brotliCompressSync(raw, { params: { [zc.BROTLI_PARAM_QUALITY]: 5, [zc.BROTLI_PARAM_SIZE_HINT]: raw.length } }).length; t.msBr5 += Date.now() - a;
+    a = Date.now(); t.br9 += brotliCompressSync(raw, { params: { [zc.BROTLI_PARAM_QUALITY]: 9, [zc.BROTLI_PARAM_SIZE_HINT]: raw.length } }).length; t.msBr9 += Date.now() - a;
+    try {
+      const rec = JSON.parse(raw.toString("utf8")) as Record<string, unknown>;
+      for (const [k, v] of Object.entries(rec)) {
+        if (k === "state" && v && typeof v === "object") for (const [sk, sv] of Object.entries(v as Record<string, unknown>)) fields.set(`state.${sk}`, (fields.get(`state.${sk}`) ?? 0) + Buffer.byteLength(JSON.stringify(sv) ?? ""));
+        else fields.set(k, (fields.get(k) ?? 0) + Buffer.byteLength(JSON.stringify(v) ?? ""));
+      }
+    } catch { /* sizes only */ }
+    await new Promise((r) => setImmediate(r)); // let requests in between files
+  }
+  const pct = (x: number) => (t.gz ? `${Math.round((x / t.gz) * 100)}%` : "-");
+  const top = [...fields.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([k, v]) => `${k} ${t.raw ? Math.round((v / t.raw) * 100) : 0}%`).join(", ");
+  return [
+    `data-usage: codec sample ${pick.length} of ${names.length} gzipped sessions: raw ${mb(t.raw)}, stored gzip ${mb(t.gz)}, gzip-9 ${mb(t.gz9)} (${pct(t.gz9)}, ${t.msGz9}ms), brotli-5 ${mb(t.br5)} (${pct(t.br5)}, ${t.msBr5}ms), brotli-9 ${mb(t.br9)} (${pct(t.br9)}, ${t.msBr9}ms)`,
+    `data-usage: codec sample raw bytes by field: ${top}`,
+  ];
+}
+
 /** The session index entries the grouping needs (persist.ts StoredMeta). */
 export interface MetaLite { surface: string; title: string; updatedAt: number; archived?: boolean; bot?: string }
 /**
@@ -274,6 +314,8 @@ export function startDataUsageMonitor(root: string, o: { log?: (line: string) =>
       if (boot) {
         const t = await pruneStaleTmp(root);
         log(`data-usage: boot prune of stale *.tmp files removed ${t.removed} (${mb(t.bytes)})`);
+        // Deferred a minute so the boot report and first requests come first.
+        setTimeout(() => void compressionSample(join(root, "sessions")).then((ls) => { for (const l of ls) log(l); }).catch(() => {}), 60_000).unref?.();
       }
       if (o.compact) {
         const pct = (await diskStats(root))?.usedPct;
