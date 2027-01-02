@@ -1,7 +1,7 @@
 // What fills DATA_DIR (/data on Render, a 1 GB disk). Hosted servers log it on boot and every hour, prefixed "data-usage:", so the Render
 // logs show the biggest paths and the free space without a shell on the box. Read-only, except pruneStaleTmp(), which removes the
 // half-written "*.tmp" files an atomic write leaves behind when the disk is full (they were never renamed into place, so no data is lost).
-import { lstat, readdir, statfs, unlink } from "node:fs/promises";
+import { lstat, readdir, readFile, statfs, unlink } from "node:fs/promises";
 import { join, relative } from "node:path";
 
 export interface UsageEntry { path: string; bytes: number; files: number; dir: boolean }
@@ -66,6 +66,83 @@ export function usageLines(r: UsageReport, warnPct = 85): string[] {
   out.push(`data-usage: tree ${r.root} ${mb(r.bytes)} in ${r.files} files${r.truncated ? " (scan truncated)" : ""}`);
   r.top.forEach((e, i) => out.push(`data-usage: #${i + 1} ${mb(e.bytes)} ${e.dir ? `${e.path}/ (${e.files} files)` : e.path}`));
   return out;
+}
+
+/** What sessions/ holds, split the ways that explain its growth (to-do 8049554e, daebot.live at 69.6% on Jan 2 2027). */
+export interface SessionsBreakdown {
+  plain: { files: number; bytes: number; byIdle: { label: string; files: number; bytes: number }[] };
+  gz: { files: number; bytes: number };
+  /** Session files first written in the last 24 hours (birth time where the filesystem has one, else 0 and birthKnown false). */
+  new24h: number; birthKnown: boolean;
+  /** By id prefix ("rt" for rt_<hash>, "h" for hashed ids, "uuid", "other"), biggest first. */
+  kinds: { kind: string; files: number; bytes: number; plainBytes: number }[];
+  /** The biggest plain session files and the bytes of each top-level field (state.messages counted on its own). */
+  biggest: { name: string; bytes: number; fields: { field: string; bytes: number }[] }[];
+}
+
+const IDLE_BUCKETS: [string, number][] = [["<1h", 3600_000], ["1-24h", 24 * 3600_000], ["1-7d", 7 * 24 * 3600_000], [">7d", Infinity]];
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-/i;
+export function sessionKind(name: string): string {
+  const stem = name.replace(/\.json(\.gz)?$/, "");
+  if (UUID.test(stem)) return "uuid";
+  const m = /^([A-Za-z]{1,12})[_-]/.exec(stem);
+  return m ? m[1].toLowerCase() : "other";
+}
+
+/** Reads sessions/ (top level only; sessions/archive is already in the tree report). Parses at most `parseTop` of the biggest plain files. */
+export async function sessionsBreakdown(dir: string, o: { now?: number; parseTop?: number; maxParseBytes?: number } = {}): Promise<SessionsBreakdown | undefined> {
+  const now = o.now ?? Date.now(), parseTop = o.parseTop ?? 3, maxParse = o.maxParseBytes ?? 16 * 1048576;
+  let names: string[];
+  try { names = await readdir(dir); } catch { return undefined; }
+  const out: SessionsBreakdown = { plain: { files: 0, bytes: 0, byIdle: IDLE_BUCKETS.map(([label]) => ({ label, files: 0, bytes: 0 })) }, gz: { files: 0, bytes: 0 }, new24h: 0, birthKnown: false, kinds: [], biggest: [] };
+  const kinds = new Map<string, { kind: string; files: number; bytes: number; plainBytes: number }>();
+  const plainFiles: { name: string; bytes: number }[] = [];
+  for (const n of names) {
+    const isGz = n.endsWith(".json.gz");
+    if (!isGz && !n.endsWith(".json")) continue;
+    let st;
+    try { st = await lstat(join(dir, n)); } catch { continue; }
+    if (!st.isFile()) continue;
+    const b = onDisk(st);
+    if (st.birthtimeMs > 0) { out.birthKnown = true; if (now - st.birthtimeMs < 24 * 3600_000) out.new24h++; }
+    const k = sessionKind(n);
+    const kk = kinds.get(k) ?? { kind: k, files: 0, bytes: 0, plainBytes: 0 };
+    kk.files++; kk.bytes += b; if (!isGz) kk.plainBytes += b;
+    kinds.set(k, kk);
+    if (isGz) { out.gz.files++; out.gz.bytes += b; continue; }
+    out.plain.files++; out.plain.bytes += b;
+    const idle = now - st.mtimeMs;
+    const bucket = out.plain.byIdle[IDLE_BUCKETS.findIndex(([, max]) => idle < max)];
+    bucket.files++; bucket.bytes += b;
+    plainFiles.push({ name: n, bytes: b });
+  }
+  out.kinds = [...kinds.values()].sort((a, b) => b.bytes - a.bytes);
+  plainFiles.sort((a, b) => b.bytes - a.bytes);
+  for (const f of plainFiles.slice(0, parseTop)) {
+    if (f.bytes > maxParse) { out.biggest.push({ name: f.name, bytes: f.bytes, fields: [] }); continue; }
+    try {
+      const rec = JSON.parse(await readFile(join(dir, f.name), "utf8")) as Record<string, unknown>;
+      const fields: { field: string; bytes: number }[] = [];
+      for (const [key, v] of Object.entries(rec)) {
+        if (key === "state" && v && typeof v === "object") {
+          for (const [sk, sv] of Object.entries(v as Record<string, unknown>)) fields.push({ field: `state.${sk}`, bytes: Buffer.byteLength(JSON.stringify(sv) ?? "") });
+        } else fields.push({ field: key, bytes: Buffer.byteLength(JSON.stringify(v) ?? "") });
+      }
+      fields.sort((a, b) => b.bytes - a.bytes);
+      out.biggest.push({ name: f.name, bytes: f.bytes, fields: fields.slice(0, 5) });
+    } catch { out.biggest.push({ name: f.name, bytes: f.bytes, fields: [] }); }
+  }
+  return out;
+}
+
+/** The log lines for a sessions breakdown (no content, only names, counts and sizes). */
+export function breakdownLines(s: SessionsBreakdown): string[] {
+  const idle = s.plain.byIdle.map((x) => `${x.label} ${x.files}/${mb(x.bytes)}`).join(", ");
+  return [
+    `data-usage: sessions plain ${s.plain.files} files ${mb(s.plain.bytes)} (idle ${idle}); gzipped ${s.gz.files} files ${mb(s.gz.bytes)}; new in 24h ${s.birthKnown ? s.new24h : "n/a"}`,
+    `data-usage: sessions by kind: ${s.kinds.slice(0, 6).map((k) => `${k.kind} ${k.files} files ${mb(k.bytes)} (plain ${mb(k.plainBytes)})`).join("; ")}`,
+    ...s.biggest.map((b) => `data-usage: big plain session ${b.name} ${mb(b.bytes)}${b.fields.length ? `: ${b.fields.map((f) => `${f.field} ${mb(f.bytes)}`).join(", ")}` : ""}`),
+  ];
 }
 
 /** Removes "*.tmp" files older than `minAgeMs` anywhere under root: leftovers of atomic writes that failed (ENOSPC, crash). Idempotent. */
@@ -135,10 +212,14 @@ export function alarmEntry(a: DiskAlarm, top: UsageEntry[] = [], label = "daebot
 
 type Compact = (idleMs: number) => Promise<{ files: number; before: number; after: number; failed: number; inPlace?: number }>;
 const HOUR = 3600_000;
-/** How long a session must sit unwritten before it is gzipped: the fuller the disk, the sooner. */
+/**
+ * How long a session must sit unwritten before it is gzipped: the fuller the disk, the sooner. Over half full it is one hour: with the
+ * old 24 h / 7 day windows, a day's worth of plain JSON always sat on the disk and /data crept from 50% to 69.6% (Dec 20 2026 to Jan 2
+ * 2027). Gzip is lossless, reads take either form, and opening a gzipped chat costs one gunzip (milliseconds).
+ */
 export function compactIdleFor(usedPct: number | undefined): number {
-  if (usedPct === undefined || usedPct > 85) return HOUR;
-  return usedPct > 60 ? 24 * HOUR : 7 * 24 * HOUR;
+  if (usedPct === undefined || usedPct > 50) return HOUR;
+  return 24 * HOUR;
 }
 
 /**
@@ -178,6 +259,8 @@ export function startDataUsageMonitor(root: string, o: { log?: (line: string) =>
       }
       const report = await scanUsage(root);
       for (const l of usageLines(report)) log(l);
+      const sb = await sessionsBreakdown(join(root, "sessions")).catch(() => undefined);
+      if (sb) for (const l of breakdownLines(sb)) log(l);
       await check(report.top);
     } catch (e) { log(`data-usage: scan failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`); }
   };

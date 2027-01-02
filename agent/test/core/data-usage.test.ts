@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { scanUsage, usageLines, pruneStaleTmp, startDataUsageMonitor } from "../../src/data-usage.ts";
+import { scanUsage, usageLines, pruneStaleTmp, startDataUsageMonitor, sessionsBreakdown, breakdownLines, sessionKind } from "../../src/data-usage.ts";
 
 function tree(): string {
   const d = mkdtempSync(join(tmpdir(), "daebot-usage-"));
@@ -66,4 +66,52 @@ test("startDataUsageMonitor logs the prune and the report", async () => {
     assert.ok(lines.some((l) => l.startsWith("data-usage: df ")));
     assert.ok(lines.some((l) => l.includes("#1 ") && l.includes("sessions/")));
   } finally { stop(); rmSync(d, { recursive: true, force: true }); }
+});
+
+test("sessionKind groups session files by id prefix", () => {
+  assert.equal(sessionKind("rt_0c086831cea8f46358ec6b49dd6f88b1.json"), "rt");
+  assert.equal(sessionKind("rt_0c08.json.gz"), "rt");
+  assert.equal(sessionKind("h-0123abcd.json"), "h");
+  assert.equal(sessionKind("3756b352-2d4c-4ab3-9d00-1d751d35e9d8.json"), "uuid");
+  assert.equal(sessionKind("12345.json"), "other");
+});
+
+test("sessionsBreakdown splits plain and gzipped, buckets plain by idle time, and sizes the biggest file's fields", async () => {
+  const d = mkdtempSync(join(tmpdir(), "daebot-sb-"));
+  try {
+    const now = Date.now();
+    const big = { v: 1, id: "rt_big", state: { messages: ["m".repeat(200_000)], other: 1 }, history: ["h".repeat(50_000)], title: "t" };
+    writeFileSync(join(d, "rt_big.json"), JSON.stringify(big));
+    writeFileSync(join(d, "rt_old.json"), "{}");
+    utimesSync(join(d, "rt_old.json"), new Date(now - 3 * 86400_000), new Date(now - 3 * 86400_000));
+    writeFileSync(join(d, "3756b352-2d4c-4ab3-9d00-1d751d35e9d8.json.gz"), "z".repeat(5000));
+    writeFileSync(join(d, "notes.txt"), "ignored");
+    mkdirSync(join(d, "archive"));
+    const s = await sessionsBreakdown(d, { now });
+    assert.ok(s);
+    assert.equal(s.plain.files, 2);
+    assert.equal(s.gz.files, 1);
+    assert.equal(s.plain.byIdle.find((b) => b.label === "<1h")!.files, 1);
+    assert.equal(s.plain.byIdle.find((b) => b.label === "1-7d")!.files, 1);
+    assert.equal(s.kinds[0].kind, "rt");
+    assert.equal(s.kinds[0].files, 2);
+    assert.ok(s.kinds.some((k) => k.kind === "uuid" && k.plainBytes === 0));
+    assert.equal(s.biggest[0].name, "rt_big.json");
+    assert.equal(s.biggest[0].fields[0].field, "state.messages");
+    assert.ok(s.biggest[0].fields.some((f) => f.field === "history"));
+    const lines = breakdownLines(s);
+    assert.ok(lines.every((l) => l.startsWith("data-usage: ")));
+    assert.match(lines[0], /plain 2 files .*gzipped 1 files/);
+    assert.ok(!lines.join("\n").includes("mmmm"), "no session content in the log");
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test("sessionsBreakdown survives a corrupt biggest file and a missing folder", async () => {
+  const d = mkdtempSync(join(tmpdir(), "daebot-sb-"));
+  try {
+    writeFileSync(join(d, "a.json"), "{not json" + "x".repeat(1000));
+    const s = await sessionsBreakdown(d);
+    assert.equal(s!.biggest[0].fields.length, 0);
+    assert.equal(await sessionsBreakdown(join(d, "nope")), undefined);
+  } finally { rmSync(d, { recursive: true, force: true }); }
 });
