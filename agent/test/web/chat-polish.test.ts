@@ -21,7 +21,10 @@ test("a retracted draft stays in its bubble, dimmed, and the rewrite streams int
   // and the draft pasted it into the chat too (canvasTrimDue): one yield, two reasons.
   const canvasMoves = (loop.match(/type: "retract", reason: move \? "moving the document to the canvas" : "the document is already on the canvas"/g) || []).length;
   assert.equal(canvasMoves, 1);
-  assert.equal((loop.match(/type: "retract"/g) || []).length - canvasMoves, (loop.match(/yield \{ type: "retract", reason: \w+\.reason \};\s*\n\s*yield \{ type: "gate"/g) || []).length);
+  // The other one: the notes a model writes to itself before its answer are cut (dropRecheckTalk), and the answer streams in at once.
+  const tidied = (loop.match(/type: "retract", reason: "removing notes to itself before the answer" \}; yield \{ type: "text", delta: finalText \}/g) || []).length;
+  assert.equal(tidied, 1);
+  assert.equal((loop.match(/type: "retract"/g) || []).length - canvasMoves - tidied, (loop.match(/yield \{ type: "retract", reason: \w+\.reason \};\s*\n\s*yield \{ type: "gate"/g) || []).length);
 });
 
 test("phones: the docked mascot comes up only while Daebot works, and a hidden mascot is never a tap target", () => {

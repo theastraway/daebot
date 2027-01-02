@@ -62,6 +62,27 @@ export function stripWithheldMarks(text: string): string {
   return text.split(WITHHELD_MARK).join("").replace(/^\s*\n+/, "").replace(/\n{3,}/g, "\n\n");
 }
 
+const SELF_TALK = /^(?:(?:you(?:['’]re| are) right|ok(?:ay)?|good|understood|wait|now)[.,!]?\s+)*(?:let me (?:now )?(?:also )?(?:re-?(?:read|check|verify|count|examine|visit|run|fetch|query|trace|state|deliver|write|send|do|issue)|check|fix|correct|verify|look|be precise)\b|i (?:need|have) to (?:be (?:more )?precise|fix|correct|re-?(?:read|check|verify|count|examine|visit|run|fetch|query|trace|state|deliver|write|send|do|issue))\b|you(?:['’]re| are) right\.?$)/i;
+const RESTART = /\blet me (?:now )?(?:re-?deliver|restate|re-?write|re-?send|redo|re-?issue)\b[^\n]*$|\bhere(?:['’]s| is) (?:the|my) (?:corrected|revised) (?:answer|report|version|summary)\b[^\n]*$/i;
+const HEADING = /^(?:#{1,4}\s+\S|\*\*[^*\n]{4,}\*\*:?\s*$)/;
+/**
+ * After a held-back draft some models answer the checker first ("Let me re-read the actual outputs to fix the citations. ... Let me
+ * re-deliver.") and then give the answer. Only an opening that talks to itself is cut, back to where the answer starts; an answer without
+ * such an opening, or with little after it, is returned as it is (Jan 1 2027: two health reports opened this way).
+ */
+export function dropRecheckTalk(text: string): string {
+  const paras = text.trim().split(/\n{2,}/);
+  if (paras.length < 2 || !SELF_TALK.test(paras[0]!.trim())) return text;
+  const from = (i: number): string => paras.slice(i).join("\n\n").trim();
+  const enough = (t: string): boolean => t.length >= 80;
+  const restarts = paras.map((p, i) => (RESTART.test(p.trim()) ? i + 1 : 0)).filter((i) => i > 0 && i < paras.length);
+  const heading = paras.findIndex((p) => HEADING.test(p.trim()));
+  let first = 1;
+  while (first < paras.length - 1 && SELF_TALK.test(paras[first]!.trim())) first++;
+  for (const at of [restarts.at(-1) ?? -1, heading, first]) if (at > 0 && enough(from(at))) return from(at);
+  return text;
+}
+
 /** A withheld narration is not kept as an assistant message; its text rides in the nudge so the model can restate it. */
 function withheldCopy(text: string): string {
   return `${WITHHELD_MARK}\n<<<withheld\n${text}\nwithheld>>>`;
@@ -649,7 +670,13 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
           yield* emitUsage();
           continue;
         }
-        if (!verdict) { finalText = stripWithheldMarks(text); yield* emitUsage(); break; }
+        if (!verdict) {
+          const plain = stripWithheldMarks(text);
+          finalText = regenerations > 0 ? dropRecheckTalk(plain) : plain;
+          if (finalText !== plain) { yield { type: "retract", reason: "removing notes to itself before the answer" }; yield { type: "text", delta: finalText }; }
+          yield* emitUsage();
+          break;
+        }
         if (enforced()) {
           if (answerChain?.gate !== verdict.gate) { answerChain = { gate: verdict.gate, records: new Set(), shipped: false }; answerChains.push(answerChain); if (answerChains.length > 500) answerChains.splice(0, answerChains.length - 500); }
           for (const r of safe(() => kernel.violations(), [] as Violation[])) if (!loggedBefore.has(r) && r.sessionId === id && r.gate === verdict.gate) answerChain.records.add(r);
@@ -690,7 +717,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
         else {
           const shipped = restoreWithheld(text, withheldDrafts);
           const claims = [...(verdict.unconfirmed ?? []), ...safe(() => unconfirmedClaims(state, shipped), [] as string[])];
-          finalText = shipUnconfirmed(shipped, claims);
+          finalText = dropRecheckTalk(shipUnconfirmed(shipped, claims));
         }
         yield { type: "text", delta: finalText };
         yield* emitUsage();
