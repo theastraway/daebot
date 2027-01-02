@@ -622,6 +622,8 @@ function idleVerdict(s: TurnState, draft: string): GateVerdict | undefined {
 // events not checked this cycle", on a day with an outage). The headline is what people read, so the exception belongs in it.
 const ALL_CLEAR = /\ball\s+(?:\w+\s+){0,3}(?:green|clear|healthy|passing|operational|up and running)\b|\beverything(?:['’]s| is| looks)\s+(?:green|healthy|fine|up|working|clear)\b|^[\s*_>#-]*no (?:issues|problems|failures)(?:\s+(?:found|detected|to report))?\s*[.!]/im; // "no failures" only as its own line: "Render: 6 deploys. No failures." speaks for Render alone
 const EXCEPTION = /\b(?:except|but|other than|apart from|aside from|however|not checked|could(?:n['’]t| not) check)\b/i;
+// "Not all green", "isn't all green", "can't say all green": the honest answer, never an all-clear.
+const DENIED = /(?:\bnot|\bcannot|n['’]t)\s+(?:(?:be|say|call|it|quite|yet|currently)\s+){0,3}["“'*_]*(?:all|everything)\b/i;
 const NOT_CLEAR = /[⚠✗❌]|\b(?:HTTP|status)\s*(?:code\s*)?[45]\d\d\b|\b(?:not|never|wasn['’]t|weren['’]t|could(?:n['’]t| not)(?: be)?)\s+check(?:ed)?\b|\bskipped\b/i;
 /** Answers the USER said are expected ("a 404 on api.example.com is expected, not a failure"): host + code. The bot's own "(expected)" never counts. */
 function expectedAnswers(users: string[]): { host: string; code: string }[] {
@@ -637,7 +639,7 @@ const hasCode = (text: string, code: string): boolean => new RegExp(`\\b${code}\
 
 export function falseAllClear(draft: string, calls: CallRecord[], users: string[] = []): { text: string; why: string } | undefined {
   // Each line of its own, then each sentence; "no failures" must start the LINE, so a later sentence of a line is not a headline.
-  const line = draft.split(/\n/).flatMap((l) => l.split(/(?<=[.!?])\s+/).filter((x, i) => ALL_CLEAR.test(x) && (i === 0 || !/^[\s*_>#-]*no\b/i.test(x)))).find((x) => !EXCEPTION.test(x));
+  const line = draft.split(/\n/).flatMap((l) => l.split(/(?<=[.!?])\s+/).filter((x, i) => ALL_CLEAR.test(x) && !DENIED.test(x) && (i === 0 || !/^[\s*_>#-]*no\b/i.test(x)))).find((x) => !EXCEPTION.test(x));
   if (!line) return undefined;
   const expected = expectedAnswers(users);
   const rest = draft.replace(line, "").split("\n").filter((l) => !expected.some((e) => hasHost(l, e.host) && hasCode(l, e.code))).join("\n");
