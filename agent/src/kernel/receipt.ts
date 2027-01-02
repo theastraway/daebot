@@ -620,18 +620,32 @@ function idleVerdict(s: TurnState, draft: string): GateVerdict | undefined {
 
 // "All green" over a check that failed or never ran (Jan 1 2027: "All surfaces green. Nothing to report.", and below it an HTTP 404 and "Render
 // events not checked this cycle", on a day with an outage). The headline is what people read, so the exception belongs in it.
-const ALL_CLEAR = /\ball\s+(?:\w+\s+){0,3}(?:green|clear|healthy|passing|operational|up and running)\b|\beverything(?:['’]s| is| looks)\s+(?:green|healthy|fine|up|working|clear)\b|\bno (?:issues|problems|failures)(?:\s+(?:found|detected|to report))?\s*[.!]/i;
+const ALL_CLEAR = /\ball\s+(?:\w+\s+){0,3}(?:green|clear|healthy|passing|operational|up and running)\b|\beverything(?:['’]s| is| looks)\s+(?:green|healthy|fine|up|working|clear)\b|^[\s*_>#-]*no (?:issues|problems|failures)(?:\s+(?:found|detected|to report))?\s*[.!]/im; // "no failures" only as its own line: "Render: 6 deploys. No failures." speaks for Render alone
 const EXCEPTION = /\b(?:except|but|other than|apart from|aside from|however|not checked|could(?:n['’]t| not) check)\b/i;
 const NOT_CLEAR = /[⚠✗❌]|\b(?:HTTP|status)\s*(?:code\s*)?[45]\d\d\b|\b(?:not|never|wasn['’]t|weren['’]t|could(?:n['’]t| not)(?: be)?)\s+check(?:ed)?\b|\bskipped\b/i;
-export function falseAllClear(draft: string, calls: CallRecord[]): { text: string; why: string } | undefined {
-  const line = draft.split(/(?<=[.!?])\s+|\n/).find((x) => ALL_CLEAR.test(x) && !EXCEPTION.test(x));
+/** Answers the USER said are expected ("a 404 on api.example.com is expected, not a failure"): host + code. The bot's own "(expected)" never counts. */
+function expectedAnswers(users: string[]): { host: string; code: string }[] {
+  const out: { host: string; code: string }[] = [];
+  for (const s of users.join("\n").split(/(?<=[.!?;])\s+|\n/)) {
+    if (!/\b(?:is|are) (?:expected|normal|fine|ok(?:ay)?)\b|\bnot an? (?:failure|error|problem|incident)\b/i.test(s) || /\b(?:is|are) not (?:expected|normal|fine|ok)/i.test(s)) continue;
+    for (const host of s.match(/\b(?:[a-z0-9-]+\.)+[a-z]{2,}\b/gi) ?? []) for (const code of s.match(/\b[45]\d\d\b/g) ?? []) out.push({ host: host.toLowerCase(), code });
+  }
+  return out;
+}
+const hasHost = (text: string, host: string): boolean => new RegExp(`(?<![a-z0-9.-])${host.replace(/\./g, "\\.")}(?![a-z0-9-]|\\.[a-z0-9])`, "i").test(text);
+const hasCode = (text: string, code: string): boolean => new RegExp(`\\b${code}\\b`).test(text);
+
+export function falseAllClear(draft: string, calls: CallRecord[], users: string[] = []): { text: string; why: string } | undefined {
+  // Each line of its own, then each sentence; "no failures" must start the LINE, so a later sentence of a line is not a headline.
+  const line = draft.split(/\n/).flatMap((l) => l.split(/(?<=[.!?])\s+/).filter((x, i) => ALL_CLEAR.test(x) && (i === 0 || !/^[\s*_>#-]*no\b/i.test(x)))).find((x) => !EXCEPTION.test(x));
   if (!line) return undefined;
-  const rest = draft.replace(line, "");
+  const expected = expectedAnswers(users);
+  const rest = draft.replace(line, "").split("\n").filter((l) => !expected.some((e) => hasHost(l, e.host) && hasCode(l, e.code))).join("\n");
   const own = NOT_CLEAR.exec(rest)?.[0];
   if (own) return { text: ALL_CLEAR.exec(line)![0], why: `your own report also says '${own}'` };
   const last = new Map<string, CallRecord>(); // a check that failed and then passed on a retry is fine
   for (const c of calls) last.set(c.tool + JSON.stringify(c.call.args ?? {}), c);
-  const failed = [...last.values()].find((c) => !c.result.ok);
+  const failed = [...last.values()].find((c) => !c.result.ok && !expected.some((e) => hasHost(JSON.stringify(c.call.args ?? {}), e.host) && hasCode(c.result.output, e.code)));
   return failed ? { text: ALL_CLEAR.exec(line)![0], why: `${failed.tool} failed in this turn and you did not say so` } : undefined;
 }
 
@@ -648,7 +662,7 @@ function receiptVerdict(s: TurnState, draft: string, all = false): GateVerdict |
   if (shown && !s.calls.some((c) => c.result.ok)) return block(`you said '${shown}' but opened and checked nothing in this turn: open it now (canvas_open shows a file beside the chat), or say it is not open`, [shown]);
   const idle = all ? undefined : idleVerdict(s, draft);
   if (idle) return idle;
-  const clear = falseAllClear(draft, s.calls);
+  const clear = falseAllClear(draft, s.calls, userTexts(s));
   if (clear) return block(`you said '${clear.text}' but ${clear.why}: open with what failed or was not checked, and count only the checks that passed`, [clear.text]);
   const canvas = canvasClaim(draft, s);
   if (canvas) return block(`you said '${canvas}' but nothing new was put there (no canvas call worked): call canvas_show now with the full content, or say it is not showing yet`, [canvas]);

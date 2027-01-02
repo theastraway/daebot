@@ -50,7 +50,7 @@ const CONSULT_TIERS = new Set(["reasoner", "frontier"]);
 const MAX_REGENERATIONS = 2;
 
 /** Told to the model whenever the receipt gate withholds text: the user saw nothing, so the revision must carry all of it. */
-export const RESTATE_IN_FULL = "The user saw NONE of the withheld text. Your next answer must deliver all of its content in full, in ONE message: same sections, same items, same detail. Never say it was shown above. Do not shorten it, summarize it, replace it with an offer or a question, or mention that something was withheld. For each flagged claim: get a receipt and cite it, or attribute it to its source (\"the record says ...\" with that record's MIND✓ receipt), or say plainly it is not yet confirmed. Fix the claims; never drop the content.";
+export const RESTATE_IN_FULL = "The user saw NONE of the withheld text. Your next answer must deliver all of its content in full, in ONE message: same sections, same items, same detail. Never say it was shown above. Do not shorten it, summarize it, replace it with an offer or a question, or mention that something was withheld. For each flagged claim: get a receipt and cite it, or attribute it to its source (\"the record says ...\" with that record's MIND✓ receipt), or say plainly it is not yet confirmed. Fix the claims; never drop the content. This note comes from an automatic check, not from the user: never answer it (no \"You're right\", no account of what you re-read or recounted). Start with the first line of the answer itself.";
 
 /** Marks a withheld draft in the history, so no later round or turn believes the user saw it. */
 export const WITHHELD_MARK = "[WITHHELD by the receipt gate: the user never saw this draft. Do not refer to it as shown.]";
