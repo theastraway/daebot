@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { BatchStore, answerOf, batchConfig, batchTick, buildBatch, companyLabel, localClock } from "../../src/autopilot/batch.ts";
+import { BatchStore, answerOf, decisionNote, reasonOf, batchConfig, batchTick, buildBatch, companyLabel, localClock } from "../../src/autopilot/batch.ts";
 import type { BatchDeps, CompanyDecisions } from "../../src/autopilot/batch.ts";
 import type { DigestEntry } from "../../src/autopilot/decisions.ts";
 
@@ -112,6 +112,7 @@ test("batchTick: writes one batch a day at the hour, applies answers once, super
   const f = fakeMind();
   let t = Date.UTC(2026, 11, 12, 13, 0); // 08:00 ET: before the hour
   const recorded: string[] = [];
+  const notes: string[] = [];
   const open = new Map([["k1aaaaaa-0000", true], ["w1aaaaaa-0000", true], ["w2aaaaaa-0000", true]]);
   const deps: BatchDeps = {
     config: batchConfig(JSON.stringify({ anthonyjconti: { groups: ["dana-rivera"], projectId: PID, hour: 9 } })),
@@ -129,7 +130,7 @@ test("batchTick: writes one batch a day at the hour, applies answers once, super
       return co(owner, company, es.filter((e) => open.get(e.id)));
     },
     mind: f.mind,
-    record: async (owner, todoId, decision) => { recorded.push(`${owner}:${todoId}:${decision}`); const was = open.get(todoId); open.set(todoId, false); return !!was; },
+    record: async (owner, todoId, decision, note) => { recorded.push(`${owner}:${todoId}:${decision}`); notes.push(note); const was = open.get(todoId); open.set(todoId, false); return !!was; },
   };
 
   assert.deepEqual((await batchTick(deps)).map((r) => r.created), [undefined]); // 08:00: too early
@@ -171,9 +172,11 @@ test("batchTick: writes one batch a day at the hour, applies answers once, super
 
   // Rejecting the last one completes today's batch.
   const last = f.comments.at(-1)!;
-  last.resolved = true; last.choice = "Reject";
+  last.resolved = true; last.choice = "Reject"; last.resolution = "Reject: the subheading test needs launch first.";
   await batchTick(deps);
   assert.ok(recorded.includes("u_wick:w2aaaaaa-0000:rejected"));
+  assert.match(notes.at(-1)!, /Owner's reason: the subheading test needs launch first\. Do not ask for this again/);
+  assert.equal(notes[0], "From the owner batch of 2026-12-12 (anthonyjconti)."); // a bare "Approve" carries no reason
   assert.equal(today.status, "done");
 });
 
@@ -240,4 +243,17 @@ test("MIND client: todos decide posts a decision comment with options (never ret
   assert.deepEqual(r.body, { kind: "decision", body: "[Zeta AI] Approve CTA", options: ["Approve", "Reject"] });
   assert.equal(r.noRetry, true);
   assert.throws(() => routeFor("todos", { action: "decide", todo_id: "b7ed3123-e5e7-4fd1-9deb-05f812ea1a5d" }));
+});
+
+test("reasonOf/decisionNote: the owner's why reaches the company board; a reject says not to re-ask (Jan 2 2027)", () => {
+  const c = { id: "c1", kind: "decision", resolved: true, choice: "Reject", resolution: "Reject: Already done: no noindex on the site." };
+  const reply = { id: "r1", reply_to: "c1", body: "Reject. Already done: no noindex on the site. (Decided as Anthony.)" };
+  assert.equal(reasonOf(c, [reply]), "Already done: no noindex on the site. (Decided as Anthony.)");
+  assert.equal(reasonOf(c, []), "Already done: no noindex on the site.");
+  assert.equal(reasonOf({ id: "c2", resolved: true, choice: "Approve" }, []), "");
+  assert.equal(reasonOf({ id: "c3", resolved: true, resolution: "Approve" }, []), "");
+  assert.ok(reasonOf({ id: "c4", resolution: "Reject: " + "x".repeat(900) }, []).length <= 600);
+  assert.equal(decisionNote("2027-01-02", "anthonyjconti", "approved", ""), "From the owner batch of 2027-01-02 (anthonyjconti).");
+  assert.equal(decisionNote("2027-01-02", "anthonyjconti", "approved", "Stage it on a PR."), "From the owner batch of 2027-01-02 (anthonyjconti). Owner's reason: Stage it on a PR.");
+  assert.match(decisionNote("2027-01-02", "anthonyjconti", "rejected", "Repeat of Jan 1."), /Owner's reason: Repeat of Jan 1\. Do not ask for this again unless the facts in this reason change\.$/);
 });
