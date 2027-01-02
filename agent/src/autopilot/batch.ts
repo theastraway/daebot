@@ -191,6 +191,31 @@ export function answerOf(c: ThreadComment, all: ThreadComment[]): "approved" | "
   return undefined;
 }
 
+/** How much of the owner's reason is copied onto the company board. */
+export const REASON_MAX = 600;
+
+/**
+ * Jan 2 2027 (to-do 38acaec4): the owner's WHY on an answered decision, for the company board. Before this the board only got
+ * "Rejected by the owner. From the owner batch of <day>", so the teams could not tell "already done" from "never file a new LLC" and
+ * re-asked the same thing under a new to-do the next day (Hook & Half LAUNCH=1, EarthMind's $200 LLC, Wick's counsel). The reason is a
+ * reply to the decision (or its resolution) with the leading "Approve." / "Reject:" word removed; empty when the owner gave none.
+ */
+export function reasonOf(c: ThreadComment, all: ThreadComment[]): string {
+  const texts = [...all.filter((r) => r.reply_to === c.id).map((r) => r.body), c.resolution].filter((t): t is string => typeof t === "string" && !!t.trim());
+  for (const t of texts) {
+    const why = t.trim().replace(/^(approve|approved|reject|rejected|yes|no|decline|skip|go|ship it|send it)\b[\s.:;,!-]*/i, "").trim();
+    if (why) return why.length > REASON_MAX ? `${why.slice(0, REASON_MAX - 1)}…` : why;
+  }
+  return "";
+}
+
+/** The note recorded on each company approval the owner answered in a batch. A reject says not to re-ask it unchanged. */
+export function decisionNote(day: string, inbox: string, ans: "approved" | "rejected", reason: string): string {
+  const base = `From the owner batch of ${day} (${inbox}).`;
+  if (!reason) return base;
+  return `${base} Owner's reason: ${reason}${ans === "rejected" ? " Do not ask for this again unless the facts in this reason change." : ""}`;
+}
+
 // ------------------------------------------------------------------------------------------------ state
 export interface BatchRecord {
   day: string;
@@ -363,8 +388,9 @@ async function applyAnswers(d: BatchDeps, inbox: string, rec: BatchRecord, call:
     const ans = answerOf({ ...c, id: cid }, comments);
     if (!ans) continue;
     let ok = 0;
+    const note = decisionNote(rec.day, inbox, ans, reasonOf({ ...c, id: cid }, comments));
     for (const m of x.members) {
-      const done = await d.record(m.owner, m.todoId, ans, `From the owner batch of ${rec.day} (${inbox}).`, signal).catch(() => false);
+      const done = await d.record(m.owner, m.todoId, ans, note, signal).catch(() => false);
       if (done) ok++;
     }
     x.applied = ans;
