@@ -147,6 +147,12 @@ function contentKey(e: HistoryEvent): string {
 const shortKey = (k: string): string => (k.length === 16 ? k : createHash("sha256").update(k).digest("hex").slice(0, 16));
 /** About 19 bytes each in index.json: 60k keys is ~1.1 MB for a thread that archived 60k events (months of an hourly routine). */
 const ARCHIVE_KEYS_KEPT = 60_000;
+/**
+ * Gate records (violations) kept in a session file; older ones move to sessions/archive/<session>/v-*.json.gz. Until Jan 2 2027 the list
+ * only grew (it is restored on every load and saved every cycle), so busy routine threads carried 3.5 MB of old records each and routine
+ * threads were 397 MB of daebot.live's 1 GB disk (to-do 8049554e). Only per-turn records are ever read back (loop.ts, learn/).
+ */
+export const VIOLATIONS_HOT = 200;
 
 export interface CompactResult { files: number; before: number; after: number; failed: number; inPlace?: number }
 
@@ -210,6 +216,36 @@ export function createFileStore(dir: string): SessionStore {
     } catch { return undefined; }
   }
   const segName = (n: number) => `${String(n).padStart(6, "0")}.json.gz`;
+  /**
+   * Gate records (violations) a session no longer keeps in its file: gzipped segments v-000001.json.gz, ... plus violations.json (the
+   * segments and the newest archived record's time + keys, so the same records passed again on the next save are never written twice).
+   * Runs inside the session's write queue (called from save). Lossless: throws when it could not write, and save keeps the full list.
+   */
+  interface ViolIndex { v: 1; segments: { n: number; count: number; bytes: number }[]; lastAt: number; lastKeys: string[] }
+  const violKey = (x: Violation) => createHash("sha256").update(JSON.stringify(x)).digest("hex").slice(0, 16);
+  async function archiveViolations(id: string, list: Violation[]): Promise<void> {
+    const dir = archDirOf(id), ixFile = join(dir, "violations.json");
+    let idx: ViolIndex = { v: 1, segments: [], lastAt: -Infinity, lastKeys: [] };
+    try { const x = JSON.parse(await readFile(ixFile, "utf8")); if (x?.v === 1 && Array.isArray(x.segments)) idx = { v: 1, segments: x.segments, lastAt: typeof x.lastAt === "number" ? x.lastAt : -Infinity, lastKeys: Array.isArray(x.lastKeys) ? x.lastKeys : [] }; }
+    catch (e) { if ((e as NodeJS.ErrnoException)?.code !== "ENOENT") throw e; }
+    const seen = new Set(idx.lastKeys);
+    const fresh = list.filter((x) => { const at = x.at ?? 0; return at > idx.lastAt || (at === idx.lastAt && !seen.has(violKey(x))); });
+    if (!fresh.length) return;
+    await mkdir(dir, { recursive: true, mode: 0o700 });
+    const n = (idx.segments[idx.segments.length - 1]?.n ?? 0) + 1;
+    const raw = Buffer.from(JSON.stringify(fresh), "utf8");
+    const gz = await gzip(raw, { level: 6 });
+    if (!gunzipSync(gz).equals(raw)) throw new Error("violations gzip round trip mismatch");
+    const file = join(dir, `v-${String(n).padStart(6, "0")}.json.gz`), tmp = `${file}.${process.pid}.tmp`;
+    try { await writeFile(tmp, gz, { mode: 0o600 }); await rename(tmp, file); } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
+    const lastAt = fresh.reduce((m, x) => Math.max(m, x.at ?? 0), idx.lastAt);
+    const atLast = [...(lastAt === idx.lastAt ? idx.lastKeys : []), ...fresh.filter((x) => (x.at ?? 0) === lastAt).map(violKey)];
+    const nextIdx: ViolIndex = { v: 1, segments: [...idx.segments, { n, count: fresh.length, bytes: gz.length }], lastAt, lastKeys: atLast.slice(-1000) };
+    const it = `${ixFile}.${process.pid}.tmp`;
+    try { await writeFile(it, JSON.stringify(nextIdx), { mode: 0o600 }); await rename(it, ixFile); } catch (e) {
+      await unlink(it).catch(() => {}); await unlink(file).catch(() => {}); throw e;
+    }
+  }
   /** archiveInfo per session, so the every-few-seconds history poll does not re-read index.json. Kept current by archive/remove. */
   const archInfo = new Map<string, ArchiveInfo>();
   const infoOf = (idx: ArchIndex | undefined): ArchiveInfo => (idx ? { segments: idx.segments.length, events: idx.segments.reduce((a, x) => a + x.events, 0) } : { segments: 0, events: 0 });
@@ -239,10 +275,19 @@ export function createFileStore(dir: string): SessionStore {
   return {
     save(rec, opts) {
       const file = join(root, fileNameFor(rec.id));
+      // Gate records past the newest VIOLATIONS_HOT move to the thread's archive (lossless) before the file is written; if that fails,
+      // the full list is written as before.
+      const vs = Array.isArray(rec.violations) ? rec.violations : [];
+      const over = vs.length > VIOLATIONS_HOT ? [...vs].sort((a, b) => (a.at ?? 0) - (b.at ?? 0)) : undefined;
       // Screenshots are sent to the model once and never written to disk (size, and they can show anything on screen).
-      const data = JSON.stringify(rec, (k, v) => (k === "images" ? undefined : v));
+      const enc = (r: StoredSession) => JSON.stringify(r, (k, v) => (k === "images" ? undefined : v));
+      let data = over ? enc({ ...rec, violations: over.slice(-VIOLATIONS_HOT) }) : enc(rec);
       const prev = queues.get(rec.id) ?? Promise.resolve();
       const next = prev.catch(() => {}).then(async () => {
+        if (over) {
+          try { await archiveViolations(rec.id, over.slice(0, over.length - VIOLATIONS_HOT)); }
+          catch { data = enc(rec); } // not provably archived: they stay in the file
+        }
         await mkdir(root, { recursive: true, mode: 0o700 });
         const tmp = `${file}.${process.pid}.tmp`;
         await writeFile(tmp, data, { mode: 0o600 });
