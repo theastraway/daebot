@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64" role="img" aria-label="ILYVEN">
+  <!--
+    ILYVEN brand mark: the wordmark reduced to its first letter and its
+    period. A plate rounded-square tile carrying a paper bar for the "I"
+    and a teal filled circle for the period, sitting on the bar's baseline.
+    Pure geometry, no font, so it renders identically everywhere.
+
+    Palette per docs/DESIGN.md: plate #0E2224, paper #F6F7F2, teal #0E6F73.
+
+    Geometry on the 64-unit tile (fractions of the tile side):
+      tile corner radius 14.08 (22%)
+      bar   11.52 wide (18%) x 33.28 tall (52%), vertically centred
+      dot   11.52 diameter (18%), bottom flush with the bar's bottom
+      gap   6.40 (10%) between bar and dot
+      the bar+gap+dot group is centred, which sits the bar left of centre
+  -->
+  <rect width="64" height="64" rx="14.08" fill="#0E2224" />
+  <rect x="17.28" y="15.36" width="11.52" height="33.28" fill="#F6F7F2" />
+  <circle cx="40.96" cy="42.88" r="5.76" fill="#0E6F73" />
+</svg>

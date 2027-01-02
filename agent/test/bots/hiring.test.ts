@@ -13,7 +13,7 @@ import { HiringStore, MAX_PENDING } from "../../src/bots/hiring.ts";
 import { createBotManageTool } from "../../src/bots/manage-tool.ts";
 import type { BotManageHooks } from "../../src/bots/manage-tool.ts";
 import { RoutineHub } from "../../src/routines/store.ts";
-import { TEAM_TEMPLATES, teamPreview } from "../../src/bots/teams.ts";
+import { ILYVEN_BRAND, TEAM_TEMPLATES, teamInstallArgs, teamOf, teamPreview } from "../../src/bots/teams.ts";
 import { MAX_INSTRUCTIONS_BYTES, SLUG_RE } from "../../src/bots/types.ts";
 import { assembleStudio } from "../../src/studio/index.ts";
 import { createAuthContext } from "../../src/auth/index.ts";
@@ -135,8 +135,8 @@ test("studio: a pending proposal is a needs-you item and an org-chart entry unde
   assert.equal(v.bots.find((b) => b.id === "b1")!.status, "idle", "filing a proposal does not block the proposer");
 });
 
-test("teams: four ready-made teams, house-shaped DAEBOT.md, valid slugs, one lead each reporting to main", () => {
-  assert.deepEqual(TEAM_TEMPLATES.map((t) => t.id), ["marketing", "engineering", "support", "founders-office"]);
+test("teams: five ready-made teams, house-shaped DAEBOT.md, valid slugs, one lead each reporting to main", () => {
+  assert.deepEqual(TEAM_TEMPLATES.map((t) => t.id), ["marketing", "engineering", "support", "founders-office", "construction-ilyven"]);
   const all = new Set<string>();
   for (const t of TEAM_TEMPLATES) {
     const leads = t.bots.filter((b) => b.reports_to === "main");
@@ -151,6 +151,53 @@ test("teams: four ready-made teams, house-shaped DAEBOT.md, valid slugs, one lea
     const p = teamPreview(t);
     assert.ok(p.bots[0].routines[0].when.length > 3);
   }
+});
+
+test("teams: the ILYVEN construction team has 15 division bots in the house shape, ILYVEN rules, a feature and a starting prompt each", () => {
+  const t = teamOf("construction-ilyven")!;
+  assert.ok(t, "the team exists");
+  assert.equal(t.bots.length, 15);
+  assert.ok(t.bots.length <= 20, "create_many installs at most 20 bots in one call");
+  // the divisions Carla's prospects asked for (Astra AI & Ilyven weekly, Dec 30 2026)
+  const need = ["cx-principal", "cx-cfo", "cx-estimating", "cx-change-orders", "cx-rfi", "cx-submittals", "cx-schedule", "cx-buyout", "cx-risk", "cx-safety", "cx-quality", "cx-billing", "cx-lien", "cx-wip", "cx-doc-control"];
+  assert.deepEqual(t.bots.map((b) => b.slug).sort(), [...need].sort());
+  assert.deepEqual(t.bots.filter((b) => b.reports_to === "main").map((b) => b.slug), ["cx-principal"], "one lead: the principal's office");
+  assert.deepEqual(t.bots.filter((b) => b.reports_to === "cx-cfo").map((b) => b.slug).sort(), ["cx-billing", "cx-buyout", "cx-lien"]);
+  const names = new Set<string>();
+  for (const b of t.bots) {
+    assert.ok(!names.has(b.name), `unique name ${b.name}`); names.add(b.name);
+    assert.equal(b.department, "ILYVEN Construction");
+    assert.ok(b.department.length <= 40);
+    assert.equal(b.color, ILYVEN_BRAND.color, `${b.slug} wears the brand colour`);
+    assert.match(b.color!, /^#[0-9a-f]{6}$/);
+    assert.ok(b.feature && b.feature.length > 20, `${b.slug} names its ILYVEN feature`);
+    assert.ok(b.purpose.length <= 500);
+    assert.match(b.instructions, /^# Role\nYou are /);
+    assert.match(b.instructions, /\n# How you work\n[\s\S]*Look in MIND[\s\S]*read-only key[\s\S]*Confirm[\s\S]*Your ILYVEN feature: [\s\S]*start with: "[^"]{30,}"\n[\s\S]*\n# Never\n/);
+    assert.match(b.instructions, /- Guess a number/);
+    assert.match(b.instructions, /- Approve, release, sign or send a PO/);
+    assert.match(b.instructions, /- Take off quantities or measure from drawings/);
+    assert.match(b.instructions, /- Ask for, use or store an ILYVEN key that can write/);
+    assert.ok(Buffer.byteLength(b.instructions) < MAX_INSTRUCTIONS_BYTES, `${b.slug} DAEBOT.md fits`);
+    if (b.reports_to !== "main") assert.match(b.instructions, /You report to (Principal's Office|CFO and Job Cost)/);
+    // no invented capability: ILYVEN has no takeoff, geometry, COI tracker, lien-waiver module or WIP math
+    assert.doesNotMatch(b.instructions + b.purpose + b.feature, /quantity takeoff tool|takeoff engine|BIM|3D model|geometry engine/i);
+  }
+  assert.match(t.bots.find((b) => b.slug === "cx-risk")!.instructions, /ILYVEN has no COI tracker/);
+  assert.match(t.bots.find((b) => b.slug === "cx-lien")!.feature!, /no lien-waiver module/);
+  assert.match(t.bots.find((b) => b.slug === "cx-wip")!.instructions, /does not compute WIP itself/);
+  assert.match(t.bots.find((b) => b.slug === "cx-buyout")!.feature!, /Purchase Check: APPROVE, HOLD or BLOCK/);
+  assert.match(t.bots.find((b) => b.slug === "cx-principal")!.feature!, /needs re-review/);
+  // preview carries the brand and each bot's feature; the install payload carries the colour but not the preview-only feature
+  const p = teamPreview(t);
+  assert.deepEqual(p.brand, ILYVEN_BRAND);
+  assert.equal(p.brand!.icon, "/brand/ilyven.svg");
+  assert.ok(p.bots.every((b) => typeof b.feature === "string"));
+  const install = teamInstallArgs(t) as { bots: Record<string, unknown>[] };
+  assert.equal(install.bots.length, 15);
+  assert.ok(install.bots.every((b) => !("feature" in b) && b.color === ILYVEN_BRAND.color && b.department === "ILYVEN Construction"));
+  // the other teams stay unbranded and keep their own palette colour
+  for (const other of TEAM_TEMPLATES.filter((x) => x.id !== t.id)) { assert.equal(other.brand, undefined); assert.equal(teamPreview(other).brand, undefined); assert.ok(other.bots.every((b) => b.color === undefined)); }
 });
 
 // ---------- REST ----------
@@ -268,5 +315,30 @@ test("REST: teams list and install in one go; re-install updates, never duplicat
     const none = await r.call(alice, "POST", "/bots/teams/engineering");
     assert.equal(none.status, 402, none.raw);
     assert.equal(none.json.error, "bot_limit");
+  } finally { await r.close(); }
+});
+
+test("REST: the ILYVEN construction team lists with its brand and installs all 15 bots in the brand colour, once", async () => {
+  const r = await restRig();
+  try {
+    const alice = await r.login(r.keys.alice);
+    const list = await r.call(alice, "GET", "/bots/teams");
+    const cx = list.json.teams.find((t: { id: string }) => t.id === "construction-ilyven");
+    assert.ok(cx, "listed");
+    assert.deepEqual([cx.brand.name, cx.brand.icon], ["ILYVEN", "/brand/ilyven.svg"]);
+    assert.equal(cx.bots.length, 15);
+    assert.equal(cx.department, "ILYVEN Construction");
+    const inst = await r.call(alice, "POST", "/bots/teams/construction-ilyven");
+    assert.equal(inst.status, 200, inst.raw);
+    assert.equal(inst.json.created, 15);
+    assert.equal(inst.json.failed, 0);
+    const bots = (await r.call(alice, "GET", "/bots")).json.bots.filter((b: { slug: string }) => b.slug.startsWith("cx-"));
+    assert.equal(bots.length, 15);
+    assert.ok(bots.every((b: { color: string; department: string }) => b.color === "#0e6f73" && b.department === "ILYVEN Construction"));
+    const lien = bots.find((b: { slug: string }) => b.slug === "cx-lien");
+    assert.equal(lien.reportsTo, "cx-cfo");
+    const again = await r.call(alice, "POST", "/bots/teams/construction-ilyven");
+    assert.deepEqual([again.json.created, again.json.updated], [0, 15], "hiring it again updates, never doubles");
+    assert.equal((await r.call(alice, "GET", "/bots/teams")).json.teams.find((t: { id: string }) => t.id === "construction-ilyven").existing.length, 15);
   } finally { await r.close(); }
 });
