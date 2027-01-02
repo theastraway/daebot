@@ -236,6 +236,8 @@ export const cleanTitle = (s: string): string => s.replace(/[\\/()—–[\]]+/g,
 
 /** How many pages (100 each) of the company's documents the grader's citation check reads per cycle. */
 const DOC_INDEX_PAGES = 40;
+/** Reads of company bots' own MINDs for cited document ids, per cycle (Jan 2 2027, card 69384d94). */
+const BOT_DOC_LOOKUPS = 24;
 
 function listOf(j: unknown, ...keys: string[]): unknown[] {
   if (Array.isArray(j)) return j;
@@ -339,6 +341,7 @@ export class Cycle {
   private olderIndex?: Promise<string[]>;
   /** Dec 11 2026: the company's document ids and titles, read once per cycle for the grader's citation check (quality.ts checkCitations). */
   private docIndex?: Promise<DocRef[] | undefined>;
+  private botDocReads = 0;
   /** Dec 12 2026: the company's folder ids, read once per cycle (a deliverable may cite a MIND folder by id, e.g. a Leads folder). */
   private folderIndex?: Promise<Set<string>>;
   /** The READMEs of the company's own repos, read once per cycle (readmeNames). */
@@ -1569,8 +1572,13 @@ export class Cycle {
       try {
         const j = await this.d.mind("todos", { action: "get", todo_id: id }, signal) as Record<string, unknown>;
         const t = (j?.todo ?? j) as Record<string, unknown>;
-        if (t && String(t.project_id ?? "") && [this.projectId, this.launchId].includes(String(t.project_id))) filed.add(id);
+        if (t && String(t.project_id ?? "") && [this.projectId, this.launchId].includes(String(t.project_id))) { filed.add(id); continue; }
       } catch { /* not a to-do of this company */ }
+      // Jan 2 2027 (AC2 routine-fix memo 4c74ac93, Dec 28, 9.5/10 and held, card 69384d94): document 2c2fa23c was the content bot's daily
+      // draft, filed in that bot's OWN MIND, which the grader listed and read. A company bot's MIND is a workspace inside the company's own
+      // account (the same key, addressed with X-MIND-Bot: <slug>), so it is the company's own record. A full document id the main MIND
+      // lacks is looked up there, read-only (documents get only), in the company's bots, at most BOT_DOC_LOOKUPS reads per check.
+      if (id.length === 36) { const hit = await this.botDocument(id, body, signal); if (hit) extra.push(hit); }
     }
     // Dec 12 2026 (ACsquared 08:00 ET, card fbb98f4a): 12 cited ids were the company's Leads folders, which the grader itself opened.
     const still = checkCitations(cited, [...docs, ...extra], filed).missing.filter((x) => /^[0-9a-f-]{8,36}$/.test(x));
@@ -1612,6 +1620,28 @@ export class Cycle {
       if (await this.repoHas(p, signal) || (/^[\w.-]+\.ya?ml$/i.test(p) && await this.repoHas(`.github/workflows/${p}`, signal))) extra.push({ id: `repo:${p}`, title: p });
     }
     return checkCitations(cited, [...docs, ...extra], filed);
+  }
+
+  /**
+   * A full document id in one of the company bots' own MINDs (documents get with mind: <slug>, which the MIND client sends as X-MIND-Bot on
+   * the company's own key). Read-only; at most BOT_DOC_LOOKUPS reads per cycle in total. Bots the deliverable names ("the content bot's
+   * MIND") are read first (AC2 has 21 bots). Undefined when no bot MIND holds it.
+   */
+  private async botDocument(id: string, body: string, signal: AbortSignal): Promise<DocRef | undefined> {
+    const text = body.toLowerCase();
+    const named = (b: BotLite): number => Number(new RegExp(`(?<![\\w-])${String(b.slug ?? "").toLowerCase().replace(/[^a-z0-9-]/g, "")}(?![\\w-])`).test(text));
+    for (const b of [...this.d.bots()].sort((x, y) => named(y) - named(x))) {
+      const slug = String(b.slug ?? "").toLowerCase();
+      if (!/^[a-z0-9-]{1,32}$/.test(slug) || slug === "main") continue;
+      if (this.botDocReads >= BOT_DOC_LOOKUPS || signal.aborted) return undefined;
+      this.botDocReads++;
+      try {
+        const j = await this.d.mind("documents", { action: "get", doc_id: id, mind: slug }, signal) as Record<string, unknown>;
+        const d = (j?.document ?? j) as Record<string, unknown>;
+        if (d && String(d.id ?? "").toLowerCase() === id) return { id, title: String(d.title ?? "") };
+      } catch { /* not in this bot's MIND */ }
+    }
+    return undefined;
   }
 
   /** The main board's to-do ids past the first BOARD_LIMIT (lower case), at most 4 more pages. Read-only; [] when the read fails. */
