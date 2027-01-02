@@ -5,7 +5,7 @@ import { mkdtempSync, existsSync, readdirSync, statSync, utimesSync, writeFileSy
 import { gzipSync } from "node:zlib";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createFileStore, fileNameFor, VIOLATIONS_HOT } from "../../src/persist.ts";
+import { createFileStore, fileNameFor, VIOLATIONS_HOT, decodeBytes, encodeCold } from "../../src/persist.ts";
 import { gunzipSync } from "node:zlib";
 import { chmodSync, mkdirSync } from "node:fs";
 import { compactIdleFor, startDataUsageMonitor, metaGroupLines } from "../../src/data-usage.ts";
@@ -88,7 +88,7 @@ test("the monitor runs the compaction on boot and logs it", async () => {
   const stop = startDataUsageMonitor(dir, { log: (l) => lines.push(l), delayMs: 1, compact: (idle) => st.compactCold!(idle) });
   try {
     for (let i = 0; i < 100 && !lines.some((l) => l.includes("#1 ")); i++) await new Promise((r) => setTimeout(r, 20));
-    assert.ok(lines.some((l) => /gzipped 1 sessions idle over \d+h/.test(l)), lines.join("\n"));
+    assert.ok(lines.some((l) => /compressed 1 sessions idle over \d+h/.test(l)), lines.join("\n"));
     assert.ok(existsSync(join(dir, "sessions", "old.json.gz")));
   } finally { stop(); }
 });
@@ -182,4 +182,70 @@ test("metaGroupLines groups routine sessions by name and never logs chat titles"
   assert.match(lines[1], /Heartbeat 2 \(archived 1, idle>30d 1, bots 2\)/);
   assert.match(lines[1], /Report #-#-#/);
   assert.ok(!lines.join(" ").includes("private chat"));
+});
+
+test("compaction writes the brotli cold form (marker + brotli), smaller than gzip, and every read returns the record", async () => {
+  const dir = tmp();
+  const st = createFileStore(dir);
+  const r = rec("b", JSON.stringify(Array.from({ length: 400 }, (_, i) => ({ i, tool: "mind_query", text: `result ${i % 37} of the thing` }))));
+  await st.save(r);
+  const plain = readFileSync(join(dir, "sessions", "b.json"));
+  age(dir, "b", 2 * HOUR);
+  assert.equal((await st.compactCold!(HOUR)).files, 1);
+  const cold = readFileSync(join(dir, "sessions", "b.json.gz"));
+  assert.equal(cold.subarray(0, 4).toString("latin1"), "DBR1");
+  assert.ok(cold.length < gzipSync(plain, { level: 6 }).length, "brotli beats gzip on transcript JSON");
+  assert.ok(decodeBytes(cold).equals(plain));
+  assert.deepEqual(st.load("b"), r);
+  assert.deepEqual(await st.loadAsync!("b"), r);
+  assert.deepEqual(createFileStore(dir).list().map((m) => m.id), ["b"]);
+  // The next save writes plain JSON again and drops the cold copy.
+  await st.save({ ...r, title: "T2" });
+  assert.ok(existsSync(join(dir, "sessions", "b.json")) && !existsSync(join(dir, "sessions", "b.json.gz")));
+});
+
+test("recodeCold moves gzipped cold sessions to brotli losslessly, skips hot ones, is idempotent, and stops at its budget", async () => {
+  const dir = tmp();
+  const st = createFileStore(dir);
+  const ids = ["g1", "g2", "g3"];
+  for (const id of ids) await st.save(rec(id, `transcript ${id} `.repeat(3000)));
+  // Old-style cold files: plain gzip under .json.gz (what compactCold wrote before brotli).
+  for (const id of ids) { const f = join(dir, "sessions", `${id}.json`); writeFileSync(f + ".gz", gzipSync(readFileSync(f))); }
+  for (const id of ["g1", "g2"]) writeFileSync(join(dir, "sessions", `${id}.json`), ""), (await import("node:fs")).unlinkSync(join(dir, "sessions", `${id}.json`));
+  const before = { g1: st.load("g1"), g2: st.load("g2") };
+  // g3 still has its plain file (the live copy): its stale .gz is left alone.
+  const r = await st.recodeCold!({ budgetMs: 60_000 });
+  assert.equal(r.files, 2); assert.equal(r.failed, 0); assert.ok(r.after < r.before);
+  for (const id of ["g1", "g2"] as const) {
+    const b = readFileSync(join(dir, "sessions", `${id}.json.gz`));
+    assert.equal(b.subarray(0, 4).toString("latin1"), "DBR1");
+    assert.deepEqual(st.load(id), before[id]);
+  }
+  assert.equal(readFileSync(join(dir, "sessions", "g3.json.gz"))[0], 0x1f, "a session with a plain live copy is not touched");
+  assert.equal((await st.recodeCold!()).files, 0, "idempotent");
+  // Budget: a clock that is already past the budget stops before the first file.
+  const dir2 = tmp(); const st2 = createFileStore(dir2);
+  await st2.save(rec("x")); const fx = join(dir2, "sessions", "x.json"); writeFileSync(fx + ".gz", gzipSync(readFileSync(fx))); (await import("node:fs")).unlinkSync(fx);
+  let t = 0; const r2 = await st2.recodeCold!({ budgetMs: 10, clock: () => (t += 100) });
+  assert.equal(r2.files, 0); assert.equal(r2.more, true);
+});
+
+test("encodeCold round-trips exactly, and decodeBytes passes plain JSON through", async () => {
+  const raw = Buffer.from(JSON.stringify({ a: "x".repeat(10_000), b: [1, 2, 3] }));
+  const c = await encodeCold(raw);
+  assert.ok(decodeBytes(c).equals(raw));
+  assert.ok(decodeBytes(raw).equals(raw));
+  assert.ok(decodeBytes(gzipSync(raw)).equals(raw));
+});
+
+test("the monitor runs the brotli re-encode and logs it", async () => {
+  const dir = tmp();
+  const st = createFileStore(dir);
+  await st.save(rec("m")); const f = join(dir, "sessions", "m.json"); writeFileSync(f + ".gz", gzipSync(readFileSync(f))); (await import("node:fs")).unlinkSync(f);
+  const lines: string[] = [];
+  const stop = startDataUsageMonitor(dir, { log: (l) => lines.push(l), delayMs: 1, recode: (b) => st.recodeCold!({ budgetMs: b }) });
+  try {
+    for (let i = 0; i < 100 && !lines.some((l) => l.includes("#1 ")); i++) await new Promise((r) => setTimeout(r, 20));
+    assert.ok(lines.some((l) => /re-encoded 1 cold sessions gzip -> brotli/.test(l)), lines.join("\n"));
+  } finally { stop(); }
 });
