@@ -315,6 +315,14 @@ test("receipt: work said, promised or refused in a turn that did none of it is s
   assert.match(v?.fallback ?? "", /not done/);
 });
 
+test("receipt: an all-clear beside a check called unreachable is held back, and the bot is told to try it", () => {
+  const draft = "All 11 surfaces green. Render events unreachable from routine thread (same gate as previous runs). No incident.\n\nAll green. Nothing to report.";
+  assert.match(falseAllClear(draft, [surf])!.why, /unreachable/);
+  assert.match(receiptGate.preAnswer!(state({ calls: [surf] }), draft)!.reason, /try now with its tool/);
+  for (const t of ["Render events can't be checked in routine threads.", "The logs could not be read.", "Render is unavailable here.", "I couldn't access the logs."]) assert.ok(falseAllClear(`All green.\n\n${t}`, [surf]), t);
+  assert.equal(falseAllClear("All green.\n\n- shop.example.com loads\n- No incident was opened.", [surf]), undefined);
+});
+
 test("receipt: a percentage named by its JSON key is in that source; a bare number still is not", () => {
   const out = (output: string) => { const r = rec("c7", "web_fetch", { url: "https://x" }, { receipt: "surface" }); return [{ ...r, result: { ...r.result, output } }]; };
   const draft = "The alarm is at 70% (SURFACE✓ #c7).";
