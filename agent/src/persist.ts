@@ -1,12 +1,12 @@
 // Server-side session persistence. One JSON file per session under DATA_DIR/sessions so a restart or redeploy
 // does not lose chats. Hosted: DATA_DIR=/data (a Render persistent disk). Local default: ~/.daebot/data.
 // Zero dependencies; writes are atomic (tmp + rename) and serialized per session.
-// Cold sessions (no write for a while) are stored gzipped as <name>.json.gz (compactCold): every read takes either form, and the next
+// Cold sessions (no write for a while) are stored compressed as <name>.json.gz (compactCold; brotli since Jan 2 2027, see encodeCold): every read takes either form, and the next
 // save writes plain JSON again. A 1 GB disk filled with transcripts on Dec 12 2026 (daebot.live ENOSPC outage); JSON gzips about 10x.
 import { mkdirSync, readFileSync, readdirSync, existsSync, statSync } from "node:fs";
 import { rename, writeFile, mkdir, unlink, readFile, stat, open, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { gunzipSync, gzip as gzipCb } from "node:zlib";
+import { brotliCompress as brotliCb, brotliDecompressSync, constants as zc, gunzipSync, gzip as gzipCb } from "node:zlib";
 import { promisify } from "node:util";
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
@@ -106,6 +106,8 @@ export interface SessionStore {
   subscribeRemove?(fn: (id: string, owner: string | undefined) => void): () => void;
   /** Gzips every session with no write for `idleMs` (lossless; reads take both forms). Hosted servers run it hourly (data-usage.ts). */
   compactCold?(idleMs: number, o?: { now?: number; inPlace?: boolean }): Promise<CompactResult>;
+  /** Re-encodes gzipped cold sessions as brotli (smaller, lossless, verified), for at most `budgetMs` per call. Hosted: hourly (data-usage.ts). */
+  recodeCold?(o?: { budgetMs?: number; clock?: () => number }): Promise<CompactResult>;
   /**
    * Appends the oldest transcript events of a busy thread to its archive: one gzipped segment file per call under
    * sessions/archive/<session>/ (lossless; the hot record then drops them). Runs in the session's write queue, before any later save.
@@ -154,7 +156,7 @@ const ARCHIVE_KEYS_KEPT = 60_000;
  */
 export const VIOLATIONS_HOT = 200;
 
-export interface CompactResult { files: number; before: number; after: number; failed: number; inPlace?: number }
+export interface CompactResult { files: number; before: number; after: number; failed: number; inPlace?: number; /** recodeCold stopped at its time budget */ more?: boolean }
 
 /**
  * Gzips a session file when the disk has no room for a second file (ENOSPC): the plain bytes are first copied to the container's own
@@ -175,7 +177,24 @@ async function gzipInPlace(file: string, raw: Buffer, gz: Buffer): Promise<void>
 
 const gzip = promisify(gzipCb);
 /** Plain JSON, or the gzipped form when the bytes start with the gzip magic. */
-function decode(buf: Buffer): string { return (buf[0] === 0x1f && buf[1] === 0x8b ? gunzipSync(buf) : buf).toString("utf8"); }
+function decode(buf: Buffer): string { return decodeBytes(buf).toString("utf8"); }
+/**
+ * Cold sessions written since Jan 2 2027 hold "DBR1" + brotli (quality 5) instead of gzip, still named <name>.json.gz: on daebot.live
+ * brotli-5 took 77% of gzip's bytes at less CPU than gzip -9 (to-do 8049554e, codec sample of 40 sessions). Plain JSON starts with "{"
+ * and gzip with 1f 8b, so the marker never collides. A build older than this one cannot read these files (they are skipped, not lost).
+ */
+const BR_MAGIC = Buffer.from("DBR1", "latin1");
+const isBrotli = (b: Buffer) => b.length >= 4 && b[0] === 0x44 && b[1] === 0x42 && b[2] === 0x52 && b[3] === 0x31;
+const isGzip = (b: Buffer) => b[0] === 0x1f && b[1] === 0x8b;
+/** The raw JSON bytes of a session file in any of its three forms. */
+export function decodeBytes(buf: Buffer): Buffer { return isGzip(buf) ? gunzipSync(buf) : isBrotli(buf) ? brotliDecompressSync(buf.subarray(4)) : buf; }
+const brotli = promisify(brotliCb);
+/** The cold form of a session: marker + brotli-5, verified to decode back to exactly `raw`. */
+export async function encodeCold(raw: Buffer): Promise<Buffer> {
+  const out = Buffer.concat([BR_MAGIC, await brotli(raw, { params: { [zc.BROTLI_PARAM_QUALITY]: 5, [zc.BROTLI_PARAM_SIZE_HINT]: raw.length } })]);
+  if (!decodeBytes(out).equals(raw)) throw new Error("brotli round trip mismatch");
+  return out;
+}
 
 export function dataDir(env: NodeJS.ProcessEnv = process.env): string {
   const d = (env.DATA_DIR ?? "").trim();
@@ -205,6 +224,8 @@ export function createFileStore(dir: string): SessionStore {
   const listeners = new Set<(rec: StoredSession, origin?: "sync") => void>();
   const removeListeners = new Set<(id: string, owner: string | undefined) => void>();
 
+  /** Sessions whose cold file is known to be brotli already, so recodeCold does not re-read them every hour. */
+  const brotliKnown = new Set<string>();
   const archRoot = join(root, "archive");
   /** sessions/archive/<file stem>/: segments 000001.json.gz, 000002.json.gz, ... plus index.json (counts + recent keys). */
   const archDirOf = (id: string) => join(archRoot, fileNameFor(id).slice(0, -".json".length));
@@ -373,11 +394,10 @@ export function createFileStore(dir: string): SessionStore {
           if (!st || now - st.mtimeMs < idleMs) return; // written meanwhile: stays plain
           const raw = await readFile(file);
           // Already gzipped in place by an earlier run that stopped before the rename: finish it.
-          if (raw[0] === 0x1f && raw[1] === 0x8b) { await rename(file, file + ".gz"); shared.delete(id); return; }
-          const gz = await gzip(raw, { level: 6 });
-          if (!gunzipSync(gz).equals(raw)) throw new Error("gzip round trip mismatch");
+          if (isGzip(raw) || isBrotli(raw)) { await rename(file, file + ".gz"); shared.delete(id); return; }
           const tmp = `${file}.gz.${process.pid}.tmp`;
           let inPlace = !!o.inPlace;
+          let gz = inPlace ? Buffer.alloc(0) : await encodeCold(raw);
           if (!inPlace) {
             try { await writeFile(tmp, gz, { mode: 0o600 }); await rename(tmp, file + ".gz"); } catch (e) {
               await unlink(tmp).catch(() => {});
@@ -385,10 +405,43 @@ export function createFileStore(dir: string): SessionStore {
               inPlace = true; // the disk is full: no room for a second file
             }
           }
-          if (inPlace) { await gzipInPlace(file, raw, gz); out.inPlace = (out.inPlace ?? 0) + 1; }
+          if (inPlace) {
+            // Disk full: gzip in place (the verified bootstrap path); a later recodeCold moves it to brotli once there is room.
+            gz = await gzip(raw, { level: 6 });
+            if (!gunzipSync(gz).equals(raw)) throw new Error("gzip round trip mismatch");
+            await gzipInPlace(file, raw, gz); out.inPlace = (out.inPlace ?? 0) + 1; brotliKnown.delete(id);
+          }
           else await unlink(file); // the verified .gz now holds the session
           shared.delete(id);
           out.files++; out.before += raw.length; out.after += gz.length;
+        }).catch(() => { out.failed++; });
+        queues.set(id, next);
+        await next;
+        if (queues.get(id) === next) queues.delete(id);
+      }
+      return out;
+    },
+    async recodeCold(o = {}) {
+      scan();
+      const budget = o.budgetMs ?? 30_000, clock = o.clock ?? Date.now, t0 = clock();
+      const out: CompactResult = { files: 0, before: 0, after: 0, failed: 0 };
+      for (const m of [...index.values()]) {
+        if (clock() - t0 > budget) { out.more = true; break; }
+        const id = m.id, gzFile = join(root, fileNameFor(id)) + ".gz";
+        if (brotliKnown.has(id) || existsSync(join(root, fileNameFor(id))) || !existsSync(gzFile)) continue; // done, hot, or gone
+        const prev = queues.get(id) ?? Promise.resolve();
+        const next = prev.catch(() => {}).then(async () => {
+          if (existsSync(join(root, fileNameFor(id)))) return; // saved meanwhile: the plain file is the live copy
+          const buf = await readFile(gzFile).catch(() => undefined);
+          if (!buf) return;
+          if (!isGzip(buf)) { if (isBrotli(buf)) brotliKnown.add(id); return; }
+          const raw = gunzipSync(buf);
+          const br = await encodeCold(raw);
+          if (br.length >= buf.length) { brotliKnown.add(id); return; } // gzip is smaller here: leave it, do not retry hourly
+          const tmp = `${gzFile}.${process.pid}.tmp`;
+          try { await writeFile(tmp, br, { mode: 0o600 }); await rename(tmp, gzFile); } catch (e) { await unlink(tmp).catch(() => {}); throw e; }
+          shared.delete(id); brotliKnown.add(id);
+          out.files++; out.before += buf.length; out.after += br.length;
         }).catch(() => { out.failed++; });
         queues.set(id, next);
         await next;

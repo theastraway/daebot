@@ -275,6 +275,7 @@ export function alarmEntry(a: DiskAlarm, top: UsageEntry[] = [], label = "daebot
 }
 
 type Compact = (idleMs: number) => Promise<{ files: number; before: number; after: number; failed: number; inPlace?: number }>;
+type Recode = (budgetMs: number) => Promise<{ files: number; before: number; after: number; failed: number; more?: boolean }>;
 const HOUR = 3600_000;
 /**
  * How long a session must sit unwritten before it is gzipped: the fuller the disk, the sooner. Over half full it is one hour: with the
@@ -291,7 +292,7 @@ export function compactIdleFor(usedPct: number | undefined): number {
  * compaction and report again every `everyMs` (default 1 hour). This is the cap on DATA_DIR: transcripts are the only thing that grows
  * without a limit, and gzip keeps them about a tenth of their size. Never throws.
  */
-export function startDataUsageMonitor(root: string, o: { log?: (line: string) => void; everyMs?: number; delayMs?: number; compact?: Compact; checkEveryMs?: number; metas?: () => MetaLite[]; onAlarm?: (a: DiskAlarm, top: UsageEntry[]) => Promise<unknown> | void } = {}): () => void {
+export function startDataUsageMonitor(root: string, o: { log?: (line: string) => void; everyMs?: number; delayMs?: number; compact?: Compact; recode?: Recode; recodeBudgetMs?: number; checkEveryMs?: number; metas?: () => MetaLite[]; onAlarm?: (a: DiskAlarm, top: UsageEntry[]) => Promise<unknown> | void } = {}): () => void {
   const log = o.log ?? ((l: string) => console.error(l));
   const alarm = createDiskAlarm();
   /** A cheap statfs reading: updates /health's "disk" and raises the >70% alarm (log line + onAlarm, i.e. a MIND entry). */
@@ -321,7 +322,12 @@ export function startDataUsageMonitor(root: string, o: { log?: (line: string) =>
         const pct = (await diskStats(root))?.usedPct;
         const idle = compactIdleFor(pct);
         const c = await o.compact(idle);
-        if (c.files || c.failed || boot) log(`data-usage: gzipped ${c.files} sessions idle over ${Math.round(idle / HOUR)}h: ${mb(c.before)} -> ${mb(c.after)}${c.inPlace ? ` (${c.inPlace} in place, disk was full)` : ""}${c.failed ? `, ${c.failed} failed` : ""}`);
+        if (c.files || c.failed || boot) log(`data-usage: compressed ${c.files} sessions idle over ${Math.round(idle / HOUR)}h: ${mb(c.before)} -> ${mb(c.after)}${c.inPlace ? ` (${c.inPlace} in place, disk was full)` : ""}${c.failed ? `, ${c.failed} failed` : ""}`);
+      }
+      if (o.recode) {
+        // Gzipped cold sessions move to brotli a slice at a time (about a quarter smaller, lossless); new cold sessions are brotli already.
+        const r = await o.recode(o.recodeBudgetMs ?? 45_000);
+        if (r.files || r.failed) log(`data-usage: re-encoded ${r.files} cold sessions gzip -> brotli: ${mb(r.before)} -> ${mb(r.after)}${r.failed ? `, ${r.failed} failed` : ""}${r.more ? " (more next run)" : ""}`);
       }
       const report = await scanUsage(root);
       for (const l of usageLines(report)) log(l);
