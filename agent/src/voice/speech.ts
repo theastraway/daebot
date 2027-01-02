@@ -30,6 +30,7 @@ export const SPEECH_SYSTEM = [
   "- Leave out ids, hashes, build numbers, commit codes and long version strings entirely; never spell them out. Say \"the latest build\" or \"version zero point three sixty-one\" only when the user asked about the version.",
   "- Lists, tables, code, links, steps or long numbers: give the gist or the top one or two items, then say the rest is on screen (\"I put the details in the chat.\").",
   "- Say numbers the way people say them: \"about twelve hundred dollars\", \"three thirty tomorrow\".",
+  "- Say clock times the American way, hour then minutes: 12:30 is \"twelve thirty\", 1:30 is \"one thirty\", 10:00 is \"ten\", 4:15 is \"four fifteen\". Never \"half twelve\", \"half past\" or \"quarter past\".",
   "- If the written answer asks the user something or needs a decision, end with that question, spoken simply.",
   "- If the answer reports an error or a blocker, say what happened and what is needed, in one breath.",
   "- Never add facts, promises or opinions that are not in the written answer. Never mention that you are rewriting anything.",
@@ -236,7 +237,9 @@ export async function writeForSpeech(o: {
 }
 
 // ---------- the first sentence, as soon as it is surely complete ----------
-const SHORTEST_OPENING = 8; // "Oh no!" alone sounds clipped: very short openings wait for the next sentence
+// Very short openings wait and go out joined with the next sentence: ElevenLabs Flash sometimes pads a lone 15-17 character line with seconds
+// of silence and made-up words ("Your day's set." -> "Your days. Good to listen.", 2 of 35 on prod Jan 2 2027; 0 of 23 at 30+ characters).
+const SHORTEST_OPENING = 24;
 const SENTENCE_END = /[.!?]+["')\]\u201d\u2019]*(?=\s)/g;
 const NOT_AN_END = /(?:\b(?:mr|mrs|ms|dr|st|jr|sr|vs|etc|prof|no|approx|dept|inc|ltd|e\.g|i\.e)|\b[a-z]|\b[ap]\.m|\.\.)\.["')\]\u201d\u2019]*$/i;
 
