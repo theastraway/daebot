@@ -1829,7 +1829,12 @@ export class Cycle {
       const approvedStep = src.title.startsWith(APPROVAL_PREFIX);
       const v = executionLane(st, { ownRepos: this.d.store.data.kpi?.repos, company: this.d.company, approvedStep });
       if (v.lane === "approval") {
-        const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId, group: this.d.group, covered: this.coveredMap }, src, bot, { action: st.title, to: st.to ?? "", draft: st.body.slice(0, 3000), why: `The execution lane did not run this itself: ${v.why}.` }, this.report.key, signal).catch(() => undefined);
+        // v7.10: a refused change to the company's own bot or repo is the owner's call on his own system. With no "to" the owner batch
+        // gate bounced it ("no named recipient") into an endless Fix and re-queue (MIND Compliance check, 5 times Dec 18 to Jan 2).
+        const k = execKind(st.kind);
+        const ownTarget = k === "routine" || k === "routine_change" ? `routine "${String(st.routine ?? st.title).slice(0, 80)}" on the ${st.bot ?? bot.slug} bot` : k === "instructions" ? `the ${st.bot ?? bot.slug} bot's instructions` : k === "pr" && st.repo ? `a draft PR on ${st.repo}` : "";
+        const to = st.to?.trim() || (ownTarget ? `owner (approves a change to ${ownTarget})` : "");
+        const id = await queueApprovalTodo({ mind: this.d.mind, store: this.d.store, projectId: this.projectId, group: this.d.group, covered: this.coveredMap }, src, bot, { action: st.title, to, draft: st.body.slice(0, 3000), why: `The execution lane did not run this itself: ${v.why}.` }, this.report.key, signal).catch(() => undefined);
         if (id) { this.report.queuedForApproval.push(st.title); this.report.execToApproval = (this.report.execToApproval ?? 0) + 1; }
         continue;
       }
