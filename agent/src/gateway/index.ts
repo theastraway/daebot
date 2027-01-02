@@ -1009,7 +1009,9 @@ export async function startGateway(opts: GatewayOptions): Promise<GatewayHandle>
               const p = owner === OWNER.id ? OWNER : auth?.store.principal(owner);
               const key = p ? appsKeyFor(p) : undefined;
               if (!p || !key) throw new Error("this account has no MIND key to read with");
-              return createMindClient(opts.cfg!, opts.fetchImpl, { getKey: () => appsKeyFor(p) ?? key }).call(tool, args, signal);
+              // args.mind = one of the owner's bot slugs: the same key addressed to that bot's own MIND (X-MIND-Bot), as a session's bot client is.
+              const bot = typeof args.mind === "string" && /^[a-z0-9-]{1,32}$/.test(args.mind) && args.mind !== "main" ? args.mind : undefined;
+              return createMindClient(opts.cfg!, opts.fetchImpl, { getKey: () => appsKeyFor(p) ?? key, ...(bot ? { bot } : {}) }).call(tool, args, signal);
             }
           : undefined,
         // The autopilot measure step: read-only MIND REST with the owner's own key (GET /mcp/servers, read tools of the GitHub connection).
