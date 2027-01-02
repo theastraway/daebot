@@ -70,8 +70,10 @@ test("a save racing a compaction never loses the newer transcript", async () => 
 
 test("compactIdleFor tightens as the disk fills", () => {
   assert.equal(compactIdleFor(98), HOUR);
-  assert.equal(compactIdleFor(70), 24 * HOUR);
-  assert.equal(compactIdleFor(30), 7 * 24 * HOUR);
+  assert.equal(compactIdleFor(70), HOUR);
+  assert.equal(compactIdleFor(51), HOUR);
+  assert.equal(compactIdleFor(50), 24 * HOUR);
+  assert.equal(compactIdleFor(30), 24 * HOUR);
   assert.equal(compactIdleFor(undefined), HOUR);
 });
 
