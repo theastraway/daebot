@@ -22,7 +22,7 @@
 // There is no "outward" kind at all: the executor below can only write the company's own MIND, its own board, its own bot's routines and
 // a draft PR. Nothing in this lane can send, post, spend or change DNS, even when the owner approved the step (that send stays with the
 // kernel, which holds every outward call for the owner's own "send it").
-import { isOwnerAsk } from "./core.ts";
+import { isOwnerAsk, unYamlBlock } from "./core.ts";
 import { normPath, parseFiles } from "./prfile.ts";
 import { liftUnconfirmed } from "./unconfirmed.ts";
 
@@ -251,7 +251,7 @@ export function parseExecute(reply: string): ExecStep[] {
     const path = line(f.path, 300) || undefined;
     const content = path && execKind(kind) === "pr" ? files.get(normPath(path)) : undefined;
     const edit = path && execKind(kind) === "pr" && content === undefined ? edits.get(normPath(path)) : undefined;
-    out.push({ ...(content !== undefined ? { content } : {}), ...(edit !== undefined ? { edits: edit } : {}), kind, title, body: block(bodyLines.join("\n"), 12_000), to: line(f.to, 200) || undefined, repo: line(f.repo, 120) || undefined, path: line(f.path, 300) || undefined, schedule: line(f.schedule, 60) || undefined, routine: line(f.routine, 120) || undefined, enabled: line(f.enabled, 20) || undefined, bot: line(f.bot, 80) || undefined });
+    out.push({ ...(content !== undefined ? { content } : {}), ...(edit !== undefined ? { edits: edit } : {}), kind, title, body: block(unYamlBlock(bodyLines).join("\n"), 12_000), to: line(f.to, 200) || undefined, repo: line(f.repo, 120) || undefined, path: line(f.path, 300) || undefined, schedule: line(f.schedule, 60) || undefined, routine: line(f.routine, 120) || undefined, enabled: line(f.enabled, 20) || undefined, bot: line(f.bot, 80) || undefined });
     if (out.length >= EXEC_PER_ITEM) break;
   }
   return out;
