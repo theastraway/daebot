@@ -79,6 +79,8 @@ export interface ExecRecord {
   beforeInstructions?: { bot: string; text: string };
   /** v9 pr: the loop's review of its own draft PR once it is a day old: merged by the loop, or handed to the owner (ref: the review to-do) */
   review?: { at: string; verdict: "merged" | "owner" | "closed"; why: string; ref?: string };
+  /** Jan 2 2027 pr: the PR's state was read by its own number (prStateOf). Records without it may carry a false "merged" (see prStateOf). */
+  prVerified?: boolean;
 }
 
 /** A hand-back that did not carry the step out: flagged, or (records written before the flag existed) its result says so. */
@@ -86,6 +88,24 @@ export const isFailedRecord = (r: ExecRecord): boolean => !!r.failed || (r.kind 
 /** A failed hand-back is retried this many times on later cycles, then left to the thread. */
 export const HANDBACK_RETRIES = 1;
 export interface ExecOutcome { status: string; note: string; at: string; final: boolean }
+
+/**
+ * Jan 2 2027 (to-do e200628c): the state of ONE pull request, number `num`, from a GitHub read: a pull_request_read "get" object, or a
+ * search result ({items:[...]} or an array). Only the item with that number counts. The old check ran a free-text search
+ * ("repo:o/r is:pr 35") and called the PR merged when ANY hit was merged, so earthmind #35 (an open draft) went final as "merged" on
+ * Jan 1 and was never reviewed. Null when the PR is not in the text (unknown; the next cycle reads it again).
+ */
+export function prStateOf(text: string, num: number): { state: "open" | "merged" | "closed" } | null {
+  let j: any;
+  try { j = JSON.parse(text); } catch { return null; }
+  const list: any[] = Array.isArray(j) ? j : Array.isArray(j?.items) ? j.items : j && typeof j === "object" ? [j] : [];
+  const pr = list.find((x) => x && typeof x === "object" && Number(x.number) === num);
+  if (!pr) return null;
+  if (pr.merged === true || (typeof pr.merged_at === "string" && pr.merged_at) || (typeof pr.pull_request?.merged_at === "string" && pr.pull_request.merged_at)) return { state: "merged" };
+  const st = String(pr.state ?? "").toLowerCase();
+  if (st === "closed") return { state: "closed" };
+  return st === "open" ? { state: "open" } : null;
+}
 
 /** Steps per reply, and per cycle. */
 export const EXEC_PER_ITEM = 5;
