@@ -69,6 +69,8 @@ export interface Routine {
   lastStatus?: RunStatus;
   lastResult?: string;
   lastThreadId?: string;
+  /** A clean shutdown (a deploy) stopped a run that had only read so far: the next process starts it again once. `n` = restarts in a row already used. */
+  cutOff?: { at: number; n: number };
   runs?: RunRecord[];
   /** Heartbeat only: fingerprint of the bot's threads/tasks/routines when it last looked, and counters. */
   hb?: { fp?: string; checkedAt?: number; reviews: number; idle: number; /** waiting-on-the-user items already brought up: key -> hash of the item when it was surfaced */ surfaced?: Record<string, string>; /** thread id -> last-activity time at the last look */ seen?: Record<string, number> };
@@ -484,7 +486,26 @@ export class RoutineBook {
     r.lastStatus = rec.status;
     r.lastResult = clean.result;
     if (rec.threadId) r.lastThreadId = rec.threadId;
+    delete r.cutOff; // the run ended on its own: nothing to start again
     this.save();
+  }
+
+  /** The process is being replaced while this run is going: note it on disk (synchronous) so the next process can start it again. */
+  markCutOff(id: string, at: number, n: number): boolean {
+    const r = this.routines.find((x) => x.id === id);
+    if (!r || r.foreign || r.lastStatus !== "running") return false;
+    r.cutOff = { at, n };
+    this.save();
+    return true;
+  }
+  /** Takes the note off and saves BEFORE the run starts again, so one note can never start two runs. */
+  takeCutOff(id: string): { at: number; n: number } | undefined {
+    const r = this.routines.find((x) => x.id === id);
+    if (!r?.cutOff) return undefined;
+    const c = r.cutOff;
+    delete r.cutOff;
+    this.save();
+    return c;
   }
 
   setHeartbeat(id: string, p: { fp?: string; checkedAt?: number; reviewed?: boolean; idle?: boolean; surfaced?: Record<string, string>; seen?: Record<string, number> }): void {
