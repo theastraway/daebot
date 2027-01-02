@@ -145,6 +145,30 @@ export function breakdownLines(s: SessionsBreakdown): string[] {
   ];
 }
 
+/** The session index entries the grouping needs (persist.ts StoredMeta). */
+export interface MetaLite { surface: string; title: string; updatedAt: number; archived?: boolean; bot?: string }
+/**
+ * Sessions grouped by surface, and routine sessions also by routine name (digits folded to #), with how many are archived and how many
+ * were not written for 30 days. Only routine names are logged, never chat titles (those are the user's words).
+ */
+export function metaGroupLines(metas: MetaLite[], now = Date.now(), top = 10): string[] {
+  const STALE = 30 * 24 * 3600_000;
+  const by = (key: (m: MetaLite) => string | undefined) => {
+    const g = new Map<string, { n: number; archived: number; stale: number; bots: Set<string> }>();
+    for (const m of metas) {
+      const k = key(m); if (k === undefined) continue;
+      const x = g.get(k) ?? { n: 0, archived: 0, stale: 0, bots: new Set<string>() };
+      x.n++; if (m.archived) x.archived++; if (now - m.updatedAt > STALE) x.stale++; x.bots.add(m.bot ?? "main");
+      g.set(k, x);
+    }
+    return [...g.entries()].sort((a, b) => b[1].n - a[1].n).slice(0, top).map(([k, x]) => `${k} ${x.n} (archived ${x.archived}, idle>30d ${x.stale}, bots ${x.bots.size})`).join("; ");
+  };
+  return [
+    `data-usage: sessions by surface: ${by((m) => m.surface || "?")}`,
+    `data-usage: routine sessions by name: ${by((m) => (m.surface === "routine" ? (m.title || "?").replace(/\d+/g, "#").replace(/[;\n]/g, " ").slice(0, 48) : undefined))}`,
+  ];
+}
+
 /** Removes "*.tmp" files older than `minAgeMs` anywhere under root: leftovers of atomic writes that failed (ENOSPC, crash). Idempotent. */
 export async function pruneStaleTmp(root: string, o: { minAgeMs?: number; now?: number } = {}): Promise<{ removed: number; bytes: number }> {
   const minAge = o.minAgeMs ?? 10 * 60_000, now = o.now ?? Date.now();
@@ -227,7 +251,7 @@ export function compactIdleFor(usedPct: number | undefined): number {
  * compaction and report again every `everyMs` (default 1 hour). This is the cap on DATA_DIR: transcripts are the only thing that grows
  * without a limit, and gzip keeps them about a tenth of their size. Never throws.
  */
-export function startDataUsageMonitor(root: string, o: { log?: (line: string) => void; everyMs?: number; delayMs?: number; compact?: Compact; checkEveryMs?: number; onAlarm?: (a: DiskAlarm, top: UsageEntry[]) => Promise<unknown> | void } = {}): () => void {
+export function startDataUsageMonitor(root: string, o: { log?: (line: string) => void; everyMs?: number; delayMs?: number; compact?: Compact; checkEveryMs?: number; metas?: () => MetaLite[]; onAlarm?: (a: DiskAlarm, top: UsageEntry[]) => Promise<unknown> | void } = {}): () => void {
   const log = o.log ?? ((l: string) => console.error(l));
   const alarm = createDiskAlarm();
   /** A cheap statfs reading: updates /health's "disk" and raises the >70% alarm (log line + onAlarm, i.e. a MIND entry). */
@@ -261,6 +285,7 @@ export function startDataUsageMonitor(root: string, o: { log?: (line: string) =>
       for (const l of usageLines(report)) log(l);
       const sb = await sessionsBreakdown(join(root, "sessions")).catch(() => undefined);
       if (sb) for (const l of breakdownLines(sb)) log(l);
+      if (o.metas) { try { for (const l of metaGroupLines(o.metas())) log(l); } catch { /* the index is optional */ } }
       await check(report.top);
     } catch (e) { log(`data-usage: scan failed: ${String((e as Error)?.message ?? e).slice(0, 200)}`); }
   };
