@@ -30,7 +30,7 @@ import { applyGoalTargets, compareGoals, decisionsWaiting, exportStamp, exportVa
 import type { KpiDeps, KpiPriority, KpiValue } from "./kpi.ts";
 import { WEEK_MIN_DAYS, buildScorecard, mondayOf, parseSnapshot, scorecardDoc, scorecardTitle, snapStamp } from "./scorecard.ts";
 import type { Snap } from "./scorecard.ts";
-import { EXEC_PER_CYCLE, HANDBACK_RETRIES, INSTRUCTION_CHANGES_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, PR_REVIEW_AFTER_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execKind, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute, parsePrReview, prAutoMergeCheck, prContent, prReviewPrompt, prStateOf, PR_REVIEW_THREAD } from "./execute.ts";
+import { EXEC_PER_CYCLE, HANDBACK_RETRIES, INSTRUCTION_CHANGES_PER_CYCLE, OUTCOME_PER_CYCLE, OUTCOME_WINDOW_MS, PR_REVIEW_AFTER_MS, ROUTINE_CHANGES_PER_CYCLE, ROUTINES_MAX, ROUTINES_PER_CYCLE, enabledOf, TODOS_PER_CYCLE, execSection, execKind, execStats, executionLane, isFailedRecord, outcomeOf, parseExecute, carryPrFiles, parsePrReview, prAutoMergeCheck, prContent, prReviewPrompt, prStateOf, PR_REVIEW_THREAD } from "./execute.ts";
 import type { ExecRecord, ExecStep, OutcomeFacts } from "./execute.ts";
 import { applyHunks, isNotFound, parseFileContents, parseHunks, validatePrFile } from "./prfile.ts";
 import { BUILD_LOG_LINES, buildErrorLines, buildLogNote, guardNote, prebuildOf, vercelDeployment, vercelLogLines, vercelTokenFor } from "./buildlog.ts";
@@ -1324,10 +1324,12 @@ export class Cycle {
     let graderErr = false;   // v7.3: ...and the grader itself failed (no block after a format reminder, or its turns failed): not a content hold
     let ungradedFinal = false;  // v7.5: the grader failed MAX_GRADER_ERRORS cycles in a row: recorded "ungraded" with its raw reply, not a hold
     let revisionCut = "";    // v7.5: the revision turn ran past its limit: not a content hold either
+    const earlier: string[] = [];   // Jan 2 2027: the replies before the one that ships (carryPrFiles)
     if (this.d.gate && res.status !== "blocked" && res.body.length >= 300) {
       const gw: { error?: string; setAside?: number; graderError?: boolean; raw?: string } = {};
       grade = await this.grade(i, res.body, flags, signal, 1, gw, undefined, pendingOf(out.finalText), res.unconfirmed);
       if (grade && !passes(grade)) {
+        earlier.push(out.finalText);
         const first = { grade, before: res.body };
         await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Quality gate, attempt 1: ${gradeNote(grade)}\nSent back to ${bot.name} once with these reasons.`.slice(0, 4000) }, signal).catch(() => undefined);
         row.revised = true;
@@ -1350,6 +1352,7 @@ export class Cycle {
           if (grade && correctable(grade) && !signal.aborted) {
             const second = { grade, before: res.body };
             await this.d.mind("todos", { action: "comment", todo_id: i.id, body: `${AUTO_TAG} Quality gate, attempt 2: ${gradeNote(grade)}\nOnly factual errors the grader already corrected are left: one correction pass applies exactly those.`.slice(0, 4000) }, signal).catch(() => undefined);
+            earlier.push(out.finalText);
             const cp = correctionPrompt(grade, { task: text, draft: res.body });
             const fix = await this.finishCut(bot.id, threadFor(i.title), cp, await this.timedTurn(bot.id, threadFor(i.title), cp, signal, this.revisionLimit(workMs, REVISION_TURN_FACTOR)), signal, this.revisionLimit(CONTINUE_TURN_MS, REVISION_CONTINUE_FACTOR));
             const r3 = fix.ok ? parseResult(fix.finalText) : undefined;
@@ -1405,7 +1408,8 @@ export class Cycle {
     let recs: ExecRecord[] = [];
     let approvals = res.approvals;
     if (!held && res.status !== "blocked") {
-      const steps: ExecStep[] = parseExecute(out.finalText);
+      let steps: ExecStep[] = parseExecute(out.finalText);
+      for (const e of [...earlier].reverse()) steps = carryPrFiles(steps, parseExecute(e));
       const internal = res.approvals.filter((a) => classifyApproval(a) === "internal");
       approvals = res.approvals.filter((a) => !internal.includes(a));
       for (const a of internal) steps.push({ kind: "todo", title: a.action, to: a.to || undefined, body: [a.why ? `Why: ${a.why}` : "", a.draft ? `Draft:\n${a.draft}` : ""].filter(Boolean).join("\n\n") || `Asked by ${bot.name} while working on: ${i.title}` });
