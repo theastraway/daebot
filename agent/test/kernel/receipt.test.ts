@@ -314,6 +314,22 @@ test("receipt: work said, promised or refused in a turn that did none of it is s
   assert.match(v?.fallback ?? "", /not done/);
 });
 
+test("receipt: a failure the USER called expected does not spoil 'all green'; the bot's own word for it never counts", () => {
+  const call = (url: string, code: string) => { const r = rec("c9", "web_fetch", { url }, { receipt: "surface" }); return { ...r, result: { ...r.result, ok: false, output: `HTTP ${code}` } }; };
+  const rule = ["Run the health check. api.example.com has no public page or /health: a 404 there is expected, not a failure and not an incident; any other answer or a timeout is a failure."];
+  const report = "**Health Check**\n\nAll green.\n\n- shop.example.com loads\n- api.example.com/health → HTTP 404 (expected)";
+  const c404 = call("https://api.example.com/health", "404");
+  assert.equal(falseAllClear(report, [surf, c404], rule), undefined);
+  assert.ok(falseAllClear(report, [surf, c404]), "only the bot says expected");
+  assert.ok(falseAllClear("All green.", [surf, call("https://api.example.com/health", "503")], rule), "another code");
+  assert.ok(falseAllClear("All green.", [surf, call("https://shop.example.com", "404")], rule), "another host");
+  assert.ok(falseAllClear("All green.", [surf, call("https://api.example.com.evil.net", "404")], rule), "a lookalike host");
+  assert.ok(falseAllClear("All green.", [c404], ["A 404 on api.example.com is not expected."]), "the user said the opposite");
+  // "No failures." about one service is not a headline; on its own line it is.
+  assert.equal(falseAllClear("api.example.com → HTTP 404, failed.\n- Render: 6 deploys. No failures.", [surf, c404]), undefined);
+  assert.ok(falseAllClear("No failures.\n- api.example.com → HTTP 404", [surf, c404]));
+});
+
 test("receipt: 'all green' cannot sit over a check that failed or never ran", () => {
   const ok = surf, base = rec("c2", "web_fetch", { url: "https://y" }, { receipt: "surface" }), bad = { ...base, result: { ...base.result, ok: false, output: "HTTP 404" } };
   assert.match(falseAllClear("All surfaces green. Nothing to report.\nSURFACE⚠ #c5 api → HTTP 404", [ok])!.why, /own report/);
