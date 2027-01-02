@@ -30,7 +30,12 @@ const DEFAULTS = {
   // the question); llama-4-scout 0.84 s; qwen3.8-flash 2.4-12 s and spelled out a commit hash. Dec 5 2026: gemini-2.5-flash-lite has no ZDR
   // endpoint and MIND no longer offers it ("model_not_available"). claude-haiku-5.5 (ZDR on Google and Bedrock, on MIND's list) measured
   // 0.9-1.1 s with SPEECH_SYSTEM, dropped the hash and kept the question; gpt-6-luna 2.1-2.6 s.
-  speechModel: "anthropic/claude-haiku-5.5",
+  // Jan 2 2027, through MIND prod, 10 written answers x 3: claude-haiku-5.5 first token ~1.25 s, first sentence ~1.45-1.6 s (it once said
+  // "wait, it's Monday" out loud); deepseek-v4-flash first token ~0.6 s, first sentence ~0.75 s, 0/30 facts changed (times, days, the
+  // closing question). deepseek-v4.1-flash was as fast but MIND sandbox does not offer it (model_not_available), so the writer there
+  // silently fell back to the free model and said "ten twenty" for 12:30. v4-flash is on MIND's static list on prod and sandbox and is
+  // already the chat default (ZDR). Prompt caching did not move Haiku's first token. Roll back with DAEBOT_SPEECH_MODEL.
+  speechModel: "deepseek/deepseek-v4-flash",
   // view_photo (src/tools/photo.ts). The chat model is text-first and answers an image with nothing, so photos are read by a
   // dedicated vision model. Measured live through MIND on a 1024x700 estimate: gemini-2.5-flash-lite read every line item exactly
   // in 2.4s for $0.000087; claude-haiku-5.5 was exact too in 8.1s for $0.00018. Explorer (free) users get the free gemma.
