@@ -119,3 +119,8 @@ test("stripSlop: assistant filler never reaches the ear; real content and real q
   // plainSpeech carries it on every spoken path.
   assert.equal(plainSpeech("**Sure!** Here's the summary: the PR merged."), "The PR merged.");
 });
+
+test("speech writer says clock times the American way (12:30 is twelve thirty, never half twelve)", () => {
+  assert.match(SPEECH_SYSTEM, /12:30 is "twelve thirty"/);
+  assert.match(SPEECH_SYSTEM, /Never "half twelve"/);
+});
