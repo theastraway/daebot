@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { cleanWriterOutput, fallbackSpeech, hasVisualDetail, plainSpeech, speechMessages, writeForSpeech, SPEECH_SYSTEM } from "../../src/voice/speech.ts";
+import { cleanWriterOutput, fallbackSpeech, hasVisualDetail, openingSentence, plainSpeech, speechMessages, writeForSpeech, SPEECH_SYSTEM } from "../../src/voice/speech.ts";
+import { loadConfig } from "../../src/config.ts";
 import type { Provider, StreamEvent } from "../../src/types.ts";
 
 const MD = "## Done ✅\n\nI fixed `agent/src/gateway/voice.ts` → now the TTS works. Commit 854228b pushed.\n\n- **Step 1**: run `npm test`\n- Step 2: see [PR #392](https://github.com/x/y/pull/392)\n- Step 3 & 4: deploy\n\n```ts\nconst a = 1;\n```\nCost is $1,200 – $1,500 for Q3/Q4.";
@@ -123,4 +124,17 @@ test("stripSlop: assistant filler never reaches the ear; real content and real q
 test("speech writer says clock times the American way (12:30 is twelve thirty, never half twelve)", () => {
   assert.match(SPEECH_SYSTEM, /12:30 is "twelve thirty"/);
   assert.match(SPEECH_SYSTEM, /Never "half twelve"/);
+  assert.match(SPEECH_SYSTEM, /"ten past"/, "deepseek-v4.1-flash said \"ten past four\" for 16:10 until this was named");
+});
+
+test("speech writer opens with a short sentence (the voice starts on it) and never corrects itself out loud", () => {
+  assert.match(SPEECH_SYSTEM, /SHORT first sentence of about six to ten words/);
+  assert.match(SPEECH_SYSTEM, /Never correct yourself out loud/);
+  // Six words is already past SHORTEST_OPENING (24 characters), so the asked-for opening goes to the voice on its own, not joined.
+  assert.equal(openingSentence("Tomorrow you've got four things. Standup at nine thirty.")?.said, "Tomorrow you've got four things.");
+});
+
+test("the speech writer defaults to deepseek-v4.1-flash (first sentence ~0.76 s through MIND vs ~1.6 s on claude-haiku-5.5, Jan 2 2027)", () => {
+  assert.equal(loadConfig({ DAEBOT_CONFIG: "/nonexistent.json" }).speechModel, "deepseek/deepseek-v4.1-flash");
+  assert.equal(loadConfig({ DAEBOT_CONFIG: "/nonexistent.json", DAEBOT_SPEECH_MODEL: "anthropic/claude-haiku-5.5" }).speechModel, "anthropic/claude-haiku-5.5", "env override still rolls it back");
 });
