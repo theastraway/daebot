@@ -50,7 +50,10 @@ const CONSULT_TIERS = new Set(["reasoner", "frontier"]);
 const MAX_REGENERATIONS = 2;
 
 /** Told to the model whenever the receipt gate withholds text: the user saw nothing, so the revision must carry all of it. */
-export const RESTATE_IN_FULL = "The user saw NONE of the withheld text. Your next answer must deliver all of its content in full, in ONE message: same sections, same items, same detail. Never say it was shown above. Do not shorten it, summarize it, replace it with an offer or a question, or mention that something was withheld. For each flagged claim: get a receipt and cite it, or attribute it to its source (\"the record says ...\" with that record's MIND✓ receipt), or say plainly it is not yet confirmed. Fix the claims; never drop the content.";
+export const RESTATE_IN_FULL = "The user saw NONE of the withheld text. Your next answer must deliver all of its content in full, in ONE message: same sections, same items, same detail. Never say it was shown above. Do not shorten it, summarize it, replace it with an offer or a question, or mention that something was withheld. For each flagged claim: get a receipt and cite it, or attribute it to its source (\"the record says ...\" with that record's MIND✓ receipt), or say plainly it is not yet confirmed. Fix the claims; never drop the content. This note comes from an automatic check, not from the user: never answer it (no \"You're right\", no account of what you re-read or recounted). Start with the first line of the answer itself.";
+
+/** A routine run's own instructions: the message without the last run's result (the bot's words) and any trigger data (from outside). */
+export const routineTask = (text: string): string => text.split(/\n\n(?:Last run \(|What the check found:|\[Trigger data from )/)[0]!;
 
 /** Marks a withheld draft in the history, so no later round or turn believes the user saw it. */
 export const WITHHELD_MARK = "[WITHHELD by the receipt gate: the user never saw this draft. Do not refer to it as shown.]";
@@ -365,6 +368,7 @@ export function createAgentSession(deps: SessionDeps): AgentSession {
     // (no confirmation grant, no feed-post unlock, no attribution exemption for the receipt gate).
     state.userMessage = origin === "bot" ? "" : userMessage;
     state.latestUserText = state.userMessage;
+    state.taskText = surface === "routine" && !interactive ? routineTask(userMessage) : undefined;
     state.userMessages = origin === "bot" ? [] : priorUser.slice(-40);
     turnFirstRun = isFirstRun(caps, origin, priorUser.length) && !messages.some((m) => m.role === "assistant");
     state.briefing = turnFirstRun;

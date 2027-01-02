@@ -234,6 +234,8 @@ export interface TurnState {
   userMessage: string;             // latest user message (raw)
   latestUserText?: string;         // the user's newest TYPED words: the turn's message, or a steer sent mid-turn (the repeat-send guard reads it)
   userMessages?: string[];         // the user's earlier messages in this chat (their own figures, for attribution)
+  /** A routine run's own instructions, without any trigger data (that comes from outside). NOT the user speaking: read only to learn which failures the task calls expected. */
+  taskText?: string;
   userMessageIndex: number;        // increments per user message; confirmations bind to it
   calls: CallRecord[];             // calls made since the latest user message
   allCalls: CallRecord[];          // whole session

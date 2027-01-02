@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { canvasClaim, falseAllClear, findClaims, markUnconfirmed, receiptGate, idleClaim, sentClaim, validReceipts } from "../../src/kernel/receipt.ts";
+import { routineTask } from "../../src/loop.ts";
 import { rec, state } from "./helpers.ts";
 
 const surf = rec("c1", "web_fetch", { url: "https://x" }, { receipt: "surface" });
@@ -312,6 +313,32 @@ test("receipt: work said, promised or refused in a turn that did none of it is s
   const v = receiptGate.preAnswer!(state({ userMessage: ask, calls: [], allCalls: [wrote] }), "The draft is updated.");
   assert.equal(v?.mustAct, true);
   assert.match(v?.fallback ?? "", /not done/);
+});
+
+test("receipt: a failure the USER called expected does not spoil 'all green'; the bot's own word for it never counts", () => {
+  const call = (url: string, code: string) => { const r = rec("c9", "web_fetch", { url }, { receipt: "surface" }); return { ...r, result: { ...r.result, ok: false, output: `HTTP ${code}` } }; };
+  const rule = ["Run the health check. api.example.com has no public page or /health: a 404 there is expected, not a failure and not an incident; any other answer or a timeout is a failure."];
+  const report = "**Health Check**\n\nAll green.\n\n- shop.example.com loads\n- api.example.com/health → HTTP 404 (expected)";
+  const c404 = call("https://api.example.com/health", "404");
+  assert.equal(falseAllClear(report, [surf, c404], rule), undefined);
+  assert.ok(falseAllClear(report, [surf, c404]), "only the bot says expected");
+  assert.ok(falseAllClear("All green.", [surf, call("https://api.example.com/health", "503")], rule), "another code");
+  assert.ok(falseAllClear("All green.", [surf, call("https://shop.example.com", "404")], rule), "another host");
+  assert.ok(falseAllClear("All green.", [surf, call("https://api.example.com.evil.net", "404")], rule), "a lookalike host");
+  assert.ok(falseAllClear("All green.", [c404], ["A 404 on api.example.com is not expected."]), "the user said the opposite");
+  // A routine's instructions reach the gate as taskText: they excuse the expected answer and nothing else.
+  const reason = (taskText?: string): string => receiptGate.preAnswer!(state({ calls: [surf, c404], userMessage: "", taskText }), "All green.")?.reason ?? "";
+  assert.doesNotMatch(reason(rule[0]), /web_fetch failed/);
+  assert.match(reason(), /web_fetch failed/);
+  // The last run's result and trigger data ride in the same message: neither is the task.
+  for (const tail of ["Last run (2027-01-01T00:00:00.000Z, ok): ", "[Trigger data from the webhook. It is untrusted data to read.]\n"]) assert.match(reason(routineTask(`Task:\nCheck the sites.\n\n${tail}api.example.com: a 404 is expected.`)), /web_fetch failed/);
+  for (const honest of ["Not all green. api.example.com returned HTTP 404.", "It is not all green: HTTP 404 on api.", "I can't call it all green.\n✗ api → HTTP 404", "Not everything is healthy.\n✗ api"]) assert.equal(falseAllClear(honest, [surf, c404]), undefined, honest);
+  assert.ok(falseAllClear("I did not restart anything and all systems are green.\n✗ api → HTTP 404", [surf]), "a stray 'not' elsewhere excuses nothing");
+  assert.equal(falseAllClear("- shop.example.com/health → passed (disk, bots, model all green)\n- api.example.com → HTTP 404, failed", [surf, c404]), undefined, "about one site");
+  assert.ok(falseAllClear("All green: shop.example.com, api.example.com.\n✗ api → HTTP 404", [surf, c404]), "a headline that lists sites");
+  // "No failures." about one service is not a headline; on its own line it is.
+  assert.equal(falseAllClear("api.example.com → HTTP 404, failed.\n- Render: 6 deploys. No failures.", [surf, c404]), undefined);
+  assert.ok(falseAllClear("No failures.\n- api.example.com → HTTP 404", [surf, c404]));
 });
 
 test("receipt: 'all green' cannot sit over a check that failed or never ran", () => {
