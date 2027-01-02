@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 // @ts-expect-error plain browser module
-import { proposalsBy, teamTree, installSummary, errText } from "../../web/studio-hire.js";
+import { proposalsBy, teamTree, installSummary, errText, brandIconSrc } from "../../web/studio-hire.js";
 // @ts-expect-error plain browser module
 import { portfolioRows, portfolioBridge } from "../../web/studio-portfolio.js";
 // @ts-expect-error plain browser module
@@ -48,4 +48,14 @@ test("hiring and portfolio CSS use theme variables only (no hard-coded colours)"
   assert.ok(start > 0);
   const block = css.slice(start, css.indexOf("@media (max-width: 640px)", css.indexOf("/* Portfolio room")) + 400);
   assert.doesNotMatch(block, /#[0-9a-fA-F]{3,8}\b|rgba?\(/);
+});
+
+test("a team's brand icon is a same-origin path only", () => {
+  assert.equal(brandIconSrc({ icon: "/brand/ilyven.svg" }), "/brand/ilyven.svg");
+  assert.equal(brandIconSrc({ icon: "https://evil.example/x.svg" }), null);
+  assert.equal(brandIconSrc({ icon: "//evil.example/x.svg" }), null);
+  assert.equal(brandIconSrc({ icon: "/logos/../x.svg" }), null);
+  assert.equal(brandIconSrc({ icon: "javascript:alert(1)" }), null);
+  assert.equal(brandIconSrc(undefined), null);
+  assert.equal(brandIconSrc({}), null);
 });
