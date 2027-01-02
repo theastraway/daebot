@@ -81,7 +81,8 @@ export function figures(text: string): Fig[] {
 export interface NumPool { nums: { v: number; dollar: boolean; pct: boolean }[] }
 export function numPool(text: string, extra: number[] = []): NumPool {
   const nums: NumPool["nums"] = [];
-  for (const f of figures(text)) for (const n of f.nums) nums.push({ v: n.v, dollar: f.dollar, pct: f.pct });
+  // JSON states a percentage in the key: {"usedPct":68.8,"alarmPct":70} holds 70%.
+  for (const f of figures(text)) { const pct = f.pct || (!f.dollar && /(?:pct|percent(?:age)?)\\?["']?\s*[:=]\s*$/i.test(text.slice(Math.max(0, f.index - 24), f.index))); for (const n of f.nums) nums.push({ v: n.v, dollar: f.dollar, pct }); }
   for (const x of extra) nums.push({ v: x, dollar: true, pct: false });
   return { nums };
 }
@@ -649,7 +650,9 @@ export function falseAllClear(draft: string, calls: CallRecord[], users: string[
   if (own) return { text: ALL_CLEAR.exec(line)![0], why: `your own report also says '${own}'` };
   const last = new Map<string, CallRecord>(); // a check that failed and then passed on a retry is fine
   for (const c of calls) last.set(c.tool + JSON.stringify(c.call.args ?? {}), c);
-  const failed = [...last.values()].find((c) => !c.result.ok && !expected.some((e) => hasHost(JSON.stringify(c.call.args ?? {}), e.host) && hasCode(c.result.output, e.code)));
+  // A call refused for a missing argument and then repeated with it (every argument it had, plus more) is that retry too.
+  const retried = (c: CallRecord): boolean => calls.slice(calls.indexOf(c) + 1).some((d) => d.result.ok && d.tool === c.tool && Object.entries((c.call.args ?? {}) as Record<string, unknown>).every(([k, v]) => JSON.stringify((d.call.args as Record<string, unknown> | undefined)?.[k]) === JSON.stringify(v)));
+  const failed = [...last.values()].find((c) => !c.result.ok && !retried(c) && !expected.some((e) => hasHost(JSON.stringify(c.call.args ?? {}), e.host) && hasCode(c.result.output, e.code)));
   return failed ? { text: ALL_CLEAR.exec(line)![0], why: `${failed.tool} failed in this turn and you did not say so` } : undefined;
 }
 

@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { canvasClaim, falseAllClear, findClaims, markUnconfirmed, receiptGate, idleClaim, sentClaim, validReceipts } from "../../src/kernel/receipt.ts";
-import { routineTask } from "../../src/loop.ts";
+import { canvasClaim, falseAllClear, findClaims, markUnconfirmed, receiptGate, idleClaim, sentClaim, sourceProblems, validReceipts } from "../../src/kernel/receipt.ts";
+import { dropRecheckTalk, routineTask } from "../../src/loop.ts";
 import { rec, state } from "./helpers.ts";
 
 const surf = rec("c1", "web_fetch", { url: "https://x" }, { receipt: "surface" });
@@ -313,6 +313,29 @@ test("receipt: work said, promised or refused in a turn that did none of it is s
   const v = receiptGate.preAnswer!(state({ userMessage: ask, calls: [], allCalls: [wrote] }), "The draft is updated.");
   assert.equal(v?.mustAct, true);
   assert.match(v?.fallback ?? "", /not done/);
+});
+
+test("receipt: a percentage named by its JSON key is in that source; a bare number still is not", () => {
+  const out = (output: string) => { const r = rec("c7", "web_fetch", { url: "https://x" }, { receipt: "surface" }); return [{ ...r, result: { ...r.result, output } }]; };
+  const draft = "The alarm is at 70% (SURFACE✓ #c7).";
+  assert.deepEqual(sourceProblems(draft, out('{"usedPct":68.8,"alarm":false,"alarmPct":70}')), []);
+  assert.deepEqual(sourceProblems(draft, out('{"disk_percent": 70}')), []);
+  assert.equal(sourceProblems(draft, out('{"rooms":70}')).length, 1);
+});
+
+test("receipt: a call repeated with its missing argument is a retry; a different call is not", () => {
+  const list = (id: string, args: Record<string, unknown>, ok: boolean) => { const r = rec(id, "render__list_services", args, { receipt: "surface" }); return { ...r, result: { ...r.result, ok } }; };
+  assert.equal(falseAllClear("All green.", [list("c1", {}, false), list("c2", { workspaceId: "w" }, true)]), undefined);
+  assert.ok(falseAllClear("All green.", [list("c1", { workspaceId: "a" }, false), list("c2", { workspaceId: "w" }, true)]), "another workspace");
+  assert.ok(falseAllClear("All green.", [list("c1", { workspaceId: "w" }, true), list("c2", {}, false)]), "the failure came last");
+});
+
+test("dropRecheckTalk: notes to itself before the answer are cut; an answer is never touched", () => {
+  const report = "Health Check run Jan 1, 10:00 PM ET.\n\n**Surfaces checked:**\n\n- shop.example.com loads (200)\n- api.example.com returned HTTP 404, as expected.";
+  assert.equal(dropRecheckTalk(`Let me re-read the actual outputs to fix the citations.\n\n#c1 returned 68.8.\n\nLet me re-verify:\n\nBoth are there. The first draft had correct sources. Let me re-deliver.\n\n${report}`), report);
+  const headed = `**Health Check, Jan 1, 8:25 PM ET**\n\n${report}`;
+  assert.equal(dropRecheckTalk(`You're right. I need to be precise about what web_fetch returned.\n\nLet me recount to be accurate.\n\nNo calls failed.\n\n${headed}`), headed);
+  for (const keep of [report, headed, "Let me check that for you.", `You're right, the draft was wrong. It is fixed now.\n\n${report}`, `I need your answer on one thing.\n\n${report}`, `Let me know which one you want.\n\n${report}`, `Let me explain how it works.\n\n${report}`, `Let me report what I found.\n\n${report}`, `I have to respect the limit.\n\n${report}`]) assert.equal(dropRecheckTalk(keep), keep);
 });
 
 test("receipt: a failure the USER called expected does not spoil 'all green'; the bot's own word for it never counts", () => {
