@@ -423,10 +423,29 @@ export function goalRows(text: string): GoalRow[] {
     const g = /^#{2,3}\s*\d+[.)]\s*(.+)$/.exec(l);
     if (g) { goal = g[1].trim(); continue; }
     const m = /^\s*[-*]?\s*Measure:\s*(.+)$/i.exec(l);
-    if (m && goal) { rows.push({ kpi: goal.slice(0, 160), current: /current[^.]*?:\s*([^.]+)/i.exec(m[1])?.[1]?.trim().slice(0, 200) ?? "", target: m[1].trim().slice(0, 200) }); goal = ""; }
+    if (m && goal) {
+      const measure = m[1].trim();
+      rows.push({ kpi: goal.slice(0, 160), current: /current[^.]*?:\s*([^.]+)/i.exec(measure)?.[1]?.trim().slice(0, 200) ?? "", target: (parseTarget(measure) ? measure : headingTarget(goal) ?? measure).slice(0, 200) });
+      goal = "";
+    }
   }
   return rows.slice(0, 12);
 }
+
+/**
+ * The target a numbered goal's heading states ("Grow MIND to 1,000 paying users" -> "1,000 paying users"), for a goal whose "Measure:" line
+ * names what is counted but no number. Jan 2 2027 (to-do 77540f14): MIND's goals document says "## 1. Grow MIND to 1,000 paying users" with
+ * "Measure: Stripe-paying MIND accounts, excluding comped accounts", so 0 paying accounts was never judged against 1,000. The only KPI behind
+ * was owner decisions, and every MIND cycle for a week worked on "cut owner decisions" memos instead of growth (week-1 2027 scorecard: D).
+ */
+export function headingTarget(goal: string): string | undefined {
+  const m = /\b(?:to|reach(?:es|ing)?|hit(?:s|ting)?)\s+((?:[$€£]\s*)?[0-9][0-9,]*(?:\.[0-9]+)?\s*[km]?\b\s*%?\s*[a-z][^.;:(]*)/i.exec(goal);
+  return m && parseTarget(m[1]) ? m[1].trim() : undefined;
+}
+
+/** A target that counts people or accounts ("1,000 paying users") is never judged against a money feed (revenue, MRR, USD). */
+const countsPeople = (target: string): boolean => /\b(users?|accounts?|customers?|members?|subscribers?|people|students?|clients?)\b/i.test(target) && !/[$€£]|\b(revenue|mrr|usd|dollars?)\b/i.test(target);
+const moneyFeed = (v: KpiValue): boolean => /revenue|mrr|usd/i.test(v.key);
 
 /** Which measured KPI a goal row is about, or "source" when it needs a business number no read-only source gives yet. */
 export function matchRow(row: GoalRow): string | "source" | undefined {
@@ -452,15 +471,16 @@ const FEED_TOPICS: [RegExp, RegExp][] = [
 ];
 export function feedFor(row: GoalRow, values: KpiValue[]): KpiValue | undefined {
   const t = row.kpi.toLowerCase();
-  const feeds = values.filter((v) => isFeedKey(v.key) && v.value !== null);
+  const people = countsPeople(row.target);
+  const feeds = values.filter((v) => isFeedKey(v.key) && v.value !== null && !(people && moneyFeed(v)));
   for (const [rowRe, keyRe] of FEED_TOPICS) if (rowRe.test(t)) { const f = feeds.find((v) => keyRe.test(v.key)); if (f) return f; }
   return undefined;
 }
 
 /** A feed KPI that answers the row's topic in a piece of text (the numerator or the denominator of a rate). */
-function feedForText(text: string, values: KpiValue[], skip?: string): KpiValue | undefined {
+function feedForText(text: string, values: KpiValue[], skip?: string, people = false): KpiValue | undefined {
   const t = text.toLowerCase();
-  const feeds = values.filter((v) => isFeedKey(v.key) && v.value !== null && v.key !== skip);
+  const feeds = values.filter((v) => isFeedKey(v.key) && v.value !== null && v.key !== skip && !(people && moneyFeed(v)));
   for (const [rowRe, keyRe] of FEED_TOPICS) if (rowRe.test(t)) { const f = feeds.find((v) => keyRe.test(v.key)); if (f) return f; }
   return undefined;
 }
@@ -531,7 +551,7 @@ export function applyGoalTargets(snap: KpiSnapshot, goalsText: string): KpiSnaps
       Object.assign(n, { goal, target, ok, behindBy: ok ? undefined : `${gap} point${gap === 1 ? "" : "s"} ${t.op === ">=" ? "short" : "over"}`, display: `${n.display} = ${num(pct)}% of ${num(d.value)} ${d.label.replace(/,? last \d+ days?$/i, "").toLowerCase()}`, judged: true });
       continue;
     }
-    const f = feedForText(row.kpi, values);
+    const f = feedForText(row.kpi, values, undefined, countsPeople(target));
     if (!f || judged.has(f.key)) continue;
     judged.add(f.key);
     const ok = t.op === ">=" ? f.value! >= t.value : f.value! <= t.value;
