@@ -333,6 +333,10 @@ export class Cycle {
   }
   /** Dec 13 2026: the board as last read this cycle (board()): its to-do ids are the company's own records for the citation check. */
   private lastBoard: BoardItem[] = [];
+  /** Jan 2 2027: true when the main board read hit BOARD_LIMIT, so older to-dos exist past it (olderBoardIds). */
+  private boardCut = false;
+  /** Jan 2 2027: the ids of the main board's to-dos past the first BOARD_LIMIT, read once per cycle and only when a citation needs them. */
+  private olderIndex?: Promise<string[]>;
   /** Dec 11 2026: the company's document ids and titles, read once per cycle for the grader's citation check (quality.ts checkCitations). */
   private docIndex?: Promise<DocRef[] | undefined>;
   /** Dec 12 2026: the company's folder ids, read once per cycle (a deliverable may cite a MIND folder by id, e.g. a Leads folder). */
@@ -576,6 +580,7 @@ export class Cycle {
   private async board(signal: AbortSignal): Promise<BoardItem[]> {
     const j = await this.d.mind("todos", { action: "list", project_id: this.projectId, limit: BOARD_LIMIT }, signal);
     const main = listOf(j, "todos", "items").map(toBoardItem).filter((x): x is BoardItem => !!x);
+    this.boardCut = main.length >= BOARD_LIMIT;
     if (!this.launchId || this.launchId === this.projectId) return (this.lastBoard = main);
     // The launch checklist: a failed read leaves the board as it was (the checklist is extra work, never a reason to stop a cycle).
     let launch: BoardItem[] = [];
@@ -1542,6 +1547,12 @@ export class Cycle {
     // and the direct to-do lookup below only resolves a full id, so real board items counted as sources the company MIND lacks. A cited id
     // that is (the start of) a to-do on the board read this cycle is the company's own record.
     for (const id of cited.ids) { const t = this.lastBoard.find((b) => b.id.toLowerCase().startsWith(id)); if (t) filed.add(t.id); }
+    // Jan 2 2027 (MINDforScience, week Dec 26 - Jan 1: 13 of 25 held drafts were near-passes): the board read holds the newest BOARD_LIMIT
+    // to-dos, and MIND for Science's board has 928. A decisions memo picks the OLDEST waiting approvals first (9037c2ee, Nov 30) and names
+    // them by short id, which MIND cannot look up directly, so real board items counted as sources the company MIND lacks. A short id
+    // that starts a to-do further down the same board is the company's own record too.
+    const short = cited.ids.filter((id) => id.length === 8 && ![...filed].some((x) => x.toLowerCase().startsWith(id)));
+    if (short.length && this.boardCut) for (const id of await this.olderBoardIds(signal)) if (short.some((s) => id.startsWith(s))) filed.add(id);
     const first = checkCitations(cited, docs, filed);
     const extra: DocRef[] = [];
     for (const id of first.missing.filter((x) => /^[0-9a-f-]{8,36}$/.test(x)).slice(0, 6)) {
@@ -1581,6 +1592,23 @@ export class Cycle {
       if (await this.repoHas(p, signal) || (/^[\w.-]+\.ya?ml$/i.test(p) && await this.repoHas(`.github/workflows/${p}`, signal))) extra.push({ id: `repo:${p}`, title: p });
     }
     return checkCitations(cited, [...docs, ...extra], filed);
+  }
+
+  /** The main board's to-do ids past the first BOARD_LIMIT (lower case), at most 4 more pages. Read-only; [] when the read fails. */
+  private olderBoardIds(signal: AbortSignal): Promise<string[]> {
+    this.olderIndex ??= (async () => {
+      const out: string[] = [];
+      for (let page = 1; page <= 4; page++) {
+        let rows: BoardItem[] = [];
+        try {
+          rows = listOf(await this.d.mind("todos", { action: "list", project_id: this.projectId, limit: BOARD_LIMIT, offset: page * BOARD_LIMIT }, signal), "todos", "items").map(toBoardItem).filter((x): x is BoardItem => !!x);
+        } catch { break; }
+        out.push(...rows.map((r) => r.id.toLowerCase()));
+        if (rows.length < BOARD_LIMIT) break;
+      }
+      return out;
+    })();
+    return this.olderIndex;
   }
 
   /** A bare file name, looked up in the folders the deliverable itself names (`app/`), at most 3. Read-only. */
