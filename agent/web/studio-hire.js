@@ -142,6 +142,33 @@ export function proposedNodes(h, by, slug, onOpen, safeColor, seen = new Set()) 
   return out;
 }
 
+/** A same-origin icon path ("/logos/x.svg"), or null. A template's icon is never a remote URL. */
+export function brandIconSrc(brand) {
+  const icon = brand && typeof brand.icon === "string" ? brand.icon : "";
+  return /^\/[a-z0-9/_-]+\.(svg|png|webp)$/i.test(icon) && !icon.includes("//") ? icon : null;
+}
+
+/** The small brand mark on a team pick: the partner's icon, or nothing. */
+function brandMark(h, brand) {
+  const src = brandIconSrc(brand);
+  if (!src) return null;
+  const img = h("img", "team-brand-ic"); img.src = src; img.alt = ""; img.width = 22; img.height = 22;
+  return img;
+}
+
+/** The co-brand header above a branded team's preview: icon, name and the short intro. */
+function brandBox(h, brand) {
+  if (!brand || !brand.name) return null;
+  const box = h("div", "team-brand");
+  const src = brandIconSrc(brand);
+  if (src) { const img = h("img", "team-brand-logo"); img.src = src; img.alt = `${brand.name} logo`; img.width = 40; img.height = 40; box.append(img); }
+  const txt = h("div", "team-brand-txt");
+  txt.append(h("strong", "team-brand-name", brand.name));
+  if (brand.intro) txt.append(h("p", "team-brand-intro", brand.intro));
+  box.append(txt);
+  return box;
+}
+
 /** The "Hire a team" sheet's content. ctx: { h, json, refresh, faceSvg }. Loads GET /bots/teams, previews one team, installs it. */
 export function teamSheet(ctx) {
   const { h, json } = ctx;
@@ -159,6 +186,8 @@ export function teamSheet(ctx) {
     for (const t of teams) {
       const b = h("button", `team-pick${cur && cur.id === t.id ? " on" : ""}`); b.type = "button";
       b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(!!cur && cur.id === t.id));
+      const mark = brandMark(h, t.brand);
+      if (mark) { b.classList.add("branded"); b.append(mark); }
       b.append(h("strong", "", t.name), h("span", "", `${t.bots.length} bots${t.existing && t.existing.length ? ` · ${t.existing.length} already here` : ""}`));
       b.addEventListener("click", () => { cur = t; state.textContent = ""; state.className = "sp-state"; draw(); });
       picks.append(b);
@@ -166,6 +195,8 @@ export function teamSheet(ctx) {
     preview.replaceChildren();
     install.disabled = !cur;
     if (!cur) return;
+    const brand = brandBox(h, cur.brand);
+    if (brand) preview.append(brand);
     preview.append(h("p", "team-blurb", cur.blurb));
     const tree = h("ul", "org-tree team-tree"); tree.setAttribute("role", "tree"); tree.setAttribute("aria-label", `${cur.name}: who reports to whom`);
     const mainLi = h("li", "org-node"); mainLi.setAttribute("role", "treeitem");
@@ -183,6 +214,7 @@ export function teamSheet(ctx) {
       if (cur.existing && cur.existing.includes(b.slug)) nm.append(h("span", "org-status", "Already here"));
       const sub = h("div", "org-line"); sub.append(h("span", "org-purpose team-purpose", b.purpose));
       main.append(nm, sub);
+      if (b.feature) main.append(h("div", "team-feature", `${cur.brand && cur.brand.name ? cur.brand.name : "Works in"}: ${b.feature}`));
       for (const r of b.routines || []) main.append(h("div", "team-routine", `${r.name} · ${r.when}`));
       card.append(h("span", "org-toggle none"), av, main);
       li.append(card);
