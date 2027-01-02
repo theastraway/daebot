@@ -124,7 +124,7 @@ test("stripSlop: assistant filler never reaches the ear; real content and real q
 test("speech writer says clock times the American way (12:30 is twelve thirty, never half twelve)", () => {
   assert.match(SPEECH_SYSTEM, /12:30 is "twelve thirty"/);
   assert.match(SPEECH_SYSTEM, /Never "half twelve"/);
-  assert.match(SPEECH_SYSTEM, /"ten past"/, "deepseek-v4.1-flash said \"ten past four\" for 16:10 until this was named");
+  assert.match(SPEECH_SYSTEM, /"ten past"/, "deepseek flash said \"ten past four\" for 16:10 until this was named");
 });
 
 test("speech writer opens with a short sentence (the voice starts on it) and never corrects itself out loud", () => {
@@ -134,7 +134,7 @@ test("speech writer opens with a short sentence (the voice starts on it) and nev
   assert.equal(openingSentence("Tomorrow you've got four things. Standup at nine thirty.")?.said, "Tomorrow you've got four things.");
 });
 
-test("the speech writer defaults to deepseek-v4.1-flash (first sentence ~0.76 s through MIND vs ~1.6 s on claude-haiku-5.5, Jan 2 2027)", () => {
-  assert.equal(loadConfig({ DAEBOT_CONFIG: "/nonexistent.json" }).speechModel, "deepseek/deepseek-v4.1-flash");
+test("the speech writer defaults to deepseek-v4-flash (first sentence ~0.75 s through MIND vs ~1.5 s on claude-haiku-5.5, Jan 2 2027; offered on MIND prod and sandbox)", () => {
+  assert.equal(loadConfig({ DAEBOT_CONFIG: "/nonexistent.json" }).speechModel, "deepseek/deepseek-v4-flash");
   assert.equal(loadConfig({ DAEBOT_CONFIG: "/nonexistent.json", DAEBOT_SPEECH_MODEL: "anthropic/claude-haiku-5.5" }).speechModel, "anthropic/claude-haiku-5.5", "env override still rolls it back");
 });
