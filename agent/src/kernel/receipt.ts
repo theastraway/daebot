@@ -662,7 +662,7 @@ function receiptVerdict(s: TurnState, draft: string, all = false): GateVerdict |
   if (shown && !s.calls.some((c) => c.result.ok)) return block(`you said '${shown}' but opened and checked nothing in this turn: open it now (canvas_open shows a file beside the chat), or say it is not open`, [shown]);
   const idle = all ? undefined : idleVerdict(s, draft);
   if (idle) return idle;
-  const clear = falseAllClear(draft, s.calls, userTexts(s));
+  const clear = falseAllClear(draft, s.calls, [...userTexts(s), ...(s.taskText ? [s.taskText] : [])]);
   if (clear) return block(`you said '${clear.text}' but ${clear.why}: open with what failed or was not checked, and count only the checks that passed`, [clear.text]);
   const canvas = canvasClaim(draft, s);
   if (canvas) return block(`you said '${canvas}' but nothing new was put there (no canvas call worked): call canvas_show now with the full content, or say it is not showing yet`, [canvas]);
