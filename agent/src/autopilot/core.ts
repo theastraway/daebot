@@ -122,6 +122,19 @@ const clampInt = (v: unknown, lo: number, hi: number, dflt: number): number => {
 const line = (v: unknown, max: number): string => String(v ?? "").replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
 const block = (v: unknown, max: number): string => String(v ?? "").replace(/\r/g, "").trim().slice(0, max);
 
+/**
+ * Jan 2 2027 (to-do 113bc032): workers sometimes write a multi-line field YAML-style ("body: |" or "draft: >-", then indented lines).
+ * MIND for Science's first loop PR (mind-for-science#12) opened with a lone "|" and every line indented by two spaces. A field whose
+ * first line is only a YAML block marker loses the marker, and its lines lose their shared indent. Anything else is left as it is.
+ */
+export function unYamlBlock(lines: string[]): string[] {
+  if (!lines.length || !/^\s*[|>][+-]?\s*$/.test(lines[0])) return lines;
+  const rest = lines.slice(1);
+  const pads = rest.filter((l) => l.trim()).map((l) => /^[ \t]*/.exec(l)![0].length);
+  const cut = pads.length ? Math.min(...pads) : 0;
+  return rest.map((l) => l.slice(Math.min(cut, /^[ \t]*/.exec(l)![0].length)));
+}
+
 /** Title compared for duplicates: lowercase words only. */
 export function normTitle(s: string): string {
   return s.toLowerCase().replace(/^approval needed:\s*/, "").replace(/[^a-z0-9]+/g, " ").trim();
@@ -579,7 +592,7 @@ export function parseApprovals(text: string): Approval[] {
     const dest = line(liftUnconfirmed(to).text.replace(/^[\s*#>-]+/, ""), 200);
     if (!a || internalOnly(a) || classifyApproval({ action: a, to: dest }) === "noop") continue;
     // The receipt gate's marks never stay in copy the owner may send; what they flagged goes into the Why (first, so a long Why keeps it).
-    const d = liftUnconfirmed(draft.join("\n"));
+    const d = liftUnconfirmed(unYamlBlock(draft).join("\n"));
     out.push({ action: a, to: dest, draft: block(d.text, 3000), why: line([unconfirmedNote(d.claims), liftUnconfirmed(why).text].filter(Boolean).join(" "), 400) });
     if (out.length >= 5) break;
   }
