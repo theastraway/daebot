@@ -2976,6 +2976,8 @@ button.sp-tile { cursor: pointer; }
 .team-tree .org-card.team-root { border-left-color: var(--o-brand); }
 .team-tree .org-card.team-root .org-line { white-space: normal; }
 .team-purpose { white-space: normal; }
+.team-tree .org-name { flex-wrap: wrap; row-gap: 2px; }
+.team-tree .org-name strong { white-space: normal; overflow: visible; }
 .team-purpose::before { content: none; }
 .team-tree .org-card.team-root .org-toggle.none { width: 4px; }
 .team-routine { font: 500 11px var(--mono); color: var(--o-ink-3); }
