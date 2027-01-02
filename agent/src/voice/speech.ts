@@ -237,7 +237,9 @@ export async function writeForSpeech(o: {
 }
 
 // ---------- the first sentence, as soon as it is surely complete ----------
-const SHORTEST_OPENING = 8; // "Oh no!" alone sounds clipped: very short openings wait for the next sentence
+// Very short openings wait and go out joined with the next sentence: ElevenLabs Flash sometimes pads a lone 15-17 character line with seconds
+// of silence and made-up words ("Your day's set." -> "Your days. Good to listen.", 2 of 35 on prod Jan 2 2027; 0 of 23 at 30+ characters).
+const SHORTEST_OPENING = 24;
 const SENTENCE_END = /[.!?]+["')\]\u201d\u2019]*(?=\s)/g;
 const NOT_AN_END = /(?:\b(?:mr|mrs|ms|dr|st|jr|sr|vs|etc|prof|no|approx|dept|inc|ltd|e\.g|i\.e)|\b[a-z]|\b[ap]\.m|\.\.)\.["')\]\u201d\u2019]*$/i;
 

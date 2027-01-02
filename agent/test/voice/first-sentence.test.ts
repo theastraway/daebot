@@ -93,3 +93,9 @@ test("openrouter provider: maxTokens becomes max_tokens in the request body; cha
   assert.deepEqual(bodies[0].reasoning, { enabled: false });
   assert.equal("max_tokens" in bodies[1], false);
 });
+
+test("openingSentence: a very short opener waits and goes out joined with the next sentence (TTS pads lone short lines)", () => {
+  assert.equal(openingSentence("Your day's set. Lunch with Sam is at twelve thirty. The")?.said, "Your day's set. Lunch with Sam is at twelve thirty.");
+  assert.equal(openingSentence("Your day's set. Lunch"), undefined, "the joined sentence is not finished yet");
+  assert.equal(openingSentence("You've got three things today. The")?.said, "You've got three things today.", "30 characters goes out alone");
+});
