@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, mkdirSync, writeFileSync, utimesSync, existsSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { scanUsage, usageLines, pruneStaleTmp, startDataUsageMonitor, sessionsBreakdown, breakdownLines, sessionKind } from "../../src/data-usage.ts";
+import { scanUsage, usageLines, pruneStaleTmp, startDataUsageMonitor, sessionsBreakdown, breakdownLines, sessionKind, compressionSample } from "../../src/data-usage.ts";
 
 function tree(): string {
   const d = mkdtempSync(join(tmpdir(), "daebot-usage-"));
@@ -113,5 +113,20 @@ test("sessionsBreakdown survives a corrupt biggest file and a missing folder", a
     const s = await sessionsBreakdown(d);
     assert.equal(s!.biggest[0].fields.length, 0);
     assert.equal(await sessionsBreakdown(join(d, "nope")), undefined);
+  } finally { rmSync(d, { recursive: true, force: true }); }
+});
+
+test("compressionSample measures codecs on gzipped sessions and logs only sizes", async () => {
+  const { gzipSync } = await import("node:zlib");
+  const d = mkdtempSync(join(tmpdir(), "daebot-cs-"));
+  try {
+    for (let i = 0; i < 5; i++) writeFileSync(join(d, `rt_${i}.json.gz`), gzipSync(JSON.stringify({ v: 1, id: `rt_${i}`, violations: Array(50).fill({ reason: "secret words" }), history: ["h"] })));
+    writeFileSync(join(d, "bad.json.gz"), "not gzip");
+    const lines = await compressionSample(d, 10);
+    assert.equal(lines.length, 2);
+    assert.match(lines[0], /codec sample \d+ of 6 gzipped sessions: raw .* brotli-9/);
+    assert.match(lines[1], /violations \d+%/);
+    assert.ok(!lines.join(" ").includes("secret words"));
+    assert.deepEqual(await compressionSample(join(d, "none")), []);
   } finally { rmSync(d, { recursive: true, force: true }); }
 });
